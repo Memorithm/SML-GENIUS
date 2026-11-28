@@ -144,13 +144,19 @@ impl CompositionBackend {
     }
 
     fn is_control(&self, id: &LessonId) -> bool {
-        self.control.as_ref().is_some_and(|(_, control_id)| control_id == id)
+        self.control
+            .as_ref()
+            .is_some_and(|(_, control_id)| control_id == id)
     }
 
     fn attempt_control(&self, job: &Job) -> AttemptOutput {
         let start = Instant::now();
         let mut out = AttemptOutput {
-            report: ExamReport { lesson: job.id, corpus: self.r3_corpus, cohorts: Vec::new() },
+            report: ExamReport {
+                lesson: job.id,
+                corpus: self.r3_corpus,
+                cohorts: Vec::new(),
+            },
             checkpoint: None,
             verdicts: Vec::new(),
             teach_nanos: 0,
@@ -162,12 +168,19 @@ impl CompositionBackend {
         let result = (|| -> Result<String> {
             let (train, _) = self.control.as_ref().ok_or("missing R6a input")?;
             let load = |id: LessonId| -> Result<&str> {
-                let (_, key, bytes) = job.prereqs.iter().find(|(i, _, _)| *i == id)
+                let (_, key, bytes) = job
+                    .prereqs
+                    .iter()
+                    .find(|(i, _, _)| *i == id)
                     .ok_or("missing R6a prerequisite")?;
-                if *key != rust_composition_key(&id) { return Err("wrong prerequisite key".into()); }
+                if *key != rust_composition_key(&id) {
+                    return Err("wrong prerequisite key".into());
+                }
                 std::str::from_utf8(bytes).map_err(|e| e.to_string())
             };
-            if job.prereqs.len() != 2 { return Err("wrong R6a prerequisite count".into()); }
+            if job.prereqs.len() != 2 {
+                return Err("wrong R6a prerequisite count".into());
+            }
             let parent = load(self.r2_id)?;
             let child = load(self.r3_id)?;
             let bank = r6::induce(parent, child, train).map_err(|e| e.to_string())?;
@@ -181,7 +194,9 @@ impl CompositionBackend {
                 let total = totals.iter().sum();
                 out.report.cohorts.push(CohortResult {
                     cohort: Cohort::Retention(rust_composition_key(&id)),
-                    correct: total, total, abstained: 0,
+                    correct: total,
+                    total,
+                    abstained: 0,
                 });
             }
             add_exam(&mut out, c);
@@ -190,7 +205,10 @@ impl CompositionBackend {
         })();
         match result {
             Ok(bank) => out.checkpoint = Some(bank.into_bytes()),
-            Err(e) => { out.detail = e; out.verdicts.push(Verdict::Reject(out.detail.clone())); }
+            Err(e) => {
+                out.detail = e;
+                out.verdicts.push(Verdict::Reject(out.detail.clone()));
+            }
         }
         out
     }
@@ -248,7 +266,9 @@ impl EngineBackend for CompositionBackend {
     }
 
     fn attempt(&self, job: &Job) -> AttemptOutput {
-        if self.is_control(&job.id) { return self.attempt_control(job); }
+        if self.is_control(&job.id) {
+            return self.attempt_control(job);
+        }
         let parent = job.id == self.r2_id;
         let mut out = AttemptOutput {
             report: ExamReport {
@@ -373,9 +393,7 @@ mod tests {
 
     #[test]
     fn r7a_control_curriculum_preserves_composition_identity_and_reloads() {
-        let root = std::env::temp_dir().join(format!(
-            "sml-tutor-r7a-{}", std::process::id()
-        ));
+        let root = std::env::temp_dir().join(format!("sml-tutor-r7a-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let input = RustControlInput {
             composition: RustCompositionInput {
@@ -391,7 +409,11 @@ mod tests {
         let (specs, _) = CompositionBackend::with_control(input.clone()).unwrap();
         assert_eq!(old[0].id(), specs[0].id());
         assert_eq!(old[1].id(), specs[1].id());
-        let cfg = EngineConfig { workers: 1, wave: 1, ..EngineConfig::default() };
+        let cfg = EngineConfig {
+            workers: 1,
+            wave: 1,
+            ..EngineConfig::default()
+        };
         let cancel = CancellationToken::new();
         let target = KnowledgeStore::open(root.join("shared")).unwrap();
         let (mut math, _) =
@@ -399,7 +421,8 @@ mod tests {
         math.run(&cancel).unwrap();
         math.publish_certified_cycle(&target).unwrap();
         let before = target.snapshot().unwrap();
-        let (mut engine, _) = Engine::open_rust_control(&root.join("rust"), input.clone(), cfg).unwrap();
+        let (mut engine, _) =
+            Engine::open_rust_control(&root.join("rust"), input.clone(), cfg).unwrap();
         let summary = engine.run(&cancel).unwrap();
         assert_eq!(summary.states.get(&KnowledgeState::Consolidated), Some(&3));
         assert_eq!(engine.publish_certified_cycle(&target).unwrap().added, 3);
@@ -413,15 +436,37 @@ mod tests {
         let target = KnowledgeStore::open(root.join("shared")).unwrap();
         assert_eq!(target.snapshot().unwrap(), after);
         assert_eq!(target.audit().unwrap(), 7);
-        let banks: Vec<_> = specs.iter().map(|spec| {
-            String::from_utf8(target.get(&rust_composition_key(&spec.id())).unwrap().unwrap()).unwrap()
-        }).collect();
-        assert_eq!(r6::induce(&banks[0], &banks[1], &input.r6_train).unwrap(), banks[2]);
-        assert_eq!(r6::examine(&banks[0], &banks[1], &banks[2]).unwrap().iter().sum::<u64>(), 262144);
-        assert_eq!(reexamine_rust_composition(&target, input.composition.clone()).unwrap(), (458752, 458752));
+        let banks: Vec<_> = specs
+            .iter()
+            .map(|spec| {
+                String::from_utf8(
+                    target
+                        .get(&rust_composition_key(&spec.id()))
+                        .unwrap()
+                        .unwrap(),
+                )
+                .unwrap()
+            })
+            .collect();
+        assert_eq!(
+            r6::induce(&banks[0], &banks[1], &input.r6_train).unwrap(),
+            banks[2]
+        );
+        assert_eq!(
+            r6::examine(&banks[0], &banks[1], &banks[2])
+                .unwrap()
+                .iter()
+                .sum::<u64>(),
+            262144
+        );
+        assert_eq!(
+            reexamine_rust_composition(&target, input.composition.clone()).unwrap(),
+            (458752, 458752)
+        );
         let (mut engine, _) = Engine::open_rust_control(&root.join("rust"), input, cfg).unwrap();
         engine.run(&cancel).unwrap();
-        assert_eq!(engine.publish_certified_cycle(&target).unwrap().idempotent, 3);
+        // A reopened engine has no live reports: never bypass the certificate gate.
+        assert!(engine.publish_certified_cycle(&target).is_err());
         assert_eq!(target.snapshot().unwrap(), after);
         std::fs::remove_dir_all(root).unwrap();
     }
