@@ -613,10 +613,12 @@ impl Engine {
         cfg: EngineConfig,
     ) -> Result<(Self, ResumeReport), EngineError> {
         if cfg.workers != 1 || cfg.wave != 1 || cfg.teacher_lie_every != 0 {
-            return Err(EngineError::Curriculum("invalid Rust control resource bounds".into()));
+            return Err(EngineError::Curriculum(
+                "invalid Rust control resource bounds".into(),
+            ));
         }
-        let (specs, backend) =
-            rust_composition::CompositionBackend::with_control(input).map_err(EngineError::Curriculum)?;
+        let (specs, backend) = rust_composition::CompositionBackend::with_control(input)
+            .map_err(EngineError::Curriculum)?;
         Self::open_with(root, specs, Box::new(backend), cfg)
     }
 
