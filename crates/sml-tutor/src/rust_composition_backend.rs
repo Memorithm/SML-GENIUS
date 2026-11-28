@@ -372,6 +372,61 @@ mod tests {
     use crate::executor::CancellationToken;
 
     #[test]
+    fn r7a_control_curriculum_preserves_composition_identity_and_reloads() {
+        let root = std::env::temp_dir().join(format!(
+            "sml-tutor-r7a-{}", std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let input = RustControlInput {
+            composition: RustCompositionInput {
+                r2_train: r2::fixture(),
+                r2_provenance: Digest::of(b"synthetic-r7a-r2"),
+                r3_train: r3::fixture(),
+                r3_provenance: Digest::of(b"synthetic-r7a-r3"),
+            },
+            r6_train: r6::fixture(),
+            r6_provenance: Digest::of(b"synthetic-r7a-r6"),
+        };
+        let (old, _) = CompositionBackend::new(input.composition.clone()).unwrap();
+        let (specs, _) = CompositionBackend::with_control(input.clone()).unwrap();
+        assert_eq!(old[0].id(), specs[0].id());
+        assert_eq!(old[1].id(), specs[1].id());
+        let cfg = EngineConfig { workers: 1, wave: 1, ..EngineConfig::default() };
+        let cancel = CancellationToken::new();
+        let target = KnowledgeStore::open(root.join("shared")).unwrap();
+        let (mut math, _) =
+            Engine::open(&root.join("math"), math_curriculum(4, 7, 2, 11), cfg).unwrap();
+        math.run(&cancel).unwrap();
+        math.publish_certified_cycle(&target).unwrap();
+        let before = target.snapshot().unwrap();
+        let (mut engine, _) = Engine::open_rust_control(&root.join("rust"), input.clone(), cfg).unwrap();
+        let summary = engine.run(&cancel).unwrap();
+        assert_eq!(summary.states.get(&KnowledgeState::Consolidated), Some(&3));
+        assert_eq!(engine.publish_certified_cycle(&target).unwrap().added, 3);
+        let after = target.snapshot().unwrap();
+        assert_eq!(after.entries.len(), 7);
+        for (key, record) in before.entries {
+            assert_eq!(after.entries.get(&key), Some(&record));
+        }
+        drop(engine);
+        drop(target);
+        let target = KnowledgeStore::open(root.join("shared")).unwrap();
+        assert_eq!(target.snapshot().unwrap(), after);
+        assert_eq!(target.audit().unwrap(), 7);
+        let banks: Vec<_> = specs.iter().map(|spec| {
+            String::from_utf8(target.get(&rust_composition_key(&spec.id())).unwrap().unwrap()).unwrap()
+        }).collect();
+        assert_eq!(r6::induce(&banks[0], &banks[1], &input.r6_train).unwrap(), banks[2]);
+        assert_eq!(r6::examine(&banks[0], &banks[1], &banks[2]).unwrap().iter().sum::<u64>(), 262144);
+        assert_eq!(reexamine_rust_composition(&target, input.composition.clone()).unwrap(), (458752, 458752));
+        let (mut engine, _) = Engine::open_rust_control(&root.join("rust"), input, cfg).unwrap();
+        engine.run(&cancel).unwrap();
+        assert_eq!(engine.publish_certified_cycle(&target).unwrap().idempotent, 3);
+        assert_eq!(target.snapshot().unwrap(), after);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn r3_depends_on_consolidated_r2_and_shared_memory_retains_both() {
         let root = std::env::temp_dir().join(format!(
             "sml-tutor-composition-engine-{}",
