@@ -6,7 +6,7 @@ use crate::lesson::{LessonId, LessonSpec, SourceRef};
 use crate::mastery::{check_partitions, Cohort, CohortResult, CorpusIdentity, ExamReport};
 use crate::store::KnowledgeStore;
 use crate::teacher::Verdict;
-use sml_core::{tutor_rust_r2 as r2, tutor_rust_r3 as r3};
+use sml_core::{tutor_rust_r2 as r2, tutor_rust_r3 as r3, tutor_rust_r6 as r6};
 use std::time::Instant;
 
 type Result<T> = std::result::Result<T, String>;
@@ -18,6 +18,14 @@ pub struct RustCompositionInput {
     pub r2_provenance: Digest,
     pub r3_train: String,
     pub r3_provenance: Digest,
+}
+
+/// Optional third certified lesson; existing R2/R3 identities stay unchanged.
+#[derive(Clone)]
+pub struct RustControlInput {
+    pub composition: RustCompositionInput,
+    pub r6_train: String,
+    pub r6_provenance: Digest,
 }
 
 pub fn rust_composition_key(id: &LessonId) -> Digest {
@@ -85,6 +93,7 @@ pub(super) struct CompositionBackend {
     r3_id: LessonId,
     r2_corpus: CorpusIdentity,
     r3_corpus: CorpusIdentity,
+    control: Option<(String, LessonId)>,
 }
 
 impl CompositionBackend {
@@ -115,8 +124,93 @@ impl CompositionBackend {
                 r3_id,
                 r2_corpus,
                 r3_corpus,
+                control: None,
             },
         ))
+    }
+    pub(super) fn with_control(input: RustControlInput) -> Result<(Vec<LessonSpec>, Self)> {
+        let (mut specs, mut backend) = Self::new(input.composition)?;
+        let mut lesson = spec(
+            "R6a",
+            &input.r6_train,
+            input.r6_provenance,
+            backend.r3_corpus,
+            vec![backend.r2_id, backend.r3_id],
+        )?;
+        lesson.skill = "R6a-closed-grammar-four-control-programs".into();
+        backend.control = Some((input.r6_train, lesson.id()));
+        specs.push(lesson);
+        Ok((specs, backend))
+    }
+
+    fn is_control(&self, id: &LessonId) -> bool {
+        self.control
+            .as_ref()
+            .is_some_and(|(_, control_id)| control_id == id)
+    }
+
+    fn attempt_control(&self, job: &Job) -> AttemptOutput {
+        let start = Instant::now();
+        let mut out = AttemptOutput {
+            report: ExamReport {
+                lesson: job.id,
+                corpus: self.r3_corpus,
+                cohorts: Vec::new(),
+            },
+            checkpoint: None,
+            verdicts: Vec::new(),
+            teach_nanos: 0,
+            learn_nanos: 0,
+            validate_nanos: 0,
+            abstained: false,
+            detail: String::new(),
+        };
+        let result = (|| -> Result<String> {
+            let (train, _) = self.control.as_ref().ok_or("missing R6a input")?;
+            let load = |id: LessonId| -> Result<&str> {
+                let (_, key, bytes) = job
+                    .prereqs
+                    .iter()
+                    .find(|(i, _, _)| *i == id)
+                    .ok_or("missing R6a prerequisite")?;
+                if *key != rust_composition_key(&id) {
+                    return Err("wrong prerequisite key".into());
+                }
+                std::str::from_utf8(bytes).map_err(|e| e.to_string())
+            };
+            if job.prereqs.len() != 2 {
+                return Err("wrong R6a prerequisite count".into());
+            }
+            let parent = load(self.r2_id)?;
+            let child = load(self.r3_id)?;
+            let bank = r6::induce(parent, child, train).map_err(|e| e.to_string())?;
+            out.learn_nanos = start.elapsed().as_nanos();
+            out.verdicts = vec![Verdict::Accept; 96];
+            let exam_start = Instant::now();
+            let a = r2::examine(parent).map_err(|e| e.to_string())?;
+            let b = r3::examine(parent, child).map_err(|e| e.to_string())?;
+            let c = r6::examine(parent, child, &bank).map_err(|e| e.to_string())?;
+            for (id, totals) in [(self.r2_id, a), (self.r3_id, b)] {
+                let total = totals.iter().sum();
+                out.report.cohorts.push(CohortResult {
+                    cohort: Cohort::Retention(rust_composition_key(&id)),
+                    correct: total,
+                    total,
+                    abstained: 0,
+                });
+            }
+            add_exam(&mut out, c);
+            out.validate_nanos = exam_start.elapsed().as_nanos();
+            Ok(bank)
+        })();
+        match result {
+            Ok(bank) => out.checkpoint = Some(bank.into_bytes()),
+            Err(e) => {
+                out.detail = e;
+                out.verdicts.push(Verdict::Reject(out.detail.clone()));
+            }
+        }
+        out
     }
 }
 
@@ -152,7 +246,9 @@ impl EngineBackend for CompositionBackend {
     }
 
     fn teacher_name(&self, id: &LessonId) -> &str {
-        if *id == self.r2_id {
+        if self.is_control(id) {
+            "r6a-canonical-train"
+        } else if *id == self.r2_id {
             "r2-canonical-train"
         } else {
             "r3-canonical-train"
@@ -160,7 +256,9 @@ impl EngineBackend for CompositionBackend {
     }
 
     fn model_version(&self, id: &LessonId) -> &str {
-        if *id == self.r2_id {
+        if self.is_control(id) {
+            "sml-core-r6a-u8-v1"
+        } else if *id == self.r2_id {
             "sml-core-r2-u8-v1"
         } else {
             "sml-core-r3-u8-v1"
@@ -168,6 +266,9 @@ impl EngineBackend for CompositionBackend {
     }
 
     fn attempt(&self, job: &Job) -> AttemptOutput {
+        if self.is_control(&job.id) {
+            return self.attempt_control(job);
+        }
         let parent = job.id == self.r2_id;
         let mut out = AttemptOutput {
             report: ExamReport {
@@ -289,6 +390,86 @@ mod tests {
     use crate::domain::KnowledgeState;
     use crate::engine::{math_curriculum, Engine, EngineConfig};
     use crate::executor::CancellationToken;
+
+    #[test]
+    fn r7a_control_curriculum_preserves_composition_identity_and_reloads() {
+        let root = std::env::temp_dir().join(format!("sml-tutor-r7a-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let input = RustControlInput {
+            composition: RustCompositionInput {
+                r2_train: r2::fixture(),
+                r2_provenance: Digest::of(b"synthetic-r7a-r2"),
+                r3_train: r3::fixture(),
+                r3_provenance: Digest::of(b"synthetic-r7a-r3"),
+            },
+            r6_train: r6::fixture(),
+            r6_provenance: Digest::of(b"synthetic-r7a-r6"),
+        };
+        let (old, _) = CompositionBackend::new(input.composition.clone()).unwrap();
+        let (specs, _) = CompositionBackend::with_control(input.clone()).unwrap();
+        assert_eq!(old[0].id(), specs[0].id());
+        assert_eq!(old[1].id(), specs[1].id());
+        let cfg = EngineConfig {
+            workers: 1,
+            wave: 1,
+            ..EngineConfig::default()
+        };
+        let cancel = CancellationToken::new();
+        let target = KnowledgeStore::open(root.join("shared")).unwrap();
+        let (mut math, _) =
+            Engine::open(&root.join("math"), math_curriculum(4, 7, 2, 11), cfg).unwrap();
+        math.run(&cancel).unwrap();
+        math.publish_certified_cycle(&target).unwrap();
+        let before = target.snapshot().unwrap();
+        let (mut engine, _) =
+            Engine::open_rust_control(&root.join("rust"), input.clone(), cfg).unwrap();
+        let summary = engine.run(&cancel).unwrap();
+        assert_eq!(summary.states.get(&KnowledgeState::Consolidated), Some(&3));
+        assert_eq!(engine.publish_certified_cycle(&target).unwrap().added, 3);
+        let after = target.snapshot().unwrap();
+        assert_eq!(after.entries.len(), 7);
+        for (key, record) in before.entries {
+            assert_eq!(after.entries.get(&key), Some(&record));
+        }
+        drop(engine);
+        drop(target);
+        let target = KnowledgeStore::open(root.join("shared")).unwrap();
+        assert_eq!(target.snapshot().unwrap(), after);
+        assert_eq!(target.audit().unwrap(), 7);
+        let banks: Vec<_> = specs
+            .iter()
+            .map(|spec| {
+                String::from_utf8(
+                    target
+                        .get(&rust_composition_key(&spec.id()))
+                        .unwrap()
+                        .unwrap(),
+                )
+                .unwrap()
+            })
+            .collect();
+        assert_eq!(
+            r6::induce(&banks[0], &banks[1], &input.r6_train).unwrap(),
+            banks[2]
+        );
+        assert_eq!(
+            r6::examine(&banks[0], &banks[1], &banks[2])
+                .unwrap()
+                .iter()
+                .sum::<u64>(),
+            262144
+        );
+        assert_eq!(
+            reexamine_rust_composition(&target, input.composition.clone()).unwrap(),
+            (458752, 458752)
+        );
+        let (mut engine, _) = Engine::open_rust_control(&root.join("rust"), input, cfg).unwrap();
+        engine.run(&cancel).unwrap();
+        // A reopened engine has no live reports: never bypass the certificate gate.
+        assert!(engine.publish_certified_cycle(&target).is_err());
+        assert_eq!(target.snapshot().unwrap(), after);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn r3_depends_on_consolidated_r2_and_shared_memory_retains_both() {

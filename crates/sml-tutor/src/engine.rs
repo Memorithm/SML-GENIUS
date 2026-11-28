@@ -51,7 +51,7 @@ pub use rust_r1::{reexamine_r1, rust_r1_key, R1Input};
 #[path = "rust_composition_backend.rs"]
 mod rust_composition;
 pub use rust_composition::{
-    reexamine_rust_composition, rust_composition_key, RustCompositionInput,
+    reexamine_rust_composition, rust_composition_key, RustCompositionInput, RustControlInput,
 };
 
 /// Parameters of one ANF lesson. Everything is derived deterministically.
@@ -603,6 +603,22 @@ impl Engine {
         }
         let (specs, backend) =
             rust_composition::CompositionBackend::new(input).map_err(EngineError::Curriculum)?;
+        Self::open_with(root, specs, Box::new(backend), cfg)
+    }
+
+    /// R2/R3/R6a through the existing certified prerequisite graph.
+    pub fn open_rust_control(
+        root: &Path,
+        input: RustControlInput,
+        cfg: EngineConfig,
+    ) -> Result<(Self, ResumeReport), EngineError> {
+        if cfg.workers != 1 || cfg.wave != 1 || cfg.teacher_lie_every != 0 {
+            return Err(EngineError::Curriculum(
+                "invalid Rust control resource bounds".into(),
+            ));
+        }
+        let (specs, backend) = rust_composition::CompositionBackend::with_control(input)
+            .map_err(EngineError::Curriculum)?;
         Self::open_with(root, specs, Box::new(backend), cfg)
     }
 
