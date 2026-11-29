@@ -3,12 +3,12 @@
 use sml_core::tutor_rust_r6 as r6;
 use sml_tutor::domain::KnowledgeState;
 use sml_tutor::engine::{
-    math_curriculum, reexamine_rust_composition, rust_composition_key, Engine, EngineConfig,
-    RustCompositionInput, RustControlInput,
+    math_curriculum, publish_control_repair, reexamine_rust_composition, rust_composition_key,
+    Engine, EngineConfig, RustCompositionInput, RustControlInput,
 };
 use sml_tutor::executor::CancellationToken;
 use sml_tutor::hash::Digest;
-use sml_tutor::store::KnowledgeStore;
+use sml_tutor::store::{FailPoint, KnowledgeStore};
 use std::fs;
 use std::io::Read;
 use std::path::Path;
@@ -86,11 +86,11 @@ fn qualify(
     let key = rust_composition_key(&control.id);
     drop(engine);
     drop(target);
-    let reopened = KnowledgeStore::open(root.join("shared"))?;
+    let mut reopened = KnowledgeStore::open(root.join("shared"))?;
     if reopened.snapshot()? != after || reopened.audit()? != 7 {
         return Err("shared store reload failed".into());
     }
-    if reexamine_rust_composition(&reopened, input.composition)? != (458_752, 458_752) {
+    if reexamine_rust_composition(&reopened, input.composition.clone())? != (458_752, 458_752) {
         return Err("independent retained examination failed".into());
     }
     let bank = reopened.get(&key)?.ok_or("missing reloaded R6a bank")?;
@@ -111,6 +111,59 @@ fn qualify(
         return Err("diagnostic changed certified store".into());
     }
     println!("SML_TUTOR_R7B=PASS stored_bank=true store_unchanged=true");
+    let damaged = control.replacen("a < b", "a == b", 1);
+    if damaged == control || r6::examine(parent, child, &damaged).is_ok() {
+        return Err("R7c mutation did not damage control bank".into());
+    }
+    let zero = r6::propose_repair(parent, child, &damaged, &input.r6_train, 0)?;
+    if publish_control_repair(&reopened, input.clone(), &damaged, 0, &zero)?.is_some() {
+        return Err("R7c zero-budget publication".into());
+    }
+    let proposal = r6::propose_repair(parent, child, &damaged, &input.r6_train, 8)?;
+    if proposal.candidate.as_deref() != Some(control) {
+        return Err("R7c proposal did not exactly recover the bank".into());
+    }
+    let mut forged = proposal.clone();
+    forged.candidate = Some(damaged.clone());
+    if publish_control_repair(&reopened, input.clone(), &damaged, 8, &forged).is_ok()
+        || reopened.snapshot()? != after
+    {
+        return Err("R7c forged proposal changed store".into());
+    }
+    reopened.inject_failure(Some(FailPoint::AfterManifest));
+    if publish_control_repair(&reopened, input.clone(), &damaged, 8, &proposal).is_ok()
+        || reopened.snapshot()? != after
+    {
+        return Err("R7c rollback failed".into());
+    }
+    drop(reopened);
+    let reopened = KnowledgeStore::open(root.join("shared"))?;
+    if reopened.snapshot()? != after || reopened.audit()? != 7 {
+        return Err("R7c rollback did not survive reopen".into());
+    }
+    let commit = publish_control_repair(&reopened, input.clone(), &damaged, 8, &proposal)?
+        .ok_or("R7c valid proposal abstained")?;
+    let committed = reopened.snapshot()?;
+    if commit.added != 1 || committed.version != after.version + 1 || committed.entries.len() != 8
+    {
+        return Err("R7c publication cardinality mismatch".into());
+    }
+    for (key, record) in &after.entries {
+        if committed.entries.get(key) != Some(record) {
+            return Err("R7c previous knowledge changed".into());
+        }
+    }
+    drop(reopened);
+    let reopened = KnowledgeStore::open(root.join("shared"))?;
+    if reopened.snapshot()? != committed || reopened.audit()? != 8 {
+        return Err("R7c committed repair reload failed".into());
+    }
+    let replay = publish_control_repair(&reopened, input, &damaged, 8, &proposal)?
+        .ok_or("R7c replay abstained")?;
+    if replay.idempotent != 1 || replay.added != 0 || reopened.snapshot()? != committed {
+        return Err("R7c replay changed store".into());
+    }
+    println!("SML_TUTOR_R7C=PASS entries=8 retained=7 added=1 rollback=true forged_rejected=true zero_budget_abstained=true reload=true replay=true exact_recovery=true");
     Ok(())
 }
 
