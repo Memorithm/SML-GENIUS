@@ -44,6 +44,9 @@
 //! Operator commands are written to `DIR/control` (pause, resume, maintenance,
 //! drain, stop, emergency). `DIR/health.json` is rewritten after every tick.
 //! `max_cycles=0` runs until stopped in legacy mode.
+//! `gap_cycles=1..16` opts into finite gap-driven math curricula and optional
+//! frozen L1 retention on an isolated simulation root, with plan_ahead=1.
+//! No production or cumulative-store publication is admitted in this mode.
 //! `cumulative_math=1` is a bounded simulation on a separate root, with one
 //! math cycle per store version and exact replay after an interruption. With
 //! frozen L1 arguments, the first cycle also re-admits both language banks.
@@ -982,8 +985,7 @@ fn plan_gap_cycles(sup: &mut Supervisor, a: &Args) -> Result<(), String> {
             })
         })
         .collect();
-    sup.submit_gap_cycle(&candidates)
-        .map_err(|e| e.to_string())?;
+    sup.submit_gap_cycle(&candidates).map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -1399,6 +1401,70 @@ mod cumulative_tests {
                 assert_eq!(retention_seeds(seed, false), vec![seed - 1]);
             }
         }
+    }
+
+    #[test]
+    fn gap_daemon_executes_real_math_and_stops_without_duplicate_jobs() {
+        use sml_tutor::supervisor::OpenGate;
+
+        let root = std::env::temp_dir().join(format!(
+            "sml-tutord-gap-daemon-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let a = Args {
+            root: root.clone(),
+            mode: Mode::Simulation,
+            workers: 1,
+            per_domain: 4,
+            inputs: 7,
+            degree: 2,
+            max_cycles: 0,
+            idle_ms: 0,
+            cycle_gap_ms: 0,
+            archive_cycles: false,
+            cumulative_math: false,
+            gap_cycles: 2,
+            cumulative_limit: CUMULATIVE_DEFAULT_LIMIT,
+            retention_history: false,
+            cumulative_l1_identity: None,
+            r1: None,
+            plan_ahead: 1,
+            budget: ResourceBudget::default(),
+            l1: None,
+            resource_lock: None,
+        };
+        let cfg = SupervisorConfig::default();
+        let mut runner = AnfRunner {
+            root: root.clone(),
+            workers: 1,
+            l1: None,
+            r1: None,
+        };
+        let cancel = CancellationToken::new();
+        for now in 0..2 {
+            let mut sup = Supervisor::open(&root, Mode::Simulation, cfg, now).unwrap();
+            check_cumulative_start(&sup, &a).unwrap();
+            sup.start().unwrap();
+            plan(&mut sup, &a).unwrap();
+            assert_eq!(sup.pending(), 1);
+            let tick = sup.tick(&mut runner, &mut OpenGate, &cancel, now).unwrap();
+            let Tick::Succeeded(id) = tick else {
+                panic!("unexpected gap tick {tick:?}");
+            };
+            assert_eq!(
+                sup.job(&id).unwrap().report.as_ref().unwrap().new_certified,
+                4
+            );
+        }
+        let mut sup = Supervisor::open(&root, Mode::Simulation, cfg, 2).unwrap();
+        check_cumulative_start(&sup, &a).unwrap();
+        sup.start().unwrap();
+        plan(&mut sup, &a).unwrap();
+        assert_eq!(sup.pending(), 0);
+        assert_eq!(sup.count_kind(GAP_MATH_KIND), 2);
+        drop(sup);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
