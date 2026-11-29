@@ -722,7 +722,8 @@ mod tests {
 
     #[test]
     fn recall_extends_only_missing_control_and_reconstructs_certificates_on_restart() {
-        let root = std::env::temp_dir().join(format!("sml-tutor-r7cd-recall-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("sml-tutor-r7cd-recall-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let input = RustControlInput {
             composition: RustCompositionInput {
