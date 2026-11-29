@@ -144,8 +144,7 @@ fn qualify(
     let commit = publish_control_repair(&reopened, input.clone(), &damaged, 8, &proposal)?
         .ok_or("R7c valid proposal abstained")?;
     let committed = reopened.snapshot()?;
-    if commit.added != 1 || committed.version != after.version + 1 || committed.entries.len() != 8
-    {
+    if commit.added != 1 || committed.version != after.version + 1 || committed.entries.len() != 8 {
         return Err("R7c publication cardinality mismatch".into());
     }
     for (key, record) in &after.entries {
