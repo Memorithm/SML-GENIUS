@@ -865,6 +865,17 @@ impl Engine {
         &self.store
     }
 
+    /// Inspect admitted lessons and persistent prerequisites without mutating either.
+    pub fn plan_gaps(&self, budget: usize) -> Result<crate::gap::GapPlan, EngineError> {
+        crate::gap::plan(
+            &self.registry,
+            &self.store,
+            |id| self.backend.key(id),
+            budget,
+        )
+        .map_err(EngineError::Curriculum)
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }
