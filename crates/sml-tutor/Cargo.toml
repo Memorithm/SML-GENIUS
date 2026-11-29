@@ -26,3 +26,7 @@ test = true
 [[example]]
 name = "sml_tutor_rust_transaction"
 test = true
+
+[[example]]
+name = "sml_tutor_r7_store"
+test = true
