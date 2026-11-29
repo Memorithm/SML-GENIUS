@@ -352,6 +352,145 @@ impl EngineBackend for CompositionBackend {
     }
 }
 
+/// Receipt for extending a certified R2/R3 prefix with R6a.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ControlExtension {
+    pub publication: crate::store::CommitOutcome,
+    pub recalled: usize,
+    pub induced: usize,
+    /// Sum of the three independent exhaustive examinations, excluding
+    /// duplicate retention and reload accounting in certificates.
+    pub examined_cases: u64,
+}
+
+fn reconstruct_bank(
+    spec: &LessonSpec,
+    corpus: CorpusIdentity,
+    bank: &str,
+    totals: [u64; 4],
+    retained: &[(Digest, [u64; 4])],
+) -> Result<crate::store::StagedEntry> {
+    let lesson = spec.id();
+    let mut out = AttemptOutput {
+        report: ExamReport {
+            lesson,
+            corpus,
+            cohorts: Vec::new(),
+        },
+        checkpoint: None,
+        verdicts: Vec::new(),
+        teach_nanos: 0,
+        learn_nanos: 0,
+        validate_nanos: 0,
+        abstained: false,
+        detail: String::new(),
+    };
+    for (key, counts) in retained {
+        let total = counts.iter().sum();
+        out.report.cohorts.push(CohortResult {
+            cohort: Cohort::Retention(*key),
+            correct: total,
+            total,
+            abstained: 0,
+        });
+    }
+    add_exam(&mut out, totals);
+    let keys: Vec<_> = retained.iter().map(|(key, _)| *key).collect();
+    let certificate =
+        crate::mastery::certify(lesson, &out.report, &keys).map_err(|e| e.to_string())?;
+    Ok(crate::store::StagedEntry::new(
+        &certificate,
+        rust_composition_key(&lesson),
+        bank.as_bytes().to_vec(),
+    ))
+}
+
+/// Recall and independently examine the actual certified R2/R3 banks.
+/// Only induce R6a if its exact lesson is absent. Existing R6a is examined,
+/// not induced. Every reconstructed certificate must match the pinned
+/// snapshot before the atomic extension; no trusted digest shortcut.
+pub fn extend_rust_control_from_memory(
+    store: &KnowledgeStore,
+    input: RustControlInput,
+    base_version: u64,
+) -> Result<ControlExtension> {
+    let snapshot = store.snapshot().map_err(|e| e.to_string())?;
+    if snapshot.version != base_version {
+        return Err("stale control extension version".into());
+    }
+    if store.audit().map_err(|e| e.to_string())? != snapshot.entries.len() {
+        return Err("incomplete control extension memory audit".into());
+    }
+    let (specs, backend) = CompositionBackend::with_control(input.clone())?;
+    let keys: Vec<_> = specs
+        .iter()
+        .map(|spec| rust_composition_key(&spec.id()))
+        .collect();
+    let load = |index: usize| -> Result<String> {
+        let rec = snapshot
+            .entries
+            .get(&keys[index])
+            .ok_or("missing certified prerequisite")?;
+        if rec.lesson != specs[index].id() {
+            return Err("wrong recalled lesson identity".into());
+        }
+        let bytes = store
+            .get(&keys[index])
+            .map_err(|e| e.to_string())?
+            .ok_or("missing recalled bank")?;
+        if Digest::of(&bytes) != rec.object {
+            return Err("recalled payload changed".into());
+        }
+        String::from_utf8(bytes).map_err(|e| e.to_string())
+    };
+    let parent = load(0)?;
+    let child = load(1)?;
+    let a = r2::examine(&parent).map_err(|e| e.to_string())?;
+    let b = r3::examine(&parent, &child).map_err(|e| e.to_string())?;
+    let first = reconstruct_bank(&specs[0], backend.r2_corpus, &parent, a, &[])?;
+    let second = reconstruct_bank(
+        &specs[1],
+        backend.r3_corpus,
+        &child,
+        b,
+        &[(keys[0], a)],
+    )?;
+    for entry in [&first, &second] {
+        if snapshot.entries.get(&entry.record().key) != Some(entry.record()) {
+            return Err("recalled prerequisite certificate mismatch".into());
+        }
+    }
+    let existing = snapshot.entries.contains_key(&keys[2]);
+    let control = if existing {
+        load(2)?
+    } else {
+        r6::induce(&parent, &child, &input.r6_train).map_err(|e| e.to_string())?
+    };
+    let c = r6::examine(&parent, &child, &control).map_err(|e| e.to_string())?;
+    let third = reconstruct_bank(
+        &specs[2],
+        backend.r3_corpus,
+        &control,
+        c,
+        &[(keys[0], a), (keys[1], b)],
+    )?;
+    if existing && snapshot.entries.get(&keys[2]) != Some(third.record()) {
+        return Err("recalled control certificate mismatch".into());
+    }
+    if store.snapshot().map_err(|e| e.to_string())? != snapshot {
+        return Err("control extension snapshot changed".into());
+    }
+    let publication = store
+        .commit_certified_extension(base_version, vec![first, second, third])
+        .map_err(|e| e.to_string())?;
+    Ok(ControlExtension {
+        publication,
+        recalled: 2 + usize::from(existing),
+        induced: usize::from(!existing),
+        examined_cases: a.iter().chain(&b).chain(&c).sum(),
+    })
+}
+
 /// Independently re-examine both stored banks, including the actual parent.
 pub fn reexamine_rust_composition(
     store: &KnowledgeStore,
