@@ -69,6 +69,7 @@ use sml_tutor::supervisor::{
     SupervisorState, Tick,
 };
 
+const GAP_MATH_KIND: &str = "gap-math-v1";
 const ANF_KIND: &str = "anf-m2";
 const L1_KIND: &str = "l1-retention";
 const CUMULATIVE_KIND: &str = "anf-cumulative-v1";
@@ -117,6 +118,7 @@ struct Args {
     /// Pack successful cycle directories into verified archives.
     archive_cycles: bool,
     cumulative_math: bool,
+    gap_cycles: u64,
     cumulative_limit: u64,
     retention_history: bool,
     cumulative_l1_identity: Option<Digest>,
@@ -140,6 +142,7 @@ fn parse() -> Result<Args, String> {
         cycle_gap_ms: 0,
         archive_cycles: false,
         cumulative_math: false,
+        gap_cycles: 0,
         cumulative_limit: CUMULATIVE_DEFAULT_LIMIT,
         retention_history: false,
         cumulative_l1_identity: None,
@@ -191,6 +194,7 @@ fn parse() -> Result<Args, String> {
                     _ => return Err(bad()),
                 }
             }
+            "gap_cycles" => a.gap_cycles = v.parse().map_err(|_| bad())?,
             "plan_ahead" => a.plan_ahead = v.parse().map_err(|_| bad())?,
             "min_mem_gib" => {
                 a.budget.min_mem_available_kib =
@@ -243,6 +247,19 @@ fn parse() -> Result<Args, String> {
             "workers, per_domain, inputs (4..={}) or degree out of range",
             sml_tutor::anf_lesson::MAX_INPUTS
         ));
+    }
+    if a.gap_cycles != 0
+        && (a.mode != Mode::Simulation
+            || a.cumulative_math
+            || a.archive_cycles
+            || a.plan_ahead != 1
+            || a.gap_cycles > 16
+            || a.per_domain > 16
+            || a.inputs > 10
+            || a.degree > 3
+            || a.max_cycles != 0)
+    {
+        return Err("gap mode requires bounded isolated simulation, plan_ahead=1".into());
     }
     if a.cumulative_math
         && (a.mode != Mode::Simulation
@@ -665,7 +682,7 @@ impl CycleRunner for AnfRunner {
         cancel: &CancellationToken,
     ) -> Result<CycleReport, String> {
         match spec.kind.as_str() {
-            ANF_KIND => {}
+            ANF_KIND | GAP_MATH_KIND => {}
             CUMULATIVE_KIND if mode == Mode::Simulation => {
                 return self.run_cumulative(id, spec, cancel);
             }
@@ -677,7 +694,11 @@ impl CycleRunner for AnfRunner {
             workers: self.workers,
             ..EngineConfig::default()
         };
-        let curriculum = anf_curriculum(per_domain, inputs, degree, seed);
+        let curriculum = if spec.kind == GAP_MATH_KIND {
+            math_curriculum(per_domain, inputs, degree, seed)
+        } else {
+            anf_curriculum(per_domain, inputs, degree, seed)
+        };
         let lessons = curriculum.specs.len() as u64;
         let (mut engine, resume) =
             Engine::open(&self.dir(id), curriculum, cfg).map_err(|e| e.to_string())?;
@@ -802,6 +823,38 @@ fn cumulative_spec(a: &Args, seed: u64) -> JobSpec {
 /// dispatch. An interrupted publication may be exactly one version ahead.
 fn check_cumulative_start(sup: &Supervisor, a: &Args) -> Result<(), String> {
     let dir = a.root.join("cumulative-math-v1");
+    if a.gap_cycles == 0 && sup.count_kind(GAP_MATH_KIND) != 0 {
+        return Err("gap root requires gap_cycles".into());
+    }
+    if a.gap_cycles != 0 {
+        let mut allowed = Vec::new();
+        for seed in 0..a.gap_cycles {
+            allowed.push(
+                JobSpec::new(GAP_MATH_KIND)
+                    .param("per_domain", a.per_domain)
+                    .param("inputs", a.inputs)
+                    .param("degree", a.degree)
+                    .param("seed", seed)
+                    .id(),
+            );
+        }
+        if let Some(l1) = &a.l1 {
+            allowed.push(
+                JobSpec::new(L1_KIND)
+                    .param("seq", 0)
+                    .param("fr", l1.fr_sha.to_hex())
+                    .param("en", l1.en_sha.to_hex())
+                    .id(),
+            );
+        }
+        if dir.exists()
+            || sup.pending() > 1
+            || allowed.iter().filter(|id| sup.known(id)).count()
+                != sup.jobs().count() + sup.compacted_succeeded()
+        {
+            return Err("incompatible gap curriculum ledger".into());
+        }
+    }
     if !a.cumulative_math {
         if dir.exists() || sup.count_kind(CUMULATIVE_KIND) != 0 {
             return Err("cumulative root requires cumulative_math=1".into());
@@ -872,7 +925,72 @@ fn check_cumulative_start(sup: &Supervisor, a: &Args) -> Result<(), String> {
     Ok(())
 }
 
+/// Finite admitted math curricula, plus optional frozen L1 re-admission.
+/// Inspect real engine plans in isolated cycle roots, not synthetic scores.
+/// The supervisor ledger prevents repeating completed or quarantined jobs.
+fn plan_gap_cycles(sup: &mut Supervisor, a: &Args) -> Result<(), String> {
+    use sml_tutor::supervisor::GapCandidate;
+
+    if sup.pending() != 0 {
+        return Ok(());
+    }
+    let cfg = EngineConfig {
+        workers: 1,
+        wave: 1,
+        ..EngineConfig::default()
+    };
+    let mut plans = Vec::new();
+    for seed in 0..a.gap_cycles {
+        let spec = JobSpec::new(GAP_MATH_KIND)
+            .param("per_domain", a.per_domain)
+            .param("inputs", a.inputs)
+            .param("degree", a.degree)
+            .param("seed", seed);
+        if sup.known(&spec.id()) {
+            continue;
+        }
+        let root = a.root.join("cycles").join(spec.id().0.to_hex());
+        let (engine, _) = Engine::open(
+            &root,
+            math_curriculum(a.per_domain, a.inputs, a.degree, seed),
+            cfg,
+        )
+        .map_err(|e| e.to_string())?;
+        let plan = engine.plan_gaps(1).map_err(|e| e.to_string())?;
+        plans.push((spec, plan));
+    }
+    if let Some(l1) = &a.l1 {
+        let spec = JobSpec::new(L1_KIND)
+            .param("seq", 0)
+            .param("fr", l1.fr_sha.to_hex())
+            .param("en", l1.en_sha.to_hex());
+        if !sup.known(&spec.id()) {
+            let root = a.root.join("cycles").join(spec.id().0.to_hex());
+            let (engine, _) = Engine::open_bilingual_l1(&root, &l1.native, l1.inputs()?, cfg)
+                .map_err(|e| e.to_string())?;
+            let plan = engine.plan_gaps(1).map_err(|e| e.to_string())?;
+            plans.push((spec, plan));
+        }
+    }
+    let candidates: Vec<_> = plans
+        .iter()
+        .filter_map(|(spec, plan)| {
+            plan.selected.first().map(|lesson| GapCandidate {
+                spec: spec.clone(),
+                plan,
+                lesson: *lesson,
+            })
+        })
+        .collect();
+    sup.submit_gap_cycle(&candidates)
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 fn plan(sup: &mut Supervisor, a: &Args) -> Result<(), String> {
+    if a.gap_cycles != 0 {
+        return plan_gap_cycles(sup, a);
+    }
     if a.cumulative_math {
         if sup
             .jobs()
@@ -1081,6 +1199,16 @@ fn main() {
             }
             if sup.state().dispatches() {
                 plan(&mut sup, &a)?;
+            }
+            if a.gap_cycles != 0 && sup.state().dispatches() && sup.pending() == 0 {
+                if sup
+                    .jobs()
+                    .any(|(_, job)| matches!(job.status, JobStatus::Quarantined { .. }))
+                {
+                    return Err("gap curriculum quarantined".into());
+                }
+                println!("SML_TUTORD_GAP_IDLE no_dispatchable_objective=true");
+                return Ok(Some(0));
             }
             let t = now_ms();
             let tick = sup
@@ -1294,6 +1422,7 @@ mod cumulative_tests {
             cycle_gap_ms: 0,
             archive_cycles: false,
             cumulative_math: true,
+            gap_cycles: 0,
             cumulative_limit: 128,
             retention_history: true,
             cumulative_l1_identity: None,
