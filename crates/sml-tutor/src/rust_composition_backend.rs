@@ -384,6 +384,105 @@ pub fn reexamine_rust_composition(
     Ok((parent.iter().sum(), child.iter().sum()))
 }
 
+/// Replay a bounded repair against a pinned shared-store snapshot. Publication
+/// is append-only: the original certified bank and its history remain intact.
+/// A repair of an externally damaged working copy is not a storage-corruption
+/// recovery mechanism.
+pub fn publish_control_repair(
+    store: &KnowledgeStore,
+    input: RustControlInput,
+    damaged: &str,
+    budget: usize,
+    proposal: &r6::RepairProposal,
+) -> Result<Option<crate::store::CommitOutcome>> {
+    use crate::mastery::certify;
+    use crate::store::{StagedEntry, Transaction};
+
+    let snapshot = store.snapshot().map_err(|e| e.to_string())?;
+    store.audit().map_err(|e| e.to_string())?;
+    let (specs, backend) = CompositionBackend::with_control(input.clone())?;
+    let load = |spec: &LessonSpec| -> Result<String> {
+        let id = spec.id();
+        let key = rust_composition_key(&id);
+        let rec = snapshot.entries.get(&key).ok_or("missing certified bank")?;
+        if rec.lesson != id {
+            return Err("wrong certified bank identity".into());
+        }
+        let bytes = store
+            .get(&key)
+            .map_err(|e| e.to_string())?
+            .ok_or("missing certified payload")?;
+        if Digest::of(&bytes) != rec.object {
+            return Err("certified payload changed".into());
+        }
+        String::from_utf8(bytes).map_err(|e| e.to_string())
+    };
+    let parent = load(&specs[0])?;
+    let child = load(&specs[1])?;
+    let original = load(&specs[2])?;
+    r6::verify_repair(&parent, &child, damaged, &input.r6_train, budget, proposal)
+        .map_err(|e| e.to_string())?;
+    let Some(candidate) = proposal.candidate.as_ref() else {
+        return Ok(None);
+    };
+    // Compile and independently examine before any write to the shared store.
+    let a = r2::examine(&parent).map_err(|e| e.to_string())?;
+    let b = r3::examine(&parent, &child).map_err(|e| e.to_string())?;
+    let c = r6::examine(&parent, &child, candidate).map_err(|e| e.to_string())?;
+    if candidate != &original || damaged == original {
+        return Err("repair must exactly recover a changed certified bank".into());
+    }
+    let mut identity = Canonical::new("SML_TUTOR_R7C_REPAIR_V1");
+    identity.digest(&specs[2].id());
+    identity.digest(&Digest::of(damaged.as_bytes()));
+    identity.digest(&Digest::of(candidate.as_bytes()));
+    let lesson = identity.finish();
+    let mut out = AttemptOutput {
+        report: ExamReport {
+            lesson,
+            corpus: backend.r3_corpus,
+            cohorts: Vec::new(),
+        },
+        checkpoint: None,
+        verdicts: Vec::new(),
+        teach_nanos: 0,
+        learn_nanos: 0,
+        validate_nanos: 0,
+        abstained: false,
+        detail: String::new(),
+    };
+    let keys = [
+        rust_composition_key(&specs[0].id()),
+        rust_composition_key(&specs[1].id()),
+    ];
+    for (key, totals) in keys.into_iter().zip([a, b]) {
+        let total = totals.iter().sum();
+        out.report.cohorts.push(CohortResult {
+            cohort: Cohort::Retention(key),
+            correct: total,
+            total,
+            abstained: 0,
+        });
+    }
+    add_exam(&mut out, c);
+    let certificate = certify(lesson, &out.report, &keys).map_err(|e| e.to_string())?;
+    let entry = StagedEntry::new(
+        &certificate,
+        rust_composition_key(&lesson),
+        candidate.as_bytes().to_vec(),
+    );
+    if store.snapshot().map_err(|e| e.to_string())? != snapshot {
+        return Err("repair snapshot changed".into());
+    }
+    store
+        .commit(&Transaction {
+            base_version: snapshot.version,
+            entries: vec![entry],
+        })
+        .map(Some)
+        .map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
