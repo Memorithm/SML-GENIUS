@@ -237,6 +237,15 @@ impl JobSpec {
     }
 }
 
+/// A curriculum job whose readiness has been derived from an audited gap plan.
+/// The caller supplies only admitted executable jobs, never arbitrary teacher
+/// output. The gap plan is evidence for selection, not a certificate.
+pub struct GapCandidate<'a> {
+    pub spec: JobSpec,
+    pub plan: &'a crate::gap::GapPlan,
+    pub lesson: crate::lesson::LessonId,
+}
+
 /// Result of one successful cycle, as reported by the runner.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CycleReport {
@@ -1013,6 +1022,47 @@ impl Supervisor {
         Ok((id, true))
     }
 
+    /// Admit at most one new curriculum job when the queue is empty.
+    /// Rank executable objectives by the existing gap score; use content
+    /// identity for deterministic ties and the durable ledger for deduplication.
+    /// Callers must refresh all plans before each invocation.
+    pub fn submit_gap_cycle(
+        &mut self,
+        candidates: &[GapCandidate<'_>],
+    ) -> Result<Option<JobId>, SupervisorError> {
+        if !self.state.dispatches() || self.pending() != 0 || self.breaker_tripped() {
+            return Ok(None);
+        }
+        let mut best = None;
+        for candidate in candidates {
+            if !candidate.plan.selected.contains(&candidate.lesson) {
+                continue;
+            }
+            let Some(gap) = candidate
+                .plan
+                .gaps
+                .iter()
+                .find(|g| g.lesson == candidate.lesson && g.dispatchable)
+            else {
+                continue;
+            };
+            let mut spec = candidate.spec.clone();
+            spec.priority = gap.priority;
+            let id = spec.id();
+            if self.known(&id) || !self.deps_done(&spec) {
+                continue;
+            }
+            let rank = (std::cmp::Reverse(gap.priority), id);
+            if best.as_ref().is_none_or(|(old, _)| rank < *old) {
+                best = Some((rank, spec));
+            }
+        }
+        match best {
+            Some((_, spec)) => self.submit(spec).map(|(id, _)| Some(id)),
+            None => Ok(None),
+        }
+    }
+
     pub fn command(&mut self, cmd: Command) -> Result<(), SupervisorError> {
         if self.state == SupervisorState::Starting && cmd == Command::Resume {
             return self.set_state(SupervisorState::Running);
@@ -1472,6 +1522,61 @@ mod tests {
             s.submit(orphan),
             Err(SupervisorError::UnknownDependency(_))
         ));
+    }
+
+    #[test]
+    fn gap_cycles_rank_and_deduplicate_across_restart() {
+        use crate::gap::{Gap, GapKind, GapPlan};
+
+        let root = tmp("gap-cycles");
+        let a = Digest::of(b"math");
+        let b = Digest::of(b"rust");
+        let make_plan = |lesson, priority| GapPlan {
+            version: 0,
+            gaps: vec![Gap {
+                lesson,
+                kind: GapKind::Acquire,
+                missing_prerequisites: vec![],
+                priority,
+                dispatchable: true,
+            }],
+            selected: vec![lesson],
+        };
+        let math = make_plan(a, 10);
+        let rust = make_plan(b, 20);
+        let candidates = [
+            GapCandidate {
+                spec: JobSpec::new("math"),
+                plan: &math,
+                lesson: a,
+            },
+            GapCandidate {
+                spec: JobSpec::new("rust"),
+                plan: &rust,
+                lesson: b,
+            },
+        ];
+        let mut s = open(&root);
+        let first = s.submit_gap_cycle(&candidates).unwrap().unwrap();
+        assert_eq!(first, JobSpec::new("rust").id());
+        assert_eq!(s.submit_gap_cycle(&candidates).unwrap(), None);
+        let cancel = CancellationToken::new();
+        let mut runner = Scripted::default();
+        assert_eq!(
+            s.tick(&mut runner, &mut OpenGate, &cancel, 0).unwrap(),
+            Tick::Succeeded(first)
+        );
+        drop(s);
+        let mut s = open(&root);
+        let second = s.submit_gap_cycle(&candidates).unwrap().unwrap();
+        assert_eq!(second, JobSpec::new("math").id());
+        assert_eq!(
+            s.tick(&mut runner, &mut OpenGate, &cancel, 0).unwrap(),
+            Tick::Succeeded(second)
+        );
+        assert_eq!(s.submit_gap_cycle(&candidates).unwrap(), None);
+        drop(s);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
