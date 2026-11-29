@@ -51,7 +51,8 @@ pub use rust_r1::{reexamine_r1, rust_r1_key, R1Input};
 #[path = "rust_composition_backend.rs"]
 mod rust_composition;
 pub use rust_composition::{
-    reexamine_rust_composition, rust_composition_key, RustCompositionInput, RustControlInput,
+    publish_control_repair, reexamine_rust_composition, rust_composition_key, RustCompositionInput,
+    RustControlInput,
 };
 
 /// Parameters of one ANF lesson. Everything is derived deterministically.
