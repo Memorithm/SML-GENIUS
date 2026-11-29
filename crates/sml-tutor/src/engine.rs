@@ -936,12 +936,12 @@ impl Engine {
         Ok(target.commit_exact_cycle(entries)?)
     }
 
-    fn enqueue_ready(&mut self) {
-        let mut ready = self.registry.ready();
-        ready.sort_by_key(|id| {
-            std::cmp::Reverse(self.registry.get(id).map(priority).unwrap_or(i64::MIN))
-        });
-        for id in ready {
+    fn enqueue_ready(&mut self) -> Result<(), EngineError> {
+        // Replan every wave from the current audited knowledge snapshot.
+        // Do not retain queued decisions across a publication boundary.
+        self.scheduler.cancel_queued();
+        let plan = self.plan_gaps(self.registry.len())?;
+        for id in plan.selected {
             let Some(l) = self.registry.get(&id) else {
                 continue;
             };
@@ -954,6 +954,7 @@ impl Engine {
                 Ok(()) | Err(SubmitError::Duplicate) | Err(SubmitError::Backpressure(_)) => {}
             }
         }
+        Ok(())
     }
 
     fn prereq_checkpoints(
@@ -980,7 +981,7 @@ impl Engine {
                 self.scheduler.cancel_queued();
                 break;
             }
-            self.enqueue_ready();
+            self.enqueue_ready()?;
             let wave = self.scheduler.next_wave();
             if wave.is_empty() {
                 break;
@@ -1515,6 +1516,31 @@ mod tests {
         assert_eq!(target.audit().unwrap(), 12);
         assert_eq!(target.version().unwrap(), 2);
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn gap_driven_waves_close_admitted_curriculum() {
+        let dir = tmp("gap-driven-waves");
+        let cfg = EngineConfig {
+            workers: 1,
+            wave: 1,
+            ..EngineConfig::default()
+        };
+        let (mut engine, _) = Engine::open(&dir, math_curriculum(4, 7, 2, 11), cfg).unwrap();
+        let initial = engine.plan_gaps(1).unwrap();
+        assert_eq!(initial.selected.len(), 1);
+        assert_eq!(initial.version, 0);
+        let summary = engine.run(&CancellationToken::new()).unwrap();
+        assert_eq!(summary.states.get(&KnowledgeState::Consolidated), Some(&4));
+        let final_plan = engine.plan_gaps(4).unwrap();
+        assert!(final_plan.selected.is_empty());
+        assert!(final_plan.gaps.is_empty());
+        assert_eq!(engine.store().audit().unwrap(), 4);
+        drop(engine);
+        let (mut reopened, _) = Engine::open(&dir, math_curriculum(4, 7, 2, 11), cfg).unwrap();
+        assert!(reopened.plan_gaps(4).unwrap().selected.is_empty());
+        assert_eq!(reopened.run(&CancellationToken::new()).unwrap().waves, 0);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
