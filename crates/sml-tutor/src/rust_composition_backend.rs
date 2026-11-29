@@ -571,6 +571,74 @@ mod tests {
     }
 
     #[test]
+    fn r7c_repair_publication_is_atomic_and_append_only() {
+        let root = std::env::temp_dir().join(format!("sml-tutor-r7c-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let input = RustControlInput {
+            composition: RustCompositionInput {
+                r2_train: r2::fixture(),
+                r2_provenance: Digest::of(b"synthetic-r7c-r2"),
+                r3_train: r3::fixture(),
+                r3_provenance: Digest::of(b"synthetic-r7c-r3"),
+            },
+            r6_train: r6::fixture(),
+            r6_provenance: Digest::of(b"synthetic-r7c-r6"),
+        };
+        let cfg = EngineConfig {
+            workers: 1,
+            wave: 1,
+            ..EngineConfig::default()
+        };
+        let cancel = CancellationToken::new();
+        let mut target = KnowledgeStore::open(root.join("shared")).unwrap();
+        let (mut engine, _) =
+            Engine::open_rust_control(&root.join("rust"), input.clone(), cfg).unwrap();
+        engine.run(&cancel).unwrap();
+        engine.publish_certified_cycle(&target).unwrap();
+        let before = target.snapshot().unwrap();
+        let parent = r2::induce(&input.composition.r2_train).unwrap();
+        let child = r3::induce(&parent, &input.composition.r3_train).unwrap();
+        let clean = r6::induce(&parent, &child, &input.r6_train).unwrap();
+        let damaged = clean.replacen("a < b", "a == b", 1);
+        assert_ne!(damaged, clean);
+        let zero = r6::propose_repair(&parent, &child, &damaged, &input.r6_train, 0).unwrap();
+        assert_eq!(
+            publish_control_repair(&target, input.clone(), &damaged, 0, &zero).unwrap(),
+            None
+        );
+        let proposal = r6::propose_repair(&parent, &child, &damaged, &input.r6_train, 8).unwrap();
+        assert_eq!(proposal.candidate.as_deref(), Some(clean.as_str()));
+        let mut forged = proposal.clone();
+        forged.candidate = Some(damaged.clone());
+        assert!(publish_control_repair(&target, input.clone(), &damaged, 8, &forged).is_err());
+        assert_eq!(target.snapshot().unwrap(), before);
+        target.inject_failure(Some(crate::store::FailPoint::AfterManifest));
+        assert!(publish_control_repair(&target, input.clone(), &damaged, 8, &proposal).is_err());
+        assert_eq!(target.snapshot().unwrap(), before);
+        target.inject_failure(None);
+        let outcome = publish_control_repair(&target, input.clone(), &damaged, 8, &proposal)
+            .unwrap()
+            .unwrap();
+        assert_eq!(outcome.added, 1);
+        let after = target.snapshot().unwrap();
+        assert_eq!(after.version, before.version + 1);
+        assert_eq!(after.entries.len(), before.entries.len() + 1);
+        for (key, record) in before.entries {
+            assert_eq!(after.entries.get(&key), Some(&record));
+        }
+        drop(target);
+        let target = KnowledgeStore::open(root.join("shared")).unwrap();
+        assert_eq!(target.snapshot().unwrap(), after);
+        assert_eq!(target.audit().unwrap(), 4);
+        let replay = publish_control_repair(&target, input, &damaged, 8, &proposal)
+            .unwrap()
+            .unwrap();
+        assert_eq!(replay.idempotent, 1);
+        assert_eq!(target.snapshot().unwrap(), after);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn r3_depends_on_consolidated_r2_and_shared_memory_retains_both() {
         let root = std::env::temp_dir().join(format!(
             "sml-tutor-composition-engine-{}",
