@@ -889,6 +889,34 @@ impl Engine {
         &self,
         target: &KnowledgeStore,
     ) -> Result<crate::store::CommitOutcome, EngineError> {
+        Ok(target.commit_exact_cycle(self.certified_entries()?)?)
+    }
+
+    /// Extend a shared store without replacing existing certified records.
+    /// Unlike exact cycle publication, matching prior lessons may overlap.
+    /// The caller pins the target version from its planning snapshot.
+    pub fn publish_certified_extension(
+        &self,
+        target: &KnowledgeStore,
+        base_version: u64,
+    ) -> Result<crate::store::CommitOutcome, EngineError> {
+        let before = target.snapshot()?;
+        if before.version != base_version {
+            return Err(StoreError::Conflict {
+                base: base_version,
+                current: before.version,
+            }
+            .into());
+        }
+        if target.audit()? != before.entries.len() || target.snapshot()? != before {
+            return Err(EngineError::Curriculum(
+                "extension target changed during audit".into(),
+            ));
+        }
+        Ok(target.commit_certified_extension(base_version, self.certified_entries()?)?)
+    }
+
+    fn certified_entries(&self) -> Result<Vec<StagedEntry>, EngineError> {
         let source = self.store.snapshot()?;
         let invalid = |message: &str| EngineError::Curriculum(message.into());
         if source.entries.is_empty() || self.store.audit()? != source.entries.len() {
@@ -933,7 +961,7 @@ impl Engine {
         if entries.len() != source.entries.len() || self.store.snapshot()? != source {
             return Err(invalid("unexpected cycle entries or concurrent mutation"));
         }
-        Ok(target.commit_exact_cycle(entries)?)
+        Ok(entries)
     }
 
     fn enqueue_ready(&mut self) -> Result<(), EngineError> {

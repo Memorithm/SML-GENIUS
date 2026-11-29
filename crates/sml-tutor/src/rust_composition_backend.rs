@@ -519,12 +519,26 @@ mod tests {
             Engine::open(&root.join("math"), math_curriculum(4, 7, 2, 11), cfg).unwrap();
         math.run(&cancel).unwrap();
         math.publish_certified_cycle(&target).unwrap();
+        let (mut prior, _) =
+            Engine::open_rust_composition(&root.join("prior"), input.composition.clone(), cfg)
+                .unwrap();
+        prior.run(&cancel).unwrap();
+        assert_eq!(prior.publish_certified_cycle(&target).unwrap().added, 2);
         let before = target.snapshot().unwrap();
+        assert_eq!(before.entries.len(), 6);
         let (mut engine, _) =
             Engine::open_rust_control(&root.join("rust"), input.clone(), cfg).unwrap();
         let summary = engine.run(&cancel).unwrap();
         assert_eq!(summary.states.get(&KnowledgeState::Consolidated), Some(&3));
-        assert_eq!(engine.publish_certified_cycle(&target).unwrap().added, 3);
+        assert!(engine.publish_certified_cycle(&target).is_err());
+        let receipt = engine
+            .publish_certified_extension(&target, before.version)
+            .unwrap();
+        assert_eq!((receipt.added, receipt.idempotent), (1, 2));
+        assert_eq!(receipt.version, before.version + 1);
+        assert!(engine
+            .publish_certified_extension(&target, before.version)
+            .is_err());
         let after = target.snapshot().unwrap();
         assert_eq!(after.entries.len(), 7);
         for (key, record) in before.entries {
@@ -566,6 +580,9 @@ mod tests {
         engine.run(&cancel).unwrap();
         // A reopened engine has no live reports: never bypass the certificate gate.
         assert!(engine.publish_certified_cycle(&target).is_err());
+        assert!(engine
+            .publish_certified_extension(&target, after.version)
+            .is_err());
         assert_eq!(target.snapshot().unwrap(), after);
         std::fs::remove_dir_all(root).unwrap();
     }
