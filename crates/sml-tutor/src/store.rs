@@ -531,7 +531,7 @@ impl KnowledgeStore {
 
     /// Atomically publishes a transaction (all entries or none).
     pub fn commit(&self, txn: &Transaction) -> Result<CommitOutcome, StoreError> {
-        self.commit_impl(txn, false)
+        self.commit_impl(txn, false, false)
     }
 
     /// The caller has reconstructed every certificate from a completed
@@ -552,13 +552,35 @@ impl KnowledgeStore {
             base_version: self.version()?,
             entries,
         };
-        self.commit_impl(&txn, true)
+        self.commit_impl(&txn, true, false)
+    }
+
+    /// Incremental admission: exact existing records may be retained while
+    /// new records are appended in the same transaction. The caller must
+    /// independently reconstruct all certificates and pin the target version.
+    pub(crate) fn commit_certified_extension(
+        &self,
+        base_version: u64,
+        entries: Vec<StagedEntry>,
+    ) -> Result<CommitOutcome, StoreError> {
+        let unique: std::collections::BTreeSet<_> = entries.iter().map(|e| e.record.key).collect();
+        if entries.is_empty() || unique.len() != entries.len() {
+            return Err(StoreError::Corrupt(
+                "empty or duplicate extension keys".into(),
+            ));
+        }
+        let txn = Transaction {
+            base_version,
+            entries,
+        };
+        self.commit_impl(&txn, true, true)
     }
 
     fn commit_impl(
         &self,
         txn: &Transaction,
         exact_cycle: bool,
+        allow_overlap: bool,
     ) -> Result<CommitOutcome, StoreError> {
         let _guard = self.lock()?;
         let snap = self.snapshot()?;
@@ -600,7 +622,7 @@ impl KnowledgeStore {
                 None => fresh.push(staged),
             }
         }
-        if exact_cycle && idempotent != 0 && !fresh.is_empty() {
+        if exact_cycle && !allow_overlap && idempotent != 0 && !fresh.is_empty() {
             return Err(StoreError::Corrupt(
                 "partial certified cycle overlap".into(),
             ));
@@ -866,6 +888,45 @@ mod tests {
         assert!(s.commit_exact_cycle(vec![a.clone(), a]).is_err());
         assert!(s.commit_exact_cycle(Vec::new()).is_err());
         assert_eq!(s.snapshot().unwrap(), before);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn certified_extension_preserves_exact_records_and_rejects_stale_or_changed_inputs() {
+        let dir = tmp("certified-extension");
+        let mut s = KnowledgeStore::open(&dir).unwrap();
+        let a = entry(1, b"one");
+        let b = entry(2, b"two");
+        s.commit_exact_cycle(vec![a.clone()]).unwrap();
+        let before = s.snapshot().unwrap();
+        let changed = StagedEntry::new(&test_certificate(9), a.record.key, b"one".to_vec());
+        assert!(s
+            .commit_certified_extension(before.version, vec![changed, b.clone()])
+            .is_err());
+        assert!(s
+            .commit_certified_extension(0, vec![a.clone(), b.clone()])
+            .is_err());
+        s.inject_failure(Some(FailPoint::AfterManifest));
+        assert!(s
+            .commit_certified_extension(before.version, vec![a.clone(), b.clone()])
+            .is_err());
+        assert_eq!(s.snapshot().unwrap(), before);
+        s.inject_failure(None);
+        let receipt = s
+            .commit_certified_extension(before.version, vec![a.clone(), b.clone()])
+            .unwrap();
+        assert_eq!(
+            (receipt.version, receipt.added, receipt.idempotent),
+            (2, 1, 1)
+        );
+        let after = s.snapshot().unwrap();
+        assert_eq!(after.entries.get(&a.record.key), Some(&a.record));
+        let replay = s
+            .commit_certified_extension(after.version, vec![a, b])
+            .unwrap();
+        assert_eq!((replay.added, replay.idempotent), (0, 2));
+        assert_eq!(s.snapshot().unwrap(), after);
+        assert_eq!(s.audit().unwrap(), 2);
         let _ = fs::remove_dir_all(&dir);
     }
 
