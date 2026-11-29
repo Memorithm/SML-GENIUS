@@ -985,7 +985,8 @@ fn plan_gap_cycles(sup: &mut Supervisor, a: &Args) -> Result<(), String> {
             })
         })
         .collect();
-    sup.submit_gap_cycle(&candidates).map_err(|e| e.to_string())?;
+    sup.submit_gap_cycle(&candidates)
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -1407,10 +1408,8 @@ mod cumulative_tests {
     fn gap_daemon_executes_real_math_and_stops_without_duplicate_jobs() {
         use sml_tutor::supervisor::OpenGate;
 
-        let root = std::env::temp_dir().join(format!(
-            "sml-tutord-gap-daemon-{}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("sml-tutord-gap-daemon-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let a = Args {
             root: root.clone(),
