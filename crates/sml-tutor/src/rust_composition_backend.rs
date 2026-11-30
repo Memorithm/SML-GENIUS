@@ -705,9 +705,7 @@ impl crate::supervisor::CycleRunner for SharedControlRunner<'_> {
             reexamined: 2,
             rejected: 0,
             store_version: base.version + 1,
-            detail: format!(
-                "shared-control induced={induced} cases={cases} exact_replay={replay}"
-            ),
+            detail: format!("shared-control induced={induced} cases={cases} exact_replay={replay}"),
         })
     }
 
