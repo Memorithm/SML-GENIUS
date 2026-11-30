@@ -405,15 +405,20 @@ fn reconstruct_bank(
     ))
 }
 
-/// Recall and independently examine the actual certified R2/R3 banks.
-/// Only induce R6a if its exact lesson is absent. Existing R6a is examined,
-/// not induced. Every reconstructed certificate must match the pinned
-/// snapshot before the atomic extension; no trusted digest shortcut.
-pub fn extend_rust_control_from_memory(
+struct ControlInspection {
+    snapshot: crate::store::Snapshot,
+    specs: Vec<LessonSpec>,
+    entries: Vec<crate::store::StagedEntry>,
+    existing: bool,
+    examined_cases: u64,
+}
+
+fn inspect_control_memory(
     store: &KnowledgeStore,
     input: RustControlInput,
     base_version: u64,
-) -> Result<ControlExtension> {
+    acquire_missing: bool,
+) -> Result<ControlInspection> {
     let snapshot = store.snapshot().map_err(|e| e.to_string())?;
     if snapshot.version != base_version {
         return Err("stale control extension version".into());
@@ -455,6 +460,18 @@ pub fn extend_rust_control_from_memory(
         }
     }
     let existing = snapshot.entries.contains_key(&keys[2]);
+    if !existing && !acquire_missing {
+        if store.snapshot().map_err(|e| e.to_string())? != snapshot {
+            return Err("control inspection snapshot changed".into());
+        }
+        return Ok(ControlInspection {
+            snapshot,
+            specs,
+            entries: vec![first, second],
+            existing,
+            examined_cases: a.iter().chain(&b).sum(),
+        });
+    }
     let control = if existing {
         load(2)?
     } else {
@@ -474,15 +491,240 @@ pub fn extend_rust_control_from_memory(
     if store.snapshot().map_err(|e| e.to_string())? != snapshot {
         return Err("control extension snapshot changed".into());
     }
+    Ok(ControlInspection {
+        snapshot,
+        specs,
+        entries: vec![first, second, third],
+        existing,
+        examined_cases: a.iter().chain(&b).chain(&c).sum(),
+    })
+}
+
+/// Recall the certified prefix and publish only a missing R6a.
+pub fn extend_rust_control_from_memory(
+    store: &KnowledgeStore,
+    input: RustControlInput,
+    base_version: u64,
+) -> Result<ControlExtension> {
+    let checked = inspect_control_memory(store, input, base_version, true)?;
     let publication = store
-        .commit_certified_extension(base_version, vec![first, second, third])
+        .commit_certified_extension(base_version, checked.entries)
         .map_err(|e| e.to_string())?;
     Ok(ControlExtension {
         publication,
-        recalled: 2 + usize::from(existing),
-        induced: usize::from(!existing),
-        examined_cases: a.iter().chain(&b).chain(&c).sum(),
+        recalled: 2 + usize::from(checked.existing),
+        induced: usize::from(!checked.existing),
+        examined_cases: checked.examined_cases,
     })
+}
+
+/// Plan over actual independently reconstructed shared-memory certificates.
+/// The admitted R2/R3 prefix is required; this operation never induces R6a
+/// or publishes any records, including when all three banks already exist.
+pub fn plan_rust_control_memory(
+    store: &KnowledgeStore,
+    input: RustControlInput,
+    budget: usize,
+) -> Result<crate::gap::GapPlan> {
+    let version = store.version().map_err(|e| e.to_string())?;
+    let checked = inspect_control_memory(store, input, version, false)?;
+    let mut registry = crate::registry::LessonRegistry::new();
+    for spec in checked.specs {
+        let id = spec.id();
+        registry.register(spec).map_err(|e| e.to_string())?;
+        if checked
+            .snapshot
+            .entries
+            .contains_key(&rust_composition_key(&id))
+        {
+            registry
+                .restore_state(&id, crate::domain::KnowledgeState::Consolidated)
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    let plan = crate::gap::plan(&registry, store, rust_composition_key, budget)?;
+    if store.snapshot().map_err(|e| e.to_string())? != checked.snapshot {
+        return Err("control gap snapshot changed".into());
+    }
+    Ok(plan)
+}
+
+/// A bounded supervisor runner over the shared R2/R3/R6 memory.
+pub struct SharedControlRunner<'a> {
+    store: &'a KnowledgeStore,
+    input: RustControlInput,
+}
+
+impl<'a> SharedControlRunner<'a> {
+    pub fn new(store: &'a KnowledgeStore, input: RustControlInput) -> Self {
+        Self { store, input }
+    }
+
+    fn control_id(&self) -> Result<LessonId> {
+        let (specs, _) = CompositionBackend::with_control(self.input.clone())?;
+        Ok(specs[2].id())
+    }
+
+    fn spec(&self, base: &crate::store::Snapshot) -> Result<crate::supervisor::JobSpec> {
+        let manifest = base.manifest.ok_or("missing certified prefix manifest")?;
+        Ok(crate::supervisor::JobSpec::new("rust-control-shared-v1")
+            .param("lesson", self.control_id()?.to_hex())
+            .param("base_version", base.version)
+            .param("base_manifest", manifest.to_hex()))
+    }
+
+    /// Admit a real composition gap; do not enqueue already recalled banks.
+    pub fn submit_gap(
+        &self,
+        supervisor: &mut crate::supervisor::Supervisor,
+    ) -> Result<Option<crate::supervisor::JobId>> {
+        if !supervisor.state().dispatches()
+            || supervisor.pending() != 0
+            || supervisor.breaker_tripped()
+        {
+            return Ok(None);
+        }
+        let base = self.store.snapshot().map_err(|e| e.to_string())?;
+        let plan = plan_rust_control_memory(self.store, self.input.clone(), 1)?;
+        if self.store.snapshot().map_err(|e| e.to_string())? != base || plan.version != base.version
+        {
+            return Err("shared control planning snapshot changed".into());
+        }
+        let lesson = self.control_id()?;
+        if plan.selected.is_empty() {
+            if !plan.gaps.is_empty() {
+                return Err("shared control curriculum blocked".into());
+            }
+            return Ok(None);
+        }
+        if plan.selected != [lesson] {
+            return Err("unexpected shared control objective".into());
+        }
+        let spec = self.spec(&base)?;
+        if supervisor.known(&spec.id()) {
+            return Err("unresolved shared control job already known".into());
+        }
+        supervisor
+            .submit_gap_cycle(&[crate::supervisor::GapCandidate {
+                spec,
+                plan: &plan,
+                lesson,
+            }])
+            .map_err(|e| e.to_string())
+    }
+
+    fn bound_base(
+        &self,
+        id: crate::supervisor::JobId,
+        spec: &crate::supervisor::JobSpec,
+    ) -> Result<crate::store::Snapshot> {
+        let version = spec
+            .params
+            .get("base_version")
+            .ok_or("missing shared control version")?
+            .parse::<u64>()
+            .map_err(|e| e.to_string())?;
+        let base = self.store.snapshot_at(version).map_err(|e| e.to_string())?;
+        let expected = self.spec(&base)?;
+        if expected.id() != id || spec.id() != id {
+            return Err("shared control job identity mismatch".into());
+        }
+        let (specs, _) = CompositionBackend::with_control(self.input.clone())?;
+        for prior in &specs[..2] {
+            if base
+                .entries
+                .get(&rust_composition_key(&prior.id()))
+                .is_none_or(|record| record.lesson != prior.id())
+            {
+                return Err("missing original certified prefix".into());
+            }
+        }
+        if base
+            .entries
+            .contains_key(&rust_composition_key(&specs[2].id()))
+        {
+            return Err("control objective was already present at admission".into());
+        }
+        Ok(base)
+    }
+
+    /// Only the exact one-entry extension of the admitted base is a valid
+    /// receipt. This also handles a crash after HEAD but before Succeed.
+    fn verify_extension(&self, base: &crate::store::Snapshot) -> Result<u64> {
+        let current = self.store.snapshot().map_err(|e| e.to_string())?;
+        let expected_version = base.version.checked_add(1).ok_or("version overflow")?;
+        let key = rust_composition_key(&self.control_id()?);
+        if current.version != expected_version
+            || current.entries.len() != base.entries.len() + 1
+            || !current.entries.contains_key(&key)
+            || base
+                .entries
+                .iter()
+                .any(|(key, record)| current.entries.get(key) != Some(record))
+        {
+            return Err("shared control receipt does not extend admitted base exactly".into());
+        }
+        let checked =
+            inspect_control_memory(self.store, self.input.clone(), current.version, false)?;
+        if !checked.existing || checked.snapshot != current {
+            return Err("shared control receipt changed during examination".into());
+        }
+        Ok(checked.examined_cases)
+    }
+}
+
+impl crate::supervisor::CycleRunner for SharedControlRunner<'_> {
+    fn run(
+        &mut self,
+        id: crate::supervisor::JobId,
+        spec: &crate::supervisor::JobSpec,
+        mode: crate::supervisor::Mode,
+        cancel: &crate::executor::CancellationToken,
+    ) -> Result<crate::supervisor::CycleReport> {
+        if mode != crate::supervisor::Mode::Simulation || cancel.is_cancelled() {
+            return Err("shared control runner requires non-cancelled experimental mode".into());
+        }
+        let base = self.bound_base(id, spec)?;
+        let current = self.store.snapshot().map_err(|e| e.to_string())?;
+        let (induced, cases, replay) = if current == base {
+            let receipt =
+                extend_rust_control_from_memory(self.store, self.input.clone(), base.version)?;
+            if receipt.induced != 1
+                || receipt.recalled != 2
+                || receipt.publication.added != 1
+                || receipt.publication.idempotent != 2
+            {
+                return Err("unexpected shared control acquisition receipt".into());
+            }
+            (receipt.induced, receipt.examined_cases, false)
+        } else {
+            (0, self.verify_extension(&base)?, true)
+        };
+        Ok(crate::supervisor::CycleReport {
+            new_certified: 1,
+            reexamined: 2,
+            rejected: 0,
+            store_version: base.version + 1,
+            detail: format!("shared-control induced={induced} cases={cases} exact_replay={replay}"),
+        })
+    }
+
+    fn verify(
+        &mut self,
+        id: crate::supervisor::JobId,
+        spec: &crate::supervisor::JobSpec,
+    ) -> Result<()> {
+        self.verify_extension(&self.bound_base(id, spec)?)
+            .map(|_| ())
+    }
+
+    fn rollback(
+        &mut self,
+        _id: crate::supervisor::JobId,
+        _spec: &crate::supervisor::JobSpec,
+    ) -> Result<()> {
+        Err("shared publication requires operator recovery; refusing rollback".into())
+    }
 }
 
 /// Independently re-examine both stored banks, including the actual parent.
@@ -798,6 +1040,119 @@ mod tests {
         );
         assert_eq!(target.snapshot().unwrap(), after);
         assert_eq!(target.audit().unwrap(), 7);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn shared_supervisor_recovers_committed_gap_without_reinduction() {
+        use crate::supervisor::{
+            CycleReport, CycleRunner, JobId, JobSpec, JobStatus, Mode, OpenGate, Supervisor,
+            SupervisorConfig, Tick,
+        };
+
+        struct Interrupted<'a, 'b>(&'a mut SharedControlRunner<'b>);
+        impl CycleRunner for Interrupted<'_, '_> {
+            fn run(
+                &mut self,
+                id: JobId,
+                spec: &JobSpec,
+                mode: Mode,
+                cancel: &CancellationToken,
+            ) -> Result<CycleReport> {
+                let report = self.0.run(id, spec, mode, cancel)?;
+                assert!(report.detail.contains("induced=1"));
+                Ok(report)
+            }
+
+            fn verify(&mut self, _: JobId, _: &JobSpec) -> Result<()> {
+                panic!("simulated interruption after shared publication");
+            }
+        }
+
+        let root =
+            std::env::temp_dir().join(format!("sml-tutor-r7cd-supervisor-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let input = RustControlInput {
+            composition: RustCompositionInput {
+                r2_train: r2::fixture(),
+                r2_provenance: Digest::of(b"supervisor-r2"),
+                r3_train: r3::fixture(),
+                r3_provenance: Digest::of(b"supervisor-r3"),
+            },
+            r6_train: r6::fixture(),
+            r6_provenance: Digest::of(b"supervisor-r6"),
+        };
+        let cfg = EngineConfig {
+            workers: 1,
+            wave: 1,
+            ..EngineConfig::default()
+        };
+        let cancel = CancellationToken::new();
+        let store = KnowledgeStore::open(root.join("shared")).unwrap();
+        let (mut math, _) =
+            Engine::open(&root.join("math"), math_curriculum(4, 7, 2, 11), cfg).unwrap();
+        math.run(&cancel).unwrap();
+        math.publish_certified_cycle(&store).unwrap();
+        let (mut prior, _) =
+            Engine::open_rust_composition(&root.join("prior"), input.composition.clone(), cfg)
+                .unwrap();
+        prior.run(&cancel).unwrap();
+        prior.publish_certified_cycle(&store).unwrap();
+        let before = store.snapshot().unwrap();
+        let plan = plan_rust_control_memory(&store, input.clone(), 1).unwrap();
+        assert_eq!(plan.selected.len(), 1);
+        assert_eq!(plan.gaps.len(), 1);
+        assert_eq!(plan.gaps[0].kind, crate::gap::GapKind::Compose);
+        assert_eq!(store.snapshot().unwrap(), before);
+        let ledger = root.join("supervisor");
+        let supervisor_cfg = SupervisorConfig::default();
+        let id;
+        {
+            let mut runner = SharedControlRunner::new(&store, input.clone());
+            let mut supervisor =
+                Supervisor::open(&ledger, Mode::Simulation, supervisor_cfg, 0).unwrap();
+            supervisor.start().unwrap();
+            id = runner.submit_gap(&mut supervisor).unwrap().unwrap();
+            assert!(runner.submit_gap(&mut supervisor).unwrap().is_none());
+            let crash = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                supervisor.tick(&mut Interrupted(&mut runner), &mut OpenGate, &cancel, 0)
+            }));
+            assert!(crash.is_err());
+            assert_eq!(supervisor.job(&id).unwrap().status, JobStatus::Running);
+        }
+        let after = store.snapshot().unwrap();
+        assert_eq!(after.version, before.version + 1);
+        assert_eq!(after.entries.len(), 7);
+        for (key, record) in before.entries {
+            assert_eq!(after.entries.get(&key), Some(&record));
+        }
+        drop(store);
+        let store = KnowledgeStore::open(root.join("shared")).unwrap();
+        let mut runner = SharedControlRunner::new(&store, input.clone());
+        let mut supervisor =
+            Supervisor::open(&ledger, Mode::Simulation, supervisor_cfg, 1).unwrap();
+        assert_eq!(supervisor.interrupted_at_open, 1);
+        supervisor.start().unwrap();
+        assert_eq!(
+            supervisor
+                .tick(&mut runner, &mut OpenGate, &cancel, 1)
+                .unwrap(),
+            Tick::Succeeded(id)
+        );
+        let report = supervisor.job(&id).unwrap().report.as_ref().unwrap();
+        assert_eq!((report.new_certified, report.reexamined), (1, 2));
+        assert!(report.detail.contains("induced=0"));
+        assert!(report.detail.contains("cases=1179648"));
+        assert!(report.detail.contains("exact_replay=true"));
+        assert!(runner.submit_gap(&mut supervisor).unwrap().is_none());
+        assert_eq!(supervisor.pending(), 0);
+        assert_eq!(supervisor.count_kind("rust-control-shared-v1"), 1);
+        assert_eq!(store.snapshot().unwrap(), after);
+        assert!(plan_rust_control_memory(&store, input, 1)
+            .unwrap()
+            .gaps
+            .is_empty());
+        drop(supervisor);
         std::fs::remove_dir_all(root).unwrap();
     }
 
