@@ -549,6 +549,186 @@ pub fn plan_rust_control_memory(
     Ok(plan)
 }
 
+/// A bounded supervisor runner over the shared R2/R3/R6 memory.
+pub struct SharedControlRunner<'a> {
+    store: &'a KnowledgeStore,
+    input: RustControlInput,
+}
+
+impl<'a> SharedControlRunner<'a> {
+    pub fn new(store: &'a KnowledgeStore, input: RustControlInput) -> Self {
+        Self { store, input }
+    }
+
+    fn control_id(&self) -> Result<LessonId> {
+        let (specs, _) = CompositionBackend::with_control(self.input.clone())?;
+        Ok(specs[2].id())
+    }
+
+    fn spec(&self, base: &crate::store::Snapshot) -> Result<crate::supervisor::JobSpec> {
+        let manifest = base.manifest.ok_or("missing certified prefix manifest")?;
+        Ok(crate::supervisor::JobSpec::new("rust-control-shared-v1")
+            .param("lesson", self.control_id()?.to_hex())
+            .param("base_version", base.version)
+            .param("base_manifest", manifest.to_hex()))
+    }
+
+    /// Admit a real composition gap; do not enqueue already recalled banks.
+    pub fn submit_gap(
+        &self,
+        supervisor: &mut crate::supervisor::Supervisor,
+    ) -> Result<Option<crate::supervisor::JobId>> {
+        if !supervisor.state().dispatches()
+            || supervisor.pending() != 0
+            || supervisor.breaker_tripped()
+        {
+            return Ok(None);
+        }
+        let base = self.store.snapshot().map_err(|e| e.to_string())?;
+        let plan = plan_rust_control_memory(self.store, self.input.clone(), 1)?;
+        if self.store.snapshot().map_err(|e| e.to_string())? != base || plan.version != base.version
+        {
+            return Err("shared control planning snapshot changed".into());
+        }
+        let lesson = self.control_id()?;
+        if plan.selected.is_empty() {
+            if !plan.gaps.is_empty() {
+                return Err("shared control curriculum blocked".into());
+            }
+            return Ok(None);
+        }
+        if plan.selected != [lesson] {
+            return Err("unexpected shared control objective".into());
+        }
+        let spec = self.spec(&base)?;
+        if supervisor.known(&spec.id()) {
+            return Err("unresolved shared control job already known".into());
+        }
+        supervisor
+            .submit_gap_cycle(&[crate::supervisor::GapCandidate {
+                spec,
+                plan: &plan,
+                lesson,
+            }])
+            .map_err(|e| e.to_string())
+    }
+
+    fn bound_base(
+        &self,
+        id: crate::supervisor::JobId,
+        spec: &crate::supervisor::JobSpec,
+    ) -> Result<crate::store::Snapshot> {
+        let version = spec
+            .params
+            .get("base_version")
+            .ok_or("missing shared control version")?
+            .parse::<u64>()
+            .map_err(|e| e.to_string())?;
+        let base = self.store.snapshot_at(version).map_err(|e| e.to_string())?;
+        let expected = self.spec(&base)?;
+        if expected.id() != id || spec.id() != id {
+            return Err("shared control job identity mismatch".into());
+        }
+        let (specs, _) = CompositionBackend::with_control(self.input.clone())?;
+        for prior in &specs[..2] {
+            if !base
+                .entries
+                .get(&rust_composition_key(&prior.id()))
+                .is_some_and(|record| record.lesson == prior.id())
+            {
+                return Err("missing original certified prefix".into());
+            }
+        }
+        if base
+            .entries
+            .contains_key(&rust_composition_key(&specs[2].id()))
+        {
+            return Err("control objective was already present at admission".into());
+        }
+        Ok(base)
+    }
+
+    /// Only the exact one-entry extension of the admitted base is a valid
+    /// receipt. This also handles a crash after HEAD but before Succeed.
+    fn verify_extension(&self, base: &crate::store::Snapshot) -> Result<u64> {
+        let current = self.store.snapshot().map_err(|e| e.to_string())?;
+        let expected_version = base.version.checked_add(1).ok_or("version overflow")?;
+        let key = rust_composition_key(&self.control_id()?);
+        if current.version != expected_version
+            || current.entries.len() != base.entries.len() + 1
+            || !current.entries.contains_key(&key)
+            || base
+                .entries
+                .iter()
+                .any(|(key, record)| current.entries.get(key) != Some(record))
+        {
+            return Err("shared control receipt does not extend admitted base exactly".into());
+        }
+        let checked =
+            inspect_control_memory(self.store, self.input.clone(), current.version, false)?;
+        if !checked.existing || checked.snapshot != current {
+            return Err("shared control receipt changed during examination".into());
+        }
+        Ok(checked.examined_cases)
+    }
+}
+
+impl crate::supervisor::CycleRunner for SharedControlRunner<'_> {
+    fn run(
+        &mut self,
+        id: crate::supervisor::JobId,
+        spec: &crate::supervisor::JobSpec,
+        mode: crate::supervisor::Mode,
+        cancel: &crate::executor::CancellationToken,
+    ) -> Result<crate::supervisor::CycleReport> {
+        if mode != crate::supervisor::Mode::Simulation || cancel.is_cancelled() {
+            return Err("shared control runner requires non-cancelled experimental mode".into());
+        }
+        let base = self.bound_base(id, spec)?;
+        let current = self.store.snapshot().map_err(|e| e.to_string())?;
+        let (induced, cases, replay) = if current == base {
+            let receipt =
+                extend_rust_control_from_memory(self.store, self.input.clone(), base.version)?;
+            if receipt.induced != 1
+                || receipt.recalled != 2
+                || receipt.publication.added != 1
+                || receipt.publication.idempotent != 2
+            {
+                return Err("unexpected shared control acquisition receipt".into());
+            }
+            (receipt.induced, receipt.examined_cases, false)
+        } else {
+            (0, self.verify_extension(&base)?, true)
+        };
+        Ok(crate::supervisor::CycleReport {
+            new_certified: 1,
+            reexamined: 2,
+            rejected: 0,
+            store_version: base.version + 1,
+            detail: format!(
+                "shared-control induced={induced} cases={cases} exact_replay={replay}"
+            ),
+        })
+    }
+
+    fn verify(
+        &mut self,
+        id: crate::supervisor::JobId,
+        spec: &crate::supervisor::JobSpec,
+    ) -> Result<()> {
+        self.verify_extension(&self.bound_base(id, spec)?)
+            .map(|_| ())
+    }
+
+    fn rollback(
+        &mut self,
+        _id: crate::supervisor::JobId,
+        _spec: &crate::supervisor::JobSpec,
+    ) -> Result<()> {
+        Err("shared publication requires operator recovery; refusing rollback".into())
+    }
+}
+
 /// Independently re-examine both stored banks, including the actual parent.
 pub fn reexamine_rust_composition(
     store: &KnowledgeStore,
