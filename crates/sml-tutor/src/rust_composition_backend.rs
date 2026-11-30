@@ -405,15 +405,20 @@ fn reconstruct_bank(
     ))
 }
 
-/// Recall and independently examine the actual certified R2/R3 banks.
-/// Only induce R6a if its exact lesson is absent. Existing R6a is examined,
-/// not induced. Every reconstructed certificate must match the pinned
-/// snapshot before the atomic extension; no trusted digest shortcut.
-pub fn extend_rust_control_from_memory(
+struct ControlInspection {
+    snapshot: crate::store::Snapshot,
+    specs: Vec<LessonSpec>,
+    entries: Vec<crate::store::StagedEntry>,
+    existing: bool,
+    examined_cases: u64,
+}
+
+fn inspect_control_memory(
     store: &KnowledgeStore,
     input: RustControlInput,
     base_version: u64,
-) -> Result<ControlExtension> {
+    acquire_missing: bool,
+) -> Result<ControlInspection> {
     let snapshot = store.snapshot().map_err(|e| e.to_string())?;
     if snapshot.version != base_version {
         return Err("stale control extension version".into());
@@ -455,6 +460,18 @@ pub fn extend_rust_control_from_memory(
         }
     }
     let existing = snapshot.entries.contains_key(&keys[2]);
+    if !existing && !acquire_missing {
+        if store.snapshot().map_err(|e| e.to_string())? != snapshot {
+            return Err("control inspection snapshot changed".into());
+        }
+        return Ok(ControlInspection {
+            snapshot,
+            specs,
+            entries: vec![first, second],
+            existing,
+            examined_cases: a.iter().chain(&b).sum(),
+        });
+    }
     let control = if existing {
         load(2)?
     } else {
@@ -474,15 +491,62 @@ pub fn extend_rust_control_from_memory(
     if store.snapshot().map_err(|e| e.to_string())? != snapshot {
         return Err("control extension snapshot changed".into());
     }
+    Ok(ControlInspection {
+        snapshot,
+        specs,
+        entries: vec![first, second, third],
+        existing,
+        examined_cases: a.iter().chain(&b).chain(&c).sum(),
+    })
+}
+
+/// Recall the certified prefix and publish only a missing R6a.
+pub fn extend_rust_control_from_memory(
+    store: &KnowledgeStore,
+    input: RustControlInput,
+    base_version: u64,
+) -> Result<ControlExtension> {
+    let checked = inspect_control_memory(store, input, base_version, true)?;
     let publication = store
-        .commit_certified_extension(base_version, vec![first, second, third])
+        .commit_certified_extension(base_version, checked.entries)
         .map_err(|e| e.to_string())?;
     Ok(ControlExtension {
         publication,
-        recalled: 2 + usize::from(existing),
-        induced: usize::from(!existing),
-        examined_cases: a.iter().chain(&b).chain(&c).sum(),
+        recalled: 2 + usize::from(checked.existing),
+        induced: usize::from(!checked.existing),
+        examined_cases: checked.examined_cases,
     })
+}
+
+/// Plan over actual independently reconstructed shared-memory certificates.
+/// The admitted R2/R3 prefix is required; this operation never induces R6a
+/// or publishes any records, including when all three banks already exist.
+pub fn plan_rust_control_memory(
+    store: &KnowledgeStore,
+    input: RustControlInput,
+    budget: usize,
+) -> Result<crate::gap::GapPlan> {
+    let version = store.version().map_err(|e| e.to_string())?;
+    let checked = inspect_control_memory(store, input, version, false)?;
+    let mut registry = crate::registry::LessonRegistry::new();
+    for spec in checked.specs {
+        let id = spec.id();
+        registry.register(spec).map_err(|e| e.to_string())?;
+        if checked
+            .snapshot
+            .entries
+            .contains_key(&rust_composition_key(&id))
+        {
+            registry
+                .restore_state(&id, crate::domain::KnowledgeState::Consolidated)
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    let plan = crate::gap::plan(&registry, store, rust_composition_key, budget)?;
+    if store.snapshot().map_err(|e| e.to_string())? != checked.snapshot {
+        return Err("control gap snapshot changed".into());
+    }
+    Ok(plan)
 }
 
 /// Independently re-examine both stored banks, including the actual parent.
