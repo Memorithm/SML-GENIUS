@@ -631,10 +631,10 @@ impl<'a> SharedControlRunner<'a> {
         }
         let (specs, _) = CompositionBackend::with_control(self.input.clone())?;
         for prior in &specs[..2] {
-            if !base
+            if base
                 .entries
                 .get(&rust_composition_key(&prior.id()))
-                .is_some_and(|record| record.lesson == prior.id())
+                .is_none_or(|record| record.lesson != prior.id())
             {
                 return Err("missing original certified prefix".into());
             }
