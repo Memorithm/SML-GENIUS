@@ -24,6 +24,72 @@ fn read(path: &Path) -> Result<Vec<u8>> {
     Ok(data)
 }
 
+/// Prepare the certified prefix for an isolated shared-control daemon.
+fn seed_shared(
+    root: &Path,
+    input: RustCompositionInput,
+    r2_bank: &[u8],
+    r3_bank: &[u8],
+) -> Result<()> {
+    if !root.is_absolute() {
+        return Err("shared seed root must be absolute".into());
+    }
+    fs::create_dir(root)?;
+    let cfg = EngineConfig {
+        workers: 1,
+        wave: 1,
+        ..EngineConfig::default()
+    };
+    let cancel = CancellationToken::new();
+    let target = KnowledgeStore::open(root.join("shared"))?;
+    let (mut math, _) = Engine::open(&root.join("math"), math_curriculum(4, 7, 2, 11), cfg)?;
+    math.run(&cancel)?;
+    if math.publish_certified_cycle(&target)?.added != 4 {
+        return Err("shared seed math publication mismatch".into());
+    }
+    let before = target.snapshot()?;
+    let (mut prior, _) = Engine::open_rust_composition(&root.join("prior"), input, cfg)?;
+    let summary = prior.run(&cancel)?;
+    if summary.states.get(&KnowledgeState::Consolidated) != Some(&2) {
+        return Err("shared seed prefix incomplete".into());
+    }
+    for lesson in prior.registry().iter() {
+        let expected = match lesson.spec.level.as_str() {
+            "R2" => r2_bank,
+            "R3" => r3_bank,
+            _ => return Err("unexpected shared seed lesson".into()),
+        };
+        if prior
+            .store()
+            .get(&rust_composition_key(&lesson.id))?
+            .as_deref()
+            != Some(expected)
+        {
+            return Err("shared seed bank differs from admitted bank".into());
+        }
+    }
+    if prior.publish_certified_cycle(&target)?.added != 2 {
+        return Err("shared seed prefix publication mismatch".into());
+    }
+    let after = target.snapshot()?;
+    if after.version != 2
+        || after.entries.len() != 6
+        || target.audit()? != 6
+        || before
+            .entries
+            .iter()
+            .any(|(key, record)| after.entries.get(key) != Some(record))
+    {
+        return Err("shared seed retention mismatch".into());
+    }
+    fs::write(
+        root.join("SHARED_CONTROL_EXPERIMENT"),
+        b"SML_TUTOR_SHARED_CONTROL_V1\n",
+    )?;
+    println!("SML_TUTOR_SHARED_SEED=PASS entries=6 version=2 exact_prefix=true");
+    Ok(())
+}
+
 fn qualify(
     root: &Path,
     input: RustControlInput,
@@ -167,10 +233,14 @@ fn qualify(
 }
 
 fn main() -> Result<()> {
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let mut args: Vec<_> = std::env::args_os().skip(1).collect();
+    let seed = args.first().is_some_and(|arg| arg == "--seed-shared");
+    if seed {
+        args.remove(0);
+    }
     if args.len() != 10 {
         return Err(
-            "usage: root r2.train r3.train r6.train r2.bank r3.bank r6.bank r2_archive_sha r3_archive_sha r6_archive_sha".into(),
+            "usage: [--seed-shared] root r2.train r3.train r6.train r2.bank r3.bank r6.bank r2_archive_sha r3_archive_sha r6_archive_sha".into(),
         );
     }
     let provenance = |i: usize| -> Result<Digest> {
@@ -189,6 +259,14 @@ fn main() -> Result<()> {
         r6_train: String::from_utf8(read(Path::new(&args[3]))?)?,
         r6_provenance: provenance(9)?,
     };
+    if seed {
+        return seed_shared(
+            Path::new(&args[0]),
+            input.composition,
+            &read(Path::new(&args[4]))?,
+            &read(Path::new(&args[5]))?,
+        );
+    }
     qualify(
         Path::new(&args[0]),
         input,
@@ -222,6 +300,29 @@ mod tests {
         let parent = r2::induce(&input.composition.r2_train).unwrap();
         let child = r3::induce(&parent, &input.composition.r3_train).unwrap();
         let control = r6::induce(&parent, &child, &input.r6_train).unwrap();
+        let seed = root.with_extension("seed");
+        seed_shared(
+            &seed,
+            input.composition.clone(),
+            parent.as_bytes(),
+            child.as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(
+            KnowledgeStore::open(seed.join("shared"))
+                .unwrap()
+                .audit()
+                .unwrap(),
+            6
+        );
+        assert!(seed_shared(
+            &seed,
+            input.composition.clone(),
+            parent.as_bytes(),
+            child.as_bytes(),
+        )
+        .is_err());
+        fs::remove_dir_all(seed).unwrap();
         qualify(
             &root,
             input.clone(),
