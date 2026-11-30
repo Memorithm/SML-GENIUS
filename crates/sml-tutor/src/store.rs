@@ -699,6 +699,30 @@ impl KnowledgeStore {
         Ok(out)
     }
 
+    /// Read a historical snapshot reachable from HEAD, without publication.
+    /// Callers must audit and pin the current HEAD before acting on it.
+    pub(crate) fn snapshot_at(&self, version: u64) -> Result<Snapshot, StoreError> {
+        let head = self.snapshot()?;
+        if version == head.version {
+            return Ok(head);
+        }
+        let manifest = self
+            .history()?
+            .into_iter()
+            .find(|(v, _)| *v == version)
+            .map(|(_, manifest)| manifest)
+            .ok_or(StoreError::UnknownVersion(version))?;
+        let (actual, _, entries) = self.read_manifest(&manifest)?;
+        if actual != version || self.snapshot()? != head {
+            return Err(StoreError::Corrupt("historical snapshot changed".into()));
+        }
+        Ok(Snapshot {
+            version,
+            manifest: Some(manifest),
+            entries,
+        })
+    }
+
     /// Re-publishes the content of an earlier version as a new version.
     pub fn restore(&self, version: u64) -> Result<CommitOutcome, StoreError> {
         let _guard = self.lock()?;
