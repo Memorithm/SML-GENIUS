@@ -238,6 +238,26 @@ fn main() -> Result<()> {
     if seed {
         args.remove(0);
     }
+    // Dynamic acquisition begins with R2/R3 only: no R6 labels, provenance
+    // or reference bank are necessary to prepare the certified prefix.
+    if seed && args.len() == 7 {
+        let provenance = |i: usize| -> Result<Digest> {
+            Digest::from_hex(args[i].to_str().ok_or("invalid digest")?)
+                .filter(|d| *d != Digest::ZERO)
+                .ok_or_else(|| "invalid archive digest".into())
+        };
+        return seed_shared(
+            Path::new(&args[0]),
+            RustCompositionInput {
+                r2_train: String::from_utf8(read(Path::new(&args[1]))?)?,
+                r3_train: String::from_utf8(read(Path::new(&args[2]))?)?,
+                r2_provenance: provenance(5)?,
+                r3_provenance: provenance(6)?,
+            },
+            &read(Path::new(&args[3]))?,
+            &read(Path::new(&args[4]))?,
+        );
+    }
     if args.len() != 10 {
         return Err(
             "usage: [--seed-shared] root r2.train r3.train r6.train r2.bank r3.bank r6.bank r2_archive_sha r3_archive_sha r6_archive_sha".into(),
