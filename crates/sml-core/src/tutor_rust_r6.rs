@@ -139,6 +139,38 @@ fn oracle(task: usize, a: u8, b: u8) -> u8 {
     (y % 256) as u8
 }
 
+/// Pedagogical request for the admitted TRAIN coordinates only. These are
+/// task definitions, not example answers or executable teacher output.
+pub fn teacher_request() -> String {
+    let operations = [
+        "if a < b { (a.wrapping_add(b) ^ a).wrapping_mul(b) } else { (a & b).wrapping_mul(a).wrapping_add(b) }",
+        "if a & 1 == 0 { (a ^ b).wrapping_add(b) ^ a } else { (a.min(b) ^ b).wrapping_add(a) }",
+        "{ let mut x=a; for _ in 0..3 { x=x.wrapping_mul(b).wrapping_add(x) ^ b; } x }",
+        "{ let x=(a.wrapping_add(b) ^ a).wrapping_mul(b); (x | b).wrapping_sub(b).wrapping_mul(b) }",
+    ];
+    let mut raw = String::new();
+    for (task, operation) in operations.iter().enumerate() {
+        raw.push_str(&format!("task|{task}|{operation}\n"));
+        for (a, b) in TRAIN {
+            raw.push_str(&format!("query|{task}|{a}|{b}\n"));
+        }
+    }
+    raw
+}
+
+/// Reject wrong or out-of-partition labels without revealing the oracle value.
+pub fn check_teacher_label(task: usize, a: u8, b: u8, label: u8) -> Result<bool> {
+    if task >= TASKS || !TRAIN.contains(&(a, b)) {
+        return Err("teacher query outside admitted TRAIN coordinates".into());
+    }
+    Ok(oracle(task, a, b) == label)
+}
+
+/// Validate the complete canonical TRAIN, independently of teacher lineage.
+pub fn admit_teacher_train(raw: &str) -> Result<()> {
+    admit(raw).map(|_| ())
+}
+
 pub fn fixture() -> String {
     let mut raw = String::from("SML_TUTOR_R6A_TRAIN_V1\n");
     for task in 0..TASKS {
