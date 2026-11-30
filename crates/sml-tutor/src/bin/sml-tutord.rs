@@ -47,6 +47,9 @@
 //! `gap_cycles=1..16` opts into finite gap-driven math curricula and optional
 //! frozen L1 retention on an isolated simulation root, with plan_ahead=1.
 //! No production or cumulative-store publication is admitted in this mode.
+//! The separate `shared-control` subcommand runs one admitted Rust gap over
+//! a dedicated, pre-seeded R2/R3 store, with exact transaction recovery.
+//! It requires pinned TRAIN digests and an explicit host resource lock.
 //! `cumulative_math=1` is a bounded simulation on a separate root, with one
 //! math cycle per store version and exact replay after an interruption. With
 //! frozen L1 arguments, the first cycle also re-admits both language banks.
@@ -71,6 +74,9 @@ use sml_tutor::supervisor::{
     CycleReport, CycleRunner, Gate, JobId, JobSpec, JobStatus, Mode, Supervisor, SupervisorConfig,
     SupervisorState, Tick,
 };
+
+#[path = "sml-tutord/shared_control.rs"]
+mod shared_control;
 
 const GAP_MATH_KIND: &str = "gap-math-v1";
 const ANF_KIND: &str = "anf-m2";
@@ -1102,6 +1108,16 @@ fn pause(root: &Path, ms: u64) {
 
 fn main() {
     let argv: Vec<String> = std::env::args().collect();
+    if argv.get(1).map(String::as_str) == Some("shared-control") {
+        let code = match shared_control::execute(&argv[2..]) {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("SML_TUTORD_SHARED_EXIT=FAIL reason={e}");
+                1
+            }
+        };
+        std::process::exit(code);
+    }
     if argv.get(1).map(String::as_str) == Some("unpack") {
         let code = match (argv.get(2), argv.get(3), argv.len()) {
             (Some(src), Some(dest), 4) => {
