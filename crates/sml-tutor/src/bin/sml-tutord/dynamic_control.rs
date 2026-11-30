@@ -22,9 +22,7 @@ struct Config {
 impl Config {
     fn parse(args: &[String]) -> Result<Self, String> {
         if args.len() != 8 {
-            return Err(
-                "expected ROOT R2TRAIN R3TRAIN R2PROV R3PROV R2SHA R3SHA LOCK".into(),
-            );
+            return Err("expected ROOT R2TRAIN R3TRAIN R2PROV R3PROV R2SHA R3SHA LOCK".into());
         }
         let root = PathBuf::from(&args[0]);
         let lock = PathBuf::from(&args[7]);
