@@ -405,6 +405,125 @@ fn reconstruct_bank(
     ))
 }
 
+/// A teacher request is bound to the exact certified memory snapshot.
+/// It contains only task definitions and TRAIN query coordinates, not labels.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DynamicControlRequest {
+    pub base_version: u64,
+    pub text: String,
+}
+
+impl DynamicControlRequest {
+    pub fn digest(&self) -> Digest {
+        Digest::of(self.text.as_bytes())
+    }
+}
+
+/// Produce an acquisition request from an independently examined R2/R3 prefix.
+/// This first R7e contract admits only a missing R6a objective. If any R6a
+/// bank already exists, refuse a new acquisition under different provenance.
+/// Recovery of such a bank must use its original admitted lineage.
+pub fn plan_dynamic_control(
+    store: &KnowledgeStore,
+    input: RustCompositionInput,
+) -> Result<DynamicControlRequest> {
+    let snapshot = store.snapshot().map_err(|e| e.to_string())?;
+    if store.audit().map_err(|e| e.to_string())? != snapshot.entries.len() {
+        return Err("dynamic control memory audit incomplete".into());
+    }
+    let (specs, backend) = CompositionBackend::new(input)?;
+    let mut banks = Vec::new();
+    for spec in &specs {
+        let id = spec.id();
+        let key = rust_composition_key(&id);
+        let rec = snapshot
+            .entries
+            .get(&key)
+            .ok_or("missing dynamic prerequisite")?;
+        let bytes = store
+            .get(&key)
+            .map_err(|e| e.to_string())?
+            .ok_or("missing dynamic prerequisite bank")?;
+        if rec.lesson != id || Digest::of(&bytes) != rec.object {
+            return Err("dynamic prerequisite identity mismatch".into());
+        }
+        banks.push(String::from_utf8(bytes).map_err(|e| e.to_string())?);
+    }
+    let a = r2::examine(&banks[0]).map_err(|e| e.to_string())?;
+    let b = r3::examine(&banks[0], &banks[1]).map_err(|e| e.to_string())?;
+    let first = reconstruct_bank(&specs[0], backend.r2_corpus, &banks[0], a, &[])?;
+    let second = reconstruct_bank(
+        &specs[1],
+        backend.r3_corpus,
+        &banks[1],
+        b,
+        &[(first.record().key, a)],
+    )?;
+    for entry in [&first, &second] {
+        if snapshot.entries.get(&entry.record().key) != Some(entry.record()) {
+            return Err("dynamic prerequisite certificate mismatch".into());
+        }
+    }
+    for (key, rec) in &snapshot.entries {
+        let bytes = store
+            .get(key)
+            .map_err(|e| e.to_string())?
+            .ok_or("missing existing memory object")?;
+        if Digest::of(&bytes) != rec.object {
+            return Err("dynamic memory object changed".into());
+        }
+        if bytes.starts_with(b"SML_TUTOR_R6A_BANK_V1\n") {
+            return Err("control bank already present; recall original lineage".into());
+        }
+    }
+    let manifest = snapshot.manifest.ok_or("missing dynamic base manifest")?;
+    let text = format!(
+        "SML_TUTOR_R7E_REQUEST_V1\nbase_version|{}\nbase_manifest|{}\nprerequisite|R2|{}\nprerequisite|R3|{}\n{}",
+        snapshot.version,
+        manifest.to_hex(),
+        first.record().key.to_hex(),
+        second.record().key.to_hex(),
+        r6::teacher_request()
+    );
+    if store.snapshot().map_err(|e| e.to_string())? != snapshot {
+        return Err("dynamic planning snapshot changed".into());
+    }
+    Ok(DynamicControlRequest {
+        base_version: snapshot.version,
+        text,
+    })
+}
+
+/// Admit teacher labels only after re-binding the original request to the
+/// current memory and verifying every row with the independent Rust oracle.
+/// The controller supplies an attested digest of its raw response lineage;
+/// this function binds that digest but does not authenticate external I/O.
+pub fn admit_dynamic_control(
+    store: &KnowledgeStore,
+    input: RustCompositionInput,
+    request: &DynamicControlRequest,
+    train: String,
+    raw_lineage: Digest,
+) -> Result<RustControlInput> {
+    if raw_lineage == Digest::ZERO {
+        return Err("missing dynamic response lineage".into());
+    }
+    if plan_dynamic_control(store, input.clone())? != *request {
+        return Err("stale or foreign dynamic request".into());
+    }
+    r6::admit_teacher_train(&train).map_err(|e| e.to_string())?;
+    let mut provenance = Canonical::new("SML_TUTOR_R7E_ADMITTED_LINEAGE_V1");
+    provenance
+        .digest(&request.digest())
+        .digest(&Digest::of(train.as_bytes()))
+        .digest(&raw_lineage);
+    Ok(RustControlInput {
+        composition: input,
+        r6_train: train,
+        r6_provenance: provenance.finish(),
+    })
+}
+
 struct ControlInspection {
     snapshot: crate::store::Snapshot,
     specs: Vec<LessonSpec>,
