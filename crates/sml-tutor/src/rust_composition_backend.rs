@@ -1043,8 +1043,9 @@ mod tests {
         .is_err());
         let wrong = train.replacen("0|0|0|0", "0|0|0|1", 1);
         assert_ne!(wrong, train);
-        assert!(admit_dynamic_control(&store, composition.clone(), &request, wrong, lineage)
-            .is_err());
+        assert!(
+            admit_dynamic_control(&store, composition.clone(), &request, wrong, lineage).is_err()
+        );
         assert!(admit_dynamic_control(
             &store,
             composition.clone(),
@@ -1077,14 +1078,8 @@ mod tests {
         )
         .is_err());
         let request = plan_dynamic_control(&store, composition.clone()).unwrap();
-        let admitted = admit_dynamic_control(
-            &store,
-            composition.clone(),
-            &request,
-            train,
-            lineage,
-        )
-        .unwrap();
+        let admitted =
+            admit_dynamic_control(&store, composition.clone(), &request, train, lineage).unwrap();
         let receipt =
             extend_rust_control_from_memory(&store, admitted.clone(), request.base_version)
                 .unwrap();
