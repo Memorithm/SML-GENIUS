@@ -1046,6 +1046,119 @@ mod tests {
     }
 
     #[test]
+    fn shared_supervisor_recovers_committed_gap_without_reinduction() {
+        use crate::supervisor::{
+            CycleReport, CycleRunner, JobId, JobSpec, JobStatus, Mode, OpenGate, Supervisor,
+            SupervisorConfig, Tick,
+        };
+
+        struct Interrupted<'a, 'b>(&'a mut SharedControlRunner<'b>);
+        impl CycleRunner for Interrupted<'_, '_> {
+            fn run(
+                &mut self,
+                id: JobId,
+                spec: &JobSpec,
+                mode: Mode,
+                cancel: &CancellationToken,
+            ) -> Result<CycleReport> {
+                let report = self.0.run(id, spec, mode, cancel)?;
+                assert!(report.detail.contains("induced=1"));
+                Ok(report)
+            }
+
+            fn verify(&mut self, _: JobId, _: &JobSpec) -> Result<()> {
+                panic!("simulated interruption after shared publication");
+            }
+        }
+
+        let root =
+            std::env::temp_dir().join(format!("sml-tutor-r7cd-supervisor-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let input = RustControlInput {
+            composition: RustCompositionInput {
+                r2_train: r2::fixture(),
+                r2_provenance: Digest::of(b"supervisor-r2"),
+                r3_train: r3::fixture(),
+                r3_provenance: Digest::of(b"supervisor-r3"),
+            },
+            r6_train: r6::fixture(),
+            r6_provenance: Digest::of(b"supervisor-r6"),
+        };
+        let cfg = EngineConfig {
+            workers: 1,
+            wave: 1,
+            ..EngineConfig::default()
+        };
+        let cancel = CancellationToken::new();
+        let store = KnowledgeStore::open(root.join("shared")).unwrap();
+        let (mut math, _) =
+            Engine::open(&root.join("math"), math_curriculum(4, 7, 2, 11), cfg).unwrap();
+        math.run(&cancel).unwrap();
+        math.publish_certified_cycle(&store).unwrap();
+        let (mut prior, _) =
+            Engine::open_rust_composition(&root.join("prior"), input.composition.clone(), cfg)
+                .unwrap();
+        prior.run(&cancel).unwrap();
+        prior.publish_certified_cycle(&store).unwrap();
+        let before = store.snapshot().unwrap();
+        let plan = plan_rust_control_memory(&store, input.clone(), 1).unwrap();
+        assert_eq!(plan.selected.len(), 1);
+        assert_eq!(plan.gaps.len(), 1);
+        assert_eq!(plan.gaps[0].kind, crate::gap::GapKind::Compose);
+        assert_eq!(store.snapshot().unwrap(), before);
+        let ledger = root.join("supervisor");
+        let supervisor_cfg = SupervisorConfig::default();
+        let id;
+        {
+            let mut runner = SharedControlRunner::new(&store, input.clone());
+            let mut supervisor =
+                Supervisor::open(&ledger, Mode::Simulation, supervisor_cfg, 0).unwrap();
+            supervisor.start().unwrap();
+            id = runner.submit_gap(&mut supervisor).unwrap().unwrap();
+            assert!(runner.submit_gap(&mut supervisor).unwrap().is_none());
+            let crash = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                supervisor.tick(&mut Interrupted(&mut runner), &mut OpenGate, &cancel, 0)
+            }));
+            assert!(crash.is_err());
+            assert_eq!(supervisor.job(&id).unwrap().status, JobStatus::Running);
+        }
+        let after = store.snapshot().unwrap();
+        assert_eq!(after.version, before.version + 1);
+        assert_eq!(after.entries.len(), 7);
+        for (key, record) in before.entries {
+            assert_eq!(after.entries.get(&key), Some(&record));
+        }
+        drop(store);
+        let store = KnowledgeStore::open(root.join("shared")).unwrap();
+        let mut runner = SharedControlRunner::new(&store, input.clone());
+        let mut supervisor =
+            Supervisor::open(&ledger, Mode::Simulation, supervisor_cfg, 1).unwrap();
+        assert_eq!(supervisor.interrupted_at_open, 1);
+        supervisor.start().unwrap();
+        assert_eq!(
+            supervisor
+                .tick(&mut runner, &mut OpenGate, &cancel, 1)
+                .unwrap(),
+            Tick::Succeeded(id)
+        );
+        let report = supervisor.job(&id).unwrap().report.as_ref().unwrap();
+        assert_eq!((report.new_certified, report.reexamined), (1, 2));
+        assert!(report.detail.contains("induced=0"));
+        assert!(report.detail.contains("cases=1179648"));
+        assert!(report.detail.contains("exact_replay=true"));
+        assert!(runner.submit_gap(&mut supervisor).unwrap().is_none());
+        assert_eq!(supervisor.pending(), 0);
+        assert_eq!(supervisor.count_kind("rust-control-shared-v1"), 1);
+        assert_eq!(store.snapshot().unwrap(), after);
+        assert!(plan_rust_control_memory(&store, input, 1)
+            .unwrap()
+            .gaps
+            .is_empty());
+        drop(supervisor);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn r7c_repair_publication_is_atomic_and_append_only() {
         let root = std::env::temp_dir().join(format!("sml-tutor-r7c-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
