@@ -124,6 +124,8 @@ fn validate_root(root: &Path) -> Result<(), String> {
         || root.join("PRODUCTION_ADMITTED").exists()
         || root.join("supervisor.log").exists()
         || !plain_dir(&root.join("shared"))
+        || !plain_dir(&root.join("shared/objects"))
+        || !plain_dir(&root.join("shared/manifests"))
         || !plain_file(&root.join("shared/HEAD"))
         || !plain_file(&root.join("SHARED_CONTROL_EXPERIMENT"))
         || std::fs::read_to_string(root.join("SHARED_CONTROL_EXPERIMENT"))
@@ -133,7 +135,7 @@ fn validate_root(root: &Path) -> Result<(), String> {
         return Err("shared-control requires a dedicated seeded experimental root".into());
     }
     let ledger = root.join("shared-supervisor");
-    if ledger.exists()
+    if std::fs::symlink_metadata(&ledger).is_ok()
         && (!plain_dir(&ledger) || ledger.join("PRODUCTION_ADMITTED").exists())
     {
         return Err("invalid experimental supervisor directory".into());
@@ -181,12 +183,18 @@ pub(super) fn execute(args: &[String]) -> Result<(), String> {
         loop {
             sup.poll_control().map_err(|e| e.to_string())?;
             if !sup.state().dispatches() {
-                return Err(format!("shared-control supervisor state={}", sup.state().name()));
+                return Err(format!(
+                    "shared-control supervisor state={}",
+                    sup.state().name()
+                ));
             }
             if started.elapsed() > Duration::from_secs(180) {
                 return Err("shared-control deadline exceeded".into());
             }
-            if sup.jobs().any(|(_, job)| matches!(job.status, JobStatus::Quarantined { .. })) {
+            if sup
+                .jobs()
+                .any(|(_, job)| matches!(job.status, JobStatus::Quarantined { .. }))
+            {
                 return Err("shared-control job quarantined".into());
             }
             if sup.pending() == 0 {
@@ -265,7 +273,10 @@ mod tests {
         std::fs::create_dir(&root).unwrap();
         let train = root.join("train");
         std::fs::write(&train, b"example").unwrap();
-        assert_eq!(frozen_train(&train, Digest::of(b"example")).unwrap(), "example");
+        assert_eq!(
+            frozen_train(&train, Digest::of(b"example")).unwrap(),
+            "example"
+        );
         assert!(frozen_train(&train, Digest::of(b"different")).is_err());
         assert!(validate_root(&root).is_err());
         std::fs::remove_dir_all(root).unwrap();
