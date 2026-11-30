@@ -985,6 +985,125 @@ mod tests {
     use crate::executor::CancellationToken;
 
     #[test]
+    fn dynamic_teacher_request_admits_only_bound_oracle_verified_labels() {
+        let root =
+            std::env::temp_dir().join(format!("sml-tutor-r7e-request-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let composition = RustCompositionInput {
+            r2_train: r2::fixture(),
+            r2_provenance: Digest::of(b"dynamic-r2"),
+            r3_train: r3::fixture(),
+            r3_provenance: Digest::of(b"dynamic-r3"),
+        };
+        let cfg = EngineConfig {
+            workers: 1,
+            wave: 1,
+            ..EngineConfig::default()
+        };
+        let store = KnowledgeStore::open(root.join("shared")).unwrap();
+        assert!(plan_dynamic_control(&store, composition.clone()).is_err());
+        let cancel = CancellationToken::new();
+        let (mut prior, _) =
+            Engine::open_rust_composition(&root.join("prior"), composition.clone(), cfg).unwrap();
+        prior.run(&cancel).unwrap();
+        prior.publish_certified_cycle(&store).unwrap();
+        let before = store.snapshot().unwrap();
+        let request = plan_dynamic_control(&store, composition.clone()).unwrap();
+        assert_eq!(request.base_version, before.version);
+        assert_eq!(
+            request,
+            plan_dynamic_control(&store, composition.clone()).unwrap()
+        );
+        assert_eq!(
+            request
+                .text
+                .lines()
+                .filter(|line| line.starts_with("query|"))
+                .count(),
+            96
+        );
+        assert!(request
+            .text
+            .lines()
+            .filter(|line| line.starts_with("query|"))
+            .all(|line| line.split('|').count() == 4));
+        assert_eq!(store.snapshot().unwrap(), before);
+        // Oracle fixture is used only by this unit test, never by acquisition.
+        let train = r6::fixture();
+        let lineage = Digest::of(b"synthetic-response-records");
+        let mut foreign = request.clone();
+        foreign.text.push_str("extra");
+        assert!(admit_dynamic_control(
+            &store,
+            composition.clone(),
+            &foreign,
+            train.clone(),
+            lineage,
+        )
+        .is_err());
+        let wrong = train.replacen("0|0|0|0", "0|0|0|1", 1);
+        assert_ne!(wrong, train);
+        assert!(admit_dynamic_control(&store, composition.clone(), &request, wrong, lineage)
+            .is_err());
+        assert!(admit_dynamic_control(
+            &store,
+            composition.clone(),
+            &request,
+            train.clone(),
+            Digest::ZERO,
+        )
+        .is_err());
+        let admitted = admit_dynamic_control(
+            &store,
+            composition.clone(),
+            &request,
+            train.clone(),
+            lineage,
+        )
+        .unwrap();
+        assert_ne!(admitted.r6_provenance, lineage);
+        assert_eq!(admitted.r6_train, train);
+        assert_eq!(store.snapshot().unwrap(), before);
+        let (mut math, _) =
+            Engine::open(&root.join("math"), math_curriculum(4, 7, 2, 11), cfg).unwrap();
+        math.run(&cancel).unwrap();
+        math.publish_certified_cycle(&store).unwrap();
+        assert!(admit_dynamic_control(
+            &store,
+            composition.clone(),
+            &request,
+            train.clone(),
+            lineage,
+        )
+        .is_err());
+        let request = plan_dynamic_control(&store, composition.clone()).unwrap();
+        let admitted = admit_dynamic_control(
+            &store,
+            composition.clone(),
+            &request,
+            train,
+            lineage,
+        )
+        .unwrap();
+        let receipt =
+            extend_rust_control_from_memory(&store, admitted.clone(), request.base_version)
+                .unwrap();
+        assert_eq!((receipt.recalled, receipt.induced), (2, 1));
+        assert_eq!(receipt.examined_cases, 1_179_648);
+        let after = store.snapshot().unwrap();
+        assert_eq!(after.entries.len(), 7);
+        assert!(plan_dynamic_control(&store, composition).is_err());
+        assert_eq!(
+            extend_rust_control_from_memory(&store, admitted, after.version)
+                .unwrap()
+                .induced,
+            0
+        );
+        assert_eq!(store.snapshot().unwrap(), after);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn r7a_control_curriculum_preserves_composition_identity_and_reloads() {
         let root = std::env::temp_dir().join(format!("sml-tutor-r7a-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
