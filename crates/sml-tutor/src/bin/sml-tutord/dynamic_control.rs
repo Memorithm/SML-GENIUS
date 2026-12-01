@@ -4,7 +4,8 @@ use super::shared_control::{digest, frozen_train, validate_root};
 use super::{read_frozen, HostGate};
 use sml_core::tutor_rust_r6 as r6;
 use sml_tutor::engine::{
-    admit_dynamic_control, plan_dynamic_control, DynamicControlRequest, RustCompositionInput,
+    admit_dynamic_control, plan_dynamic_control, recall_dynamic_control, DynamicControlRequest,
+    RustCompositionInput,
 };
 use sml_tutor::hash::Digest;
 use sml_tutor::host_probe::ResourceBudget;
@@ -150,11 +151,11 @@ pub(super) fn execute(args: &[String]) -> Result<(), String> {
     }
     let expected = match action.as_str() {
         "plan" => 9,
-        "admit" => 12,
+        "admit" | "recall" => 12,
         _ => return Err("unknown dynamic action".into()),
     };
     if rest.len() != expected {
-        return Err("dynamic plan/admit requires prefix inputs, lock and request path; admit additionally requires TRAIN path, TRAIN SHA and raw-lineage SHA".into());
+        return Err("dynamic plan/admit/recall requires prefix inputs, lock and request path; admit and recall additionally require TRAIN path, TRAIN SHA and raw-lineage SHA".into());
     }
     let config = Config::parse(&rest[..8])?;
     let _gate = config.gate()?;
@@ -178,13 +179,21 @@ pub(super) fn execute(args: &[String]) -> Result<(), String> {
     } else {
         let request = read_request(request_path)?;
         let train = frozen_train(Path::new(&rest[9]), digest(&rest[10])?)?;
-        let admitted = admit_dynamic_control(
-            &store,
-            config.composition,
-            &request,
-            train,
-            digest(&rest[11])?,
-        )?;
+        let lineage = digest(&rest[11])?;
+        if action == "recall" {
+            let (snapshot, cases) =
+                recall_dynamic_control(&store, config.composition, &request, train, lineage)?;
+            let manifest = snapshot.manifest.ok_or("missing recalled manifest")?;
+            println!(
+                "SML_TUTORD_DYNAMIC_RECALL=PASS version={} manifest={} entries={} cases={} induced=0",
+                snapshot.version,
+                manifest.to_hex(),
+                snapshot.entries.len(),
+                cases
+            );
+            return Ok(());
+        }
+        let admitted = admit_dynamic_control(&store, config.composition, &request, train, lineage)?;
         println!(
             "SML_TUTORD_DYNAMIC_ADMIT=PASS request_sha256={} train_sha256={} provenance={}",
             request.digest().to_hex(),
