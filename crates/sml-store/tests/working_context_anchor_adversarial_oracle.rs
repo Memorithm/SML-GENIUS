@@ -413,7 +413,11 @@ fn trailer_digest(env: &[u8]) -> [u8; 32] {
     out
 }
 
-fn sealed_pair(old_n: u64, new_n: u64, fixture_byte: u8) -> (Vec<u8>, Vec<u8>, Candidate, Candidate) {
+fn sealed_pair(
+    old_n: u64,
+    new_n: u64,
+    fixture_byte: u8,
+) -> (Vec<u8>, Vec<u8>, Candidate, Candidate) {
     let old_env = seal_context(&sample_ctx(STREAM, old_n, fixture_byte)).unwrap();
     let new_env = seal_context(&sample_ctx(STREAM, new_n, fixture_byte)).unwrap();
     let old_c = Candidate {

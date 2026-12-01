@@ -84,7 +84,12 @@ fn seed(width: usize, index: usize, scenario: Scenario, stream_tag: u64) -> u64 
 /// guard. They are available in the SUPPLIED BANK hypotheses.
 fn permute_roles(width: usize, index: usize) -> [usize; 8] {
     let mut positions = (0..width).collect::<Vec<_>>();
-    let mut rng = SplitMix64::new(seed(width, index, Scenario::CensoredAbsent, HIDDEN_STREAM_TAG));
+    let mut rng = SplitMix64::new(seed(
+        width,
+        index,
+        Scenario::CensoredAbsent,
+        HIDDEN_STREAM_TAG,
+    ));
     for i in (1..width).rev() {
         let j = rng.below(i + 1);
         positions.swap(i, j);
@@ -260,7 +265,12 @@ struct Metrics {
 }
 
 fn evaluate_one(frozen: &Frozen) -> Result<Metrics, Box<dyn Error>> {
-    let mut rng = SplitMix64::new(seed(frozen.width, frozen.index, frozen.scenario, TEST_STREAM_TAG));
+    let mut rng = SplitMix64::new(seed(
+        frozen.width,
+        frozen.index,
+        frozen.scenario,
+        TEST_STREAM_TAG,
+    ));
     let mut out = Metrics::default();
     for step in 0..TEST_STEPS {
         let input = test_input(&mut rng, frozen.width, &frozen.roles, step);

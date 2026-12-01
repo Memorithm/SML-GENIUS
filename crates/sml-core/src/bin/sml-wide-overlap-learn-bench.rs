@@ -351,7 +351,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                 for noisy in [false, true] {
                     let panel = if noisy { "noise_1_in_16" } else { "clean" };
                     let repetitions = if noisy { 21 } else { 1 };
-                    let mut noise_rng = SplitMix64::new(seed(width, family, index, NOISE_STREAM_TAG));
+                    let mut noise_rng =
+                        SplitMix64::new(seed(width, family, index, NOISE_STREAM_TAG));
                     let mut flipped = 0usize;
                     let start = Instant::now();
                     let attempt = fit_overlap_sparse(

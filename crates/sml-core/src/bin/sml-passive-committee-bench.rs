@@ -319,7 +319,11 @@ fn fit_negative(
         mixed_seed(width, seed, NEGATIVE_STREAM_TAG),
         matches!(kind, Negative::Censored),
     );
-    let mut noise = SplitMix64::new(mixed_seed(width, seed, LABEL_STREAM_TAG ^ NEGATIVE_STREAM_TAG));
+    let mut noise = SplitMix64::new(mixed_seed(
+        width,
+        seed,
+        LABEL_STREAM_TAG ^ NEGATIVE_STREAM_TAG,
+    ));
     for _ in 0..TRAIN {
         let input = process.next();
         let extra = input[role_map[6]] && input[role_map[7]];

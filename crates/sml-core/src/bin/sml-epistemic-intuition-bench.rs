@@ -293,10 +293,16 @@ fn run_blind_cell(
             // The chosen current-teacher ID is used ONLY by the simulator's
             // independent observation and retrospective score oracle.
             let teacher_is_alt = teacher_rng.below(8) < regime.alternative_eighths(context);
-            let (pair, a, b) = hypotheses(width, stream(base, CANDIDATES_STREAM_TAG, context, episode))?;
-            let mut passive_rng = SplitMix64::new(stream(base, PASSIVE_STREAM_TAG, context, episode));
-            let mut label_rng =
-                SplitMix64::new(stream(base, LABEL_STREAM_TAG ^ PASSIVE_STREAM_TAG, context, episode));
+            let (pair, a, b) =
+                hypotheses(width, stream(base, CANDIDATES_STREAM_TAG, context, episode))?;
+            let mut passive_rng =
+                SplitMix64::new(stream(base, PASSIVE_STREAM_TAG, context, episode));
+            let mut label_rng = SplitMix64::new(stream(
+                base,
+                LABEL_STREAM_TAG ^ PASSIVE_STREAM_TAG,
+                context,
+                episode,
+            ));
             for _ in 0..PASSIVE_TRAIN + PASSIVE_VAL {
                 let q = passive_input(width, a, b, &mut passive_rng, mode);
                 let pred = pair.predict(&q, contextual_prior)?;
@@ -357,8 +363,12 @@ fn run_blind_cell(
                 context,
                 episode,
             ));
-            let mut test_noise_rng =
-                SplitMix64::new(stream(base, LABEL_STREAM_TAG ^ TEST_STREAM_TAG, context, episode));
+            let mut test_noise_rng = SplitMix64::new(stream(
+                base,
+                LABEL_STREAM_TAG ^ TEST_STREAM_TAG,
+                context,
+                episode,
+            ));
             for query_idx in 0..OOD_TEST {
                 let mut query = (0..width)
                     .map(|_| ood_rng.next_u64() & 1 != 0)
