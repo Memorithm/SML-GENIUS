@@ -50,6 +50,7 @@ pub use rust_r1::{reexamine_r1, rust_r1_key, R1Input};
 
 #[path = "rust_composition_backend.rs"]
 mod rust_composition;
+pub use rust_composition::curriculum as rust_curriculum;
 pub use rust_composition::{
     admit_dynamic_control, extend_rust_control_from_memory, plan_dynamic_control,
     plan_rust_control_memory, publish_control_repair, recall_dynamic_control,

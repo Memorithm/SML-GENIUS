@@ -8,6 +8,8 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+pub mod curriculum;
+
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 type Example = (u8, u8, u8);
 const TASKS: usize = 4;
@@ -139,17 +141,18 @@ fn oracle(task: usize, a: u8, b: u8) -> u8 {
     (y % 256) as u8
 }
 
-/// Pedagogical request for the admitted TRAIN coordinates only. These are
-/// task definitions, not example answers or executable teacher output.
-pub fn teacher_request() -> String {
-    let operations = [
+const TEACHER_OPERATIONS: [&str; TASKS] = [
         "if a < b { (a.wrapping_add(b) ^ a).wrapping_mul(b) } else { (a & b).wrapping_mul(a).wrapping_add(b) }",
         "if a & 1 == 0 { (a ^ b).wrapping_add(b) ^ a } else { (a.min(b) ^ b).wrapping_add(a) }",
         "{ let mut x=a; for _ in 0..3 { x=x.wrapping_mul(b).wrapping_add(x) ^ b; } x }",
         "{ let x=(a.wrapping_add(b) ^ a).wrapping_mul(b); (x | b).wrapping_sub(b).wrapping_mul(b) }",
-    ];
+];
+
+/// Pedagogical request for the admitted TRAIN coordinates only. These are
+/// task definitions, not example answers or executable teacher output.
+pub fn teacher_request() -> String {
     let mut raw = String::new();
-    for (task, operation) in operations.iter().enumerate() {
+    for (task, operation) in TEACHER_OPERATIONS.iter().enumerate() {
         raw.push_str(&format!("task|{task}|{operation}\n"));
         for (a, b) in TRAIN {
             raw.push_str(&format!("query|{task}|{a}|{b}\n"));
@@ -279,6 +282,11 @@ pub fn induce(parent: &str, child: &str, raw: &str) -> Result<String> {
 }
 
 fn compile(saved: &[Expr], programs: &[Program], root: &Path) -> Result<Vec<u8>> {
+    let sources: Vec<_> = programs.iter().map(|program| program.source()).collect();
+    compile_sources(saved, &sources, root)
+}
+
+fn compile_sources(saved: &[Expr], programs: &[String], root: &Path) -> Result<Vec<u8>> {
     let mut source =
         String::from("#![allow(unused_parens,dead_code)]\nuse std::io::{self,Write};\n");
     for (i, expr) in saved.iter().enumerate() {
@@ -288,13 +296,10 @@ fn compile(saved: &[Expr], programs: &[Program], root: &Path) -> Result<Vec<u8>>
         ));
     }
     for (i, program) in programs.iter().enumerate() {
-        source.push_str(&format!(
-            "fn learned_{i}(a:u8,b:u8)->u8{{ {} }}\n",
-            program.source()
-        ));
+        source.push_str(&format!("fn learned_{i}(a:u8,b:u8)->u8{{ {} }}\n", program));
     }
     source.push_str("fn main()->io::Result<()> {let mut out=io::BufWriter::new(io::stdout().lock());for a in 0u8..=255{for b in 0u8..=255{out.write_all(&[");
-    for i in 0..TASKS {
+    for i in 0..programs.len() {
         source.push_str(&format!("learned_{i}(a,b),"));
     }
     source.push_str("])?;}}out.flush()}\n");
@@ -325,7 +330,7 @@ fn compile(saved: &[Expr], programs: &[Program], root: &Path) -> Result<Vec<u8>>
         .output()?;
     if !result.status.success()
         || !result.stderr.is_empty()
-        || result.stdout.len() != 65_536 * TASKS
+        || result.stdout.len() != 65_536 * programs.len()
     {
         return Err("R6a compiled execution failed".into());
     }
