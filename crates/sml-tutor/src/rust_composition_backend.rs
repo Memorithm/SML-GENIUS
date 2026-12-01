@@ -476,18 +476,27 @@ pub fn plan_dynamic_control(
             return Err("control bank already present; recall original lineage".into());
         }
     }
+    let request = control_request(&snapshot, first.record().key, second.record().key)?;
+    if store.snapshot().map_err(|e| e.to_string())? != snapshot {
+        return Err("dynamic planning snapshot changed".into());
+    }
+    Ok(request)
+}
+
+fn control_request(
+    snapshot: &crate::store::Snapshot,
+    r2_key: Digest,
+    r3_key: Digest,
+) -> Result<DynamicControlRequest> {
     let manifest = snapshot.manifest.ok_or("missing dynamic base manifest")?;
     let text = format!(
         "SML_TUTOR_R7E_REQUEST_V1\nbase_version|{}\nbase_manifest|{}\nprerequisite|R2|{}\nprerequisite|R3|{}\n{}",
         snapshot.version,
         manifest.to_hex(),
-        first.record().key.to_hex(),
-        second.record().key.to_hex(),
+        r2_key.to_hex(),
+        r3_key.to_hex(),
         r6::teacher_request()
     );
-    if store.snapshot().map_err(|e| e.to_string())? != snapshot {
-        return Err("dynamic planning snapshot changed".into());
-    }
     Ok(DynamicControlRequest {
         base_version: snapshot.version,
         text,
@@ -505,11 +514,20 @@ pub fn admit_dynamic_control(
     train: String,
     raw_lineage: Digest,
 ) -> Result<RustControlInput> {
-    if raw_lineage == Digest::ZERO {
-        return Err("missing dynamic response lineage".into());
-    }
     if plan_dynamic_control(store, input.clone())? != *request {
         return Err("stale or foreign dynamic request".into());
+    }
+    control_input(input, request, train, raw_lineage)
+}
+
+fn control_input(
+    input: RustCompositionInput,
+    request: &DynamicControlRequest,
+    train: String,
+    raw_lineage: Digest,
+) -> Result<RustControlInput> {
+    if raw_lineage == Digest::ZERO {
+        return Err("missing dynamic response lineage".into());
     }
     r6::admit_teacher_train(&train).map_err(|e| e.to_string())?;
     let mut provenance = Canonical::new("SML_TUTOR_R7E_ADMITTED_LINEAGE_V1");
@@ -522,6 +540,48 @@ pub fn admit_dynamic_control(
         r6_train: train,
         r6_provenance: provenance.finish(),
     })
+}
+
+/// Audit an imported R7e store against its original, independently attested
+/// teacher lineage. Require the exact single-entry publication over the
+/// originating snapshot. Never induce or publish a missing bank.
+pub fn recall_dynamic_control(
+    store: &KnowledgeStore,
+    input: RustCompositionInput,
+    request: &DynamicControlRequest,
+    train: String,
+    raw_lineage: Digest,
+) -> Result<(crate::store::Snapshot, u64)> {
+    let version = request
+        .base_version
+        .checked_add(1)
+        .ok_or("invalid dynamic request base version")?;
+    let admitted = control_input(input, request, train, raw_lineage)?;
+    let checked = inspect_control_memory(store, admitted, version, false)?;
+    if !checked.existing {
+        return Err("missing certified dynamic control bank".into());
+    }
+    let parent = store
+        .snapshot_at(request.base_version)
+        .map_err(|e| e.to_string())?;
+    let [first, second, control] = checked.entries.as_slice() else {
+        return Err("incomplete dynamic control inspection".into());
+    };
+    if control_request(&parent, first.record().key, second.record().key)? != *request {
+        return Err("dynamic control request differs from the original base".into());
+    }
+    let mut extended = parent.entries;
+    if extended
+        .insert(control.record().key, *control.record())
+        .is_some()
+        || extended != checked.snapshot.entries
+    {
+        return Err("dynamic control memory is not the original single append".into());
+    }
+    if store.snapshot().map_err(|e| e.to_string())? != checked.snapshot {
+        return Err("dynamic recall snapshot changed".into());
+    }
+    Ok((checked.snapshot, checked.examined_cases))
 }
 
 struct ControlInspection {
@@ -1078,8 +1138,22 @@ mod tests {
         )
         .is_err());
         let request = plan_dynamic_control(&store, composition.clone()).unwrap();
-        let admitted =
-            admit_dynamic_control(&store, composition.clone(), &request, train, lineage).unwrap();
+        let admitted = admit_dynamic_control(
+            &store,
+            composition.clone(),
+            &request,
+            train.clone(),
+            lineage,
+        )
+        .unwrap();
+        assert!(recall_dynamic_control(
+            &store,
+            composition.clone(),
+            &request,
+            train.clone(),
+            lineage,
+        )
+        .is_err());
         let receipt =
             extend_rust_control_from_memory(&store, admitted.clone(), request.base_version)
                 .unwrap();
@@ -1087,6 +1161,21 @@ mod tests {
         assert_eq!(receipt.examined_cases, 1_179_648);
         let after = store.snapshot().unwrap();
         assert_eq!(after.entries.len(), 7);
+        let reopened = KnowledgeStore::open(root.join("shared")).unwrap();
+        assert!(recall_dynamic_control(
+            &reopened,
+            composition.clone(),
+            &request,
+            train.clone(),
+            Digest::of(b"foreign-response-records"),
+        )
+        .is_err());
+        assert_eq!(
+            recall_dynamic_control(&reopened, composition.clone(), &request, train, lineage)
+                .unwrap(),
+            (after.clone(), 1_179_648)
+        );
+        assert_eq!(reopened.snapshot().unwrap(), after);
         assert!(plan_dynamic_control(&store, composition).is_err());
         assert_eq!(
             extend_rust_control_from_memory(&store, admitted, after.version)
