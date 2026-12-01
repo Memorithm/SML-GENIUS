@@ -86,8 +86,37 @@ jobs:
     needs: fmt
     # PR code executes on a fresh GitHub-hosted VM. The persistent runner is
     # reserved for trusted code already integrated into main.
-    runs-on: ${{ startsWith(github.event_name, 'pull_request') && 'ubuntu-24.04' || 'self-hosted' }}
+    # Only the unprivileged heavy pools may run a trusted main build.
+    # An explicit emergency override keeps the same tests on a hosted VM.
+    runs-on: ${{ fromJSON(github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.SML_CI_MAIN_HOSTED != 'true' && '["self-hosted","Linux","memorithm-ci","ci-heavy","trusted-main"]' || '["ubuntu-24.04"]') }}
     steps:
+      - name: Admit bounded local compilation resources
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Linux strict overcommit can reject fork/exec even with free RAM.
+          # Do not change global sysctls, swap or other services from CI.
+          for attempt in {1..12}; do
+            read -r available limit committed < <(awk '
+              /^MemAvailable:/ { a=$2 }
+              /^CommitLimit:/ { l=$2 }
+              /^Committed_AS:/ { c=$2 }
+              END { print a,l,c }
+            ' /proc/meminfo)
+            mode="$(cat /proc/sys/vm/overcommit_memory)"
+            headroom=$((limit-committed))
+            printf 'CI_MEMORY available_kib=%s commit_headroom_kib=%s overcommit=%s\n' "$available" "$headroom" "$mode"
+            if (( available >= 8388608 )) && { [[ "$mode" != 2 ]] || (( headroom >= 8388608 )); }; then
+              echo CARGO_BUILD_JOBS=2 >> "$GITHUB_ENV"
+              echo RUST_TEST_THREADS=2 >> "$GITHUB_ENV"
+              echo CI_RESOURCE_ADMISSION=PASS
+              exit 0
+            fi
+            sleep 10
+          done
+          echo '::error::CI_RESOURCE_ADMISSION=BLOCKED: insufficient physical or committed-memory headroom; use the approved hosted fallback or release capacity'
+          exit 1
       - name: Checkout exact source revision without persistent credentials
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
