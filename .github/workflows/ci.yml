@@ -4,11 +4,17 @@ on:
   # Plain `pull_request`: PR code runs with a read-only token and without base
   # repository secrets (no `pull_request_target`). PR runs always use a fresh
   # GitHub-hosted VM (see `runs-on` below); the persistent self-hosted runner is
-  # only selected for `push` to main, i.e. code that is already integrated.
+  # only selected by an explicit main-branch physical qualification dispatch.
   pull_request:
     branches: [main]
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      local:
+        description: "Explicit physical qualification on the isolated heavy local pool"
+        type: boolean
+        default: false
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
@@ -86,10 +92,17 @@ jobs:
     needs: fmt
     # PR code executes on a fresh GitHub-hosted VM. The persistent runner is
     # reserved for trusted code already integrated into main.
-    # Only the unprivileged heavy pools may run a trusted main build.
-    # An explicit emergency override keeps the same tests on a hosted VM.
-    runs-on: ${{ fromJSON(github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.SML_CI_MAIN_HOSTED != 'true' && '["self-hosted","Linux","memorithm-ci","ci-heavy","trusted-main"]' || '["ubuntu-24.04"]') }}
+    # Normal CI on both PR and main must not depend on the availability or
+    # committed-memory headroom of the shared Dell/Thor physical fleet.
+    # A local physical qualification is explicit, main-only and still subject
+    # to the resource admission gate. The hosted override has precedence.
+    runs-on: ${{ fromJSON(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.local == true && vars.SML_CI_MAIN_HOSTED != 'true' && '["self-hosted","Linux","memorithm-ci","ci-heavy","trusted-main"]' || '["ubuntu-24.04"]') }}
+    timeout-minutes: 90
     steps:
+      - name: Record actual CI routing
+        shell: bash
+        run: |
+          printf 'CI_ROUTE runner=%s environment=%s os=%s architecture=%s\n' "$RUNNER_NAME" "$RUNNER_ENVIRONMENT" "$RUNNER_OS" "$RUNNER_ARCH"
       - name: Admit bounded local compilation resources
         if: runner.environment == 'self-hosted'
         shell: bash
@@ -115,7 +128,7 @@ jobs:
             fi
             sleep 10
           done
-          echo '::error::CI_RESOURCE_ADMISSION=BLOCKED: insufficient physical or committed-memory headroom; use the approved hosted fallback or release capacity'
+          echo '::error::CI_RESOURCE_ADMISSION=BLOCKED: insufficient physical or committed-memory headroom for optional local qualification; normal push and PR CI remain hosted'
           exit 1
       - name: Checkout exact source revision without persistent credentials
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
