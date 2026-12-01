@@ -11,6 +11,9 @@ use std::time::Instant;
 
 type Result<T> = std::result::Result<T, String>;
 
+#[path = "rust_curriculum_backend.rs"]
+pub mod curriculum;
+
 /// Independently admitted canonical labels, with controller-attested lineage.
 #[derive(Clone)]
 pub struct RustCompositionInput {
@@ -552,18 +555,38 @@ pub fn recall_dynamic_control(
     train: String,
     raw_lineage: Digest,
 ) -> Result<(crate::store::Snapshot, u64)> {
+    let (checked, origin) = inspect_dynamic_origin(store, input, request, train, raw_lineage)?;
+    if checked.snapshot != origin {
+        return Err("dynamic recall requires the original acquisition head".into());
+    }
+    Ok((checked.snapshot, checked.examined_cases))
+}
+
+fn inspect_dynamic_origin(
+    store: &KnowledgeStore,
+    input: RustCompositionInput,
+    request: &DynamicControlRequest,
+    train: String,
+    raw_lineage: Digest,
+) -> Result<(ControlInspection, crate::store::Snapshot)> {
     let version = request
         .base_version
         .checked_add(1)
         .ok_or("invalid dynamic request base version")?;
     let admitted = control_input(input, request, train, raw_lineage)?;
-    let checked = inspect_control_memory(store, admitted, version, false)?;
+    let checked = inspect_control_memory(
+        store,
+        admitted,
+        store.version().map_err(|e| e.to_string())?,
+        false,
+    )?;
     if !checked.existing {
         return Err("missing certified dynamic control bank".into());
     }
     let parent = store
         .snapshot_at(request.base_version)
         .map_err(|e| e.to_string())?;
+    let origin = store.snapshot_at(version).map_err(|e| e.to_string())?;
     let [first, second, control] = checked.entries.as_slice() else {
         return Err("incomplete dynamic control inspection".into());
     };
@@ -574,14 +597,18 @@ pub fn recall_dynamic_control(
     if extended
         .insert(control.record().key, *control.record())
         .is_some()
-        || extended != checked.snapshot.entries
+        || extended != origin.entries
+        || !origin
+            .entries
+            .iter()
+            .all(|(key, entry)| checked.snapshot.entries.get(key) == Some(entry))
     {
         return Err("dynamic control memory is not the original single append".into());
     }
     if store.snapshot().map_err(|e| e.to_string())? != checked.snapshot {
         return Err("dynamic recall snapshot changed".into());
     }
-    Ok((checked.snapshot, checked.examined_cases))
+    Ok((checked, origin))
 }
 
 struct ControlInspection {
@@ -590,6 +617,7 @@ struct ControlInspection {
     entries: Vec<crate::store::StagedEntry>,
     existing: bool,
     examined_cases: u64,
+    counts: Vec<[u64; 4]>,
 }
 
 fn inspect_control_memory(
@@ -649,6 +677,7 @@ fn inspect_control_memory(
             entries: vec![first, second],
             existing,
             examined_cases: a.iter().chain(&b).sum(),
+            counts: vec![a, b],
         });
     }
     let control = if existing {
@@ -676,6 +705,7 @@ fn inspect_control_memory(
         entries: vec![first, second, third],
         existing,
         examined_cases: a.iter().chain(&b).chain(&c).sum(),
+        counts: vec![a, b, c],
     })
 }
 
