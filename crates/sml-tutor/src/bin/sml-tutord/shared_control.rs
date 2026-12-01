@@ -16,13 +16,13 @@ use std::time::{Duration, Instant};
 const MARKER: &str = "SML_TUTOR_SHARED_CONTROL_V1\n";
 const KIND: &str = "rust-control-shared-v1";
 
-fn digest(raw: &str) -> Result<Digest, String> {
+pub(super) fn digest(raw: &str) -> Result<Digest, String> {
     Digest::from_hex(raw)
         .filter(|d| *d != Digest::ZERO)
         .ok_or_else(|| "invalid shared-control digest".into())
 }
 
-fn frozen_train(path: &Path, expected: Digest) -> Result<String, String> {
+pub(super) fn frozen_train(path: &Path, expected: Digest) -> Result<String, String> {
     let name = path
         .file_name()
         .and_then(|n| n.to_str())
@@ -119,7 +119,7 @@ fn plain_file(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
 }
 
-fn validate_root(root: &Path) -> Result<(), String> {
+pub(super) fn validate_root(root: &Path) -> Result<(), String> {
     if !plain_dir(root)
         || root.join("PRODUCTION_ADMITTED").exists()
         || root.join("supervisor.log").exists()

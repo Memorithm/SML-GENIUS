@@ -75,6 +75,8 @@ use sml_tutor::supervisor::{
     SupervisorState, Tick,
 };
 
+#[path = "sml-tutord/dynamic_control.rs"]
+mod dynamic_control;
 #[path = "sml-tutord/shared_control.rs"]
 mod shared_control;
 
@@ -1108,6 +1110,16 @@ fn pause(root: &Path, ms: u64) {
 
 fn main() {
     let argv: Vec<String> = std::env::args().collect();
+    if argv.get(1).map(String::as_str) == Some("dynamic-control") {
+        let code = match dynamic_control::execute(&argv[2..]) {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("SML_TUTORD_DYNAMIC=FAIL reason={e}");
+                1
+            }
+        };
+        std::process::exit(code);
+    }
     if argv.get(1).map(String::as_str) == Some("shared-control") {
         let code = match shared_control::execute(&argv[2..]) {
             Ok(()) => 0,
