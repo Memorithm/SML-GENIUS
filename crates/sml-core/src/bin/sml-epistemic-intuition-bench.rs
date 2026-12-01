@@ -15,6 +15,8 @@ use sml_core::{
     toy_tasks::SplitMix64,
 };
 
+// Public deterministic PRNG stream selectors for reproducible experiments;
+// not cryptographic material. Keep all values and seed mixing unchanged.
 const WIDTHS: [usize; 7] = [8, 16, 32, 64, 128, 256, 1024];
 const META_EPISODES_PER_CONTEXT: usize = 64;
 const BLIND_EPISODES_PER_CONTEXT: usize = 32;
@@ -23,12 +25,12 @@ const PASSIVE_VAL: usize = 16;
 const OOD_RANDOM: usize = 32;
 const OOD_FORCED: usize = 16;
 const OOD_TEST: usize = OOD_RANDOM + OOD_FORCED;
-const META_SALT: u64 = 0xA6B1_4001_51ED_0001;
-const PASSIVE_SALT: u64 = 0xA6B1_4002_51ED_0002;
-const TEST_SALT: u64 = 0xA6B1_4003_51ED_0003;
-const INTERVENTION_SALT: u64 = 0xA6B1_4004_51ED_0004;
-const CANDIDATES_SALT: u64 = 0xA6B1_4005_51ED_0005;
-const LABEL_SALT: u64 = 0xA6B1_4006_51ED_0006;
+const META_STREAM_TAG: u64 = 0xA6B1_4001_51ED_0001;
+const PASSIVE_STREAM_TAG: u64 = 0xA6B1_4002_51ED_0002;
+const TEST_STREAM_TAG: u64 = 0xA6B1_4003_51ED_0003;
+const INTERVENTION_STREAM_TAG: u64 = 0xA6B1_4004_51ED_0004;
+const CANDIDATES_STREAM_TAG: u64 = 0xA6B1_4005_51ED_0005;
+const LABEL_STREAM_TAG: u64 = 0xA6B1_4006_51ED_0006;
 
 #[derive(Clone, Copy, Debug)]
 enum PassiveMode {
@@ -92,8 +94,8 @@ fn block_seed(width: usize, seed: usize, mode: PassiveMode, noisy: bool) -> u64 
         ^ mode.index().wrapping_mul(0xbf58_476d_1ce4_e5b9)
         ^ u64::from(noisy).wrapping_mul(0x9e37_79b9_7f4a_7c15)
 }
-fn stream(base: u64, salt: u64, context: usize, episode: usize) -> u64 {
-    base ^ salt
+fn stream(base: u64, stream_tag: u64, context: usize, episode: usize) -> u64 {
+    base ^ stream_tag
         ^ (context as u64 + 1).wrapping_mul(0x94d0_49bb_1331_11eb)
         ^ (episode as u64 + 1).wrapping_mul(0x369d_ea0f_31a5_3f85)
 }
@@ -187,7 +189,7 @@ fn passive_input(
 fn learn_context_prior(base: u64) -> Result<ContextualPrior, Box<dyn Error>> {
     let mut counts = ContextualPrior::default();
     for context in 0..2 {
-        let mut rng = SplitMix64::new(stream(base, META_SALT, context, 0));
+        let mut rng = SplitMix64::new(stream(base, META_STREAM_TAG, context, 0));
         let alt_eighths = if context == 0 { 1 } else { 7 };
         for _ in 0..META_EPISODES_PER_CONTEXT {
             let past_teacher_is_alt = rng.below(8) < alt_eighths;
@@ -283,7 +285,7 @@ fn run_blind_cell(
         let contextual_prior = prior.probability_alternative(context)?;
         let mut teacher_rng = SplitMix64::new(stream(
             base,
-            TEST_SALT ^ 0x1111_1111_1111_1111,
+            TEST_STREAM_TAG ^ 0x1111_1111_1111_1111,
             context,
             regime.index() as usize,
         ));
@@ -291,10 +293,10 @@ fn run_blind_cell(
             // The chosen current-teacher ID is used ONLY by the simulator's
             // independent observation and retrospective score oracle.
             let teacher_is_alt = teacher_rng.below(8) < regime.alternative_eighths(context);
-            let (pair, a, b) = hypotheses(width, stream(base, CANDIDATES_SALT, context, episode))?;
-            let mut passive_rng = SplitMix64::new(stream(base, PASSIVE_SALT, context, episode));
+            let (pair, a, b) = hypotheses(width, stream(base, CANDIDATES_STREAM_TAG, context, episode))?;
+            let mut passive_rng = SplitMix64::new(stream(base, PASSIVE_STREAM_TAG, context, episode));
             let mut label_rng =
-                SplitMix64::new(stream(base, LABEL_SALT ^ PASSIVE_SALT, context, episode));
+                SplitMix64::new(stream(base, LABEL_STREAM_TAG ^ PASSIVE_STREAM_TAG, context, episode));
             for _ in 0..PASSIVE_TRAIN + PASSIVE_VAL {
                 let q = passive_input(width, a, b, &mut passive_rng, mode);
                 let pred = pair.predict(&q, contextual_prior)?;
@@ -332,7 +334,7 @@ fn run_blind_cell(
                 active_truth.reference
             };
             let mut intervention_rng =
-                SplitMix64::new(stream(base, INTERVENTION_SALT, context, episode));
+                SplitMix64::new(stream(base, INTERVENTION_STREAM_TAG, context, episode));
             let votes = if noisy { 21 } else { 1 };
             let mut observed_votes = Vec::new();
             observed_votes
@@ -351,12 +353,12 @@ fn run_blind_cell(
             // rare coactivations. Metadata/tag held fixed, no update.
             let mut ood_rng = SplitMix64::new(stream(
                 base,
-                TEST_SALT ^ 0x2222_2222_2222_2222,
+                TEST_STREAM_TAG ^ 0x2222_2222_2222_2222,
                 context,
                 episode,
             ));
             let mut test_noise_rng =
-                SplitMix64::new(stream(base, LABEL_SALT ^ TEST_SALT, context, episode));
+                SplitMix64::new(stream(base, LABEL_STREAM_TAG ^ TEST_STREAM_TAG, context, episode));
             for query_idx in 0..OOD_TEST {
                 let mut query = (0..width)
                     .map(|_| ood_rng.next_u64() & 1 != 0)

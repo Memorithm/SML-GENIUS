@@ -276,8 +276,9 @@ pub struct ActiveOutcome {
     pub report: ActiveReport,
     pub samples: BTreeMap<u16, u8>,
 }
-fn permuted(index: u16, salt: u16) -> u16 {
-    index.wrapping_mul(40503).wrapping_add(salt)
+// Public affine permutation offset for reproducible query ordering.
+fn permuted(index: u16, permutation_offset: u16) -> u16 {
+    index.wrapping_mul(40503).wrapping_add(permutation_offset)
 }
 fn eligible(input: u16, known: &BTreeMap<u16, u8>) -> bool {
     !is_holdout(input) && !known.contains_key(&input)
@@ -287,12 +288,12 @@ fn acquire(
     main: Option<&Circuit>,
     shadow: Option<&Circuit>,
     count: usize,
-    salt: u16,
+    permutation_offset: u16,
 ) -> Vec<u16> {
     let mut disagreement = Vec::new();
     let mut exploration = Vec::new();
     for step in 0..DOMAIN {
-        let candidate = permuted(step as u16, salt);
+        let candidate = permuted(step as u16, permutation_offset);
         if !eligible(candidate, known) {
             continue;
         }

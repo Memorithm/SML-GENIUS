@@ -15,14 +15,16 @@ use sml_core::{
     toy_tasks::SplitMix64,
 };
 
+// Public deterministic PRNG stream selectors for reproducible experiments;
+// not cryptographic material. Keep all values and seed mixing unchanged.
 const WIDTHS: [usize; 7] = [8, 16, 32, 64, 128, 256, 1024];
 const TRAIN_STEPS: usize = 512;
 const TEST_STEPS: usize = 512;
 const SEEDS: usize = 3;
-const ROLE_SALT: u64 = 0xA6C1_6001_51ED_0001;
-const TRAIN_SALT: u64 = 0xA6C1_6002_51ED_0002;
-const NOISE_SALT: u64 = 0xA6C1_6003_51ED_0003;
-const TEST_SALT: u64 = 0xA6C1_6004_51ED_0004;
+const ROLE_STREAM_TAG: u64 = 0xA6C1_6001_51ED_0001;
+const TRAIN_STREAM_TAG: u64 = 0xA6C1_6002_51ED_0002;
+const NOISE_STREAM_TAG: u64 = 0xA6C1_6003_51ED_0003;
+const TEST_STREAM_TAG: u64 = 0xA6C1_6004_51ED_0004;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Regime {
@@ -66,17 +68,17 @@ impl Regime {
     }
 }
 
-fn seed(width: usize, index: usize, family: usize, salt: u64) -> u64 {
+fn seed(width: usize, index: usize, family: usize, stream_tag: u64) -> u64 {
     (index as u64 + 1).wrapping_mul(0xd134_2543_de82_ef95)
         ^ (family as u64 + 1).wrapping_mul(0xbf58_476d_1ce4_e5b9)
         ^ width as u64
-        ^ salt
+        ^ stream_tag
 }
 
 /// PUBLIC physical risk tuple is predetermined by the role permutation and
 /// handed to the guard regardless of whether the true teacher needs it.
 fn physical_roles(width: usize, index: usize) -> [usize; 8] {
-    let mut rng = SplitMix64::new(seed(width, index, 0, ROLE_SALT));
+    let mut rng = SplitMix64::new(seed(width, index, 0, ROLE_STREAM_TAG));
     let mut positions = (0..width).collect::<Vec<_>>();
     for i in (1..width).rev() {
         let j = rng.below(i + 1);
@@ -193,8 +195,8 @@ fn fit(width: usize, index: usize, regime: Regime, noisy: bool) -> Result<Frozen
     {
         return Err("unexpected censored TRAIN fixture size".into());
     }
-    let mut rng = SplitMix64::new(seed(width, index, regime.family(), TRAIN_SALT));
-    let mut noise_rng = SplitMix64::new(seed(width, index, regime.family(), NOISE_SALT));
+    let mut rng = SplitMix64::new(seed(width, index, regime.family(), TRAIN_STREAM_TAG));
+    let mut noise_rng = SplitMix64::new(seed(width, index, regime.family(), NOISE_STREAM_TAG));
     let mut flips = 0usize;
     for t in 0..TRAIN_STEPS {
         let q = train_input(width, &roles, allowed[t % allowed.len()], &mut rng);
@@ -263,7 +265,7 @@ fn heldout(frozen: &Frozen) -> Result<Counts, Box<dyn Error>> {
         frozen.width,
         frozen.index,
         frozen.regime.family(),
-        TEST_SALT,
+        TEST_STREAM_TAG,
     ));
     let mut count = Counts::default();
     for t in 0..TEST_STEPS {

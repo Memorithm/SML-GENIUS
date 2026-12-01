@@ -136,17 +136,18 @@ fn fx_frozen_sha(fx: Fx) -> &'static str {
 const FROZEN_CORPUS_SHA256: &str =
     "42aebafe40cddf394ca119390dec4ac9c6593f220f77ae94d39ea78293fc6055";
 
-fn sample_ctx(stream: u64, n: u64, salt: u8) -> WorkingContext {
+// Public synthetic content discriminator; no cryptographic salt or secret.
+fn sample_ctx(stream: u64, n: u64, fixture_byte: u8) -> WorkingContext {
     let s = ContextStreamId::new(stream).expect("nonzero stream id");
     let mut ctx = WorkingContext::new(s, WorkingPolicy::CapacityBounded { capacity: 4 }).unwrap();
     for i in 1..=n {
-        let mut hash = [salt; 32];
+        let mut hash = [fixture_byte; 32];
         hash[0] = u8::try_from(i).expect("fixture generation fits u8");
         let seg = WorkingSegment::new(
             ContextSegmentId::new(s, 16_000 + i).unwrap(),
             7 * i,
             ContextContentHash::from_sha256(hash),
-            (i << 16) | u64::from(salt) | 1,
+            (i << 16) | u64::from(fixture_byte) | 1,
         )
         .unwrap();
         ctx.admit(seg).unwrap();
@@ -155,8 +156,8 @@ fn sample_ctx(stream: u64, n: u64, salt: u8) -> WorkingContext {
 }
 
 fn fx_ctx(fx: Fx) -> WorkingContext {
-    let (stream, n, salt) = fx_facts(fx);
-    sample_ctx(stream, n, salt)
+    let (stream, n, fixture_byte) = fx_facts(fx);
+    sample_ctx(stream, n, fixture_byte)
 }
 
 fn fx_bytes(fx: Fx) -> Vec<u8> {

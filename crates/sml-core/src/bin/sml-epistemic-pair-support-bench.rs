@@ -12,14 +12,16 @@ use sml_core::{
     toy_tasks::SplitMix64,
 };
 
+// Public deterministic PRNG stream selectors for reproducible experiments;
+// not cryptographic material. Keep all values and seed mixing unchanged.
 const WIDTHS: [usize; 7] = [8, 16, 32, 64, 128, 256, 1024];
 const SEEDS: usize = 3;
 const TRAIN_STEPS: usize = 512;
 const TEST_STEPS: usize = 2048;
-const HIDDEN_SALT: u64 = 0xa614_1001_51ed_0001;
-const TRAIN_SALT: u64 = 0xa614_1002_51ed_0002;
-const NOISE_SALT: u64 = 0xa614_1003_51ed_0003;
-const TEST_SALT: u64 = 0xa614_1004_51ed_0004;
+const HIDDEN_STREAM_TAG: u64 = 0xa614_1001_51ed_0001;
+const TRAIN_STREAM_TAG: u64 = 0xa614_1002_51ed_0002;
+const NOISE_STREAM_TAG: u64 = 0xa614_1003_51ed_0003;
+const TEST_STREAM_TAG: u64 = 0xa614_1004_51ed_0004;
 const SELECT_CONF: f64 = 0.90;
 const BANK_ERROR_MAX: f64 = 0.125;
 const MAX_PAIR_SLOTS: usize = 600_000;
@@ -74,15 +76,15 @@ impl Scenario {
     }
 }
 
-fn seed(width: usize, index: usize, scenario: Scenario, salt: u64) -> u64 {
+fn seed(width: usize, index: usize, scenario: Scenario, stream_tag: u64) -> u64 {
     (index as u64 + 1).wrapping_mul(0xd134_2543_de82_ef95)
         ^ (scenario.id() as u64 + 1).wrapping_mul(0xbf58_476d_1ce4_e5b9)
         ^ width as u64
-        ^ salt
+        ^ stream_tag
 }
 fn permute_roles(width: usize, index: usize) -> [usize; 8] {
     let mut positions = (0..width).collect::<Vec<_>>();
-    let mut rng = SplitMix64::new(seed(width, index, Scenario::CensoredAbsent, HIDDEN_SALT));
+    let mut rng = SplitMix64::new(seed(width, index, Scenario::CensoredAbsent, HIDDEN_STREAM_TAG));
     for i in (1..width).rev() {
         let j = rng.below(i + 1);
         positions.swap(i, j);
@@ -223,8 +225,8 @@ fn fit_one(
     )?;
     let mut marginal = AnfMarginalSupportGuard::new(width, TRAIN_STEPS)?;
     let mut pair = AnfPairSupportGuard::new(width, TRAIN_STEPS, MAX_PAIR_SLOTS, MAX_MISSING_PAIRS)?;
-    let mut rng = SplitMix64::new(seed(width, index, scenario, TRAIN_SALT));
-    let mut noise_rng = SplitMix64::new(seed(width, index, scenario, NOISE_SALT));
+    let mut rng = SplitMix64::new(seed(width, index, scenario, TRAIN_STREAM_TAG));
+    let mut noise_rng = SplitMix64::new(seed(width, index, scenario, NOISE_STREAM_TAG));
     let mut flips = 0usize;
     let mut seen_pair11 = false;
     let mut seen_triple111 = false;
@@ -321,7 +323,7 @@ impl Metrics {
 }
 
 fn evaluate_one(frozen: &Frozen) -> Result<Metrics, Box<dyn Error>> {
-    let mut rng = SplitMix64::new(seed(frozen.width, frozen.index, frozen.scenario, TEST_SALT));
+    let mut rng = SplitMix64::new(seed(frozen.width, frozen.index, frozen.scenario, TEST_STREAM_TAG));
     let mut m = Metrics::default();
     let started = Instant::now();
     for step in 0..TEST_STEPS {

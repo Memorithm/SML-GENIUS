@@ -15,20 +15,22 @@ use sml_core::{
     PageId,
 };
 
+// Public deterministic PRNG stream selectors for reproducible experiments;
+// not cryptographic material. Keep all values and seed mixing unchanged.
 const WIDTHS: [usize; 7] = [8, 16, 32, 64, 128, 256, 1024];
 const SEEDS: usize = 3;
-const HIDDEN_SALT: u64 = 0xA6B1_2001_51ED_0001;
-const NOISE_SALT: u64 = 0xA6B1_2002_51ED_0002;
-const VAL_SALT: u64 = 0xA6B1_2003_51ED_0003;
-const TEST_SALT: u64 = 0xA6B1_2004_51ED_0004;
-const WITNESS_SALT: u64 = 0xA6B1_2005_51ED_0005;
-const SBG_SALT: u64 = 0xA6B1_2006_51ED_0006;
+const HIDDEN_STREAM_TAG: u64 = 0xA6B1_2001_51ED_0001;
+const NOISE_STREAM_TAG: u64 = 0xA6B1_2002_51ED_0002;
+const VAL_STREAM_TAG: u64 = 0xA6B1_2003_51ED_0003;
+const TEST_STREAM_TAG: u64 = 0xA6B1_2004_51ED_0004;
+const WITNESS_STREAM_TAG: u64 = 0xA6B1_2005_51ED_0005;
+const SBG_STREAM_TAG: u64 = 0xA6B1_2006_51ED_0006;
 const VAL_RANDOM: usize = 512;
 const VAL_STRUCTURED: usize = 32;
 const TEST_RANDOM: usize = 4096;
 
-fn seed(width: usize, index: usize, salt: u64) -> u64 {
-    (index as u64 + 1).wrapping_mul(0xd134_2543_de82_ef95) ^ width as u64 ^ salt
+fn seed(width: usize, index: usize, stream_tag: u64) -> u64 {
+    (index as u64 + 1).wrapping_mul(0xd134_2543_de82_ef95) ^ width as u64 ^ stream_tag
 }
 fn learn_limits() -> UnanchoredLimits {
     UnanchoredLimits::new(2048, 4, 5, 25_000, 512)
@@ -39,7 +41,7 @@ fn gate_limits() -> WideAnfLimits {
 
 /// Hidden disjoint-support teacher generated independently of learner PRNG.
 fn truth(width: usize, index: usize) -> Vec<Vec<usize>> {
-    let mut rng = SplitMix64::new(seed(width, index, HIDDEN_SALT));
+    let mut rng = SplitMix64::new(seed(width, index, HIDDEN_STREAM_TAG));
     let mut positions = (0..width).collect::<Vec<_>>();
     for i in (1..width).rev() {
         let j = rng.below(i + 1);
@@ -172,7 +174,7 @@ fn negative_control(width: usize) -> Result<(), Box<dyn Error>> {
     let fit = fit_unanchored_disjoint_sparse(
         width,
         1,
-        seed(width, 0, WITNESS_SALT),
+        seed(width, 0, WITNESS_STREAM_TAG),
         learn_limits(),
         gate_limits(),
         |q| unsupported.evaluate_scalar(q).map_err(Into::into),
@@ -189,7 +191,7 @@ fn negative_control(width: usize) -> Result<(), Box<dyn Error>> {
                 &candidate.gate,
                 width,
                 &base,
-                seed(width, 0, VAL_SALT),
+                seed(width, 0, VAL_STREAM_TAG),
             )?;
             if errors == 0 {
                 return Err(format!("unsupported five-term teacher accepted for k{width}").into());
@@ -235,7 +237,7 @@ fn selected_learned_sbg(frozen: &[Frozen]) -> Result<(), Box<dyn Error>> {
         request_precision_escalation: false,
         hysteresis_retained_previous_primary: false,
     };
-    let mut rng = SplitMix64::new(seed(1024, 0, SBG_SALT));
+    let mut rng = SplitMix64::new(seed(1024, 0, SBG_STREAM_TAG));
     let mut disagreements = 0usize;
     for case in 0..16 {
         let mut bits = (0..1024)
@@ -289,13 +291,13 @@ fn main() -> Result<(), Box<dyn Error>> {
             for noisy in [false, true] {
                 let panel = if noisy { "noise_1_in_16" } else { "clean" };
                 let repeats = if noisy { 21 } else { 1 };
-                let mut noise_rng = SplitMix64::new(seed(width, index, NOISE_SALT));
+                let mut noise_rng = SplitMix64::new(seed(width, index, NOISE_STREAM_TAG));
                 let mut noise_flips = 0usize;
                 let start = Instant::now();
                 let fit = fit_unanchored_disjoint_sparse(
                     width,
                     repeats,
-                    seed(width, index, WITNESS_SALT),
+                    seed(width, index, WITNESS_STREAM_TAG),
                     learn_limits(),
                     gate_limits(),
                     |q| {
@@ -313,7 +315,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     &fit.gate,
                     width,
                     &true_terms,
-                    seed(width, index, VAL_SALT),
+                    seed(width, index, VAL_STREAM_TAG),
                 )?;
                 let structure_exact = fit.learned_monomials == true_terms;
                 println!(
@@ -361,7 +363,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             &item.teacher,
             &item.fit.gate,
             item.width,
-            seed(item.width, item.index, TEST_SALT),
+            seed(item.width, item.index, TEST_STREAM_TAG),
         )?;
         let strict_structural = item.fit.learned_monomials == item.terms;
         let accepted = item.val_errors == 0;

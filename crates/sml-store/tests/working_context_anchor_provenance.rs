@@ -530,17 +530,18 @@ fn cartesian_cross_stream_authority_and_domain_matches_oracle() {
 // Live restore fixtures
 // ---------------------------------------------------------------------------
 
-fn sample_ctx(stream: u64, n: u64, salt: u8) -> WorkingContext {
+// Public synthetic content discriminator; no cryptographic salt or secret.
+fn sample_ctx(stream: u64, n: u64, fixture_byte: u8) -> WorkingContext {
     let s = ContextStreamId::new(stream).unwrap();
     let mut c = WorkingContext::new(s, WorkingPolicy::CapacityBounded { capacity: 3 }).unwrap();
     for i in 1..=n {
-        let mut h = [salt; 32];
+        let mut h = [fixture_byte; 32];
         h[0] = i as u8;
         let seg = WorkingSegment::new(
             ContextSegmentId::new(s, 2000 + i).unwrap(),
             4 * i,
             ContextContentHash::from_sha256(h),
-            (i << 8) | u64::from(salt) | 1,
+            (i << 8) | u64::from(fixture_byte) | 1,
         )
         .unwrap();
         c.admit(seg).unwrap();
