@@ -3,9 +3,6 @@ on:
   pull_request:
     branches:
       - main
-      - research/sky-m1-exhaustive-corruption-20261026
-      - research/sky-m2-continuous-distortion-oracle-20261026
-      - research/sky-r1-local-recurrent-heldout-20261026
     paths:
       - "crates/sml-core/examples/skyrmion_*.rs"
       - "crates/sml-core/Cargo.toml"
