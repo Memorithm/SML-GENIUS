@@ -164,3 +164,67 @@ fn refine_rejections() {
         Some(HierarchicalBooleanError::ZeroMaximumDepth)
     );
 }
+
+/// Issue #789: the group fields are public, so observation admission must
+/// re-check zero width and range overflow before leaf selection or rescue.
+#[test]
+fn forged_groups_are_rejected_by_refine_and_rescue() {
+    let forged = [
+        (
+            BooleanPageGroup {
+                page_id: PageId(7),
+                start: 0,
+                len: 0,
+                depth: 0,
+            },
+            HierarchicalBooleanError::ZeroGroupWidth,
+        ),
+        (
+            BooleanPageGroup {
+                page_id: PageId(7),
+                start: u64::MAX,
+                len: 2,
+                depth: 0,
+            },
+            HierarchicalBooleanError::ArithmeticOverflow,
+        ),
+    ];
+    for (group, expected) in forged {
+        // Favourable evidence would otherwise make the group a leaf candidate.
+        let favourable = BooleanGroupObservation {
+            group,
+            baseline_loss_ppm: 500_000,
+            perturbed_loss_ppm: 100_000,
+        };
+        // Neutral evidence would otherwise be selected by rescue.
+        let rescued = BooleanGroupObservation {
+            group,
+            baseline_loss_ppm: 500_000,
+            perturbed_loss_ppm: 500_000,
+        };
+        assert_eq!(
+            HierarchicalBooleanSearch::refine(&[favourable], policy()),
+            Err(expected)
+        );
+        assert_eq!(
+            HierarchicalBooleanSearch::refine_with_rescue(&[rescued], policy(), 1),
+            Err(expected)
+        );
+        // The accessor never panics or wraps, even on forged values.
+        assert!(group.end_exclusive() >= group.start);
+    }
+
+    // The last addressable bit remains a valid leaf candidate.
+    let last = BooleanPageGroup::new(PageId(7), u64::MAX - 1, 1, 0).unwrap();
+    let round = HierarchicalBooleanSearch::refine(
+        &[BooleanGroupObservation {
+            group: last,
+            baseline_loss_ppm: 500_000,
+            perturbed_loss_ppm: 100_000,
+        }],
+        policy(),
+    )
+    .unwrap();
+    assert_eq!(round.leaf_candidates, vec![last]);
+    assert_eq!(last.end_exclusive(), u64::MAX);
+}
