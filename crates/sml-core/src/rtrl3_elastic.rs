@@ -84,9 +84,24 @@ pub struct MorRtrl3Update {
     pub preclip_gradient_norm: f64,
 }
 
+/// Explicit training progress carried by an RTRL-3 checkpoint.
+///
+/// Epochs and documents are caller-level concepts; these are the exact step
+/// counters of the two training paths of this cell.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rtrl3Progress {
+    /// Recurrent credit steps applied through the physical MOR path.
+    pub mor_steps: u64,
+    /// Recurrent parameters changed through the physical MOR path.
+    pub mor_parameter_changes: u64,
+    /// Steps of the standalone 8-bit readout trainer.
+    pub standalone_steps: u64,
+}
+
 #[derive(Clone, Debug)]
 pub struct ElasticRtrl3 {
     cfg: Rtrl3Config,
+    progress: Rtrl3Progress,
     local: Vec<[f64; LOCAL]>,
     // Fixed low-rank cross-state recurrence U V / H.
     coupling_u: Vec<f64>,
@@ -155,6 +170,7 @@ impl ElasticRtrl3 {
         }
         Ok(Self {
             cfg,
+            progress: Rtrl3Progress::default(),
             local,
             coupling_u,
             coupling_v,
@@ -168,6 +184,10 @@ impl ElasticRtrl3 {
 
     pub fn config(&self) -> Rtrl3Config {
         self.cfg
+    }
+
+    pub fn progress(&self) -> Rtrl3Progress {
+        self.progress
     }
 
     /// Instantiate recurrent state for the original physical paged MOR head.
@@ -244,6 +264,16 @@ impl ElasticRtrl3 {
                 *weight = after;
             }
         }
+        self.progress.mor_steps = self
+            .progress
+            .mor_steps
+            .checked_add(1)
+            .ok_or("RTRL-3 MOR step counter overflow")?;
+        self.progress.mor_parameter_changes = self
+            .progress
+            .mor_parameter_changes
+            .checked_add(updated)
+            .ok_or("RTRL-3 MOR parameter counter overflow")?;
         Ok(MorRtrl3Update {
             changed_parameters: updated,
             clipped,
@@ -473,6 +503,11 @@ impl ElasticRtrl3 {
                     .clamp(-2.0, 2.0);
             }
         }
+        self.progress.standalone_steps = self
+            .progress
+            .standalone_steps
+            .checked_add(1)
+            .ok_or("RTRL-3 standalone step counter overflow")?;
         Ok((loss, clipped, norm))
     }
 
@@ -537,6 +572,308 @@ impl ElasticRtrl3 {
             return Err("nonfinite RTRL-3 evaluation".into());
         }
         Ok((loss, (text.len() - 2) as u64))
+    }
+}
+
+/// Versioned RTRL-3 checkpoint body written next to a MOR snapshot.
+pub const RTRL3_CHECKPOINT_FILE: &str = "rtrl3_mor_full.tsv";
+/// Manifest binding the RTRL-3 body to the MOR/atlas joint ledger.
+pub const RTRL3_MANIFEST_FILE: &str = "rtrl3_mor_joint.sha256.tsv";
+const RTRL3_SCHEMA: &str = "RTRL3_MOR_FULL_V1";
+const RTRL3_JOIN: &str = "RTRL3_MOR_JOIN_V1";
+const MOR_JOINT_FILE: &str = "joint.sha256.tsv";
+const RTRL3_MAX_BODY: u64 = 1 << 20;
+
+fn sha_hex(bytes: &[u8]) -> String {
+    let mut digest = crate::elastic_ngram_paged_sha::Sha256::default();
+    digest.update(bytes);
+    crate::elastic_ngram_paged_sha::hex(&digest.finish())
+}
+
+fn bits(value: f64) -> String {
+    format!("{:016x}", value.to_bits())
+}
+
+fn parse_bits(field: &str) -> Result<f64> {
+    if field.len() != 16 {
+        return Err("RTRL-3 checkpoint: malformed f64 field".into());
+    }
+    let value = f64::from_bits(u64::from_str_radix(field, 16)?);
+    if !value.is_finite() {
+        return Err("RTRL-3 checkpoint: non-finite value".into());
+    }
+    Ok(value)
+}
+
+fn parse_bounded(field: &str, bound: f64) -> Result<f64> {
+    let value = parse_bits(field)?;
+    if value.abs() > bound {
+        return Err("RTRL-3 checkpoint: value outside its admitted range".into());
+    }
+    Ok(value)
+}
+
+/// Reads a regular, non-symlink file of bounded size.
+fn read_regular(path: &std::path::Path, limit: u64) -> Result<Vec<u8>> {
+    let meta = std::fs::symlink_metadata(path)?;
+    if !meta.is_file() || meta.len() > limit {
+        return Err("RTRL-3 checkpoint: unsafe or oversized file".into());
+    }
+    let bytes = std::fs::read(path)?;
+    if bytes.len() as u64 != meta.len() {
+        return Err("RTRL-3 checkpoint: file changed while reading".into());
+    }
+    Ok(bytes)
+}
+
+/// Writes `bytes` to `dir/name` without ever exposing a partial file under
+/// the final name and without replacing an existing one.
+fn publish_new(dir: &std::path::Path, name: &str, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let target = dir.join(name);
+    if std::fs::symlink_metadata(&target).is_ok() {
+        return Err("RTRL-3 checkpoint: refusing to overwrite an existing file".into());
+    }
+    let partial = dir.join(format!(".{name}.partial.{}", std::process::id()));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&partial)?;
+    let written = file
+        .write_all(bytes)
+        .and_then(|()| file.sync_all())
+        .and_then(|()| std::fs::hard_link(&partial, &target));
+    let _ = std::fs::remove_file(&partial);
+    written?;
+    Ok(())
+}
+
+fn fields<'a>(line: Option<&'a str>, tag: &str, count: usize) -> Result<Vec<&'a str>> {
+    let line = line.ok_or("RTRL-3 checkpoint: truncated body")?;
+    let cols: Vec<_> = line.split('\t').collect();
+    if cols.len() != count || cols[0] != tag {
+        return Err(format!("RTRL-3 checkpoint: malformed {tag} record").into());
+    }
+    Ok(cols)
+}
+
+impl ElasticRtrl3 {
+    /// Canonical identity of the fixed low-rank coupling (not trained).
+    fn coupling_identity(&self) -> String {
+        let mut canonical = String::new();
+        for value in self.coupling_u.iter().chain(self.coupling_v.iter()) {
+            canonical.push_str(&bits(*value));
+        }
+        sha_hex(canonical.as_bytes())
+    }
+
+    fn encode_checkpoint(&self) -> Result<String> {
+        let all_finite = self
+            .local
+            .iter()
+            .flatten()
+            .chain(self.h.iter())
+            .chain(self.exact_scalar.iter())
+            .chain(self.head_gain.iter())
+            .chain(self.head_bias.iter())
+            .chain(
+                self.factors
+                    .iter()
+                    .flat_map(|f| f.u.iter().chain(f.v.iter())),
+            )
+            .all(|x| x.is_finite());
+        if !all_finite {
+            return Err("RTRL-3 checkpoint: refusing to persist non-finite state".into());
+        }
+        let c = self.cfg;
+        let p = self.progress;
+        let mut out = format!("{RTRL3_SCHEMA}\n");
+        out.push_str(&format!(
+            "C\t{}\t{}\t{}\t{}\t{}\t{}\n",
+            c.hidden,
+            c.eligibility_rank,
+            c.mixing_rank,
+            bits(c.learning_rate),
+            bits(c.recurrent_clip_norm),
+            c.seed
+        ));
+        out.push_str(&format!(
+            "P\t{}\t{}\t{}\n",
+            p.mor_steps, p.mor_parameter_changes, p.standalone_steps
+        ));
+        out.push_str(&format!("X\t{}\n", self.coupling_identity()));
+        for (j, w) in self.local.iter().enumerate() {
+            out.push_str(&format!(
+                "L\t{j}\t{}\t{}\t{}\n",
+                bits(w[0]),
+                bits(w[1]),
+                bits(w[2])
+            ));
+        }
+        let row = |tag: &str, values: &[f64]| {
+            let mut line = tag.to_owned();
+            for v in values {
+                line.push('\t');
+                line.push_str(&bits(*v));
+            }
+            line.push('\n');
+            line
+        };
+        out.push_str(&row("G", &self.head_gain));
+        out.push_str(&row("B", &self.head_bias));
+        out.push_str(&row("H", &self.h));
+        out.push_str(&row("E", &self.exact_scalar));
+        for (k, factor) in self.factors.iter().enumerate() {
+            out.push_str(&format!("F\t{k}\t{:016x}", factor.rng.0));
+            for v in factor.u.iter().chain(factor.v.iter()) {
+                out.push('\t');
+                out.push_str(&bits(*v));
+            }
+            out.push('\n');
+        }
+        out.push_str("END\n");
+        Ok(out)
+    }
+
+    /// Persist the complete RTRL-3 state next to a sealed MOR snapshot.
+    ///
+    /// The body holds the configuration, explicit step counters, trained
+    /// local coefficients, the fixed coupling identity, the standalone
+    /// readout, the current recurrent state and every UORO factor with its
+    /// RNG state, so continued training resumes bit-exactly. The manifest,
+    /// written last, binds the body SHA-256 to the SHA-256 of the MOR joint
+    /// ledger (`joint.sha256.tsv`), so a sidecar from another snapshot is
+    /// refused. Neither file is ever overwritten or exposed partially.
+    pub fn checkpoint_mor(&self, root: &std::path::Path) -> Result<()> {
+        let meta = std::fs::symlink_metadata(root)?;
+        if !meta.is_dir() {
+            return Err("RTRL-3 checkpoint: root must be a real directory".into());
+        }
+        let joint = read_regular(&root.join(MOR_JOINT_FILE), 4096)?;
+        let body = self.encode_checkpoint()?;
+        publish_new(root, RTRL3_CHECKPOINT_FILE, body.as_bytes())?;
+        let manifest = format!(
+            "{RTRL3_JOIN}\t{}\t{}\n",
+            sha_hex(&joint),
+            sha_hex(body.as_bytes())
+        );
+        publish_new(root, RTRL3_MANIFEST_FILE, manifest.as_bytes())?;
+        std::fs::File::open(root)?.sync_all()?;
+        Ok(())
+    }
+
+    /// Fail-closed reopen of a checkpoint written by [`Self::checkpoint_mor`].
+    ///
+    /// Rejects a missing or replayed sidecar, a manifest bound to another MOR
+    /// ledger, altered bytes, truncation, unknown schema, wrong dimensions,
+    /// non-finite or out-of-range values and a coupling identity that does
+    /// not match the deterministic reconstruction. There is no fallback to
+    /// the scalar recurrent head.
+    pub fn reopen_mor(root: &std::path::Path) -> Result<Self> {
+        let meta = std::fs::symlink_metadata(root)?;
+        if !meta.is_dir() {
+            return Err("RTRL-3 checkpoint: root must be a real directory".into());
+        }
+        let manifest = read_regular(&root.join(RTRL3_MANIFEST_FILE), 4096)?;
+        let manifest = std::str::from_utf8(&manifest)?;
+        let signature: Vec<_> = manifest
+            .strip_suffix('\n')
+            .ok_or("RTRL-3 checkpoint: truncated manifest")?
+            .split('\t')
+            .collect();
+        if signature.len() != 3 || signature[0] != RTRL3_JOIN {
+            return Err("RTRL-3 checkpoint: unknown manifest schema".into());
+        }
+        let joint = read_regular(&root.join(MOR_JOINT_FILE), 4096)?;
+        let raw = read_regular(&root.join(RTRL3_CHECKPOINT_FILE), RTRL3_MAX_BODY)?;
+        if signature[1] != sha_hex(&joint) {
+            return Err("RTRL-3 checkpoint: sidecar is bound to another MOR snapshot".into());
+        }
+        if signature[2] != sha_hex(&raw) {
+            return Err("RTRL-3 checkpoint: body SHA-256 mismatch".into());
+        }
+        Self::decode_checkpoint(std::str::from_utf8(&raw)?)
+    }
+
+    fn decode_checkpoint(text: &str) -> Result<Self> {
+        let body = text
+            .strip_suffix("END\n")
+            .ok_or("RTRL-3 checkpoint: truncated body")?;
+        let mut lines = body.lines();
+        if lines.next() != Some(RTRL3_SCHEMA) {
+            return Err("RTRL-3 checkpoint: unknown body schema".into());
+        }
+        let c = fields(lines.next(), "C", 7)?;
+        let cfg = Rtrl3Config {
+            hidden: c[1].parse()?,
+            eligibility_rank: c[2].parse()?,
+            mixing_rank: c[3].parse()?,
+            learning_rate: parse_bits(c[4])?,
+            recurrent_clip_norm: parse_bits(c[5])?,
+            seed: c[6].parse()?,
+        };
+        // Rebuild the deterministic fixed coupling, then overwrite every
+        // trained or volatile field from the checkpoint.
+        let mut model = Self::new(cfg)?;
+        let (h, k) = (cfg.hidden, cfg.eligibility_rank);
+        let p = fields(lines.next(), "P", 4)?;
+        model.progress = Rtrl3Progress {
+            mor_steps: p[1].parse()?,
+            mor_parameter_changes: p[2].parse()?,
+            standalone_steps: p[3].parse()?,
+        };
+        if model.progress.mor_parameter_changes
+            > model.progress.mor_steps.saturating_mul((LOCAL * h) as u64)
+        {
+            return Err("RTRL-3 checkpoint: inconsistent step counters".into());
+        }
+        if fields(lines.next(), "X", 2)?[1] != model.coupling_identity() {
+            return Err("RTRL-3 checkpoint: fixed coupling identity mismatch".into());
+        }
+        for j in 0..h {
+            let l = fields(lines.next(), "L", 5)?;
+            if l[1].parse::<usize>()? != j {
+                return Err("RTRL-3 checkpoint: local coefficient index mismatch".into());
+            }
+            for (slot, field) in model.local[j].iter_mut().zip(&l[2..]) {
+                *slot = parse_bounded(field, 2.0)?;
+            }
+        }
+        let vector = |line: Option<&str>, tag: &str, len: usize, bound: f64| -> Result<Vec<f64>> {
+            fields(line, tag, len + 1)?[1..]
+                .iter()
+                .map(|f| parse_bounded(f, bound))
+                .collect()
+        };
+        let gain = vector(lines.next(), "G", BITS, 4.0)?;
+        let bias = vector(lines.next(), "B", BITS, 4.0)?;
+        model.head_gain.copy_from_slice(&gain);
+        model.head_bias.copy_from_slice(&bias);
+        model.h = vector(lines.next(), "H", h, 1.0)?;
+        let scalar = vector(lines.next(), "E", LOCAL, f64::MAX)?;
+        model.exact_scalar.copy_from_slice(&scalar);
+        for (index, factor) in model.factors.iter_mut().enumerate() {
+            let f = fields(lines.next(), "F", 3 + h + LOCAL * h)?;
+            if f[1].parse::<usize>()? != index || f[2].len() != 16 {
+                return Err("RTRL-3 checkpoint: malformed factor record".into());
+            }
+            let rng = u64::from_str_radix(f[2], 16)?;
+            if rng == 0 {
+                return Err("RTRL-3 checkpoint: degenerate factor RNG state".into());
+            }
+            factor.rng = Rng(rng);
+            let values: Vec<f64> = f[3..]
+                .iter()
+                .map(|field| parse_bits(field))
+                .collect::<Result<_>>()?;
+            factor.u.copy_from_slice(&values[..h]);
+            factor.v.copy_from_slice(&values[h..]);
+        }
+        debug_assert_eq!(model.factors.len(), k);
+        if lines.next().is_some() {
+            return Err("RTRL-3 checkpoint: trailing records".into());
+        }
+        Ok(model)
     }
 }
 

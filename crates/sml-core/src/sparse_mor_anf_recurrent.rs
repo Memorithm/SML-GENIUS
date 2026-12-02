@@ -10,7 +10,7 @@ use crate::{
     byte_factorization::ByteFactorization,
     elastic_ngram_paged_sha::{hex, Sha256},
     rtlr_elastic::RtlrElastic,
-    rtrl3_elastic::{ElasticRtrl3, MorRtrl3Update},
+    rtrl3_elastic::{ElasticRtrl3, MorRtrl3Update, RTRL3_MANIFEST_FILE},
     sparse_gradient_atlas::{SparseConfig, SparseGradientAtlas},
 };
 use std::{
@@ -737,7 +737,47 @@ impl MorAnfRecurrent {
         Ok((model, recurrence))
     }
 
+    /// Seal the MOR experts/router and the complete RTRL-3 recurrent state
+    /// (see [`ElasticRtrl3::checkpoint_mor`]) in one linked snapshot.
+    pub fn checkpoint_rtrl3(&mut self, root: &Path, recurrence: &ElasticRtrl3) -> Result<()> {
+        self.checkpoint_rtrl3_counters(recurrence)?;
+        self.checkpoint(root)?;
+        recurrence.checkpoint_mor(root)?;
+        Ok(())
+    }
+
+    fn checkpoint_rtrl3_counters(&self, recurrence: &ElasticRtrl3) -> Result<()> {
+        let progress = recurrence.progress();
+        if self.counters().recurrence_steps != progress.mor_steps
+            || self.counters().recurrent_parameter_updates != progress.mor_parameter_changes
+        {
+            return Err("RTRL-3 physical MOR/recurrent training counters diverge".into());
+        }
+        Ok(())
+    }
+
+    /// Full fail-closed restore of an RTRL-3 snapshot: the MOR experts and
+    /// gate are SHA-validated by the established opener, the RTRL-3 body is
+    /// bound to that exact ledger, and the step counters of both must agree.
+    /// A plain [`Self::reopen`] refuses such a snapshot rather than silently
+    /// falling back to the scalar recurrent head.
+    pub fn reopen_rtrl3(root: &Path, config: SparseConfig) -> Result<(Self, ElasticRtrl3)> {
+        let recurrence = ElasticRtrl3::reopen_mor(root)?;
+        let model = Self::reopen_unchecked(root, config)?;
+        model.checkpoint_rtrl3_counters(&recurrence)?;
+        Ok((model, recurrence))
+    }
+
     pub fn reopen(root: &Path, config: SparseConfig) -> Result<Self> {
+        if fs::symlink_metadata(root.join(RTRL3_MANIFEST_FILE)).is_ok() {
+            return Err(
+                "snapshot carries RTRL-3 recurrent state; reopen it with reopen_rtrl3".into(),
+            );
+        }
+        Self::reopen_unchecked(root, config)
+    }
+
+    fn reopen_unchecked(root: &Path, config: SparseConfig) -> Result<Self> {
         if config.pages < 2 {
             return Err("MOR needs at least two pages".into());
         }
@@ -1865,6 +1905,237 @@ mod paged_bptt_tests {
         drop(joined);
         fs::remove_dir_all(path_ref).unwrap();
         fs::remove_dir_all(path_joined).unwrap();
+    }
+
+    fn config_paged() -> SparseConfig {
+        SparseConfig {
+            pages: 32,
+            max_cached_pages: 3,
+            learning_rate: 0.25,
+        }
+    }
+
+    fn path(tag: &str) -> std::path::PathBuf {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!("sml-mor-{tag}-{}-{now}", std::process::id()))
+    }
+
+    fn copy_tree(from: &Path, to: &Path) {
+        fs::create_dir_all(to).unwrap();
+        for entry in fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let target = to.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy_tree(&entry.path(), &target);
+            } else {
+                fs::copy(entry.path(), target).unwrap();
+            }
+        }
+    }
+
+    fn rtrl3_multistate() -> ElasticRtrl3 {
+        use crate::rtrl3_elastic::Rtrl3Config;
+        ElasticRtrl3::for_mor(Rtrl3Config {
+            hidden: 8,
+            mixing_rank: 2,
+            eligibility_rank: 2,
+            learning_rate: 0.005,
+            recurrent_clip_norm: 1e30,
+            seed: 11,
+        })
+        .unwrap()
+    }
+
+    fn resign_rtrl3(root: &Path, body: &str) {
+        use crate::rtrl3_elastic::{RTRL3_CHECKPOINT_FILE, RTRL3_MANIFEST_FILE};
+        let sha = |bytes: &[u8]| {
+            let mut d = Sha256::default();
+            d.update(bytes);
+            hex(&d.finish())
+        };
+        let joint = fs::read(root.join("joint.sha256.tsv")).unwrap();
+        fs::write(root.join(RTRL3_CHECKPOINT_FILE), body).unwrap();
+        fs::write(
+            root.join(RTRL3_MANIFEST_FILE),
+            format!(
+                "RTRL3_MOR_JOIN_V1\t{}\t{}\n",
+                sha(&joint),
+                sha(body.as_bytes())
+            ),
+        )
+        .unwrap();
+    }
+
+    /// Issue #602: the full RTRL-3 state round-trips through the sealed MOR
+    /// snapshot, read-only evaluation is bit-identical, and continued
+    /// training resumes bit-exactly (RNG and UORO sketches included).
+    #[test]
+    fn rtrl3_checkpoint_roundtrip_is_bit_exact_for_eval_and_continued_training() {
+        let train = b"abaabbacacababbccbcabcabcbbacabaaacabbbbcabaaabbbcc";
+        let heldout = b"cabbacbacabcbbbacacbbaacbbcabcacabbacbacaaabbcabc";
+        let (mut model, root) = model();
+        let mut recurrent = rtrl3_multistate();
+        model
+            .train_document_rtrl3_paged(train, &mut recurrent)
+            .unwrap();
+        model.checkpoint_rtrl3(&root, &recurrent).unwrap();
+        let (mut reopened, reopened_recurrent) =
+            MorAnfRecurrent::reopen_rtrl3(&root, config_paged()).unwrap();
+        assert_eq!(reopened_recurrent.progress(), recurrent.progress());
+        assert_eq!(reopened.counters(), model.counters());
+
+        let (before, events) = model
+            .evaluate_document_rtrl3_paged(heldout, &recurrent)
+            .unwrap();
+        let (after, reopened_events) = reopened
+            .evaluate_document_rtrl3_paged(heldout, &reopened_recurrent)
+            .unwrap();
+        assert_eq!(events, reopened_events);
+        assert_eq!(before.to_bits(), after.to_bits());
+
+        // Continued training of the recurrent cell alone (standalone readout)
+        // must follow the identical stochastic trajectory.
+        let mut a = recurrent.clone();
+        let mut b = reopened_recurrent.clone();
+        let ma = a.train_document(heldout).unwrap();
+        let mb = b.train_document(heldout).unwrap();
+        assert_eq!(ma.logloss_bits.to_bits(), mb.logloss_bits.to_bits());
+        assert_eq!(
+            a.evaluate_document(train).unwrap().0.to_bits(),
+            b.evaluate_document(train).unwrap().0.to_bits()
+        );
+
+        // Continued MOR training: the same restored experts/router (an
+        // independent copy of the sealed snapshot) driven by the restored
+        // RTRL-3 state and by the original in-memory state stay identical.
+        drop(reopened);
+        let copy = path("rtrl3-copy");
+        copy_tree(&root, &copy);
+        let (mut left, _) = MorAnfRecurrent::reopen_rtrl3(&copy, config_paged()).unwrap();
+        let (mut right, mut restored) =
+            MorAnfRecurrent::reopen_rtrl3(&root, config_paged()).unwrap();
+        let mut original = recurrent.clone();
+        let (la, _, _) = left
+            .train_document_rtrl3_paged(heldout, &mut original)
+            .unwrap();
+        let (lb, _, _) = right
+            .train_document_rtrl3_paged(heldout, &mut restored)
+            .unwrap();
+        assert_eq!(la.to_bits(), lb.to_bits());
+        assert_eq!(original.progress(), restored.progress());
+        assert_eq!(
+            left.evaluate_document_rtrl3_paged(train, &original)
+                .unwrap()
+                .0
+                .to_bits(),
+            right
+                .evaluate_document_rtrl3_paged(train, &restored)
+                .unwrap()
+                .0
+                .to_bits()
+        );
+        drop((left, right));
+        fs::remove_dir_all(copy).unwrap();
+        drop(model);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Issue #602: every malformed, replayed or mismatched RTRL-3 sidecar is
+    /// refused, and a plain reopen never silently drops the RTRL-3 state.
+    #[test]
+    fn rtrl3_checkpoint_rejects_tampering_replay_and_silent_fallback() {
+        use crate::rtrl3_elastic::{RTRL3_CHECKPOINT_FILE, RTRL3_MANIFEST_FILE};
+        let text = b"abaabbacacababbccbcabcabcbbacabaaacabbbbcabaaabbbcc";
+        let (mut mor, root) = model();
+        let mut recurrent = rtrl3_multistate();
+        mor.train_document_rtrl3_paged(text, &mut recurrent)
+            .unwrap();
+        mor.checkpoint_rtrl3(&root, &recurrent).unwrap();
+        let reopen = || MorAnfRecurrent::reopen_rtrl3(&root, config_paged());
+        assert!(reopen().is_ok());
+        assert!(
+            MorAnfRecurrent::reopen(&root, config_paged()).is_err(),
+            "plain reopen must not fall back to the scalar head"
+        );
+        // Checkpoint files are never overwritten.
+        assert!(recurrent.checkpoint_mor(&root).is_err());
+
+        let body_path = root.join(RTRL3_CHECKPOINT_FILE);
+        let manifest_path = root.join(RTRL3_MANIFEST_FILE);
+        let body = fs::read_to_string(&body_path).unwrap();
+        let manifest = fs::read(&manifest_path).unwrap();
+        let restore = || {
+            fs::write(&body_path, &body).unwrap();
+            fs::write(&manifest_path, &manifest).unwrap();
+        };
+
+        // Altered byte, truncation and missing files are caught by the SHA.
+        let mut flipped = body.clone().into_bytes();
+        flipped[body.len() / 2] ^= 1;
+        fs::write(&body_path, flipped).unwrap();
+        assert!(reopen().is_err());
+        fs::write(&body_path, &body[..body.len() - 10]).unwrap();
+        assert!(reopen().is_err());
+        fs::remove_file(&body_path).unwrap();
+        assert!(reopen().is_err());
+        restore();
+        fs::remove_file(&manifest_path).unwrap();
+        assert!(reopen().is_err());
+        restore();
+
+        // Re-signed bodies are still parsed fail-closed.
+        let cases = [
+            body.replacen("RTRL3_MOR_FULL_V1", "RTRL3_MOR_FULL_V2", 1),
+            body.replacen("\nC\t8\t", "\nC\t9\t", 1),
+            body.replacen("\nEND\n", "\n", 1),
+            body.replacen("\nEND\n", "\nL\t8\t0\t0\t0\nEND\n", 1),
+            {
+                let start = body.find("\nH\t").unwrap() + 3;
+                let mut b = body.clone();
+                b.replace_range(start..start + 16, &format!("{:016x}", f64::NAN.to_bits()));
+                b
+            },
+            {
+                let start = body.find("\nX\t").unwrap() + 3;
+                let mut b = body.clone();
+                b.replace_range(start..start + 4, "0000");
+                b
+            },
+        ];
+        for (i, case) in cases.iter().enumerate() {
+            assert_ne!(case, &body, "case {i} did not change the body");
+            resign_rtrl3(&root, case);
+            assert!(reopen().is_err(), "re-signed case {i} was admitted");
+            restore();
+        }
+        assert!(reopen().is_ok());
+
+        // A sidecar replayed from another snapshot is bound to another ledger.
+        let (mut other, other_root) = model();
+        let mut other_recurrent = rtrl3_multistate();
+        other
+            .train_document_rtrl3_paged(b"cbacbacbbbacabcabcabacbabcbacbabca", &mut other_recurrent)
+            .unwrap();
+        other
+            .checkpoint_rtrl3(&other_root, &other_recurrent)
+            .unwrap();
+        fs::copy(other_root.join(RTRL3_CHECKPOINT_FILE), &body_path).unwrap();
+        fs::copy(other_root.join(RTRL3_MANIFEST_FILE), &manifest_path).unwrap();
+        assert!(reopen().is_err());
+        restore();
+
+        // Divergent training counters are refused before anything is written.
+        mor.train_document(text).unwrap();
+        let fresh = path("rtrl3-diverged");
+        fs::create_dir_all(&fresh).unwrap();
+        assert!(mor.checkpoint_rtrl3(&fresh, &recurrent).is_err());
+        drop((mor, other));
+        fs::remove_dir_all(root).unwrap();
+        fs::remove_dir_all(other_root).unwrap();
+        fs::remove_dir_all(fresh).unwrap();
     }
 
     #[test]

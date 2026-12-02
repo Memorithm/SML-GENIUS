@@ -449,6 +449,21 @@ fn execute(
         } else {
             model.checkpoint(output)?;
         }
+    } else if let Some(ref state) = rtrl3 {
+        // Issue #602: seal the complete RTRL-3 state with the MOR snapshot and
+        // fail closed unless experts, gate and recurrence reopen identically.
+        model.checkpoint_rtrl3(output, state)?;
+        let (mut restored, recurrent) = MorAnfRecurrent::reopen_rtrl3(output, config)?;
+        if restored.counters() != model.counters() || recurrent.progress() != state.progress() {
+            return Err("RTRL-3 checkpoint roundtrip counters mismatch".into());
+        }
+        let probe = b"rtrl3-independent-restored-inference-probe";
+        let (original, count) = model.evaluate_document_rtrl3_paged(probe, state)?;
+        let (reloaded, count_reloaded) =
+            restored.evaluate_document_rtrl3_paged(probe, &recurrent)?;
+        if original.to_bits() != reloaded.to_bits() || count != count_reloaded {
+            return Err("RTRL-3 checkpoint inference roundtrip mismatch".into());
+        }
     } else {
         model.checkpoint(output)?;
     }
