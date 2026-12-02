@@ -17,18 +17,20 @@ use sml_core::{
     PageId,
 };
 
+// Public deterministic PRNG stream selectors for reproducible experiments;
+// not cryptographic material. Keep all values and seed mixing unchanged.
 const WIDTHS: [usize; 7] = [8, 16, 32, 64, 128, 256, 1024];
 const SELECTORS: [usize; 4] = [0, 1, 2, 3];
-const HIDDEN_SALT: u64 = 0xA6B1_1001_51ED_0001;
-const NOISE_SALT: u64 = 0xA6B1_1002_51ED_0002;
-const VAL_SALT: u64 = 0xA6B1_1003_51ED_0003;
-const TEST_SALT: u64 = 0xA6B1_1004_51ED_0004;
+const HIDDEN_STREAM_TAG: u64 = 0xA6B1_1001_51ED_0001;
+const NOISE_STREAM_TAG: u64 = 0xA6B1_1002_51ED_0002;
+const VAL_STREAM_TAG: u64 = 0xA6B1_1003_51ED_0003;
+const TEST_STREAM_TAG: u64 = 0xA6B1_1004_51ED_0004;
 const SEEDS: usize = 3;
 const VAL_RANDOM: usize = 512;
 const TEST_RANDOM: usize = 4096;
 
-fn seed(width: usize, index: usize, salt: u64) -> u64 {
-    (index as u64 + 1).wrapping_mul(0xd134_2543_de82_ef95) ^ width as u64 ^ salt
+fn seed(width: usize, index: usize, stream_tag: u64) -> u64 {
+    (index as u64 + 1).wrapping_mul(0xd134_2543_de82_ef95) ^ width as u64 ^ stream_tag
 }
 
 fn learner_budget() -> WideAnchorLearnLimits {
@@ -43,7 +45,7 @@ fn gate_budget() -> WideAnfLimits {
 /// receives just its Boolean membership callback and the public selectors.
 /// Each selector gates one nonempty positive-literal monomial.
 fn teacher_terms(width: usize, index: usize) -> Vec<Vec<usize>> {
-    let mut rng = SplitMix64::new(seed(width, index, HIDDEN_SALT));
+    let mut rng = SplitMix64::new(seed(width, index, HIDDEN_STREAM_TAG));
     let available = width - SELECTORS.len();
     (0..SELECTORS.len())
         .map(|selector| {
@@ -164,8 +166,12 @@ fn negative_control(width: usize) -> Result<(), Box<dyn Error>> {
         gate_budget(),
         |query| unsupported.evaluate_scalar(query).map_err(Into::into),
     )?;
-    let (errors, val_samples) =
-        validate(&unsupported, &fitted.gate, width, seed(width, 0, VAL_SALT))?;
+    let (errors, val_samples) = validate(
+        &unsupported,
+        &fitted.gate,
+        width,
+        seed(width, 0, VAL_STREAM_TAG),
+    )?;
     println!(
         "WIDE_LEARN_NEGATIVE,width={width},extra_monomial=selector0_AND_selector1,fit_was_possible=true,validation_errors={errors},validation_samples={val_samples},accepted={},oracle=PASS",
         errors == 0
@@ -259,7 +265,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             for noisy in [false, true] {
                 let panel = if noisy { "noise_1_in_16" } else { "clean" };
                 let repetitions = if noisy { 15 } else { 1 };
-                let mut noise_rng = SplitMix64::new(seed(width, index, NOISE_SALT));
+                let mut noise_rng = SplitMix64::new(seed(width, index, NOISE_STREAM_TAG));
                 let mut flipped_training_labels = 0usize;
                 let start = Instant::now();
                 // This closure is the only observation surface. In
@@ -280,8 +286,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                     },
                 )?;
                 let fit_ms = start.elapsed().as_secs_f64() * 1000.0;
-                let (validation_errors, validation_samples) =
-                    validate(&oracle, &learned.gate, width, seed(width, index, VAL_SALT))?;
+                let (validation_errors, validation_samples) = validate(
+                    &oracle,
+                    &learned.gate,
+                    width,
+                    seed(width, index, VAL_STREAM_TAG),
+                )?;
                 let structural_exact = learned.learned_monomials == truth;
                 println!(
                     "WIDE_LEARN_FROZEN,width={width},seed={index},panel={panel},method=anchored_adaptive_group_testing,terms=4,recovered_terms={},hidden_literals={},query_logical={},query_physical={},train_noise_flips={},validation_errors={validation_errors},validation_samples={validation_samples},structure_exact={structural_exact},backend={:?},payload_bytes={},scratch_words={},fit_ms={fit_ms:.6},accepted={}",
@@ -333,7 +343,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             &row.teacher,
             &row.model.gate,
             row.width,
-            seed(row.width, row.index, TEST_SALT),
+            seed(row.width, row.index, TEST_STREAM_TAG),
         )?;
         let true_monomials = row.model.learned_monomials == row.truth;
         let accepted = row.validation_errors == 0;

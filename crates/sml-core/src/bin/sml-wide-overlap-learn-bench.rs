@@ -18,15 +18,17 @@ use sml_core::{
     PageId,
 };
 
+// Public deterministic PRNG stream selectors for reproducible experiments;
+// not cryptographic material. Keep all values and seed mixing unchanged.
 const WIDTHS: [usize; 7] = [8, 16, 32, 64, 128, 256, 1024];
 const FAMILIES: [Family; 3] = [Family::Star4, Family::Chain3, Family::Nested2];
 const SEEDS: usize = 3;
-const HIDDEN_SALT: u64 = 0xA6B1_3001_51ED_0001;
-const NOISE_SALT: u64 = 0xA6B1_3002_51ED_0002;
-const VAL_SALT: u64 = 0xA6B1_3003_51ED_0003;
-const TEST_SALT: u64 = 0xA6B1_3004_51ED_0004;
-const PROPOSE_SALT: u64 = 0xA6B1_3005_51ED_0005;
-const SBG_SALT: u64 = 0xA6B1_3006_51ED_0006;
+const HIDDEN_STREAM_TAG: u64 = 0xA6B1_3001_51ED_0001;
+const NOISE_STREAM_TAG: u64 = 0xA6B1_3002_51ED_0002;
+const VAL_STREAM_TAG: u64 = 0xA6B1_3003_51ED_0003;
+const TEST_STREAM_TAG: u64 = 0xA6B1_3004_51ED_0004;
+const PROPOSE_STREAM_TAG: u64 = 0xA6B1_3005_51ED_0005;
+const SBG_STREAM_TAG: u64 = 0xA6B1_3006_51ED_0006;
 const VAL_RANDOM: usize = 512;
 const VAL_STRUCTURED: usize = 32;
 const TEST_RANDOM: usize = 4096;
@@ -62,11 +64,11 @@ impl Family {
     }
 }
 
-fn seed(width: usize, family: Family, index: usize, salt: u64) -> u64 {
+fn seed(width: usize, family: Family, index: usize, stream_tag: u64) -> u64 {
     (index as u64 + 1).wrapping_mul(0xd134_2543_de82_ef95)
         ^ (family.index() as u64 + 1).wrapping_mul(0xbf58_476d_1ce4_e5b9)
         ^ width as u64
-        ^ salt
+        ^ stream_tag
 }
 
 fn learner_limits() -> OverlapLearnLimits {
@@ -95,7 +97,7 @@ fn role_supports(width: usize, family: Family) -> Vec<Vec<usize>> {
 /// the training code, which gets only oracle query input/output pairs.
 fn permuted_roles(width: usize, family: Family, index: usize) -> Vec<usize> {
     let mut permutation = (0..width).collect::<Vec<_>>();
-    let mut rng = SplitMix64::new(seed(width, family, index, HIDDEN_SALT));
+    let mut rng = SplitMix64::new(seed(width, family, index, HIDDEN_STREAM_TAG));
     for i in (1..width).rev() {
         let j = rng.below(i + 1);
         permutation.swap(i, j);
@@ -233,7 +235,7 @@ fn negative_control(width: usize) -> Result<bool, Box<dyn Error>> {
     let fit = fit_overlap_sparse(
         width,
         1,
-        seed(width, family, 0, PROPOSE_SALT),
+        seed(width, family, 0, PROPOSE_STREAM_TAG),
         learner_limits(),
         gate_limits(),
         |input| original.evaluate_scalar(input).map_err(Into::into),
@@ -251,7 +253,7 @@ fn negative_control(width: usize) -> Result<bool, Box<dyn Error>> {
                 &candidate.gate,
                 width,
                 &terms,
-                seed(width, family, 0, VAL_SALT),
+                seed(width, family, 0, VAL_STREAM_TAG),
             )?;
             println!(
                 "A6_WL3_NEGATIVE,width={width},family=star4_plus_degree6,fit_rejected=false,validation_errors=Some({val_errors}),validation_samples={val_samples},accepted={},found_terms={}",
@@ -297,7 +299,7 @@ fn replay_learned_sbg(frozen: &[Frozen]) -> Result<usize, Box<dyn Error>> {
         request_precision_escalation: false,
         hysteresis_retained_previous_primary: false,
     };
-    let mut rng = SplitMix64::new(seed(1024, Family::Star4, 0, SBG_SALT));
+    let mut rng = SplitMix64::new(seed(1024, Family::Star4, 0, SBG_STREAM_TAG));
     let mut disagreed = 0usize;
     for case in 0..16 {
         let mut input = (0..1024)
@@ -349,13 +351,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                 for noisy in [false, true] {
                     let panel = if noisy { "noise_1_in_16" } else { "clean" };
                     let repetitions = if noisy { 21 } else { 1 };
-                    let mut noise_rng = SplitMix64::new(seed(width, family, index, NOISE_SALT));
+                    let mut noise_rng =
+                        SplitMix64::new(seed(width, family, index, NOISE_STREAM_TAG));
                     let mut flipped = 0usize;
                     let start = Instant::now();
                     let attempt = fit_overlap_sparse(
                         width,
                         repetitions,
-                        seed(width, family, index, PROPOSE_SALT),
+                        seed(width, family, index, PROPOSE_STREAM_TAG),
                         learner_limits(),
                         gate_limits(),
                         |q| {
@@ -376,7 +379,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                             &fit.gate,
                             width,
                             &true_terms,
-                            seed(width, family, index, VAL_SALT),
+                            seed(width, family, index, VAL_STREAM_TAG),
                         )?;
                         (Some(errors), count)
                     } else {
@@ -442,7 +445,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 &row.original,
                 &fit.gate,
                 row.width,
-                seed(row.width, row.family, row.index, TEST_SALT),
+                seed(row.width, row.family, row.index, TEST_STREAM_TAG),
             )?;
             let exhaustive = if row.width == 8 {
                 Some(exhaustive_k8(&row.original, &fit.gate)?)

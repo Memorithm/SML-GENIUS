@@ -154,12 +154,12 @@ fn next_batch(
     first: Option<&BitwiseCircuit>,
     second: Option<&BitwiseCircuit>,
     count: usize,
-    salt: u16,
+    permutation_offset: u16,
 ) -> Vec<u16> {
     let mut disagreements = Vec::new();
     let mut exploration = Vec::new();
     for index in 0..DOMAIN {
-        let packed = permuted(index as u16, salt);
+        let packed = permuted(index as u16, permutation_offset);
         if is_holdout(packed) || known.contains_key(&packed) {
             continue;
         }

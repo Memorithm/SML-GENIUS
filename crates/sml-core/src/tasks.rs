@@ -348,8 +348,9 @@ fn validate_distractor_count(distractors: usize) -> Result<(), TaskError> {
     Ok(())
 }
 
-fn deterministic_bit(case_id: u64, salt: u64) -> bool {
-    mix64(case_id ^ salt.wrapping_mul(0x9e37_79b9_7f4a_7c15)) & 1 != 0
+// Public deterministic task generator, not a cryptographic primitive.
+fn deterministic_bit(case_id: u64, sample_index: u64) -> bool {
+    mix64(case_id ^ sample_index.wrapping_mul(0x9e37_79b9_7f4a_7c15)) & 1 != 0
 }
 
 fn mix64(mut value: u64) -> u64 {

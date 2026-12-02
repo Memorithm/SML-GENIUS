@@ -11,6 +11,8 @@ use sml_core::{
 };
 use std::error::Error;
 
+// Public deterministic PRNG stream selectors for reproducible experiments;
+// not cryptographic material. Keep all values and seed mixing unchanged.
 const WIDTHS: [usize; 5] = [8, 16, 32, 64, 128];
 const TRAIN: usize = 512;
 const TEST: usize = 512;
@@ -18,10 +20,10 @@ const MAX_TRIPLES: usize = 350_000;
 const MAX_MISSING: usize = 100_000;
 const CONFIDENCE: f64 = 0.90;
 const MAX_MISMATCH: f64 = 0.125;
-const ROLE_SALT: u64 = 0xa615_0001_51ed_0001;
-const TRAIN_SALT: u64 = 0xa615_0002_51ed_0002;
-const NOISE_SALT: u64 = 0xa615_0003_51ed_0003;
-const TEST_SALT: u64 = 0xa615_0004_51ed_0004;
+const ROLE_STREAM_TAG: u64 = 0xa615_0001_51ed_0001;
+const TRAIN_STREAM_TAG: u64 = 0xa615_0002_51ed_0002;
+const NOISE_STREAM_TAG: u64 = 0xa615_0003_51ed_0003;
+const TEST_STREAM_TAG: u64 = 0xa615_0004_51ed_0004;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Scenario {
@@ -96,15 +98,15 @@ impl Metrics {
     }
 }
 
-fn seed(width: usize, index: usize, family: usize, salt: u64) -> u64 {
+fn seed(width: usize, index: usize, family: usize, stream_tag: u64) -> u64 {
     (width as u64).wrapping_mul(0xd134_2543_de82_ef95)
         ^ ((index + 1) as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9)
         ^ ((family + 1) as u64).wrapping_mul(0x94d0_49bb_1331_11eb)
-        ^ salt
+        ^ stream_tag
 }
 
 fn roles(width: usize, index: usize) -> [usize; 8] {
-    let mut rng = SplitMix64::new(seed(width, index, 0, ROLE_SALT));
+    let mut rng = SplitMix64::new(seed(width, index, 0, ROLE_STREAM_TAG));
     let mut positions = (0..width).collect::<Vec<_>>();
     for i in (1..width).rev() {
         let j = rng.below(i + 1);
@@ -188,8 +190,8 @@ fn fit_one(
         PassiveCommittee::new(bank(width, &r), vec![4.0, 2.0, 2.0, 1.0], 1.0 / 16.0, TRAIN)?;
     let mut pair = AnfPairSupportGuard::new(width, TRAIN, 600_000, 8192)?;
     let mut triple = AnfTripleSupportGuard::new(width, TRAIN, MAX_TRIPLES, MAX_MISSING)?;
-    let mut rng = SplitMix64::new(seed(width, seed_id, scenario.family(), TRAIN_SALT));
-    let mut noise_rng = SplitMix64::new(seed(width, seed_id, scenario.family(), NOISE_SALT));
+    let mut rng = SplitMix64::new(seed(width, seed_id, scenario.family(), TRAIN_STREAM_TAG));
+    let mut noise_rng = SplitMix64::new(seed(width, seed_id, scenario.family(), NOISE_STREAM_TAG));
     let mut flips = 0usize;
     let mut seen_hidden_ones = false;
     let mut patterns = vec![false; (1 << scenario.family()) - 1];
@@ -252,7 +254,7 @@ fn test_one(frozen: &Frozen) -> Result<Metrics, Box<dyn Error>> {
         frozen.width,
         frozen.seed_id,
         frozen.scenario.family(),
-        TEST_SALT,
+        TEST_STREAM_TAG,
     ));
     let mut metrics = Metrics::default();
     for step in 0..TEST {
@@ -443,7 +445,7 @@ mod tests {
     fn frozen_training_never_contains_hidden_all_ones() {
         for scenario in Scenario::all() {
             let roles = roles(8, 0);
-            let mut rng = SplitMix64::new(seed(8, 0, scenario.family(), TRAIN_SALT));
+            let mut rng = SplitMix64::new(seed(8, 0, scenario.family(), TRAIN_STREAM_TAG));
             for step in 0..TRAIN {
                 let input = input_for(&mut rng, 8, &roles, scenario, step, true);
                 assert!(
