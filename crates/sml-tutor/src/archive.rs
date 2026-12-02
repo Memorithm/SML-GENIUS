@@ -133,7 +133,13 @@ pub fn pack(dir: &Path, out: &Path) -> Result<Digest, ArchiveError> {
     }
     let names = members(dir)?;
     let partial = sibling(out, "partial")?;
-    let result = write_archive(dir, &names, &partial).and_then(|trailer| {
+    // Exclusive creation: a pre-existing (or symlinked) staging path is
+    // refused and never reused or removed, since this call does not own it.
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&partial)?;
+    let result = write_archive(dir, &names, file).and_then(|trailer| {
         fs::hard_link(&partial, out)?;
         sync_parent(out)?;
         Ok(trailer)
@@ -142,11 +148,7 @@ pub fn pack(dir: &Path, out: &Path) -> Result<Digest, ArchiveError> {
     result
 }
 
-fn write_archive(dir: &Path, names: &[String], path: &Path) -> Result<Digest, ArchiveError> {
-    let file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)?;
+fn write_archive(dir: &Path, names: &[String], file: File) -> Result<Digest, ArchiveError> {
     let mut w = Hashing {
         inner: io::BufWriter::new(file),
         sha: Sha256::default(),
@@ -284,6 +286,9 @@ pub fn unpack(archive: &Path, dest: &Path) -> Result<usize, ArchiveError> {
         return Err(ArchiveError::Refused("destination exists".into()));
     }
     let staging = sibling(dest, "unpack")?;
+    // Exclusive creation: `create_dir` fails on any existing path, including a
+    // symlink, so a planted staging directory is never reused or removed.
+    fs::create_dir(&staging)?;
     let result = restore_into(&files, &staging).and_then(|()| {
         if fs::symlink_metadata(dest).is_ok() {
             return Err(ArchiveError::Refused("destination exists".into()));
@@ -299,7 +304,6 @@ pub fn unpack(archive: &Path, dest: &Path) -> Result<usize, ArchiveError> {
 }
 
 fn restore_into(files: &Members, root: &Path) -> Result<(), ArchiveError> {
-    fs::create_dir_all(root)?;
     let mut dirs = vec![root.to_path_buf()];
     for (name, bytes) in files {
         let path = root.join(safe_rel(name)?);
@@ -407,6 +411,43 @@ mod tests {
             pack(&src, &t.join("a")),
             Err(ArchiveError::Refused(_))
         ));
+    }
+
+    #[test]
+    fn planted_staging_paths_are_refused_and_left_untouched() {
+        let t = tmp("staging");
+        let src = t.join("src");
+        tree(&src);
+        let a = t.join("cycle.smlpack");
+        pack(&src, &a).unwrap();
+
+        // A pre-existing staging directory is neither reused nor removed.
+        let back = t.join("back");
+        let planted = sibling(&back, "unpack").unwrap();
+        fs::create_dir(&planted).unwrap();
+        fs::write(planted.join("extra"), b"not in archive").unwrap();
+        assert!(unpack(&a, &back).is_err());
+        assert!(fs::symlink_metadata(&back).is_err(), "dest must not appear");
+        assert_eq!(fs::read(planted.join("extra")).unwrap(), b"not in archive");
+        fs::remove_dir_all(&planted).unwrap();
+
+        // A staging symlink is never followed, so nothing is written outside.
+        let outside = t.join("outside");
+        fs::create_dir(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, &planted).unwrap();
+        assert!(unpack(&a, &back).is_err());
+        assert!(fs::symlink_metadata(&back).is_err(), "dest must not appear");
+        assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+        fs::remove_file(&planted).unwrap();
+        assert_eq!(unpack(&a, &back).unwrap(), 4);
+
+        // Same for a planted pack staging file.
+        let out = t.join("second.smlpack");
+        let partial = sibling(&out, "partial").unwrap();
+        fs::write(&partial, b"foreign").unwrap();
+        assert!(pack(&src, &out).is_err());
+        assert!(fs::symlink_metadata(&out).is_err());
+        assert_eq!(fs::read(&partial).unwrap(), b"foreign");
     }
 
     #[test]
