@@ -25,6 +25,10 @@ const BUCKETS: usize = 256;
 const GATE_FEATURES: usize = 4;
 const VERSION: &str = "SML_MOR_ANF_RTRL_V1";
 const ROUTER_LR: f64 = 0.04;
+/// Optional final record of `mor_anf_head.tsv` naming a recurrence that is
+/// not the scalar head. It lives inside the SHA-bound head, so deleting the
+/// RTRL-3 sidecar or manifest can never turn the snapshot into a scalar one.
+const RECURRENCE_KIND_RTRL3: &str = "K\tRTRL3_MOR_FULL_V1";
 const RECURRENT_LR: f64 = 0.005;
 
 fn mix(mut x: u64) -> u64 {
@@ -655,7 +659,7 @@ impl MorAnfRecurrent {
         Ok((loss, events))
     }
 
-    fn encode_head(&self) -> String {
+    fn encode_head(&self, rtrl3: bool) -> String {
         let c = self.head.counters;
         let mut out = format!(
             "{VERSION}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
@@ -686,18 +690,26 @@ impl MorAnfRecurrent {
                 self.head.touched[i]
             ));
         }
+        if rtrl3 {
+            out.push_str(RECURRENCE_KIND_RTRL3);
+            out.push('\n');
+        }
         out
     }
 
     /// Paired SHA ledger binds router/recurrence weights to exact atlas
     /// snapshot. A mid-write interruption invalidates rather than resuming.
     pub fn checkpoint(&mut self, root: &Path) -> Result<()> {
+        self.checkpoint_kind(root, false)
+    }
+
+    fn checkpoint_kind(&mut self, root: &Path, rtrl3: bool) -> Result<()> {
         self.atlas.checkpoint(root)?;
         let mut head = OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(root.join("mor_anf_head.tsv"))?;
-        head.write_all(self.encode_head().as_bytes())?;
+        head.write_all(self.encode_head(rtrl3).as_bytes())?;
         head.sync_all()?;
         let weights_sha = hash_file(&root.join("mor_anf_head.tsv"))?;
         let atlas_sha = hash_file(&root.join("snapshot.tsv"))?;
@@ -741,7 +753,9 @@ impl MorAnfRecurrent {
     /// (see [`ElasticRtrl3::checkpoint_mor`]) in one linked snapshot.
     pub fn checkpoint_rtrl3(&mut self, root: &Path, recurrence: &ElasticRtrl3) -> Result<()> {
         self.checkpoint_rtrl3_counters(recurrence)?;
-        self.checkpoint(root)?;
+        // The RTRL-3 kind is sealed in the SHA-bound head *before* the sidecar
+        // exists: an interrupted or stripped snapshot then fails closed.
+        self.checkpoint_kind(root, true)?;
         recurrence.checkpoint_mor(root)?;
         Ok(())
     }
@@ -762,22 +776,27 @@ impl MorAnfRecurrent {
     /// A plain [`Self::reopen`] refuses such a snapshot rather than silently
     /// falling back to the scalar recurrent head.
     pub fn reopen_rtrl3(root: &Path, config: SparseConfig) -> Result<(Self, ElasticRtrl3)> {
+        let (model, rtrl3) = Self::reopen_unchecked(root, config)?;
+        if !rtrl3 {
+            return Err("snapshot head does not declare RTRL-3 recurrent state".into());
+        }
         let recurrence = ElasticRtrl3::reopen_mor(root)?;
-        let model = Self::reopen_unchecked(root, config)?;
         model.checkpoint_rtrl3_counters(&recurrence)?;
         Ok((model, recurrence))
     }
 
     pub fn reopen(root: &Path, config: SparseConfig) -> Result<Self> {
-        if fs::symlink_metadata(root.join(RTRL3_MANIFEST_FILE)).is_ok() {
+        let (model, rtrl3) = Self::reopen_unchecked(root, config)?;
+        if rtrl3 || fs::symlink_metadata(root.join(RTRL3_MANIFEST_FILE)).is_ok() {
             return Err(
                 "snapshot carries RTRL-3 recurrent state; reopen it with reopen_rtrl3".into(),
             );
         }
-        Self::reopen_unchecked(root, config)
+        Ok(model)
     }
 
-    fn reopen_unchecked(root: &Path, config: SparseConfig) -> Result<Self> {
+    /// Returns the model and whether its sealed head declares RTRL-3 state.
+    fn reopen_unchecked(root: &Path, config: SparseConfig) -> Result<(Self, bool)> {
         if config.pages < 2 {
             return Err("MOR needs at least two pages".into());
         }
@@ -845,6 +864,11 @@ impl MorAnfRecurrent {
             }
             unique += u64::from(head.touched[idx].count_ones());
         }
+        let rtrl3 = match lines.next() {
+            None => false,
+            Some(RECURRENCE_KIND_RTRL3) => true,
+            Some(_) => return Err("unknown MOR head trailing record".into()),
+        };
         if lines.next().is_some()
             || unique != head.counters.unique_router_parameters
             || head.counters.routed_expert_updates != head.counters.supervised_target_bits * 2
@@ -852,7 +876,7 @@ impl MorAnfRecurrent {
         {
             return Err("router accounting mismatch".into());
         }
-        Ok(Self { atlas, head })
+        Ok((Self { atlas, head }, rtrl3))
     }
 }
 
@@ -2084,6 +2108,14 @@ mod paged_bptt_tests {
         restore();
         fs::remove_file(&manifest_path).unwrap();
         assert!(reopen().is_err());
+        // Review finding on #1114: a stripped (or never published) RTRL-3
+        // manifest/body must not let plain reopen fall back to the scalar
+        // head, because the RTRL-3 kind is sealed inside the SHA-bound head.
+        fs::remove_file(&body_path).unwrap();
+        assert!(
+            MorAnfRecurrent::reopen(&root, config_paged()).is_err(),
+            "stripped RTRL-3 snapshot must not reopen as scalar"
+        );
         restore();
 
         // Re-signed bodies are still parsed fail-closed.
@@ -2126,6 +2158,21 @@ mod paged_bptt_tests {
         fs::copy(other_root.join(RTRL3_MANIFEST_FILE), &manifest_path).unwrap();
         assert!(reopen().is_err());
         restore();
+
+        // Interrupted checkpoint: the MOR snapshot is sealed as RTRL-3 but the
+        // sidecar was never published. Neither opener admits it.
+        let (mut interrupted, interrupted_root) = model();
+        let mut interrupted_recurrent = rtrl3_multistate();
+        interrupted
+            .train_document_rtrl3_paged(text, &mut interrupted_recurrent)
+            .unwrap();
+        interrupted
+            .checkpoint_kind(&interrupted_root, true)
+            .unwrap();
+        assert!(MorAnfRecurrent::reopen(&interrupted_root, config_paged()).is_err());
+        assert!(MorAnfRecurrent::reopen_rtrl3(&interrupted_root, config_paged()).is_err());
+        drop(interrupted);
+        fs::remove_dir_all(interrupted_root).unwrap();
 
         // Divergent training counters are refused before anything is written.
         mor.train_document(text).unwrap();
@@ -2186,7 +2233,7 @@ mod paged_bptt_tests {
         assert_eq!(stats.predicted_bytes, old_events);
         assert_eq!(stats.clipped_steps, 0);
         assert_eq!(old.counters(), evolved.counters());
-        assert_eq!(old.encode_head(), evolved.encode_head());
+        assert_eq!(old.encode_head(false), evolved.encode_head(false));
         let (old_eval, _) = old.evaluate_document(sample).unwrap();
         let (new_eval, _) = evolved.evaluate_document(sample).unwrap();
         assert!((old_eval - new_eval).abs() < 1e-12);
