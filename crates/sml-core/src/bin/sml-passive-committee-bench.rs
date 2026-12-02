@@ -13,6 +13,8 @@ use sml_core::{
     toy_tasks::SplitMix64,
 };
 
+// Public deterministic PRNG stream selectors for reproducible experiments;
+// not cryptographic material. Keep all values and seed mixing unchanged.
 const WIDTHS: [usize; 7] = [8, 16, 32, 64, 128, 256, 1024];
 const SEEDS: usize = 3;
 const TEACHERS: usize = 4;
@@ -21,11 +23,11 @@ const OOD: usize = 2048;
 const ASSUMED_NOISE: f64 = 1.0 / 16.0;
 const CONFIDENCE: f64 = 0.90;
 const ADEQUACY_MAX_MISMATCH: f64 = 1.0 / 8.0;
-const ROLES_SALT: u64 = 0xA6B1_5001_51ED_0001;
-const TRAIN_SALT: u64 = 0xA6B1_5002_51ED_0002;
-const LABEL_SALT: u64 = 0xA6B1_5003_51ED_0003;
-const TEST_SALT: u64 = 0xA6B1_5004_51ED_0004;
-const NEGATIVE_SALT: u64 = 0xA6B1_5005_51ED_0005;
+const ROLES_STREAM_TAG: u64 = 0xA6B1_5001_51ED_0001;
+const TRAIN_STREAM_TAG: u64 = 0xA6B1_5002_51ED_0002;
+const LABEL_STREAM_TAG: u64 = 0xA6B1_5003_51ED_0003;
+const TEST_STREAM_TAG: u64 = 0xA6B1_5004_51ED_0004;
+const NEGATIVE_STREAM_TAG: u64 = 0xA6B1_5005_51ED_0005;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Visibility {
@@ -79,21 +81,21 @@ impl Panel {
     }
 }
 
-fn mixed_seed(width: usize, seed: usize, salt: u64) -> u64 {
-    (seed as u64 + 1).wrapping_mul(0xd134_2543_de82_ef95) ^ width as u64 ^ salt
+fn mixed_seed(width: usize, seed: usize, stream_tag: u64) -> u64 {
+    (seed as u64 + 1).wrapping_mul(0xd134_2543_de82_ef95) ^ width as u64 ^ stream_tag
 }
 fn train_seed(width: usize, seed: usize, mode: Visibility, panel: Panel) -> u64 {
-    mixed_seed(width, seed, TRAIN_SALT)
+    mixed_seed(width, seed, TRAIN_STREAM_TAG)
         ^ mode.id().wrapping_mul(0x94d0_49bb_1331_11eb)
         ^ panel.id().wrapping_mul(0x9e37_79b9_7f4a_7c15)
 }
 fn noise_seed(width: usize, seed: usize, mode: Visibility, panel: Panel) -> u64 {
-    mixed_seed(width, seed, LABEL_SALT)
+    mixed_seed(width, seed, LABEL_STREAM_TAG)
         ^ mode.id().wrapping_mul(0xbf58_476d_1ce4_e5b9)
         ^ panel.id().wrapping_mul(0xd134_2543_de82_ef95)
 }
 fn roles(width: usize, seed: usize) -> [usize; 8] {
-    let mut rng = SplitMix64::new(mixed_seed(width, seed, ROLES_SALT));
+    let mut rng = SplitMix64::new(mixed_seed(width, seed, ROLES_STREAM_TAG));
     let mut perm = (0..width).collect::<Vec<_>>();
     for i in (1..width).rev() {
         let j = rng.below(i + 1);
@@ -314,10 +316,14 @@ fn fit_negative(
         width,
         role_map,
         Visibility::Blind,
-        mixed_seed(width, seed, NEGATIVE_SALT),
+        mixed_seed(width, seed, NEGATIVE_STREAM_TAG),
         matches!(kind, Negative::Censored),
     );
-    let mut noise = SplitMix64::new(mixed_seed(width, seed, LABEL_SALT ^ NEGATIVE_SALT));
+    let mut noise = SplitMix64::new(mixed_seed(
+        width,
+        seed,
+        LABEL_STREAM_TAG ^ NEGATIVE_STREAM_TAG,
+    ));
     for _ in 0..TRAIN {
         let input = process.next();
         let extra = input[role_map[6]] && input[role_map[7]];
@@ -540,7 +546,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     for width in WIDTHS {
         for seed in 0..SEEDS {
             let role_map = roles(width, seed);
-            let mut ood = Trace::ood(width, role_map, mixed_seed(width, seed, TEST_SALT));
+            let mut ood = Trace::ood(width, role_map, mixed_seed(width, seed, TEST_STREAM_TAG));
             let inputs = (0..OOD).map(|_| ood.next()).collect::<Vec<_>>();
 
             for mode in Visibility::ALL {
