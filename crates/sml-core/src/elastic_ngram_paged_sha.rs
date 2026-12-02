@@ -84,26 +84,41 @@ impl Sha256 {
             .bytes
             .checked_add(input.len() as u64)
             .expect("SHA256 length bound");
-        while !input.is_empty() {
+        // Complete a partially filled block first.
+        if self.used != 0 {
             let size = (64 - self.used).min(input.len());
             self.block[self.used..self.used + size].copy_from_slice(&input[..size]);
             self.used += size;
             input = &input[size..];
-            if self.used == 64 {
-                let block = self.block;
-                self.compress(&block);
-                self.used = 0;
+            if self.used < 64 {
+                return;
             }
+            let block = self.block;
+            self.compress(&block);
+            self.used = 0;
         }
+        // Compress whole blocks straight from the input, without staging them
+        // through the internal buffer.
+        let mut blocks = input.chunks_exact(64);
+        for block in &mut blocks {
+            self.compress(block.try_into().expect("64-byte block"));
+        }
+        let rest = blocks.remainder();
+        self.block[..rest.len()].copy_from_slice(rest);
+        self.used = rest.len();
     }
 
     pub fn finish(mut self) -> [u8; 32] {
         let bit_len = self.bytes.checked_mul(8).expect("SHA256 bit length bound");
-        self.update(&[0x80]);
-        while self.used != 56 {
-            self.update(&[0]);
-        }
-        self.update(&bit_len.to_be_bytes());
+        // One padding write: 0x80, zeros up to 56 mod 64, then the length.
+        let zeros = (55 - self.used as isize).rem_euclid(64) as usize;
+        let mut padding = [0u8; 72];
+        padding[0] = 0x80;
+        padding[1 + zeros..9 + zeros].copy_from_slice(&bit_len.to_be_bytes());
+        let total = self.bytes;
+        self.update(&padding[..9 + zeros]);
+        self.bytes = total;
+        debug_assert_eq!(self.used, 0);
         let mut result = [0u8; 32];
         for (chunk, word) in result.chunks_exact_mut(4).zip(self.state) {
             chunk.copy_from_slice(&word.to_be_bytes());
@@ -162,5 +177,32 @@ mod tests {
         assert_eq!(stream.finish(), abc);
         assert_eq!(parse_hex(&hex(&abc)), Some(abc));
         assert!(parse_hex("wrong").is_none());
+    }
+
+    /// FIPS 180-2 multi-block vectors: the 56-byte message forces padding into
+    /// a second block, and the million-byte message exercises long streaming.
+    #[test]
+    fn sha256_fips_multi_block_vectors() {
+        let two_blocks = b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
+        assert_eq!(
+            hex(&sha256(two_blocks)),
+            "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+        );
+        let mut stream = Sha256::default();
+        let chunk = [b'a'; 1000];
+        for _ in 0..1000 {
+            stream.update(&chunk);
+        }
+        assert_eq!(
+            hex(&stream.finish()),
+            "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
+        );
+        assert_eq!(sha256(&[b'a'; 1_000_000]), {
+            let mut again = Sha256::default();
+            for piece in [b'a'; 1_000_000].chunks(63) {
+                again.update(piece);
+            }
+            again.finish()
+        });
     }
 }
