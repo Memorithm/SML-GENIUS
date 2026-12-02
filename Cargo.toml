@@ -21,3 +21,13 @@ authors = ["Tarek Zekriti"]
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+
+# Dev/test builds: the sml-core test suite is dominated by compute-heavy
+# research binaries that are pathologically slow when fully unoptimized.
+# `opt-level = 1` keeps overflow checks and debug assertions (they follow
+# `debug-assertions`, not the opt level) and does not change float semantics.
+# `line-tables-only` keeps file:line backtraces but drops full DWARF, which
+# dominated the target directory size and link time.
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
