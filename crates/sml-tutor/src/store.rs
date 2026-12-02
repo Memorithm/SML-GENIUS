@@ -178,9 +178,9 @@ fn write_atomic(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
         f.sync_all()?;
     }
     fs::rename(&tmp, dir.join(name))?;
-    if let Ok(d) = File::open(dir) {
-        let _ = d.sync_all();
-    }
+    // The rename is only durable once the directory entry is synced; report a
+    // failure instead of silently claiming a durable HEAD.
+    File::open(dir)?.sync_all()?;
     Ok(())
 }
 

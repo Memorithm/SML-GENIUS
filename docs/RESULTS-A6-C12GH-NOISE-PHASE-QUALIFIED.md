@@ -1,6 +1,6 @@
 # A6-C12g / A6-C12h — Résultats mesurés, récupération sous bruit et frontière de rupture (12 octobre 2026)
 
-**Statut : QUALIFICATION SCIENTIFIQUE LIMITÉE AUX DEUX ENSEIGNANTS SYNTHÉTIQUES.** Après les incidents de provisionnement, les workflows GitHub-hosted ont finalement réussi. Ce rapport est **postérieur aux protocoles gelés** de [C12g](../A6-C12G-NOISE-SAMPLE-PHASE-PREREGISTRATION.md) et [C12h](../A6-C12H-EXTREME-NOISE-THEORY-PREREGISTRATION.md) ; il ne réécrit ni leurs hypothèses, ni le budget, ni les graines, ni les algorithmes. La première preuve d'échec du runner ne doit plus être présentée comme le dernier état du projet.
+**Statut : QUALIFICATION SCIENTIFIQUE LIMITÉE AUX DEUX ENSEIGNANTS SYNTHÉTIQUES.** Après les incidents de provisionnement, les workflows GitHub-hosted ont finalement réussi. Ce rapport est **postérieur aux protocoles gelés** de [C12g](A6-C12G-NOISE-SAMPLE-PHASE-PREREGISTRATION.md) et [C12h](A6-C12H-EXTREME-NOISE-THEORY-PREREGISTRATION.md) ; il ne réécrit ni leurs hypothèses, ni le budget, ni les graines, ni les algorithmes. La première preuve d'échec du runner ne doit plus être présentée comme le dernier état du projet.
 
 ## Traçabilité vérifiée sur les artefacts complets, non sur les intitulés de PR
 
@@ -22,7 +22,7 @@ Les deux workflows ont terminé leurs contrôles prévus, y compris `fmt`, `carg
 
 **Audit indépendant des calculs exportés :** extraction locale des six archives ZIP complètes, recomptage par type de ligne, correspondance bijective `FROZEN`↔`TEST` sur `(task,seed,rate,words,method)`, recomptage des `native_success` dans chaque `SUMMARY` et ordre de gel avant le premier TEST. C12g : **1232 FROZEN, 1232 TEST, 154 SUMMARY, 22 THRESHOLD** par réplica ; C12h : **1872 FROZEN, 1872 TEST, 180 SUMMARY, 18 THRESHOLD, 8 THEORY_THRESHOLD** par réplica. Les contenus non temporels de toutes les lignes ont été comparés entre les trois réplicas de chaque protocole : **égalité exacte, champ par champ**, les durées variant selon le runner. De plus **560 configurations identiques** partagées entre C12g et C12h produisent les mêmes `native_success`, paramètres proposés et comparaisons bit-à-bit. Les 3 réplicas sont donc **3 répétitions d'exécution, pas 3 échantillons statistiques indépendants** ; ne jamais tripler les dénominateurs Wilson.
 
-Le tableau complet des **334 lignes agrégées** (incluant succès, Wilson, seuil heuristique et temps des 3 réplicas) est dans [A6-C12GH-PHASE-SUMMARY.csv](../../research/results/A6-C12GH-PHASE-SUMMARY.csv). Le programme Rust `sml-c12gh-phase-report-audit` recontrôle hors-ligne les effectifs, les 8/16 graines, les formules et les contre-exemples.
+Le tableau complet des **334 lignes agrégées** (incluant succès, Wilson, seuil heuristique et temps des 3 réplicas) est dans [A6-C12GH-PHASE-SUMMARY.csv](../research/results/A6-C12GH-PHASE-SUMMARY.csv). Le programme Rust `sml-c12gh-phase-report-audit` recontrôle hors-ligne les effectifs, les 8/16 graines, les formules et les contre-exemples.
 
 ## Seuils empiriques A6-C12h — strict succès natif autonome sur TEST
 
@@ -57,7 +57,7 @@ L'intégralité des TEST a été générée après le gel des modèles. La sorti
 
 Les échecs sont des **résultats attendus et conservés** : hybrides impuissants sur la parité bruitée avec leur budget de propositions, clean Gauss non affine, AND 40 % censuré par le budget, large incertitude à 8 graines. Ils ne doivent être ni omis ni « réparés » rétroactivement dans les hypothèses gelées. La correspondance ordre de grandeur Walsh-3/théorie dans certaines cases est une observation contrôlée, **pas** une théorie démontrée pour LPN, architectures k4+, 508 sources, longues dépendances naturelles ou grands bancs ANF.
 
-**Conclusion modèle réel inchangée : STOP.** Sur le corpus réel de l'étude [A6-E1](../RESULTS-A6-E1-REAL-BYTE-SUPPORT-RISK.md), le comité ANF non calibré était nettement inférieur au témoin ngram4. Aucun résultat C12g/C12h n'autorise l'annonce d'un SML-2/25B de qualité linguistique, d'une intuition humaine émergente, d'une banque 1M fonctionnelle ou d'une accélération GPU.
+**Conclusion modèle réel inchangée : STOP.** Sur le corpus réel de l'étude [A6-E1](RESULTS-A6-E1-REAL-BYTE-SUPPORT-RISK.md), le comité ANF non calibré était nettement inférieur au témoin ngram4. Aucun résultat C12g/C12h n'autorise l'annonce d'un SML-2/25B de qualité linguistique, d'une intuition humaine émergente, d'une banque 1M fonctionnelle ou d'une accélération GPU.
 
 ## Travail scientifique suivant : nouveau protocole AVANT nouveau TEST
 

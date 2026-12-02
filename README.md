@@ -123,6 +123,14 @@ The raw packed weights would therefore require exactly **3,906,250,000 bytes** b
 - **sml-core::tasks**: deterministic SML-1 development tasks with complete symbolic oracles.
 - **sml-core::train**: continuous-latent training of hard two-input Boolean truth tables.
 - **sml-cli**: executable contract, SML-0.x probes, and SML-1.0 through SML-1.2 candidate qualification smokes.
+- **sml-store**: read-only, file-backed SBG storage for immutable Linux artifacts, raw/semantic context stores and G1 real-text retrieval harnesses.
+- **sml-decision**: native typed decisions over structured Boolean features (SML-D), without text decoding.
+- **sml-runtime**: physical-runtime slices, including verified disk-to-RAM Elastic weight staging and Cycloid dispatch profiling.
+- **sml-rsi**: dependency-free governance primitives for human-gated recursive self-improvement.
+- **sml-publication**: optional external weight admission, signed production publication and trusted promotion review; the model/runtime does not depend on it.
+- **sml-tutor**: SML-TUTOR continual-learning engine (lesson registry, dependency graph, parallel scheduler, transactional knowledge store, journal/archive) and the `sml-tutord` supervisor. See `docs/SML-TUTOR-ENGINE-P1.md` and `docs/SML-TUTORD-SUPERVISOR.md`.
+- **sml-native-kernels**: the only crate allowed to use `unsafe`: isolated CPU assembly, opt-in CUDA driver adapter and vendor-neutral `wgpu` kernels.
+- **sml-elastic-bench**: EL-NG1 qualification of the ElasticXxx representation-transition control plane; not part of the model runtime.
 - **docs/SML-0-SPEC.md**: executable SML-0 architecture boundary.
 - **docs/SML-0.1-ALGEBRA-MEMORY-ATLAS.md**: reference algebra/memory/page semantics.
 - **docs/SML-0.2-TRACE-TASKS.md**: recurrent trace and deterministic SML-1 task contract.

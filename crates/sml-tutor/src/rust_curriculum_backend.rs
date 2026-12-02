@@ -201,7 +201,12 @@ impl Curriculum {
     }
 
     fn recall_history(&mut self, store: &KnowledgeStore, mut parent: Snapshot) -> Result<()> {
-        if self.current.version - parent.version > Goal::ALL.len() as u64 {
+        let distance = self
+            .current
+            .version
+            .checked_sub(parent.version)
+            .ok_or("curriculum base is newer than the current snapshot")?;
+        if distance > Goal::ALL.len() as u64 {
             return Err("curriculum history exceeds the admitted objective count".into());
         }
         while parent.version < self.current.version {

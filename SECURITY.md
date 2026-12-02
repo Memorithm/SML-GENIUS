@@ -1,21 +1,41 @@
 # Security Policy
 
-## Supported Versions
+## Scope and supported versions
 
-Use this section to tell people about which versions of your project are
-currently being supported with security updates.
+SML-GENIUS is a research repository. There are no released versions: every
+crate is `0.1.0`, `publish = false` or unpublished, and only the current
+`main` branch receives fixes. Older commits, research branches and archived
+evidence are not patched.
 
-| Version | Supported          |
-| ------- | ------------------ |
-| 5.1.x   | :white_check_mark: |
-| 5.0.x   | :x:                |
-| 4.0.x   | :white_check_mark: |
-| < 4.0   | :x:                |
+Security-relevant surfaces include, in particular:
 
-## Reporting a Vulnerability
+- `crates/sml-publication` (external weight admission, signed production
+  publication, promotion review) and `policy/` trust roots;
+- `crates/sml-tutor` (`sml-tutord` supervisor, knowledge store, journal and
+  archives);
+- `crates/sml-store` / `crates/sml-runtime` parsers of persisted artifacts;
+- `.github/workflows/` (runner selection, untrusted PR isolation, tokens);
+- the only `unsafe` crate, `crates/sml-native-kernels`.
 
-Use this section to tell people how to report a vulnerability.
+Research results, benchmark numbers and model-quality claims are not security
+issues; please open a normal issue for those.
 
-Tell them where to go, how often they can expect to get an update on a
-reported vulnerability, what to expect if the vulnerability is accepted or
-declined, etc.
+## Reporting a vulnerability
+
+Please **do not** open a public issue or pull request for a suspected
+vulnerability.
+
+Report it privately through GitHub's
+[private vulnerability reporting](https://github.com/Memorithm/SML-GENIUS/security/advisories/new)
+("Report a vulnerability" in the repository's Security tab). Include the
+affected commit, a minimal reproduction and the impact you observed.
+
+What to expect:
+
+- the maintainer aims to acknowledge reports within 7 days;
+- an assessment (accepted, needs more information, or declined with reasons)
+  after triage;
+- for accepted reports, a fix on `main` with a regression test, and a GitHub
+  security advisory crediting you unless you ask otherwise.
+
+Never include production secrets, private keys or tokens in a report.

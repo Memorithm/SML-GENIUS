@@ -49,9 +49,18 @@ impl BooleanPageGroup {
         })
     }
 
+    /// Re-checks the constructor invariants. The fields are public, so a
+    /// directly constructed group must be re-admitted before scheduling.
+    pub fn validate(self) -> Result<Self, HierarchicalBooleanError> {
+        Self::new(self.page_id, self.start, self.len, self.depth)
+    }
+
+    /// Exclusive end of the range. Saturates instead of panicking or wrapping
+    /// on a forged group whose `start + len` overflows; validated groups never
+    /// reach the saturation point.
     #[must_use]
     pub fn end_exclusive(self) -> u64 {
-        self.start + self.len
+        self.start.saturating_add(self.len)
     }
 
     /// Splits the range deterministically into two non-empty children.
@@ -135,6 +144,7 @@ pub struct BooleanGroupObservation {
 
 impl BooleanGroupObservation {
     pub fn validate(self) -> Result<Self, HierarchicalBooleanError> {
+        self.group.validate()?;
         validate_ppm(self.baseline_loss_ppm)?;
         validate_ppm(self.perturbed_loss_ppm)?;
         Ok(self)

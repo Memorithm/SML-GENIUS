@@ -51,8 +51,19 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         return Err("invalid production publication identity".into());
     }
 
-    fs::create_dir_all(requested_root.join("weights"))?;
+    // Resolve the operator-supplied root once, before creating anything below
+    // it, so later writes cannot follow a symlink planted at `weights`.
+    fs::create_dir_all(requested_root)?;
     let root = requested_root.canonicalize()?;
+    let weights = root.join("weights");
+    match fs::symlink_metadata(&weights) {
+        Ok(metadata) if !metadata.is_dir() => {
+            return Err("publication weights path is not a real directory".into());
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => fs::create_dir(&weights)?,
+        Err(error) => return Err(error.into()),
+    }
     let bytes = build_weight_artifact(PageId(0), 0, WeightPrecision::Boolean, 8, &[0xa5])?;
     fs::write(root.join("weights/page0.smlw"), &bytes)?;
     let manifest = WeightPublicationManifest {
