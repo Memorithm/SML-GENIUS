@@ -123,19 +123,37 @@ impl<W: Write> Hashing<W> {
 
 /// Writes `dir` into the new file `out` (which must not exist), fsyncs it
 /// and returns the archive digest (the trailer).
+///
+/// The archive is written to a hidden sibling first and only appears at `out`
+/// once complete (no-clobber hard link, then parent fsync), so an interrupted
+/// pack never leaves a truncated archive under the final name.
 pub fn pack(dir: &Path, out: &Path) -> Result<Digest, ArchiveError> {
+    if fs::symlink_metadata(out).is_ok() {
+        return Err(io::Error::from(io::ErrorKind::AlreadyExists).into());
+    }
     let names = members(dir)?;
+    let partial = sibling(out, "partial")?;
+    let result = write_archive(dir, &names, &partial).and_then(|trailer| {
+        fs::hard_link(&partial, out)?;
+        sync_parent(out)?;
+        Ok(trailer)
+    });
+    let _ = fs::remove_file(&partial);
+    result
+}
+
+fn write_archive(dir: &Path, names: &[String], path: &Path) -> Result<Digest, ArchiveError> {
     let file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
-        .open(out)?;
+        .open(path)?;
     let mut w = Hashing {
         inner: io::BufWriter::new(file),
         sha: Sha256::default(),
     };
     w.put(MAGIC)?;
     w.put(&(names.len() as u64).to_le_bytes())?;
-    for name in &names {
+    for name in names {
         let bytes = fs::read(dir.join(safe_rel(name)?))?;
         w.put(&(name.len() as u64).to_le_bytes())?;
         w.put(name.as_bytes())?;
@@ -148,6 +166,22 @@ pub fn pack(dir: &Path, out: &Path) -> Result<Digest, ArchiveError> {
     let file = w.inner.into_inner().map_err(|e| e.into_error())?;
     file.sync_all()?;
     Ok(trailer)
+}
+
+/// A hidden, process-unique sibling of `path` used as a staging location.
+fn sibling(path: &Path, tag: &str) -> Result<PathBuf, ArchiveError> {
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| ArchiveError::Refused("path has no file name".into()))?;
+    Ok(path.with_file_name(format!(".{name}.{tag}.{}", std::process::id())))
+}
+
+fn sync_parent(path: &Path) -> io::Result<()> {
+    match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => File::open(parent)?.sync_all(),
+        _ => File::open(".")?.sync_all(),
+    }
 }
 
 /// The members of an archive: (relative path, file bytes), sorted by path.
@@ -240,16 +274,40 @@ pub fn verify_against(archive: &Path, digest: Digest, dir: &Path) -> Result<usiz
 }
 
 /// Restores an archive into `dest`, which must not exist yet.
+///
+/// Members are restored into a hidden staging sibling which is renamed to
+/// `dest` only after every member is written and fsynced, so a failure never
+/// leaves a partial tree under the final name.
 pub fn unpack(archive: &Path, dest: &Path) -> Result<usize, ArchiveError> {
     let (_, files) = read(archive)?;
     if fs::symlink_metadata(dest).is_ok() {
         return Err(ArchiveError::Refused("destination exists".into()));
     }
-    fs::create_dir_all(dest)?;
-    for (name, bytes) in &files {
-        let path = dest.join(safe_rel(name)?);
+    let staging = sibling(dest, "unpack")?;
+    let result = restore_into(&files, &staging).and_then(|()| {
+        if fs::symlink_metadata(dest).is_ok() {
+            return Err(ArchiveError::Refused("destination exists".into()));
+        }
+        fs::rename(&staging, dest)?;
+        sync_parent(dest)?;
+        Ok(files.len())
+    });
+    if result.is_err() {
+        let _ = fs::remove_dir_all(&staging);
+    }
+    result
+}
+
+fn restore_into(files: &Members, root: &Path) -> Result<(), ArchiveError> {
+    fs::create_dir_all(root)?;
+    let mut dirs = vec![root.to_path_buf()];
+    for (name, bytes) in files {
+        let path = root.join(safe_rel(name)?);
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
+            if !dirs.iter().any(|d| d == parent) {
+                dirs.push(parent.to_path_buf());
+            }
         }
         let mut f = fs::OpenOptions::new()
             .write(true)
@@ -258,7 +316,10 @@ pub fn unpack(archive: &Path, dest: &Path) -> Result<usize, ArchiveError> {
         f.write_all(bytes)?;
         f.sync_all()?;
     }
-    Ok(files.len())
+    for dir in dirs {
+        File::open(dir)?.sync_all()?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
