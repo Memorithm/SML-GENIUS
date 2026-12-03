@@ -71,7 +71,7 @@ pub struct LearningReport {
     pub gate_evaluations: u64,
 }
 
-fn panel_steps(panel: &[Lesson<'_>], width: usize) -> Result<usize, LearningError> {
+pub(super) fn panel_steps(panel: &[Lesson<'_>], width: usize) -> Result<usize, LearningError> {
     if panel.is_empty() || panel.len() > MAX_PANEL_STEPS {
         return Err(LearningError::Panel);
     }
@@ -89,7 +89,7 @@ fn panel_steps(panel: &[Lesson<'_>], width: usize) -> Result<usize, LearningErro
     Ok(total)
 }
 
-fn errors(network: &LocalAnfNetwork, panel: &[Lesson<'_>]) -> usize {
+pub(super) fn errors(network: &LocalAnfNetwork, panel: &[Lesson<'_>]) -> usize {
     let mut count = 0;
     for lesson in panel {
         let mut state = lesson.initial.to_vec();
@@ -102,7 +102,7 @@ fn errors(network: &LocalAnfNetwork, panel: &[Lesson<'_>]) -> usize {
     count
 }
 
-fn flipped(network: &LocalAnfNetwork, mutation: Mutation) -> LocalAnfNetwork {
+pub(super) fn flipped(network: &LocalAnfNetwork, mutation: Mutation) -> LocalAnfNetwork {
     let mut candidate = network.clone();
     if mutation.gate < candidate.state_bits() {
         candidate.gates_mut()[mutation.gate].flip(mutation.monomial);
