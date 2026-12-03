@@ -9,7 +9,12 @@ use std::hint::black_box;
 use std::time::Instant;
 
 const THRESHOLDS: [u8; 11] = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
-const REPEATS: usize = 11;
+// Weighted policies use codes 110..=200, representing thresholds 10..=100.
+// Keep BCD-20's original panel unchanged unless explicitly requested.
+const WEIGHTED: [u8; 21] = [
+    0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180,
+    190, 200,
+];
 
 fn fixture(width: usize, family: usize, seed: usize) -> LocalAnfNetwork {
     let gates = (0..width)
@@ -66,7 +71,11 @@ fn run(
             inputs,
             sources,
             MAX_GATE_EVALUATIONS,
-            FrontierPolicy::new(threshold).unwrap(),
+            if threshold > 100 {
+                FrontierPolicy::weighted(threshold - 100).unwrap()
+            } else {
+                FrontierPolicy::new(threshold).unwrap()
+            },
         )
     };
     let report = black_box(result.unwrap());
@@ -74,9 +83,16 @@ fn run(
 }
 
 fn main() {
+    let weighted = match std::env::args().nth(1).as_deref() {
+        None => false,
+        Some("--weighted-comparison") => true,
+        Some(_) => panic!("expected --weighted-comparison or no argument"),
+    };
+    let policies: &[u8] = if weighted { &WEIGHTED } else { &THRESHOLDS };
+    let seeds = if weighted { [5, 13] } else { [3, 11] };
     println!("family,seed,width,horizon,sources,repeat,position,threshold,elapsed_ns,sparse_steps,dense_steps,mode_switches,degree_lookups,edge_visits,baseline_calls,word_calls,gathered_words,extinct_steps,changed_coordinates");
     for family in 0..4 {
-        for seed in [3, 11] {
+        for seed in seeds {
             for width in [32, 128] {
                 let network = fixture(width, family, seed);
                 let initial: Vec<_> = (0..width).map(|i| (i + seed) % 5 < 2).collect();
@@ -90,14 +106,14 @@ fn main() {
                         let oracle =
                             intervene(&network, &initial, &inputs, &sources, MAX_GATE_EVALUATIONS)
                                 .unwrap();
-                        for threshold in THRESHOLDS {
+                        for &threshold in policies {
                             let (_, report) = run(&network, &initial, &inputs, &sources, threshold);
                             assert_eq!(report.logical, oracle);
                         }
                         // Each policy occupies every ordinal position once.
-                        for repeat in 0..REPEATS {
-                            for position in 0..THRESHOLDS.len() {
-                                let threshold = THRESHOLDS[(repeat + position) % THRESHOLDS.len()];
+                        for repeat in 0..policies.len() {
+                            for position in 0..policies.len() {
+                                let threshold = policies[(repeat + position) % policies.len()];
                                 let (elapsed, report) =
                                     run(&network, &initial, &inputs, &sources, threshold);
                                 assert_eq!(report.logical, oracle);
