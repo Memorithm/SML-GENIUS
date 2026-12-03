@@ -15,6 +15,7 @@ pub const LANES: usize = 64;
 pub struct FrontierPolicy {
     dense_percent: u8,
     weighted: bool,
+    unique: bool,
 }
 
 impl FrontierPolicy {
@@ -22,6 +23,7 @@ impl FrontierPolicy {
         (1..=100).contains(&dense_percent).then_some(Self {
             dense_percent,
             weighted: false,
+            unique: false,
         })
     }
 
@@ -33,6 +35,11 @@ impl FrontierPolicy {
             ..p
         })
     }
+
+    /// Count each affected target's ANF slot weight once, reusing the frontier.
+    pub fn unique_weighted(dense_percent: u8) -> Option<Self> {
+        Self::weighted(dense_percent).map(|p| Self { unique: true, ..p })
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -42,6 +49,8 @@ pub struct HybridWork {
     pub word_readout_calls: u64,
     pub edge_visits: u64,
     pub degree_lookups: u64,
+    pub unique_weight_lookups: u64,
+    pub duplicate_targets: u64,
     pub sparse_steps: u64,
     pub dense_steps: u64,
     pub mode_switches: u64,
@@ -134,7 +143,7 @@ fn intervene_with_policy(
             .iter()
             .map(|targets| targets.iter().map(|&j| weights[j]).sum())
             .collect();
-        (total, outgoing)
+        (total, outgoing, weights)
     });
 
     let mut baseline = Vec::with_capacity(inputs.len() + 1);
@@ -185,37 +194,72 @@ fn intervene_with_policy(
                 break;
             }
             affected.clear();
-            // Stop the degree estimate as soon as the threshold is met.
-            let dense = policy.is_some_and(|p| {
-                let total = weighted_costs.as_ref().map_or(width, |(total, _)| *total);
-                let threshold = (total * usize::from(p.dense_percent)).div_ceil(100);
-                let mut cost_sum = 0;
-                for &coordinate in &active {
-                    work.degree_lookups += 1;
-                    cost_sum += weighted_costs
-                        .as_ref()
-                        .map_or_else(|| reverse[coordinate].len(), |(_, costs)| costs[coordinate]);
-                    if cost_sum >= threshold {
-                        return true;
+            // The unique policy builds the actual frontier at most once.
+            // Stop early on crossing the threshold; discard partial marks
+            // before evaluating all gates in dense mode.
+            let unique = policy.is_some_and(|p| p.unique);
+            let dense = if unique {
+                let p = policy.expect("unique policy");
+                let (total, _, weights) = weighted_costs.as_ref().expect("weighted costs");
+                let threshold = (*total * usize::from(p.dense_percent)).div_ceil(100);
+                let mut cost = 0;
+                let mut crossed = false;
+                'frontier: for &coordinate in &active {
+                    for &target in &reverse[coordinate] {
+                        work.edge_visits += 1;
+                        if marked[target] {
+                            work.duplicate_targets += 1;
+                            continue;
+                        }
+                        marked[target] = true;
+                        affected.push(target);
+                        work.unique_weight_lookups += 1;
+                        cost += weights[target];
+                        if cost >= threshold {
+                            crossed = true;
+                            break 'frontier;
+                        }
                     }
                 }
-                false
-            });
+                crossed
+            } else {
+                policy.is_some_and(|p| {
+                    let total = weighted_costs.as_ref().map_or(width, |(total, _, _)| *total);
+                    let threshold = (total * usize::from(p.dense_percent)).div_ceil(100);
+                    let mut cost_sum = 0;
+                    for &coordinate in &active {
+                        work.degree_lookups += 1;
+                        cost_sum += weighted_costs.as_ref().map_or_else(
+                            || reverse[coordinate].len(),
+                            |(_, costs, _)| costs[coordinate],
+                        );
+                        if cost_sum >= threshold {
+                            return true;
+                        }
+                    }
+                    false
+                })
+            };
             if previous_dense.is_some_and(|previous| previous != dense) {
                 work.mode_switches += 1;
             }
             previous_dense = Some(dense);
             if dense {
                 work.dense_steps += 1;
+                for target in affected.drain(..) {
+                    marked[target] = false;
+                }
                 affected.extend(0..width);
             } else {
                 work.sparse_steps += 1;
-                for &coordinate in &active {
-                    for &target in &reverse[coordinate] {
-                        work.edge_visits += 1;
-                        if !marked[target] {
-                            marked[target] = true;
-                            affected.push(target);
+                if !unique {
+                    for &coordinate in &active {
+                        for &target in &reverse[coordinate] {
+                            work.edge_visits += 1;
+                            if !marked[target] {
+                                marked[target] = true;
+                                affected.push(target);
+                            }
                         }
                     }
                 }
@@ -386,6 +430,16 @@ mod tests {
                     )
                     .unwrap();
                     assert_eq!(weighted.logical, scalar);
+                    let unique = intervene_dynamic(
+                        &network,
+                        &initial,
+                        &inputs,
+                        &sources,
+                        MAX_GATE_EVALUATIONS,
+                        FrontierPolicy::unique_weighted(threshold).unwrap(),
+                    )
+                    .unwrap();
+                    assert_eq!(unique.logical, scalar);
                 }
                 assert_eq!(hybrid.work.batches, width.div_ceil(LANES));
                 let changed: usize = scalar
@@ -518,6 +572,57 @@ mod tests {
         }
         assert!(FrontierPolicy::weighted(0).is_none());
         assert!(FrontierPolicy::weighted(101).is_none());
+    }
+
+    #[test]
+    fn unique_weighted_frontier_avoids_reconvergent_double_count() {
+        let xor = &[false, true, true, false];
+        let network = LocalAnfNetwork::new(
+            4,
+            vec![
+                gate(vec![0, 1], xor, 5),
+                gate(vec![0, 1], xor, 5),
+                gate(vec![2], &[false, true], 5),
+                gate(vec![3], &[false, true], 5),
+            ],
+            gate(vec![0], &[false, true], 5),
+        )
+        .unwrap();
+        let initial = [false; 4];
+        let inputs = [false, true];
+        let sources = [0, 1];
+        let bound = intervene_dynamic(
+            &network,
+            &initial,
+            &inputs,
+            &sources,
+            30,
+            FrontierPolicy::weighted(100).unwrap(),
+        )
+        .unwrap();
+        let unique = intervene_dynamic(
+            &network,
+            &initial,
+            &inputs,
+            &sources,
+            30,
+            FrontierPolicy::unique_weighted(100).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(unique.logical, bound.logical);
+        assert_eq!(
+            unique.logical,
+            intervene(&network, &initial, &inputs, &sources, 30).unwrap()
+        );
+        assert_eq!(bound.work.dense_steps, 2);
+        assert_eq!(unique.work.dense_steps, 0);
+        assert_eq!(unique.work.sparse_steps, 2);
+        assert_eq!(unique.work.unique_weight_lookups, 4);
+        assert_eq!(unique.work.duplicate_targets, 4);
+        assert_eq!(unique.work.edge_visits, 8);
+        assert_eq!(unique.work.word_state_gate_calls, 4);
+        assert!(FrontierPolicy::unique_weighted(0).is_none());
+        assert!(FrontierPolicy::unique_weighted(101).is_none());
     }
 
     #[test]
