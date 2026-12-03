@@ -1087,6 +1087,78 @@ pub struct HybridWindowCounts {
     pub bptt_target_bits: u64,
 }
 
+/// Loss reduction of one truncated-BPTT window (issue #593).
+///
+/// `Mean` divides every window gradient by the number of supervised bits
+/// (8 per predicted byte) and is the historical behaviour. `Sum` applies the
+/// gradient of the summed window loss, i.e. the same objective whose per-bit
+/// terms the online RTRL arm applies without averaging.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BpttLossReduction {
+    Mean,
+    Sum,
+}
+
+/// Explicit, predeclared BPTT optimizer policy: loss reduction plus optional
+/// L2 gradient-norm clips for the router, recurrent and physical expert
+/// parameter groups. A clip rescales the whole group's reduced window
+/// gradient when its norm exceeds the bound; it never changes routing
+/// addresses or the ANF monomial topology, and learning rates are unchanged.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BpttUpdatePolicy {
+    pub reduction: BpttLossReduction,
+    pub router_clip_norm: Option<f64>,
+    pub recurrent_clip_norm: Option<f64>,
+    /// Bound on the norm of the window's per-application expert derivatives.
+    pub expert_clip_norm: Option<f64>,
+}
+
+impl BpttUpdatePolicy {
+    /// Historical behaviour of [`MorAnfRecurrent::train_document_bptt`].
+    pub const MEAN_UNCLIPPED: Self = Self {
+        reduction: BpttLossReduction::Mean,
+        router_clip_norm: None,
+        recurrent_clip_norm: None,
+        expert_clip_norm: None,
+    };
+
+    pub fn validate(self) -> Result<Self> {
+        let valid = |clip: Option<f64>| clip.is_none_or(|c| c.is_finite() && c > 0.0);
+        if !valid(self.router_clip_norm)
+            || !valid(self.recurrent_clip_norm)
+            || !valid(self.expert_clip_norm)
+        {
+            return Err("BPTT clip norms must be finite and positive".into());
+        }
+        Ok(self)
+    }
+}
+
+/// Measured gradient magnitudes and clip events of a policy BPTT document.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BpttUpdateStats {
+    pub windows: u64,
+    pub router_clipped_windows: u64,
+    pub recurrent_clipped_windows: u64,
+    pub expert_clipped_windows: u64,
+    /// Largest pre-clip reduced gradient norm per group over all windows.
+    pub max_router_norm: f64,
+    pub max_recurrent_norm: f64,
+    pub max_expert_norm: f64,
+}
+
+fn l2_norm(values: impl Iterator<Item = f64>) -> f64 {
+    values.map(|v| v * v).sum::<f64>().sqrt()
+}
+
+/// Scale that brings `norm` down to `clip`, or exactly 1.0 when unclipped.
+fn clip_scale(norm: f64, clip: Option<f64>) -> (f64, bool) {
+    match clip {
+        Some(bound) if norm > bound => (bound / norm, true),
+        _ => (1.0, false),
+    }
+}
+
 struct PagedBpttFrame {
     a: u8,
     b: u8,
@@ -1216,9 +1288,29 @@ impl MorAnfRecurrent {
     /// The recurrent state resets at every document AND truncation boundary.
     /// The result is summed binary cross-entropy in bits and predicted bytes.
     pub fn train_document_bptt(&mut self, text: &[u8], window_bytes: usize) -> Result<(f64, u64)> {
+        let (loss, events, _) = self.train_document_bptt_with_policy(
+            text,
+            window_bytes,
+            BpttUpdatePolicy::MEAN_UNCLIPPED,
+        )?;
+        Ok((loss, events))
+    }
+
+    /// [`Self::train_document_bptt`] under an explicit loss-reduction and
+    /// gradient-clip policy (issue #593). `MEAN_UNCLIPPED` is bit-identical
+    /// to the historical trainer. Returns summed loss in bits, predicted
+    /// bytes and the measured per-group gradient norms and clip events.
+    pub fn train_document_bptt_with_policy(
+        &mut self,
+        text: &[u8],
+        window_bytes: usize,
+        policy: BpttUpdatePolicy,
+    ) -> Result<(f64, u64, BpttUpdateStats)> {
+        let policy = policy.validate()?;
         if text.len() < 3 || !(1..=PAGED_BPTT_MAX_BYTES).contains(&window_bytes) {
             return Err("invalid BPTT document length or bounded window".into());
         }
+        let mut stats = BpttUpdateStats::default();
         let mut total_loss = 0.0;
         let mut total_events = 0u64;
         let predicted_bytes = text.len() - 2;
@@ -1283,15 +1375,31 @@ impl MorAnfRecurrent {
                 next_state_credit = dz * self.head.recurrence[0];
             }
 
-            let denom = (frames.len() * 8) as f64;
+            let denom = match policy.reduction {
+                BpttLossReduction::Mean => (frames.len() * 8) as f64,
+                BpttLossReduction::Sum => 1.0,
+            };
+            let router_norm = l2_norm(gate_grad.iter().flatten().map(|g| g / denom));
+            let recurrent_norm = l2_norm(recurrent_grad.iter().map(|g| g / denom));
+            let expert_norm = l2_norm(expert_grad.iter().map(|entry| entry.4 / denom));
+            let (router_scale, router_clipped) = clip_scale(router_norm, policy.router_clip_norm);
+            let (recurrent_scale, recurrent_clipped) =
+                clip_scale(recurrent_norm, policy.recurrent_clip_norm);
+            let (expert_scale, expert_clipped) = clip_scale(expert_norm, policy.expert_clip_norm);
+            // Unclipped groups keep the historical `g / denom` arithmetic.
+            let scaled = |gradient: f64, scale: f64, clipped: bool| {
+                if clipped {
+                    gradient / denom * scale
+                } else {
+                    gradient / denom
+                }
+            };
             if !window_loss_nats.is_finite()
-                || !recurrent_grad.iter().all(|gradient| gradient.is_finite())
-                || !gate_grad
-                    .iter()
-                    .flatten()
-                    .all(|gradient| gradient.is_finite())
+                || !router_norm.is_finite()
+                || !recurrent_norm.is_finite()
+                || !expert_norm.is_finite()
                 || !expert_grad.iter().all(|entry| {
-                    let normalized = entry.4 / denom;
+                    let normalized = scaled(entry.4, expert_scale, expert_clipped);
                     normalized.is_finite() && normalized.abs() <= 32.0
                 })
             {
@@ -1322,13 +1430,20 @@ impl MorAnfRecurrent {
 
             // Physical disk-page updates, not synthetic capacity accounting.
             for (page, a, b, bit, derivative) in expert_grad {
-                self.atlas
-                    .apply_expert_gradient(page, a, b, bit, derivative / denom)?;
+                self.atlas.apply_expert_gradient(
+                    page,
+                    a,
+                    b,
+                    bit,
+                    scaled(derivative, expert_scale, expert_clipped),
+                )?;
             }
             for (bucket, derivatives) in gate_grad.iter().enumerate() {
                 for (feature, &derivative) in derivatives.iter().enumerate() {
                     let before = self.head.gate[bucket][feature];
-                    let after = (before - ROUTER_LR * derivative / denom).clamp(-4.0, 4.0);
+                    let after = (before
+                        - ROUTER_LR * scaled(derivative, router_scale, router_clipped))
+                    .clamp(-4.0, 4.0);
                     if after != before {
                         let mask = 1u8 << feature;
                         if self.head.touched[bucket] & mask == 0 {
@@ -1342,7 +1457,9 @@ impl MorAnfRecurrent {
             }
             for (index, &derivative) in recurrent_grad.iter().enumerate() {
                 let before = self.head.recurrence[index];
-                let after = (before - RECURRENT_LR * derivative / denom).clamp(-2.0, 2.0);
+                let after = (before
+                    - RECURRENT_LR * scaled(derivative, recurrent_scale, recurrent_clipped))
+                .clamp(-2.0, 2.0);
                 if after != before {
                     self.head.counters.recurrent_parameter_updates += 1;
                 }
@@ -1355,11 +1472,18 @@ impl MorAnfRecurrent {
             total_events = total_events
                 .checked_add(steps)
                 .ok_or("BPTT document event overflow")?;
+            stats.windows += 1;
+            stats.router_clipped_windows += u64::from(router_clipped);
+            stats.recurrent_clipped_windows += u64::from(recurrent_clipped);
+            stats.expert_clipped_windows += u64::from(expert_clipped);
+            stats.max_router_norm = stats.max_router_norm.max(router_norm);
+            stats.max_recurrent_norm = stats.max_recurrent_norm.max(recurrent_norm);
+            stats.max_expert_norm = stats.max_expert_norm.max(expert_norm);
         }
         if !total_loss.is_finite() {
             return Err("nonfinite BPTT total loss".into());
         }
-        Ok((total_loss, total_events))
+        Ok((total_loss, total_events, stats))
     }
     /// HYB-2: reverse-mode adjoints within a bounded block, plus forward-mode
     /// RTRL sensitivities carried across blocks for the block-entry state.
@@ -2546,6 +2670,170 @@ mod paged_bptt_tests {
         assert_eq!(count, events);
         assert_eq!(model.counters(), before);
         drop(model);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Deterministic warm-up so gate and recurrence carry non-zero credit.
+    fn warm_up(m: &mut MorAnfRecurrent) {
+        for _ in 0..8 {
+            m.train_document_bptt(b"abcddcbaabcddcbaabcddcba", 32)
+                .unwrap();
+        }
+    }
+
+    /// Issue #593 (criterion 1): the summed-window BPTT gradient applied to
+    /// the recurrence and to the router equals a central finite difference of
+    /// the frozen-parameter window loss, and the mean policy is exactly that
+    /// gradient divided by the 8 * bytes supervised bits.
+    #[test]
+    fn bptt_sum_and_mean_gradients_match_finite_differences() {
+        let text = b"abcabbacbbcaacbabcacbbacabcbacab";
+        let bits = ((text.len() - 2) * 8) as f64;
+        let sum = BpttUpdatePolicy {
+            reduction: BpttLossReduction::Sum,
+            ..BpttUpdatePolicy::MEAN_UNCLIPPED
+        };
+
+        // Frozen-parameter loss in nats as a function of one coordinate.
+        let (mut probe, probe_root) = model();
+        warm_up(&mut probe);
+        let gate0 = probe.head.gate;
+        let theta0 = probe.head.recurrence;
+        let loss_nats =
+            |m: &mut MorAnfRecurrent| m.evaluate_document(text).unwrap().0 * std::f64::consts::LN_2;
+        let eps = 1e-6;
+        let mut fd_recurrent = [0.0; 3];
+        for (k, fd) in fd_recurrent.iter_mut().enumerate() {
+            probe.head.recurrence[k] = theta0[k] + eps;
+            let up = loss_nats(&mut probe);
+            probe.head.recurrence[k] = theta0[k] - eps;
+            let down = loss_nats(&mut probe);
+            probe.head.recurrence = theta0;
+            *fd = (up - down) / (2.0 * eps);
+        }
+        let bucket = probe
+            .candidates(text[0], text[1], probe.decisions(text[2])[0].0)
+            .2;
+        probe.head.gate[bucket][2] = gate0[bucket][2] + eps;
+        let up = loss_nats(&mut probe);
+        probe.head.gate[bucket][2] = gate0[bucket][2] - eps;
+        let down = loss_nats(&mut probe);
+        probe.head.gate = gate0;
+        let fd_gate = (up - down) / (2.0 * eps);
+        drop(probe);
+        fs::remove_dir_all(probe_root).unwrap();
+
+        let run = |policy: BpttUpdatePolicy| {
+            let (mut m, root) = model();
+            warm_up(&mut m);
+            let (_, events, stats) = m
+                .train_document_bptt_with_policy(text, PAGED_BPTT_MAX_BYTES, policy)
+                .unwrap();
+            assert_eq!(events, (text.len() - 2) as u64);
+            assert_eq!(stats.windows, 1);
+            let recurrent: Vec<f64> = (0..3)
+                .map(|k| (theta0[k] - m.head.recurrence[k]) / RECURRENT_LR)
+                .collect();
+            let gate = (gate0[bucket][2] - m.head.gate[bucket][2]) / ROUTER_LR;
+            let counters = m.counters();
+            drop(m);
+            fs::remove_dir_all(root).unwrap();
+            (recurrent, gate, counters, stats)
+        };
+        let (summed, summed_gate, summed_counters, summed_stats) = run(sum);
+        let (mean, mean_gate, mean_counters, mean_stats) = run(BpttUpdatePolicy::MEAN_UNCLIPPED);
+
+        assert!(
+            fd_recurrent.iter().all(|g| g.abs() > 1e-9),
+            "every recurrent coordinate must carry credit: {fd_recurrent:?}"
+        );
+        let close = |a: f64, b: f64, tol: f64| (a - b).abs() <= tol * (1.0 + a.abs().max(b.abs()));
+        for k in 0..3 {
+            assert!(
+                fd_recurrent[k] != 0.0,
+                "recurrent coordinate {k} carries no credit"
+            );
+            assert!(
+                close(summed[k], fd_recurrent[k], 1e-5),
+                "sum k={k}: {} vs fd {}",
+                summed[k],
+                fd_recurrent[k]
+            );
+            assert!(close(mean[k] * bits, summed[k], 1e-9), "mean k={k}");
+        }
+        assert!(
+            close(summed_gate, fd_gate, 1e-5),
+            "{summed_gate} vs {fd_gate}"
+        );
+        assert!(close(mean_gate * bits, summed_gate, 1e-9));
+        assert!(close(
+            summed_stats.max_recurrent_norm,
+            mean_stats.max_recurrent_norm * bits,
+            1e-9
+        ));
+        // Same supervised exposure and recurrence accounting under both policies.
+        assert_eq!(
+            summed_counters.supervised_target_bits,
+            mean_counters.supervised_target_bits
+        );
+        assert_eq!(
+            summed_counters.routed_expert_updates,
+            mean_counters.routed_expert_updates
+        );
+        assert_eq!(
+            summed_counters.recurrence_steps,
+            mean_counters.recurrence_steps
+        );
+    }
+
+    /// Issue #593 (criterion 2): a predeclared clip bounds each group's update
+    /// norm exactly, is reported, and invalid clips are refused without mutation.
+    #[test]
+    fn bptt_policy_clips_each_group_and_rejects_invalid_bounds() {
+        let text = b"abcabbacbbcaacbabcacbbacabcbacab";
+        let (mut m, root) = model();
+        warm_up(&mut m);
+        for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            let policy = BpttUpdatePolicy {
+                recurrent_clip_norm: Some(bad),
+                ..BpttUpdatePolicy::MEAN_UNCLIPPED
+            };
+            let before = m.counters();
+            assert!(m.train_document_bptt_with_policy(text, 64, policy).is_err());
+            assert_eq!(before, m.counters());
+        }
+        let theta0 = m.head.recurrence;
+        let gate0 = m.head.gate;
+        let clip = 1e-4;
+        let policy = BpttUpdatePolicy {
+            reduction: BpttLossReduction::Sum,
+            router_clip_norm: Some(clip),
+            recurrent_clip_norm: Some(clip),
+            expert_clip_norm: Some(clip),
+        };
+        let (_, _, stats) = m
+            .train_document_bptt_with_policy(text, PAGED_BPTT_MAX_BYTES, policy)
+            .unwrap();
+        assert_eq!(stats.windows, 1);
+        assert_eq!(stats.recurrent_clipped_windows, 1);
+        assert_eq!(stats.router_clipped_windows, 1);
+        assert_eq!(stats.expert_clipped_windows, 1);
+        assert!(stats.max_recurrent_norm > clip && stats.max_router_norm > clip);
+        let recurrent_step =
+            l2_norm((0..3).map(|k| (theta0[k] - m.head.recurrence[k]) / RECURRENT_LR));
+        assert!(
+            (recurrent_step - clip).abs() <= 1e-9 * clip,
+            "{recurrent_step}"
+        );
+        let router_step = l2_norm(
+            gate0
+                .iter()
+                .flatten()
+                .zip(m.head.gate.iter().flatten())
+                .map(|(before, after)| (before - after) / ROUTER_LR),
+        );
+        assert!((router_step - clip).abs() <= 1e-6 * clip, "{router_step}");
+        drop(m);
         fs::remove_dir_all(root).unwrap();
     }
 
