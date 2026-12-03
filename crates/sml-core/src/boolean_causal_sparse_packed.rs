@@ -1,0 +1,287 @@
+//! SML-BCD/16: exact sparse packed recurrent interventions.
+//! A separate scalar reference frees all 64 word lanes for perturbations.
+//! Evaluate only gates touched by an actual difference in at least one lane.
+
+use crate::anf_local::LocalAnfNetwork;
+use crate::boolean_causal_intervention::{
+    validate, InterventionError, InterventionReport, SourceEffect, StepEffect,
+};
+use crate::boolean_causal_topology::topology;
+
+pub const LANES: usize = 64;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HybridWork {
+    pub baseline_gate_calls: u64,
+    pub word_state_gate_calls: u64,
+    pub word_readout_calls: u64,
+    pub edge_visits: u64,
+    pub gathered_words: u64,
+    pub changed_lane_coordinates: u64,
+    pub extinct_batch_steps: u64,
+    pub batches: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HybridReport {
+    pub logical: InterventionReport,
+    pub work: HybridWork,
+}
+
+fn broadcast(bit: bool) -> u64 {
+    0_u64.wrapping_sub(u64::from(bit))
+}
+
+fn gather(words: &mut [u64], reference: &[bool], delta: &[u64], input: bool) {
+    for ((word, &bit), &difference) in words.iter_mut().zip(reference).zip(delta) {
+        *word = broadcast(bit) ^ difference;
+    }
+    words[reference.len()] = broadcast(input);
+}
+
+/// Preserve the scalar logical budget and complete report, including empty
+/// steps after extinction. Counters separate scalar from word gate calls.
+pub fn intervene_sparse_packed(
+    network: &LocalAnfNetwork,
+    initial: &[bool],
+    inputs: &[bool],
+    sources: &[usize],
+    logical_budget: u64,
+) -> Result<HybridReport, InterventionError> {
+    let gate_evaluations = validate(network, initial, inputs, sources, logical_budget)?;
+    let width = network.state_bits();
+    let graph = topology(network).map_err(|_| InterventionError::StateWidth)?;
+    let mut reverse = vec![Vec::new(); width];
+    for (target, gate) in graph.state.iter().enumerate() {
+        for &source in &gate.functional {
+            if source < width {
+                reverse[source].push(target);
+            }
+        }
+    }
+
+    let mut baseline = Vec::with_capacity(inputs.len() + 1);
+    let mut outputs = Vec::with_capacity(inputs.len());
+    baseline.push(initial.to_vec());
+    for (t, &input) in inputs.iter().enumerate() {
+        let (next, output) = network.step(&baseline[t], input);
+        baseline.push(next);
+        outputs.push(output);
+    }
+    let mut work = HybridWork {
+        baseline_gate_calls: inputs.len() as u64 * (width as u64 + 1),
+        batches: sources.len().div_ceil(LANES),
+        ..HybridWork::default()
+    };
+    let mut effects = Vec::with_capacity(sources.len());
+    let mut words = vec![0_u64; width + 1];
+    let mut products = vec![0_u64; network.scratch_len()];
+    let mut delta = vec![0_u64; width];
+    let mut active = Vec::with_capacity(width);
+    let mut affected = Vec::with_capacity(width);
+    let mut marked = vec![false; width];
+
+    for batch in sources.chunks(LANES) {
+        let mask = u64::MAX >> (LANES - batch.len());
+        delta.fill(0);
+        active.clear();
+        let mut batch_effects = Vec::with_capacity(batch.len());
+        for (lane, &source) in batch.iter().enumerate() {
+            delta[source] = 1_u64 << lane;
+            active.push(source);
+            batch_effects.push(SourceEffect {
+                source,
+                steps: Vec::with_capacity(inputs.len()),
+            });
+        }
+        for (t, &input) in inputs.iter().enumerate() {
+            if active.is_empty() {
+                work.extinct_batch_steps += (inputs.len() - t) as u64;
+                for effect in &mut batch_effects {
+                    effect.steps.extend((t..inputs.len()).map(|i| StepEffect {
+                        depth: i + 1,
+                        changed: Vec::new(),
+                        readout_changed: false,
+                    }));
+                }
+                break;
+            }
+            affected.clear();
+            for &coordinate in &active {
+                for &target in &reverse[coordinate] {
+                    work.edge_visits += 1;
+                    if !marked[target] {
+                        marked[target] = true;
+                        affected.push(target);
+                    }
+                }
+            }
+            affected.sort_unstable();
+            if !affected.is_empty() {
+                gather(&mut words, &baseline[t], &delta, input);
+                work.gathered_words += width as u64 + 1;
+            }
+            // The input words are frozen before any next-state delta is set.
+            for coordinate in active.drain(..) {
+                delta[coordinate] = 0;
+            }
+            for effect in &mut batch_effects {
+                effect.steps.push(StepEffect {
+                    depth: t + 1,
+                    changed: Vec::new(),
+                    readout_changed: false,
+                });
+            }
+            for &target in &affected {
+                marked[target] = false;
+                work.word_state_gate_calls += 1;
+                let output = network.gates()[target].evaluate_lanes(&words, &mut products);
+                let mut changed = (output ^ broadcast(baseline[t + 1][target])) & mask;
+                delta[target] = changed;
+                if changed != 0 {
+                    active.push(target);
+                }
+                while changed != 0 {
+                    let lane = changed.trailing_zeros() as usize;
+                    batch_effects[lane].steps[t].changed.push(target);
+                    work.changed_lane_coordinates += 1;
+                    changed &= changed - 1;
+                }
+            }
+            if graph
+                .readout
+                .functional
+                .iter()
+                .any(|&i| i < width && delta[i] != 0)
+            {
+                gather(&mut words, &baseline[t + 1], &delta, input);
+                work.gathered_words += width as u64 + 1;
+                work.word_readout_calls += 1;
+                let output = network.readout().evaluate_lanes(&words, &mut products);
+                let mut changed = (output ^ broadcast(outputs[t])) & mask;
+                while changed != 0 {
+                    let lane = changed.trailing_zeros() as usize;
+                    batch_effects[lane].steps[t].readout_changed = true;
+                    changed &= changed - 1;
+                }
+            }
+        }
+        effects.extend(batch_effects);
+    }
+    Ok(HybridReport {
+        logical: InterventionReport {
+            width,
+            horizon: inputs.len(),
+            gate_evaluations,
+            effects,
+        },
+        work,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::anf_local::LocalAnfGate;
+    use crate::boolean_causal_intervention::{intervene, MAX_GATE_EVALUATIONS};
+    use crate::boolean_causal_packed::intervene_packed;
+    use crate::boolean_causal_sparse::intervene_sparse;
+
+    fn gate(inputs: Vec<usize>, table: &[bool], width: usize) -> LocalAnfGate {
+        LocalAnfGate::from_truth_table(inputs, table, width).unwrap()
+    }
+
+    #[test]
+    fn exact_cancellation_and_batch_extinction() {
+        let network = LocalAnfNetwork::new(
+            4,
+            vec![
+                gate(vec![0], &[false, false], 5),
+                gate(vec![0], &[false, true], 5),
+                gate(vec![0], &[false, true], 5),
+                gate(vec![1, 2], &[false, true, true, false], 5),
+            ],
+            gate(vec![3], &[false, true], 5),
+        )
+        .unwrap();
+        let initial = [false; 4];
+        let inputs = [true, false, true, false];
+        let result = intervene_sparse_packed(&network, &initial, &inputs, &[0], 40).unwrap();
+        assert_eq!(
+            result.logical,
+            intervene(&network, &initial, &inputs, &[0], 40).unwrap()
+        );
+        assert_eq!(result.work.baseline_gate_calls, 20);
+        assert_eq!(result.work.word_state_gate_calls, 3);
+        assert_eq!(result.work.word_readout_calls, 0);
+        assert_eq!(result.work.edge_visits, 4);
+        assert_eq!(result.work.extinct_batch_steps, 2);
+        assert_eq!(result.work.changed_lane_coordinates, 2);
+    }
+
+    #[test]
+    fn all_backends_agree_at_full_word_boundaries() {
+        for width in [1, 8, 63, 64, 65, 128, 256] {
+            for family in 0..3 {
+                let gates = (0..width)
+                    .map(|i| {
+                        if width == 1 {
+                            return gate(vec![0, 1], &[false, false, false, true], 2);
+                        }
+                        let j = match family {
+                            0 => (i + 1) % width,
+                            1 => (i + width / 2) % width,
+                            _ => usize::from(i == 0),
+                        };
+                        let table: Vec<_> = (0..8)
+                            .map(|a| (a & 1 != 0) ^ (a & 6 == 6))
+                            .collect();
+                        gate(vec![j, i, width], &table, width + 1)
+                    })
+                    .collect();
+                let readout = gate(vec![0], &[false, true], width + 1);
+                let network = LocalAnfNetwork::new(width, gates, readout).unwrap();
+                let initial: Vec<_> = (0..width).map(|i| i % 3 == 0).collect();
+                let inputs = [true, false, true, true, false];
+                let sources: Vec<_> = (0..width).rev().collect();
+                let hybrid = intervene_sparse_packed(
+                    &network, &initial, &inputs, &sources, MAX_GATE_EVALUATIONS,
+                ).unwrap();
+                let scalar = intervene(
+                    &network, &initial, &inputs, &sources, MAX_GATE_EVALUATIONS,
+                ).unwrap();
+                let packed = intervene_packed(
+                    &network, &initial, &inputs, &sources, MAX_GATE_EVALUATIONS,
+                ).unwrap();
+                let sparse = intervene_sparse(
+                    &network, &initial, &inputs, &sources, MAX_GATE_EVALUATIONS,
+                ).unwrap();
+                assert_eq!(hybrid.logical, scalar);
+                assert_eq!(hybrid.logical, packed.logical);
+                assert_eq!(hybrid.logical, sparse.logical);
+                assert_eq!(hybrid.work.batches, width.div_ceil(LANES));
+                let changed: usize = scalar.effects.iter().flat_map(|e| &e.steps)
+                    .map(|s| s.changed.len()).sum();
+                assert_eq!(hybrid.work.changed_lane_coordinates, changed as u64);
+                assert!(
+                    hybrid.work.word_state_gate_calls + hybrid.work.word_readout_calls
+                        <= hybrid.work.batches as u64 * inputs.len() as u64 * (width as u64 + 1)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn refuses_logical_budget_even_if_no_gate_is_affected() {
+        let network = LocalAnfNetwork::new(
+            1,
+            vec![gate(vec![0], &[false, false], 2)],
+            gate(vec![0], &[false, false], 2),
+        )
+        .unwrap();
+        assert_eq!(
+            intervene_sparse_packed(&network, &[false], &[true], &[0], 3),
+            Err(InterventionError::Budget)
+        );
+    }
+}
