@@ -387,8 +387,7 @@ impl<'a> PreparedHybrid<'a> {
                         changed &= changed - 1;
                     }
                 }
-                if self.readout_support.iter().any(|&i| delta[i] != 0)
-                {
+                if self.readout_support.iter().any(|&i| delta[i] != 0) {
                     gather(&mut words, &baseline[t + 1], &delta, input);
                     work.gathered_words += width as u64 + 1;
                     work.word_readout_calls += 1;
@@ -734,10 +733,9 @@ mod tests {
             for initial in [[false, true], [true, false]] {
                 for sources in [&[0, 1][..], &[1][..]] {
                     let inputs = [true, false, true];
-                    let expected = intervene_with_policy(
-                        &network, &initial, &inputs, sources, 27, policy,
-                    )
-                    .unwrap();
+                    let expected =
+                        intervene_with_policy(&network, &initial, &inputs, sources, 27, policy)
+                            .unwrap();
                     let actual = prepared.execute(&initial, &inputs, sources, 27).unwrap();
                     assert_eq!(actual, expected);
                     assert_eq!(
@@ -755,7 +753,10 @@ mod tests {
         network.gates_mut()[0].flip(1);
         let prepared = PreparedHybrid::new(&network, None).unwrap();
         assert_eq!(
-            prepared.execute(&[false; 2], &[true], &[0], 6).unwrap().logical,
+            prepared
+                .execute(&[false; 2], &[true], &[0], 6)
+                .unwrap()
+                .logical,
             intervene(&network, &[false; 2], &[true], &[0], 6).unwrap()
         );
     }
