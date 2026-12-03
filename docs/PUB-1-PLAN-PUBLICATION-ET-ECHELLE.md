@@ -1,6 +1,6 @@
 # PUB-1 — Plan : dater l'apport de SML et atteindre la courbe d'échelle
 
-Date : 3 décembre 2026. Statut : **plan proposé ; stratégie en deux articles (A puis B) choisie par le propriétaire le 3 décembre 2026.** BASE-1 et les seuils de SCALE-1 restent à geler. Ce document n'ouvre aucun échantillon, ne lance aucun run et ne modifie aucun verdict existant.
+Date : 3 décembre 2026. Statut : **plan proposé ; stratégie en deux articles (A puis B) choisie par le propriétaire le 3 décembre 2026.** Seuils de SCALE-1 gelés le 3 décembre 2026 ; BASE-1 reste à geler. Ce document n'ouvre aucun échantillon, ne lance aucun run et ne modifie aucun verdict existant.
 
 ## Objectif
 
@@ -62,6 +62,6 @@ Critère de publication de l'article A : il est publié **quel que soit** le cla
 ## Décisions du propriétaire attendues
 
 1. Geler `BASE-1` tel quel ou l'amender.
-2. Geler les seuils de `SCALE-1` (marge de non-infériorité, taille du corpus, nombre de graines).
+2. ~~Geler les seuils de `SCALE-1`~~ : fait le 3 décembre 2026.
 3. Choisir les ateliers cibles après le 7 décembre 2026.
 4. Identité d'auteur et affiliation à mettre sur l'article.
