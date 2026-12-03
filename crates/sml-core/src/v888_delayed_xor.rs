@@ -167,17 +167,22 @@ pub fn parse_edges(text: &str, nodes: usize) -> Result<Vec<(u32, u32)>, XorError
     Ok(edges)
 }
 
-/// First row of a `A \t B \t R` port panel: the original, pre-declared ports.
+/// BOOL-0.2a `ports.tsv`: exactly the rows `input_a \t A`, `input_b \t B`,
+/// `readout \t R` (the original, pre-declared ports).
 pub fn parse_original_ports(text: &str, nodes: usize) -> Result<[usize; 3], XorError> {
-    let line = text
-        .lines()
-        .next()
-        .ok_or(XorError::Parse("missing port row"))?;
-    let f: Vec<&str> = line.split('\t').collect();
-    if f.len() != 3 {
-        return Err(XorError::Parse("invalid port row"));
+    let names = ["input_a", "input_b", "readout"];
+    let lines: Vec<&str> = text.lines().collect();
+    if lines.len() != names.len() {
+        return Err(XorError::Parse("ports.tsv must have exactly three rows"));
     }
-    let p = [field(f[0])?, field(f[1])?, field(f[2])?];
+    let mut p = [0_usize; 3];
+    for (k, (line, name)) in lines.iter().zip(names).enumerate() {
+        let f: Vec<&str> = line.split('\t').collect();
+        if f.len() != 2 || f[0] != name {
+            return Err(XorError::Parse("invalid port row"));
+        }
+        p[k] = field(f[1])?;
+    }
     if p.iter().any(|&v| v >= nodes) || p[0] == p[1] || p[0] == p[2] || p[1] == p[2] {
         return Err(XorError::Parse("ports must be distinct valid indices"));
     }
@@ -911,10 +916,12 @@ mod tests {
         assert!(parse_edges("1\t1\n", 3).is_err());
         assert!(parse_edges("0\t3\n", 3).is_err());
         assert_eq!(
-            parse_original_ports("0\t1\t2\n2\t1\t0\n", 3).unwrap(),
+            parse_original_ports("input_a\t0\ninput_b\t1\nreadout\t2\n", 3).unwrap(),
             [0, 1, 2]
         );
-        assert!(parse_original_ports("0\t0\t2\n", 3).is_err());
+        assert!(parse_original_ports("input_a\t0\ninput_b\t0\nreadout\t2\n", 3).is_err());
+        assert!(parse_original_ports("input_b\t0\ninput_a\t1\nreadout\t2\n", 3).is_err());
+        assert!(parse_original_ports("0\t1\t2\n", 3).is_err());
         assert!(XorGraph::new(vec![1, 2, 3], &[(0, 1), (0, 1)], [0, 1, 2]).is_err());
     }
 }
