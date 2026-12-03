@@ -98,6 +98,28 @@ pub struct Rtrl3Progress {
     pub standalone_steps: u64,
 }
 
+/// Issue #603: UORO eligibility versus the exact dense RTRL sensitivity on
+/// a frozen sequence (see [`ElasticRtrl3::audit_uoro_against_exact`]). All
+/// relative figures are averaged over steps whose exact sensitivity is
+/// non-zero; "relative" means divided by the exact sensitivity's norm.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rtrl3EstimatorAudit {
+    pub steps: usize,
+    pub seeds: usize,
+    /// Mean cosine between one seed's estimate and the exact sensitivity.
+    pub mean_cosine: f64,
+    /// Norm of (seed-mean estimate - exact): goes to 0 if unbiased.
+    pub relative_bias: f64,
+    /// Root-mean-square error of a single seed's estimate.
+    pub relative_rmse: f64,
+    /// Per-step RMS over coefficients (and, for the estimate, over seeds) of
+    /// the exact and estimated sensitivities, averaged over steps.
+    pub exact_rms: f64,
+    pub estimate_rms: f64,
+    /// Mean standard deviation of the H states (0 when all are identical).
+    pub mean_state_spread: f64,
+}
+
 #[derive(Clone, Debug)]
 pub struct ElasticRtrl3 {
     cfg: Rtrl3Config,
@@ -342,6 +364,166 @@ impl ElasticRtrl3 {
     }
 
     /// Actual f64 payload, excluding Vec metadata; O(K*H + H*r), never H*3H.
+    /// Issue #603, hypothesis 1: measure the UORO eligibility estimator
+    /// against the exact dense RTRL sensitivity on a short frozen-parameter
+    /// sequence. `self` is the frozen template: its parameters, coupling and
+    /// head are never changed, and its own state is not used. For each seed
+    /// the factors restart from zero with RNG streams derived from that seed
+    /// exactly as [`Self::new`] derives them.
+    ///
+    /// The compared quantity is the sensitivity of the mean state (the MOR
+    /// readout) to all 3H local coefficients, `g_t = d mean(h_t) / d theta`;
+    /// the UORO estimate is `sum_k mean(u_k) v_k / K`. With H = 1 and no
+    /// coupling, the cell uses its exact scalar eligibility instead.
+    pub fn audit_uoro_against_exact(
+        &self,
+        inputs: &[(u8, u8)],
+        seeds: &[u64],
+    ) -> Result<Rtrl3EstimatorAudit> {
+        let h = self.cfg.hidden;
+        let r = self.cfg.mixing_rank;
+        let p = LOCAL * h;
+        if h > 16 || inputs.is_empty() || seeds.is_empty() || seeds.contains(&0) {
+            return Err("UORO audit needs H <= 16, inputs and non-zero seeds".into());
+        }
+        // Exact dense sensitivity J (H x 3H), shared by every seed.
+        let mut exact = Vec::with_capacity(inputs.len());
+        let mut spread = 0.0f64;
+        {
+            let mut state = vec![0.0f64; h];
+            let mut jac = vec![vec![0.0f64; p]; h];
+            for &(a, b) in inputs {
+                let previous = state.clone();
+                let old = jac.clone();
+                let features = [signal(b), anf(a, b)];
+                let mut projection = vec![0.0; r];
+                for (k, out) in projection.iter_mut().enumerate() {
+                    for (j, &prev) in previous.iter().enumerate() {
+                        *out += self.coupling_v[k * h + j] * prev / h as f64;
+                    }
+                }
+                for i in 0..h {
+                    let mut z = self.local[i][0] * previous[i]
+                        + self.local[i][1] * features[0]
+                        + self.local[i][2] * features[1];
+                    for (k, &projected) in projection.iter().enumerate() {
+                        z += self.coupling_u[i * r + k] * projected;
+                    }
+                    state[i] = z.tanh();
+                    let d = 1.0 - state[i] * state[i];
+                    for q in 0..p {
+                        let mut slope = self.local[i][0] * old[i][q];
+                        for k in 0..r {
+                            let mut mixed = 0.0;
+                            for (j, row) in old.iter().enumerate() {
+                                mixed += self.coupling_v[k * h + j] * row[q];
+                            }
+                            slope += self.coupling_u[i * r + k] * mixed / h as f64;
+                        }
+                        if q / LOCAL == i {
+                            slope += [previous[i], features[0], features[1]][q % LOCAL];
+                        }
+                        jac[i][q] = d * slope;
+                    }
+                }
+                let mean = state.iter().sum::<f64>() / h as f64;
+                spread += (state.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / h as f64).sqrt();
+                exact.push(
+                    (0..p)
+                        .map(|q| jac.iter().map(|row| row[q]).sum::<f64>() / h as f64)
+                        .collect::<Vec<_>>(),
+                );
+            }
+        }
+        // UORO estimates for every seed and step.
+        let mut estimates = vec![vec![vec![0.0f64; p]; inputs.len()]; seeds.len()];
+        for (s, &seed) in seeds.iter().enumerate() {
+            let mut model = self.clone();
+            model.reset_state();
+            for (index, factor) in model.factors.iter_mut().enumerate() {
+                let salt = (index as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+                factor.rng = Rng(seed ^ salt);
+            }
+            for (t, &(a, b)) in inputs.iter().enumerate() {
+                model.advance(a, b)?;
+                let estimate = &mut estimates[s][t];
+                if h == 1 && r == 0 {
+                    estimate.copy_from_slice(&model.exact_scalar);
+                } else {
+                    for factor in &model.factors {
+                        let mean_u = factor.u.iter().sum::<f64>() / h as f64;
+                        for (q, value) in estimate.iter_mut().enumerate() {
+                            *value += mean_u * factor.v[q] / self.cfg.eligibility_rank as f64;
+                        }
+                    }
+                }
+            }
+        }
+        let dot = |x: &[f64], y: &[f64]| x.iter().zip(y).map(|(a, b)| a * b).sum::<f64>();
+        let (mut cosine, mut bias, mut rmse, mut exact_rms, mut estimate_rms) =
+            (0.0, 0.0, 0.0, 0.0, 0.0);
+        let mut counted = 0usize;
+        for (t, g) in exact.iter().enumerate() {
+            let g_norm = vector_norm(g);
+            if g_norm < EPS {
+                continue;
+            }
+            counted += 1;
+            exact_rms += g_norm / (p as f64).sqrt();
+            let mut mean = vec![0.0f64; p];
+            let mut squared = 0.0f64;
+            let mut second_moment = 0.0f64;
+            for per_seed in &estimates {
+                let e = &per_seed[t];
+                let e_norm = vector_norm(e);
+                cosine += if e_norm < EPS {
+                    0.0
+                } else {
+                    dot(e, g) / (e_norm * g_norm)
+                } / seeds.len() as f64;
+                second_moment += e.iter().map(|x| x * x).sum::<f64>();
+                for (q, value) in e.iter().enumerate() {
+                    mean[q] += value / seeds.len() as f64;
+                    squared += (value - g[q]).powi(2) / seeds.len() as f64;
+                }
+            }
+            let error: Vec<f64> = mean.iter().zip(g).map(|(m, x)| m - x).collect();
+            bias += vector_norm(&error) / g_norm;
+            rmse += squared.sqrt() / g_norm;
+            // RMS over every seed and coefficient of this step: squares are
+            // averaged before the root, so the second moment is not understated.
+            estimate_rms += (second_moment / (seeds.len() * p) as f64).sqrt();
+        }
+        if counted == 0 {
+            return Err("UORO audit sequence has no non-zero exact sensitivity".into());
+        }
+        let n = counted as f64;
+        let audit = Rtrl3EstimatorAudit {
+            steps: inputs.len(),
+            seeds: seeds.len(),
+            mean_cosine: cosine / n,
+            relative_bias: bias / n,
+            relative_rmse: rmse / n,
+            exact_rms: exact_rms / n,
+            estimate_rms: estimate_rms / n,
+            mean_state_spread: spread / inputs.len() as f64,
+        };
+        if ![
+            audit.mean_cosine,
+            audit.relative_bias,
+            audit.relative_rmse,
+            audit.exact_rms,
+            audit.estimate_rms,
+            audit.mean_state_spread,
+        ]
+        .iter()
+        .all(|x| x.is_finite())
+        {
+            return Err("nonfinite UORO audit".into());
+        }
+        Ok(audit)
+    }
+
     pub fn resident_payload_bytes(&self) -> usize {
         let h = self.cfg.hidden;
         let k = self.cfg.eligibility_rank;
@@ -1093,5 +1275,80 @@ mod tests {
         bad.recurrent_clip_norm = 1.0;
         bad.seed = 0;
         assert!(ElasticRtrl3::new(bad).is_err());
+    }
+
+    fn audit_inputs() -> Vec<(u8, u8)> {
+        b"the quick brown fox jumps; abcabd 0123"
+            .windows(2)
+            .map(|w| (w[0], w[1]))
+            .collect()
+    }
+
+    #[test]
+    fn uoro_audit_scalar_control_is_exact_and_template_is_frozen() {
+        let model = ElasticRtrl3::for_mor(config(1, 0, 1, 7)).unwrap();
+        let before = format!("{model:?}");
+        let audit = model
+            .audit_uoro_against_exact(&audit_inputs(), &[1, 2, 3])
+            .unwrap();
+        assert!((audit.mean_cosine - 1.0).abs() < 1e-12, "{audit:?}");
+        assert!(audit.relative_rmse < 1e-12 && audit.relative_bias < 1e-12);
+        assert_eq!(audit.mean_state_spread, 0.0);
+        assert_eq!(format!("{model:?}"), before);
+        assert!(model.audit_uoro_against_exact(&[], &[1]).is_err());
+        assert!(model
+            .audit_uoro_against_exact(&audit_inputs(), &[0])
+            .is_err());
+        assert!(ElasticRtrl3::new(config(32, 1, 1, 7))
+            .unwrap()
+            .audit_uoro_against_exact(&audit_inputs(), &[1])
+            .is_err());
+    }
+
+    #[test]
+    fn uoro_audit_estimate_rms_averages_squares_before_the_root() {
+        let model = ElasticRtrl3::for_mor(config(2, 0, 1, 7)).unwrap();
+        let seeds: Vec<u64> = (1..=256).collect();
+        let inputs = [(0u8, 0u8)];
+        let audit = model.audit_uoro_against_exact(&inputs, &seeds).unwrap();
+        let mut squares = 0.0;
+        for &seed in &seeds {
+            let mut m = model.clone();
+            m.reset_state();
+            m.factors[0].rng = Rng(seed ^ 0x9e37_79b9_7f4a_7c15);
+            m.advance(0, 0).unwrap();
+            let mean_u = m.factors[0].u.iter().sum::<f64>() / 2.0;
+            squares += m.factors[0]
+                .v
+                .iter()
+                .map(|v| (mean_u * v).powi(2))
+                .sum::<f64>();
+        }
+        let expected = (squares / (256.0 * 6.0)).sqrt();
+        assert!(
+            (audit.estimate_rms - expected).abs() < 1e-12,
+            "{audit:?} vs {expected}"
+        );
+    }
+
+    #[test]
+    fn uoro_audit_is_unbiased_and_rank_reduces_variance() {
+        let seeds: Vec<u64> = (1..=512).collect();
+        for hidden in [2, 4] {
+            let mut previous = f64::INFINITY;
+            for rank in [1, 2, 4, 8] {
+                let model = ElasticRtrl3::for_mor(config(hidden, 1, rank, 7)).unwrap();
+                let audit = model
+                    .audit_uoro_against_exact(&audit_inputs(), &seeds)
+                    .unwrap();
+                eprintln!("H={hidden} K={rank} {audit:?}");
+                // Seed mean converges to the exact sensitivity much faster
+                // than any single estimate does: the estimator is unbiased.
+                assert!(audit.relative_bias < audit.relative_rmse / 4.0, "{audit:?}");
+                // More independent factors give a lower single-seed error.
+                assert!(audit.relative_rmse < previous, "{audit:?}");
+                previous = audit.relative_rmse;
+            }
+        }
     }
 }
