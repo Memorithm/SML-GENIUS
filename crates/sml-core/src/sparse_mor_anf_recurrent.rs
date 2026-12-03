@@ -9,6 +9,7 @@
 use crate::{
     byte_factorization::ByteFactorization,
     elastic_ngram_paged_sha::{hex, Sha256},
+    generation_store::{Commitment, GenerationStore},
     rtlr_elastic::RtlrElastic,
     rtrl3_elastic::{ElasticRtrl3, MorRtrl3Update, RTRL3_MANIFEST_FILE},
     sparse_gradient_atlas::{SparseConfig, SparseGradientAtlas},
@@ -160,6 +161,27 @@ struct MixturePrediction {
 pub struct MorAnfRecurrent {
     atlas: SparseGradientAtlas,
     head: Head,
+}
+
+/// Files the in-place RTLR-V2 seal creates exclusively. A generation keeps
+/// them; the live working directory drops them so it can be sealed again.
+const RTLR_V2_SEAL_FILES: [&str; 4] = [
+    "mor_anf_head.tsv",
+    "joint.sha256.tsv",
+    "rtlr_v2_full.tsv",
+    "rtlr_v2_joint.sha256.tsv",
+];
+
+fn remove_rtlr_v2_seal(work: &Path) -> Result<()> {
+    for name in RTLR_V2_SEAL_FILES {
+        match fs::remove_file(work.join(name)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    File::open(work)?.sync_all()?;
+    Ok(())
 }
 
 fn hash_file(path: &Path) -> Result<String> {
@@ -747,6 +769,44 @@ impl MorAnfRecurrent {
             return Err("RTLR-V2 physical MOR/recurrent training counters diverge".into());
         }
         Ok((model, recurrence))
+    }
+
+    /// Seal the live RTLR-V2 working directory `work` and publish it as the
+    /// next immutable generation of `store` (issue #608). Training can go on
+    /// in `work` afterwards: the exclusive seal files are removed from it once
+    /// the generation that holds them is durable, or if the commit failed.
+    pub fn commit_rtlr_v2_generation(
+        &mut self,
+        work: &Path,
+        recurrence: &RtlrElastic,
+        store: &GenerationStore,
+    ) -> Result<Commitment> {
+        let sealed = self.checkpoint_rtlr_v2(work, recurrence);
+        let committed = sealed.and_then(|()| store.commit(work));
+        remove_rtlr_v2_seal(work)?;
+        committed
+    }
+
+    /// Copy the published generation of `store` into the new private
+    /// directory `work`, verify it, and reopen the full RTLR-V2 model from
+    /// that copy. With `pinned`, the generation must also match a commitment
+    /// held outside the store root. Sealed generations are never mutated.
+    pub fn resume_rtlr_v2_generation(
+        store: &GenerationStore,
+        pinned: Option<&Commitment>,
+        work: &Path,
+        config: SparseConfig,
+    ) -> Result<(Self, RtlrElastic, Commitment)> {
+        let commitment = match pinned {
+            Some(pin) => {
+                store.checkout_pinned(pin, work)?;
+                pin.clone()
+            }
+            None => store.checkout(work)?,
+        };
+        let (model, recurrence) = Self::reopen_rtlr_v2(work, config)?;
+        remove_rtlr_v2_seal(work)?;
+        Ok((model, recurrence, commitment))
     }
 
     /// Seal the MOR experts/router and the complete RTRL-3 recurrent state
@@ -2896,5 +2956,275 @@ mod paged_bptt_tests {
         assert_eq!(model.atlas_counters().distinct_updated_parameters, 0);
         drop(model);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    // ---- issue #608: generations and independent-process resume ----
+
+    const RESUME_DOCS: [&[u8]; 5] = [
+        b"ababaccccccabababababaadddabbccaaadadadadab",
+        b"the cat sat on the mat; the cat sat on the hat.",
+        b"zzzzqzzzzqzzzzqababababqqqqqzzzzqzzzz",
+        b"ababaccccccabababababaadddabbccaaadadadadab",
+        b"0101101101011101001011101001010010111010",
+    ];
+    const RESUME_EXTRA: &[u8] = b"the mat sat on the cat; ababab zzzz q.";
+    const RESUME_HOLDOUT: &[u8] = b"a cat, a hat, a mat: abab zzzq 0101.";
+
+    fn rtlr_resume_policy() -> crate::generation_store::GenerationPolicy {
+        crate::generation_store::GenerationPolicy {
+            quota_bytes: 1 << 30,
+            keep_generations: 3,
+        }
+    }
+
+    fn rtlr_resume_fresh(work: &Path) -> (MorAnfRecurrent, RtlrElastic) {
+        use crate::rtlr_elastic::{RtlrElasticConfig, RtlrV2Policy};
+        let model = MorAnfRecurrent::create(work, config_paged()).unwrap();
+        let recurrence = RtlrElastic::new_v2(
+            RtlrElasticConfig {
+                max_active: 4,
+                learning_rate: 0.005,
+                grow_above_bpc: 4.1,
+                shrink_below_bpc: 3.8,
+                patience: 1,
+                warmup_documents: 1,
+                seed: 17,
+            },
+            RtlrV2Policy {
+                ewma_alpha: 0.25,
+                plateau_tolerance_bpc: 0.05,
+                marginal_cost_bpc_per_cell: 0.001,
+            },
+            &work.join("rtlr_v2_dormant"),
+        )
+        .unwrap();
+        (model, recurrence)
+    }
+
+    fn encode_resume(c: &Commitment, loss: f64, events: u64) -> String {
+        format!(
+            "{}\t{}\t{}\t{:016x}\t{events}\n",
+            c.sequence,
+            c.manifest_sha256,
+            c.payload_bytes,
+            loss.to_bits()
+        )
+    }
+
+    fn decode_resume(text: &str) -> (Commitment, u64, u64) {
+        let cols: Vec<_> = text.trim_end().split('\t').collect();
+        assert_eq!(cols.len(), 5, "bad child report {text:?}");
+        (
+            Commitment {
+                sequence: cols[0].parse().unwrap(),
+                manifest_sha256: cols[1].to_owned(),
+                payload_bytes: cols[2].parse().unwrap(),
+            },
+            u64::from_str_radix(cols[3], 16).unwrap(),
+            cols[4].parse().unwrap(),
+        )
+    }
+
+    fn tree_bytes(root: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+        fn visit(base: &Path, dir: &Path, out: &mut std::collections::BTreeMap<String, Vec<u8>>) {
+            for entry in fs::read_dir(dir).unwrap() {
+                let entry = entry.unwrap();
+                if entry.file_type().unwrap().is_dir() {
+                    visit(base, &entry.path(), out);
+                } else {
+                    let rel = entry.path().strip_prefix(base).unwrap().to_owned();
+                    out.insert(
+                        rel.to_string_lossy().into_owned(),
+                        fs::read(entry.path()).unwrap(),
+                    );
+                }
+            }
+        }
+        let mut out = std::collections::BTreeMap::new();
+        visit(root, root, &mut out);
+        out
+    }
+
+    /// Child half of the cross-process test: does nothing unless spawned by
+    /// `rtlr_v2_generation_resume_is_bitwise_across_processes`.
+    #[test]
+    fn rtlr_v2_generation_resume_child() {
+        let Ok(store_root) = std::env::var("SML_GEN_RESUME_STORE") else {
+            return;
+        };
+        let var = |name: &str| std::env::var(name).unwrap();
+        let store = GenerationStore::open(Path::new(&store_root), rtlr_resume_policy()).unwrap();
+        let (pin, _, _) = decode_resume(&fs::read_to_string(var("SML_GEN_RESUME_PIN")).unwrap());
+        let work = std::path::PathBuf::from(var("SML_GEN_RESUME_WORK"));
+        let doc: usize = var("SML_GEN_RESUME_DOC").parse().unwrap();
+        let (mut model, mut recurrence, resumed) =
+            MorAnfRecurrent::resume_rtlr_v2_generation(&store, Some(&pin), &work, config_paged())
+                .unwrap();
+        assert_eq!(resumed, pin);
+        let (loss, events) = model
+            .train_document_rtlr_v2_paged(RESUME_DOCS[doc], &mut recurrence)
+            .unwrap();
+        let next = model
+            .commit_rtlr_v2_generation(&work, &recurrence, &store)
+            .unwrap();
+        fs::write(
+            var("SML_GEN_RESUME_OUT"),
+            encode_resume(&next, loss, events),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn rtlr_v2_generation_resume_is_bitwise_across_processes() {
+        let base = path("gen-resume");
+        fs::create_dir(&base).unwrap();
+        // Reference: one process, one working directory, no checkpoint.
+        let (mut um, mut ur) = rtlr_resume_fresh(&base.join("u"));
+        let mut reference = Vec::new();
+        for doc in RESUME_DOCS {
+            let (loss, events) = um.train_document_rtlr_v2_paged(doc, &mut ur).unwrap();
+            reference.push((loss.to_bits(), events));
+        }
+        // The documents must exercise the elastic topology and the bank.
+        assert!(ur.stats().grown > 0, "{:?}", ur.stats());
+        assert!(ur.stats().bank_parks > 0, "{:?}", ur.stats());
+        let ustore = GenerationStore::open(&base.join("ustore"), rtlr_resume_policy()).unwrap();
+        let uc = um
+            .commit_rtlr_v2_generation(&base.join("u"), &ur, &ustore)
+            .unwrap();
+
+        // Resumed: document 0 here, then one fresh process per document, each
+        // reopening the previous sealed generation in its own copied root.
+        let store = GenerationStore::open(&base.join("store"), rtlr_resume_policy()).unwrap();
+        let (mut m0, mut r0) = rtlr_resume_fresh(&base.join("w0"));
+        let (loss, events) = m0
+            .train_document_rtlr_v2_paged(RESUME_DOCS[0], &mut r0)
+            .unwrap();
+        assert_eq!((loss.to_bits(), events), reference[0]);
+        let mut pin = m0
+            .commit_rtlr_v2_generation(&base.join("w0"), &r0, &store)
+            .unwrap();
+        drop(m0);
+        let exe = std::env::current_exe().unwrap();
+        for (doc, expected) in reference.iter().enumerate().skip(1) {
+            let pin_file = base.join(format!("pin-{doc}"));
+            fs::write(&pin_file, encode_resume(&pin, 0.0, 0)).unwrap();
+            let out = base.join(format!("out-{doc}"));
+            let status = std::process::Command::new(&exe)
+                .args([
+                    "sparse_mor_anf_recurrent::paged_bptt_tests::rtlr_v2_generation_resume_child",
+                    "--exact",
+                    "--test-threads=1",
+                    "-q",
+                ])
+                .env("SML_GEN_RESUME_STORE", base.join("store"))
+                .env("SML_GEN_RESUME_PIN", &pin_file)
+                .env("SML_GEN_RESUME_WORK", base.join(format!("w{doc}")))
+                .env("SML_GEN_RESUME_DOC", doc.to_string())
+                .env("SML_GEN_RESUME_OUT", &out)
+                .status()
+                .unwrap();
+            assert!(status.success(), "resume child for document {doc} failed");
+            let (next, loss_bits, events) = decode_resume(&fs::read_to_string(&out).unwrap());
+            assert_eq!((loss_bits, events), *expected, "document {doc} diverged");
+            assert_eq!(next.sequence, pin.sequence + 1);
+            pin = next;
+        }
+        assert_eq!(store.current().unwrap(), Some(pin.clone()));
+
+        // Every sealed byte of the two final generations is identical, except
+        // the atlas snapshot's page-cache load counter: page_loads depends on
+        // cache residency, which a reopen empties. page_evictions is not
+        // persisted at all. Neither changes a weight or a prediction.
+        let resumed_tree = base.join("check-resumed");
+        let reference_tree = base.join("check-reference");
+        store.checkout(&resumed_tree).unwrap();
+        ustore.checkout(&reference_tree).unwrap();
+        let resumed = tree_bytes(&resumed_tree);
+        let uninterrupted = tree_bytes(&reference_tree);
+        assert_eq!(
+            resumed.keys().collect::<Vec<_>>(),
+            uninterrupted.keys().collect::<Vec<_>>()
+        );
+        assert!(resumed
+            .keys()
+            .any(|k| k.starts_with("rtlr_v2_dormant/cell-")));
+        for (name, bytes) in &uninterrupted {
+            match name.as_str() {
+                // These bind snapshot.tsv's SHA, so they follow it.
+                "snapshot.tsv" | "joint.sha256.tsv" | "rtlr_v2_joint.sha256.tsv" => {}
+                _ => assert_eq!(&resumed[name], bytes, "{name} differs after resume"),
+            }
+        }
+        let fields = |raw: &[u8]| -> Vec<String> {
+            std::str::from_utf8(raw)
+                .unwrap()
+                .trim_end()
+                .split('\t')
+                .map(str::to_owned)
+                .collect()
+        };
+        let (a, b) = (
+            fields(&resumed["snapshot.tsv"]),
+            fields(&uninterrupted["snapshot.tsv"]),
+        );
+        for (i, (x, y)) in a.iter().zip(&b).enumerate() {
+            if i == 7 {
+                assert!(x.parse::<u64>().unwrap() >= y.parse::<u64>().unwrap());
+            } else {
+                assert_eq!(x, y, "snapshot field {i} differs after resume");
+            }
+        }
+
+        // Continue both from distinct copied roots in this process: the next
+        // update, the next topology decision and a frozen evaluation agree.
+        copy_tree(&base.join("store"), &base.join("store-copy"));
+        let copy = GenerationStore::open(&base.join("store-copy"), rtlr_resume_policy()).unwrap();
+        let (mut rm, mut rr, _) = MorAnfRecurrent::resume_rtlr_v2_generation(
+            &copy,
+            Some(&pin),
+            &base.join("final-resumed"),
+            config_paged(),
+        )
+        .unwrap();
+        let (mut fm, mut fr, _) = MorAnfRecurrent::resume_rtlr_v2_generation(
+            &ustore,
+            Some(&uc),
+            &base.join("final-reference"),
+            config_paged(),
+        )
+        .unwrap();
+        let next_r = rm
+            .train_document_rtlr_v2_paged(RESUME_EXTRA, &mut rr)
+            .unwrap();
+        let next_f = fm
+            .train_document_rtlr_v2_paged(RESUME_EXTRA, &mut fr)
+            .unwrap();
+        let next_u = um
+            .train_document_rtlr_v2_paged(RESUME_EXTRA, &mut ur)
+            .unwrap();
+        assert_eq!(next_r.0.to_bits(), next_u.0.to_bits());
+        assert_eq!(next_f.0.to_bits(), next_u.0.to_bits());
+        assert_eq!(rr.active(), ur.active());
+        assert_eq!(rr.stats(), ur.stats());
+        assert_eq!(rm.counters(), um.counters());
+        let eval_r = rm
+            .evaluate_document_rtlr_elastic_paged(RESUME_HOLDOUT, &rr)
+            .unwrap();
+        let eval_u = um
+            .evaluate_document_rtlr_elastic_paged(RESUME_HOLDOUT, &ur)
+            .unwrap();
+        assert_eq!(eval_r.0.to_bits(), eval_u.0.to_bits());
+        assert_eq!(eval_r.1, eval_u.1);
+        // A pinned resume refuses a store whose pointer moved elsewhere.
+        assert!(MorAnfRecurrent::resume_rtlr_v2_generation(
+            &copy,
+            Some(&uc),
+            &base.join("wrong-pin"),
+            config_paged(),
+        )
+        .is_err());
+        drop((rm, fm, um));
+        fs::remove_dir_all(base).unwrap();
     }
 }
