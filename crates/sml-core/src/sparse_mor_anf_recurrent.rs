@@ -1394,6 +1394,15 @@ impl MorAnfRecurrent {
                     gradient / denom
                 }
             };
+            // Unclipped learning-rate steps keep the historical `lr * g / denom`
+            // evaluation order, so MEAN_UNCLIPPED trajectories are bit-identical.
+            let step = |lr: f64, gradient: f64, scale: f64, clipped: bool| {
+                if clipped {
+                    lr * (gradient / denom * scale)
+                } else {
+                    lr * gradient / denom
+                }
+            };
             if !window_loss_nats.is_finite()
                 || !router_norm.is_finite()
                 || !recurrent_norm.is_finite()
@@ -1442,7 +1451,7 @@ impl MorAnfRecurrent {
                 for (feature, &derivative) in derivatives.iter().enumerate() {
                     let before = self.head.gate[bucket][feature];
                     let after = (before
-                        - ROUTER_LR * scaled(derivative, router_scale, router_clipped))
+                        - step(ROUTER_LR, derivative, router_scale, router_clipped))
                     .clamp(-4.0, 4.0);
                     if after != before {
                         let mask = 1u8 << feature;
@@ -1458,7 +1467,7 @@ impl MorAnfRecurrent {
             for (index, &derivative) in recurrent_grad.iter().enumerate() {
                 let before = self.head.recurrence[index];
                 let after = (before
-                    - RECURRENT_LR * scaled(derivative, recurrent_scale, recurrent_clipped))
+                    - step(RECURRENT_LR, derivative, recurrent_scale, recurrent_clipped))
                 .clamp(-2.0, 2.0);
                 if after != before {
                     self.head.counters.recurrent_parameter_updates += 1;
@@ -1664,6 +1673,43 @@ impl MorAnfRecurrent {
 
 #[cfg(test)]
 mod paged_bptt_tests {
+
+    #[test]
+    fn bptt_mean_unclipped_trajectory_matches_historical_trainer() {
+        let (mut m, root) = model();
+        let text = b"abcddcbaabcddcbaabcddcba";
+        let mut losses = Vec::new();
+        for _ in 0..3 {
+            losses.push(m.train_document_bptt(text, 32).unwrap().0.to_bits());
+            losses.push(m.train_document_bptt(&text[3..], 7).unwrap().0.to_bits());
+        }
+        m.checkpoint(&root).unwrap();
+        let head = hash_file(&root.join("mor_anf_head.tsv")).unwrap();
+        let atlas = hash_file(&root.join("snapshot.tsv")).unwrap();
+        // Recorded from the trainer before BpttUpdatePolicy existed (main at
+        // e59e37f): the default path must reproduce old trajectories exactly.
+        assert_eq!(
+            losses,
+            [
+                0x4066_0000_0000_000a,
+                0x4062_f94d_f866_5e76,
+                0x4065_eeec_7463_d8e2,
+                0x4062_ea5c_c067_0b52,
+                0x4065_ddeb_fd33_3878,
+                0x4062_db7c_8698_967f,
+            ]
+        );
+        assert_eq!(
+            head,
+            "4a9c004d5f7f9e08cc868b361fbd15e94f33f1495d030a2b7f2958615940295d"
+        );
+        assert_eq!(
+            atlas,
+            "19efe381a781c097954545c78800ea1c90adaac03fd94168ea55d8fe52be835a"
+        );
+        drop(m);
+        fs::remove_dir_all(root).unwrap();
+    }
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
 
