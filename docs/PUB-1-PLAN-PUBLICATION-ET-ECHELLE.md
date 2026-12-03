@@ -44,7 +44,7 @@ La courbe d'échelle ne peut pas être prête pour les ateliers ICLR 2027 : aucu
 
 ## BASE-1 — témoins externes pour l'article A (gelé)
 
-Protocole complet : `BASE-1-TEMOINS-EXTERNES-PREREGISTRATION.md`. Compresseurs (gzip, bzip2, xz, zstd avec et sans dictionnaire appris sur TRAIN, PPMd, lpaq1), GRU-v1, Transformer ≈ 1 M et ≈ 6 M, BitNet b1.58 ≈ 6 M, 3 graines, sur EVAL5 et EVAL4. Publié quel que soit le classement de SML.
+Protocole complet : `BASE-1-TEMOINS-EXTERNES-PREREGISTRATION.md`. Compresseurs (gzip, bzip2, xz, zstd avec et sans dictionnaire appris sur TRAIN, PPMd, lpaq1), GRU-S5h réentraîné (GRU-v1 en référence historique non appariée), Transformer ≈ 1 M et ≈ 6 M, BitNet b1.58 ≈ 6 M, 3 graines, sur EVAL5 et EVAL4. Publié quel que soit le classement de SML.
 
 ## Propriété intellectuelle et publication
 

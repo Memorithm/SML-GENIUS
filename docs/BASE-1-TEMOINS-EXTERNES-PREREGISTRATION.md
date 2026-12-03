@@ -31,11 +31,12 @@ paq8px et cmix sont **exclus** : plusieurs heures par échantillon pour une born
 
 ## Témoins neuronaux
 
-Tous entraînés sur le **TRAIN S5h** (manifeste `966eb65f…`), même nombre d'octets vus, réglés sur **DEV S5h seulement**.
+Sauf GRU-v1, tous sont entraînés sur le **TRAIN S5h** (manifeste `966eb65f…`), même nombre d'octets vus, réglés sur **DEV S5h seulement**.
 
 | Témoin | Taille | Rôle |
 |---|---|---|
-| GRU-v1 existant | 1 035 520 paramètres | Simple évaluation, checkpoint `b570f6a8…` |
+| GRU-S5h | 1 035 520 paramètres, architecture de GRU-v1 | GRU réentraîné sur le TRAIN S5h avec la même recette que les autres réseaux : témoin récurrent apparié |
+| GRU-v1 existant | 1 035 520 paramètres | **Référence historique non appariée**, simplement évaluée (checkpoint `b570f6a8…`). Son corpus d'entraînement (Dell MMD + stdlib + crates) n'a pas de manifeste complet et sa recette diffère : il est rapporté à part, jamais comparé comme un témoin à données égales |
 | Transformer octets T-S | ≈ 1 M paramètres | Même ordre de taille que le GRU |
 | Transformer octets T-M | ≈ 6 M paramètres | Même mémoire que P1 `bytes_q4` (table de 25 Mo, soit ≈ 6 M poids f32) |
 | BitNet b1.58 B-M | architecture de T-M, poids ternaires | Concurrent « frugal » direct |
