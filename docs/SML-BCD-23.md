@@ -46,3 +46,15 @@ physical measurement. The immutable preparation API may also benefit
 synchronous Boolean scheduling; no changes there until its own
 qualification. Target-host execution still requires RemoteOps
 admission and must not displace priority SML-TUTOR work.
+
+## Observed result
+
+Hosted run 47230646526, job 144696512344: all 32 cases and 224
+paired trials passed complete parity, and the compile-fail doctest
+passed. Median paired cold speedup (including one preparation) was
+above 1 in every case, ranging from 1.0221 to 2.6119. Maximum at
+width 128, fan-in 3, horizon 4, one source, unique50. For fixed
+sparse the ratio of summed case medians was 1.0902; unique50 1.0845.
+These are descriptive hosted synthetic results, not inference
+throughput. Combined RSS 3532 KiB. 54 focused tests passed in job
+144696511191; rustfmt corrections applied.
