@@ -9,6 +9,7 @@ on:
       - 'crates/sml-core/src/boolean_causal_*.rs'
       - 'crates/sml-core/src/anf_local.rs'
       - 'crates/sml-core/examples/boolean_causal_panel.rs'
+      - 'crates/sml-core/examples/boolean_causal_physical.rs'
       - '.github/workflows/sml-bcd-qualification.yml'
 
 permissions:
