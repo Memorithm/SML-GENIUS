@@ -60,6 +60,7 @@ pub mod boolean_associative_focus;
 pub mod boolean_associative_joint;
 pub mod boolean_associative_search;
 pub mod boolean_associative_train;
+pub mod boolean_causal_discovery;
 pub mod boolean_delta_affine;
 pub mod boolean_delta_engine;
 pub mod boolean_fourier;
