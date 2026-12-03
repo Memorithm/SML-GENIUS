@@ -133,10 +133,7 @@ struct Evidence {
 /// Evaluate the rule on entirely different held-out families. A false
 /// admission is a recommendation whose held-out timing fails the margin,
 /// not a functional error. Do not deploy the resulting rule automatically.
-pub fn audit_transfer(
-    train: &[Sample],
-    held_out: &[Sample],
-) -> Result<TransferReport, AuditError> {
+pub fn audit_transfer(train: &[Sample], held_out: &[Sample]) -> Result<TransferReport, AuditError> {
     if train.is_empty()
         || held_out.is_empty()
         || train.len() > MAX_SAMPLES
@@ -190,8 +187,7 @@ mod tests {
     fn fixture() -> LocalAnfNetwork {
         // State 0 depends on itself, not its wired input.
         // State 1 depends on state 0 and the external input.
-        let a =
-            LocalAnfGate::from_truth_table(vec![0, 2], &[false, true, false, true], 3).unwrap();
+        let a = LocalAnfGate::from_truth_table(vec![0, 2], &[false, true, false, true], 3).unwrap();
         let b =
             LocalAnfGate::from_truth_table(vec![0, 2], &[false, false, false, true], 3).unwrap();
         let readout = LocalAnfGate::from_truth_table(vec![1], &[false, true], 3).unwrap();
@@ -235,8 +231,7 @@ mod tests {
         let train = [sample(1, true), sample(2, true)];
         let mut novel = sample(5, true);
         novel.signature.horizon = 4;
-        let report =
-            audit_transfer(&train, &[sample(3, true), sample(4, false), novel]).unwrap();
+        let report = audit_transfer(&train, &[sample(3, true), sample(4, false), novel]).unwrap();
         assert_eq!(report.held_out, 3);
         assert_eq!(report.eligible, 2);
         assert_eq!(report.packed_recommended, 2);
