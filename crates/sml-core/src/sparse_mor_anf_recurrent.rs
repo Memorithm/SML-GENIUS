@@ -229,6 +229,116 @@ fn hash_file(path: &Path) -> Result<String> {
     Ok(hex(&digest.finish()))
 }
 
+/// Frozen recurrent state that drives read-only byte inference: the scalar
+/// head sealed in the MOR snapshot, or a restored RTRL-3 / RTLR state.
+#[derive(Clone, Debug)]
+pub enum InferenceRecurrence {
+    Scalar,
+    Rtrl3(ElasticRtrl3),
+    Rtlr(RtlrElastic),
+}
+
+/// A causal, read-only byte stream over a frozen MOR-ANF model: the
+/// recurrent state is advanced exactly as in `evaluate_document*`, and the
+/// next-byte distribution uses the last two bytes. Nothing is learned.
+#[derive(Clone, Debug)]
+pub struct MorAnfSession {
+    recurrence: InferenceRecurrence,
+    trace: Trace,
+    previous: Option<u8>,
+    last: Option<u8>,
+    bytes: u64,
+}
+
+impl MorAnfSession {
+    /// Bytes pushed so far.
+    #[must_use]
+    pub fn bytes(&self) -> u64 {
+        self.bytes
+    }
+}
+
+impl MorAnfRecurrent {
+    /// Start a document-local inference session (recurrent state reset, as
+    /// every evaluator does at a document boundary).
+    #[must_use]
+    pub fn start_session(&self, recurrence: InferenceRecurrence) -> MorAnfSession {
+        let recurrence = match recurrence {
+            InferenceRecurrence::Scalar => InferenceRecurrence::Scalar,
+            InferenceRecurrence::Rtrl3(mut state) => {
+                state.reset_state();
+                InferenceRecurrence::Rtrl3(state)
+            }
+            InferenceRecurrence::Rtlr(mut state) => {
+                state.reset_state();
+                InferenceRecurrence::Rtlr(state)
+            }
+        };
+        MorAnfSession {
+            recurrence,
+            trace: Trace::default(),
+            previous: None,
+            last: None,
+            bytes: 0,
+        }
+    }
+
+    /// Feed one observed (or generated) byte. From the second byte on, the
+    /// recurrence advances on (previous, byte) with inference-only updates.
+    pub fn session_push(&self, session: &mut MorAnfSession, byte: u8) -> Result<()> {
+        if let Some(a) = session.last {
+            session.trace = match &mut session.recurrence {
+                InferenceRecurrence::Scalar => {
+                    session.trace.advance(a, byte, &self.head.recurrence)
+                }
+                InferenceRecurrence::Rtrl3(state) => Trace {
+                    h: state.advance_mor_inference(a, byte)?,
+                    dh: [0.0; 3],
+                },
+                InferenceRecurrence::Rtlr(state) => Trace {
+                    h: state.advance_inference(a, byte)?,
+                    dh: [0.0; 3],
+                },
+            };
+        }
+        session.previous = session.last;
+        session.last = Some(byte);
+        session.bytes = session.bytes.checked_add(1).ok_or("session overflow")?;
+        Ok(())
+    }
+
+    /// Exact distribution of the next byte under the model's factorization
+    /// (product of its eight binary decisions). Needs two context bytes.
+    /// Only the page cache moves; parameters and counters are unchanged.
+    pub fn next_byte_distribution(&mut self, session: &MorAnfSession) -> Result<[f64; 256]> {
+        let (Some(a), Some(b)) = (session.previous, session.last) else {
+            return Err("next-byte prediction needs two context bytes".into());
+        };
+        let mut heads = [None::<f64>; crate::byte_factorization::MAX_HEADS];
+        let mut out = [0.0f64; 256];
+        for (byte, slot) in out.iter_mut().enumerate() {
+            let mut probability = 1.0f64;
+            for (head, label) in self.decisions(byte as u8) {
+                let p = match heads.get(head).copied().flatten() {
+                    Some(p) => p,
+                    None => {
+                        let p = self.prediction(a, b, head, session.trace)?.p;
+                        *heads.get_mut(head).ok_or("byte head out of range")? = Some(p);
+                        p
+                    }
+                };
+                probability *= if label { p } else { 1.0 - p };
+            }
+            *slot = probability;
+        }
+        let total: f64 = out.iter().sum();
+        if !total.is_finite() || (total - 1.0).abs() > 1e-9 {
+            return Err("next-byte distribution does not normalize".into());
+        }
+        Ok(out)
+    }
+}
+
 impl MorAnfRecurrent {
     pub fn create(directory: &Path, config: SparseConfig) -> Result<Self> {
         Self::create_with_factorization(directory, config, ByteFactorization::IndependentBits)
@@ -3685,6 +3795,81 @@ mod paged_bptt_tests {
         .is_err());
         drop((rm, fm, um));
         fs::remove_dir_all(base).unwrap();
+    }
+
+    /// Inference path: the session's next-byte distributions are normalized,
+    /// reproduce every evaluator's loss byte by byte, and learn nothing.
+    #[test]
+    fn inference_session_matches_evaluators_and_is_read_only() {
+        use crate::byte_factorization::ByteFactorization;
+        let train = b"the cat sat on the mat; the cat sat on the hat. abab abab";
+        let held = b"a cat sat on a hat; the mat sat. abab";
+        let check =
+            |model: &mut MorAnfRecurrent, recurrence: InferenceRecurrence, reference: f64| {
+                let counters = model.counters();
+                let mut session = model.start_session(recurrence);
+                model.session_push(&mut session, held[0]).unwrap();
+                assert!(model.next_byte_distribution(&session).is_err());
+                model.session_push(&mut session, held[1]).unwrap();
+                let mut bits = 0.0f64;
+                for &byte in &held[2..] {
+                    let dist = model.next_byte_distribution(&session).unwrap();
+                    assert!((dist.iter().sum::<f64>() - 1.0).abs() < 1e-9);
+                    bits -= dist[usize::from(byte)].log2();
+                    model.session_push(&mut session, byte).unwrap();
+                }
+                assert_eq!(session.bytes(), held.len() as u64);
+                assert!(
+                    (bits - reference).abs() <= 1e-9 * reference,
+                    "{bits} vs {reference}"
+                );
+                assert_eq!(model.counters(), counters);
+            };
+        for factorization in [
+            ByteFactorization::IndependentBits,
+            ByteFactorization::MsbTree,
+        ] {
+            let root = path("infer-scalar");
+            let mut model =
+                MorAnfRecurrent::create_with_factorization(&root, config_paged(), factorization)
+                    .unwrap();
+            model.train_document(train).unwrap();
+            let (reference, _) = model.evaluate_document(held).unwrap();
+            check(&mut model, InferenceRecurrence::Scalar, reference);
+            drop(model);
+            fs::remove_dir_all(root).unwrap();
+        }
+        let (mut model, root) = model();
+        let mut recurrent = rtrl3_multistate();
+        model
+            .train_document_rtrl3_paged(train, &mut recurrent)
+            .unwrap();
+        let (reference, _) = model
+            .evaluate_document_rtrl3_paged(held, &recurrent)
+            .unwrap();
+        let progress = recurrent.progress();
+        check(
+            &mut model,
+            InferenceRecurrence::Rtrl3(recurrent.clone()),
+            reference,
+        );
+        assert_eq!(recurrent.progress(), progress);
+        drop(model);
+        fs::remove_dir_all(root).unwrap();
+
+        let work = path("infer-rtlr");
+        let (mut model, mut recurrent) = rtlr_resume_fresh(&work);
+        for doc in RESUME_DOCS {
+            model
+                .train_document_rtlr_v2_paged(doc, &mut recurrent)
+                .unwrap();
+        }
+        let (reference, _) = model
+            .evaluate_document_rtlr_elastic_paged(held, &recurrent)
+            .unwrap();
+        check(&mut model, InferenceRecurrence::Rtlr(recurrent), reference);
+        drop(model);
+        fs::remove_dir_all(work).unwrap();
     }
 
     /// Issues #602 + #608: RTRL-3 training resumed document by document from
