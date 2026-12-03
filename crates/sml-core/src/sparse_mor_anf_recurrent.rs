@@ -11,7 +11,7 @@ use crate::{
     elastic_ngram_paged_sha::{hex, Sha256},
     generation_store::{Commitment, GenerationStore},
     rtlr_elastic::RtlrElastic,
-    rtrl3_elastic::{ElasticRtrl3, MorRtrl3Update, RTRL3_MANIFEST_FILE},
+    rtrl3_elastic::{ElasticRtrl3, MorRtrl3Update, RTRL3_CHECKPOINT_FILE, RTRL3_MANIFEST_FILE},
     sparse_gradient_atlas::{SparseConfig, SparseGradientAtlas},
 };
 use std::{
@@ -197,8 +197,21 @@ const RTLR_V2_SEAL_FILES: [&str; 4] = [
     "rtlr_v2_joint.sha256.tsv",
 ];
 
+/// Files the in-place RTRL-3 seal creates exclusively (issue #602 snapshot
+/// kind), removed from the working directory once its generation is durable.
+const RTRL3_SEAL_FILES: [&str; 4] = [
+    "mor_anf_head.tsv",
+    "joint.sha256.tsv",
+    RTRL3_CHECKPOINT_FILE,
+    RTRL3_MANIFEST_FILE,
+];
+
 fn remove_rtlr_v2_seal(work: &Path) -> Result<()> {
-    for name in RTLR_V2_SEAL_FILES {
+    remove_seal(work, &RTLR_V2_SEAL_FILES)
+}
+
+fn remove_seal(work: &Path, files: &[&str]) -> Result<()> {
+    for name in files {
         match fs::remove_file(work.join(name)) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -1004,6 +1017,43 @@ impl MorAnfRecurrent {
         Ok((model, recurrence, commitment))
     }
 
+    /// Seal the live RTRL-3 working directory `work` and publish it as the
+    /// next immutable generation of `store` (issues #602 and #608). Training
+    /// can go on in `work` afterwards: the exclusive seal files are removed
+    /// from it once the generation is durable, or if the commit failed.
+    pub fn commit_rtrl3_generation(
+        &mut self,
+        work: &Path,
+        recurrence: &ElasticRtrl3,
+        store: &GenerationStore,
+    ) -> Result<Commitment> {
+        let sealed = self.checkpoint_rtrl3(work, recurrence);
+        let committed = sealed.and_then(|()| store.commit(work));
+        remove_seal(work, &RTRL3_SEAL_FILES)?;
+        committed
+    }
+
+    /// Copy the published (or `pinned`) generation of `store` into the new
+    /// private directory `work`, verify it, and reopen the full RTRL-3 model
+    /// (experts, router, recurrence, UORO sketches and RNG) from that copy.
+    pub fn resume_rtrl3_generation(
+        store: &GenerationStore,
+        pinned: Option<&Commitment>,
+        work: &Path,
+        config: SparseConfig,
+    ) -> Result<(Self, ElasticRtrl3, Commitment)> {
+        let commitment = match pinned {
+            Some(pin) => {
+                store.checkout_pinned(pin, work)?;
+                pin.clone()
+            }
+            None => store.checkout(work)?,
+        };
+        let (model, recurrence) = Self::reopen_rtrl3(work, config)?;
+        remove_seal(work, &RTRL3_SEAL_FILES)?;
+        Ok((model, recurrence, commitment))
+    }
+
     /// Seal the MOR experts/router and the complete RTRL-3 recurrent state
     /// (see [`ElasticRtrl3::checkpoint_mor`]) in one linked snapshot.
     pub fn checkpoint_rtrl3(&mut self, root: &Path, recurrence: &ElasticRtrl3) -> Result<()> {
@@ -1402,6 +1452,25 @@ pub struct BpttUpdateStats {
     pub max_expert_norm: f64,
 }
 
+impl BpttUpdateStats {
+    /// Add another document's or window's statistics: counts are summed
+    /// (checked), maximum norms are maxed.
+    pub fn accumulate(&mut self, add: Self) -> Result<()> {
+        let sum = |a: u64, b: u64| a.checked_add(b).ok_or("BPTT stats overflow");
+        self.windows = sum(self.windows, add.windows)?;
+        self.router_clipped_windows = sum(self.router_clipped_windows, add.router_clipped_windows)?;
+        self.recurrent_clipped_windows = sum(
+            self.recurrent_clipped_windows,
+            add.recurrent_clipped_windows,
+        )?;
+        self.expert_clipped_windows = sum(self.expert_clipped_windows, add.expert_clipped_windows)?;
+        self.max_router_norm = self.max_router_norm.max(add.max_router_norm);
+        self.max_recurrent_norm = self.max_recurrent_norm.max(add.max_recurrent_norm);
+        self.max_expert_norm = self.max_expert_norm.max(add.max_expert_norm);
+        Ok(())
+    }
+}
+
 fn l2_norm(values: impl Iterator<Item = f64>) -> f64 {
     values.map(|v| v * v).sum::<f64>().sqrt()
 }
@@ -1461,7 +1530,30 @@ impl MorAnfRecurrent {
         text: &[u8],
         window_bytes: usize,
     ) -> Result<(f64, u64, HybridWindowCounts)> {
+        let (loss, events, counts, _) = self.hybrid_windowed(text, window_bytes, None)?;
+        Ok((loss, events, counts))
+    }
+
+    /// [`Self::train_document_hybrid_windowed`] whose BPTT windows use an
+    /// explicit loss-reduction / clip policy (issue #593). RTRL windows are
+    /// unchanged. Returns the aggregated BPTT clip statistics as well.
+    pub fn train_document_hybrid_windowed_with_policy(
+        &mut self,
+        text: &[u8],
+        window_bytes: usize,
+        policy: BpttUpdatePolicy,
+    ) -> Result<(f64, u64, HybridWindowCounts, BpttUpdateStats)> {
+        self.hybrid_windowed(text, window_bytes, Some(policy.validate()?))
+    }
+
+    fn hybrid_windowed(
+        &mut self,
+        text: &[u8],
+        window_bytes: usize,
+        policy: Option<BpttUpdatePolicy>,
+    ) -> Result<(f64, u64, HybridWindowCounts, BpttUpdateStats)> {
         validate_paged_window(text, window_bytes)?;
+        let mut stats = BpttUpdateStats::default();
         let mut loss_total = 0.0;
         let mut events_total = 0u64;
         let mut counts = HybridWindowCounts::default();
@@ -1470,7 +1562,16 @@ impl MorAnfRecurrent {
             let context = &text[begin..end + 2];
             let do_bptt = u64::try_from(index)? % HYBRID_CYCLE_WINDOWS == HYBRID_CYCLE_WINDOWS - 1;
             let (loss, events) = if do_bptt {
-                self.train_document_bptt(context, window_bytes)?
+                match policy {
+                    // `None` keeps the historical trainer bit for bit.
+                    None => self.train_document_bptt(context, window_bytes)?,
+                    Some(policy) => {
+                        let (loss, events, window) =
+                            self.train_document_bptt_with_policy(context, window_bytes, policy)?;
+                        stats.accumulate(window)?;
+                        (loss, events)
+                    }
+                }
             } else {
                 self.train_document(context)?
             };
@@ -1505,7 +1606,7 @@ impl MorAnfRecurrent {
         if !loss_total.is_finite() || events_total != u64::try_from(text.len() - 2)? {
             return Err("invalid hybrid document aggregate".into());
         }
-        Ok((loss_total, events_total, counts))
+        Ok((loss_total, events_total, counts, stats))
     }
 
     /// Read-only heldout evaluator with the **same recurrent reset boundaries**
@@ -3254,6 +3355,53 @@ mod paged_bptt_tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    /// Issue #593 wired into the hybrid schedule: `MEAN_UNCLIPPED` is the
+    /// historical hybrid bit for bit, a predeclared clip is applied and
+    /// reported on every BPTT window only, invalid bounds mutate nothing.
+    #[test]
+    fn hybrid_policy_is_historical_when_unclipped_and_reports_bptt_clips() {
+        let text = b"abaabbacacababbccbcabcabcbbacabaaacabbbbcabaaabbbcc";
+        let (mut legacy, first) = model();
+        let (mut policy_model, second) = model();
+        let (loss, events, counts) = legacy.train_document_hybrid_windowed(text, 8).unwrap();
+        let (p_loss, p_events, p_counts, stats) = policy_model
+            .train_document_hybrid_windowed_with_policy(text, 8, BpttUpdatePolicy::MEAN_UNCLIPPED)
+            .unwrap();
+        assert_eq!(loss.to_bits(), p_loss.to_bits());
+        assert_eq!((events, counts), (p_events, p_counts));
+        assert_eq!(legacy.counters(), policy_model.counters());
+        assert_eq!(stats.windows, counts.bptt_windows);
+        assert_eq!(stats.recurrent_clipped_windows, 0);
+
+        let invalid = BpttUpdatePolicy {
+            expert_clip_norm: Some(0.0),
+            ..BpttUpdatePolicy::MEAN_UNCLIPPED
+        };
+        let before = policy_model.counters();
+        assert!(policy_model
+            .train_document_hybrid_windowed_with_policy(text, 8, invalid)
+            .is_err());
+        assert_eq!(before, policy_model.counters());
+
+        let clip = 1e-4;
+        let tight = BpttUpdatePolicy {
+            reduction: BpttLossReduction::Sum,
+            router_clip_norm: Some(clip),
+            recurrent_clip_norm: Some(clip),
+            expert_clip_norm: Some(clip),
+        };
+        let (_, _, tight_counts, tight_stats) = policy_model
+            .train_document_hybrid_windowed_with_policy(text, 8, tight)
+            .unwrap();
+        assert!(tight_counts.bptt_windows > 0);
+        assert_eq!(tight_stats.windows, tight_counts.bptt_windows);
+        assert_eq!(tight_stats.recurrent_clipped_windows, tight_stats.windows);
+        assert!(tight_stats.max_recurrent_norm > clip);
+        drop((legacy, policy_model));
+        fs::remove_dir_all(first).unwrap();
+        fs::remove_dir_all(second).unwrap();
+    }
+
     #[test]
     fn bptt_rejects_unbounded_windows_without_mutation() {
         let (mut model, root) = model();
@@ -3536,6 +3684,110 @@ mod paged_bptt_tests {
         )
         .is_err());
         drop((rm, fm, um));
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    /// Issues #602 + #608: RTRL-3 training resumed document by document from
+    /// immutable generations, each in a fresh private working copy, follows
+    /// the uninterrupted trajectory bit for bit (UORO sketches and RNG too).
+    #[test]
+    fn rtrl3_generation_resume_is_bitwise() {
+        let base = path("rtrl3-gen-resume");
+        fs::create_dir(&base).unwrap();
+        let mut um = MorAnfRecurrent::create(&base.join("u"), config_paged()).unwrap();
+        let mut ur = rtrl3_multistate();
+        let mut reference = Vec::new();
+        for doc in RESUME_DOCS {
+            let (loss, events, _) = um.train_document_rtrl3_paged(doc, &mut ur).unwrap();
+            reference.push((loss.to_bits(), events));
+        }
+
+        let store = GenerationStore::open(&base.join("store"), rtlr_resume_policy()).unwrap();
+        let mut model = MorAnfRecurrent::create(&base.join("w0"), config_paged()).unwrap();
+        let mut recurrence = rtrl3_multistate();
+        let mut pin = None;
+        for (doc, expected) in reference.iter().enumerate() {
+            let work = base.join(format!("w{doc}"));
+            if doc > 0 {
+                let previous: &Commitment = pin.as_ref().unwrap();
+                let (m, r, resumed) = MorAnfRecurrent::resume_rtrl3_generation(
+                    &store,
+                    Some(previous),
+                    &work,
+                    config_paged(),
+                )
+                .unwrap();
+                assert_eq!(&resumed, previous);
+                (model, recurrence) = (m, r);
+            }
+            let (loss, events, _) = model
+                .train_document_rtrl3_paged(RESUME_DOCS[doc], &mut recurrence)
+                .unwrap();
+            assert_eq!(
+                (loss.to_bits(), events),
+                *expected,
+                "document {doc} diverged"
+            );
+            let next = model
+                .commit_rtrl3_generation(&work, &recurrence, &store)
+                .unwrap();
+            assert_eq!(next.sequence, doc as u64 + 1);
+            // The seal files left the working copy: training could go on.
+            assert!(fs::symlink_metadata(work.join(RTRL3_MANIFEST_FILE)).is_err());
+            pin = Some(next);
+        }
+        let pin = pin.unwrap();
+        assert_eq!(store.current().unwrap(), Some(pin.clone()));
+        assert_eq!(model.counters(), um.counters());
+        assert_eq!(recurrence.progress(), ur.progress());
+
+        // A fresh resume of the final generation continues and evaluates
+        // exactly like the never-interrupted in-memory model.
+        let (mut rm, mut rr, _) = MorAnfRecurrent::resume_rtrl3_generation(
+            &store,
+            None,
+            &base.join("final"),
+            config_paged(),
+        )
+        .unwrap();
+        let next_r = rm
+            .train_document_rtrl3_paged(RESUME_EXTRA, &mut rr)
+            .unwrap();
+        let next_u = um
+            .train_document_rtrl3_paged(RESUME_EXTRA, &mut ur)
+            .unwrap();
+        assert_eq!(next_r.0.to_bits(), next_u.0.to_bits());
+        assert_eq!(next_r.1, next_u.1);
+        let eval_r = rm
+            .evaluate_document_rtrl3_paged(RESUME_HOLDOUT, &rr)
+            .unwrap();
+        let eval_u = um
+            .evaluate_document_rtrl3_paged(RESUME_HOLDOUT, &ur)
+            .unwrap();
+        assert_eq!(eval_r.0.to_bits(), eval_u.0.to_bits());
+        assert_eq!(eval_r.1, eval_u.1);
+
+        // An RTRL-3 generation is never reopened as RTLR-V2, and a stale pin
+        // is refused.
+        assert!(MorAnfRecurrent::resume_rtlr_v2_generation(
+            &store,
+            None,
+            &base.join("wrong-kind"),
+            config_paged(),
+        )
+        .is_err());
+        let stale = Commitment {
+            sequence: 1,
+            ..pin.clone()
+        };
+        assert!(MorAnfRecurrent::resume_rtrl3_generation(
+            &store,
+            Some(&stale),
+            &base.join("stale-pin"),
+            config_paged(),
+        )
+        .is_err());
+        drop((model, rm, um));
         fs::remove_dir_all(base).unwrap();
     }
 }
