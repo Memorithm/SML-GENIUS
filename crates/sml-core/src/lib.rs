@@ -74,6 +74,7 @@ pub mod boolean_causal_qualification;
 pub mod boolean_causal_search;
 pub mod boolean_causal_signature;
 pub mod boolean_causal_sparse;
+pub mod boolean_causal_sparse_packed;
 pub mod boolean_causal_topology;
 pub mod boolean_delta_affine;
 pub mod boolean_delta_engine;
