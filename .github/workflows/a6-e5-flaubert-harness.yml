@@ -52,6 +52,7 @@ jobs:
       - name: Harness unit tests (synthetic only)
         run: cargo test --locked --release -p sml-core --bin sml-a6e5-flaubert-bench
       - name: Fetch the frozen Flaubert body (fails closed on any drift)
+        timeout-minutes: 20
         run: bash scripts/fetch-flaubert-e5-corpus.sh "$RUNNER_TEMP/flaubert-14155.txt"
       - name: Build
         run: cargo build --locked --release -p sml-core --bin sml-a6e5-flaubert-bench

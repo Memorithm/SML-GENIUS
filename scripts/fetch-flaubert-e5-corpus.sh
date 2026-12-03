@@ -18,7 +18,7 @@ mkdir -p "$(dirname "$OUT")"
 
 RAW="$(mktemp)"
 trap 'rm -f "$RAW"' EXIT
-curl --proto '=https' --tlsv1.2 --retry 5 --retry-connrefused --location --silent --show-error --fail "$URL" -o "$RAW"
+curl --proto '=https' --tlsv1.2 --connect-timeout 30 --max-time 300 --retry 5 --retry-connrefused --location --silent --show-error --fail "$URL" -o "$RAW"
 
 ACTUAL_SOURCE_SHA256="$(sha256sum "$RAW" | cut -d' ' -f1)"
 if [ "$ACTUAL_SOURCE_SHA256" != "$SOURCE_SHA256" ]; then
