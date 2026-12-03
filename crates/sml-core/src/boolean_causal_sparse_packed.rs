@@ -14,13 +14,26 @@ pub const LANES: usize = 64;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FrontierPolicy {
     dense_percent: u8,
+    weighted: bool,
 }
 
 impl FrontierPolicy {
     pub fn new(dense_percent: u8) -> Option<Self> {
         (1..=100)
             .contains(&dense_percent)
-            .then_some(Self { dense_percent })
+            .then_some(Self {
+                dense_percent,
+                weighted: false,
+            })
+    }
+
+    /// Weight each target by its native ANF monomial slot count.
+    /// This is a structural proxy, not a calibrated physical cost.
+    pub fn weighted(dense_percent: u8) -> Option<Self> {
+        Self::new(dense_percent).map(|p| Self {
+            weighted: true,
+            ..p
+        })
     }
 }
 
@@ -110,6 +123,22 @@ fn intervene_with_policy(
         }
     }
 
+    // Precompute once, only for weighted policies. Repeated targets
+    // are intentionally counted more than once in the outgoing bound.
+    let weighted_costs = policy.filter(|p| p.weighted).map(|_| {
+        let weights: Vec<_> = network
+            .gates()
+            .iter()
+            .map(|gate| gate.monomial_count())
+            .collect();
+        let total: usize = weights.iter().sum();
+        let outgoing: Vec<usize> = reverse
+            .iter()
+            .map(|targets| targets.iter().map(|&j| weights[j]).sum())
+            .collect();
+        (total, outgoing)
+    });
+
     let mut baseline = Vec::with_capacity(inputs.len() + 1);
     let mut outputs = Vec::with_capacity(inputs.len());
     baseline.push(initial.to_vec());
@@ -160,12 +189,15 @@ fn intervene_with_policy(
             affected.clear();
             // Stop the degree estimate as soon as the threshold is met.
             let dense = policy.is_some_and(|p| {
-                let threshold = (width * usize::from(p.dense_percent)).div_ceil(100);
-                let mut degree_sum = 0;
+                let total = weighted_costs.as_ref().map_or(width, |(total, _)| *total);
+                let threshold = (total * usize::from(p.dense_percent)).div_ceil(100);
+                let mut cost_sum = 0;
                 for &coordinate in &active {
                     work.degree_lookups += 1;
-                    degree_sum += reverse[coordinate].len();
-                    if degree_sum >= threshold {
+                    cost_sum += weighted_costs
+                        .as_ref()
+                        .map_or_else(|| reverse[coordinate].len(), |(_, costs)| costs[coordinate]);
+                    if cost_sum >= threshold {
                         return true;
                     }
                 }
@@ -346,6 +378,16 @@ mod tests {
                     )
                     .unwrap();
                     assert_eq!(dynamic.logical, scalar);
+                    let weighted = intervene_dynamic(
+                        &network,
+                        &initial,
+                        &inputs,
+                        &sources,
+                        MAX_GATE_EVALUATIONS,
+                        FrontierPolicy::weighted(threshold).unwrap(),
+                    )
+                    .unwrap();
+                    assert_eq!(weighted.logical, scalar);
                 }
                 assert_eq!(hybrid.work.batches, width.div_ceil(LANES));
                 let changed: usize = scalar
@@ -434,6 +476,51 @@ mod tests {
         assert_eq!(dynamic.work.edge_visits, 0);
         assert!(FrontierPolicy::new(0).is_none());
         assert!(FrontierPolicy::new(101).is_none());
+    }
+
+    #[test]
+    fn weighted_policy_distinguishes_expensive_and_cheap_targets() {
+        // One eight-input gate reads source 0 functionally, although
+        // its other wired coordinates are irrelevant. Seven cheap
+        // gates read source 1. Count-based and weighted policies
+        // should disagree at the same percentage.
+        let width = 8;
+        let table: Vec<_> = (0..256).map(|a| a & 1 != 0).collect();
+        let mut gates = vec![gate((0..8).collect(), &table, 9)];
+        gates.extend((1..8).map(|_| gate(vec![1], &[false, true], 9)));
+        let network =
+            LocalAnfNetwork::new(width, gates, gate(vec![0], &[false, true], 9)).unwrap();
+        let initial = [false; 8];
+        let inputs = [false];
+        for source in [0, 1] {
+            let count = intervene_dynamic(
+                &network,
+                &initial,
+                &inputs,
+                &[source],
+                18,
+                FrontierPolicy::new(50).unwrap(),
+            )
+            .unwrap();
+            let weighted = intervene_dynamic(
+                &network,
+                &initial,
+                &inputs,
+                &[source],
+                18,
+                FrontierPolicy::weighted(50).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(count.logical, weighted.logical);
+            assert_eq!(
+                weighted.logical,
+                intervene(&network, &initial, &inputs, &[source], 18).unwrap()
+            );
+            assert_eq!(count.work.dense_steps, u64::from(source == 1));
+            assert_eq!(weighted.work.dense_steps, u64::from(source == 0));
+        }
+        assert!(FrontierPolicy::weighted(0).is_none());
+        assert!(FrontierPolicy::weighted(101).is_none());
     }
 
     #[test]
