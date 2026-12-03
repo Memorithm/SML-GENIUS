@@ -64,6 +64,7 @@ pub mod boolean_causal_discovery;
 pub mod boolean_causal_intervention;
 pub mod boolean_causal_lag;
 pub mod boolean_causal_search;
+pub mod boolean_causal_topology;
 pub mod boolean_delta_affine;
 pub mod boolean_delta_engine;
 pub mod boolean_fourier;
