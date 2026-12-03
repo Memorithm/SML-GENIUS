@@ -36,3 +36,7 @@ measure dispatch overhead separately, validate on approved physical hosts
 via RemoteOps, and only then consider a bounded topology-signature policy
 using held-out workloads. Reuse the admission design for synchronous
 Boolean parallelism after separate qualification.
+
+Integration note: the consolidated BCD-5–13 changes must pass the full
+protected-main CI, including fmt and rust, before squash merge. Hosted
+focused checks are complementary evidence only.
