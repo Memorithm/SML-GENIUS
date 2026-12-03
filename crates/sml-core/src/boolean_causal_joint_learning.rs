@@ -1,6 +1,9 @@
 //! SML-BCD/9: bounded joint coefficient mutations with a frozen DEV gate.
 //! Interaction is measured in TRAIN loss, not inferred from correlation.
-use crate::boolean_causal_learning::{errors, flipped, panel_steps, Decision, LearningError, Lesson, Mutation, MAX_FLIPS, MAX_GATE_EVALUATIONS};
+use crate::boolean_causal_learning::{
+    errors, flipped, panel_steps, Decision, LearningError, Lesson, Mutation, MAX_FLIPS,
+    MAX_GATE_EVALUATIONS,
+};
 use crate::boolean_causal_plasticity::PlasticityState;
 use crate::boolean_causal_pruning::Cost;
 
@@ -42,6 +45,17 @@ pub fn learn_joint_once(
     dev: &[Lesson<'_>],
     limits: JointLimits,
 ) -> Result<JointReport, LearningError> {
+    learn_ordered_once(state, train, dev, limits, None)
+}
+
+/// Internal ordered pool, independently validated before any evaluation.
+pub(super) fn learn_ordered_once(
+    state: &mut PlasticityState,
+    train: &[Lesson<'_>],
+    dev: &[Lesson<'_>],
+    limits: JointLimits,
+    ordered: Option<&[Mutation]>,
+) -> Result<JointReport, LearningError> {
     let network = state.training();
     let width = network.state_bits();
     if network.input_bits() != 1 {
@@ -70,16 +84,36 @@ pub fn learn_joint_once(
         return Err(LearningError::Budget);
     }
 
-    let pool: Vec<_> = network
-        .gates()
-        .iter()
-        .chain(core::iter::once(network.readout()))
-        .enumerate()
-        .flat_map(|(gate, native)| {
-            (0..native.monomial_count()).map(move |monomial| Mutation { gate, monomial })
-        })
-        .take(pool_size)
-        .collect();
+    let pool: Vec<_> = if let Some(ordered) = ordered {
+        if ordered.len() != pool_size {
+            return Err(LearningError::Shape);
+        }
+        for (i, mutation) in ordered.iter().enumerate() {
+            let native = if mutation.gate == width {
+                network.readout()
+            } else {
+                network
+                    .gates()
+                    .get(mutation.gate)
+                    .ok_or(LearningError::Shape)?
+            };
+            if mutation.monomial >= native.monomial_count() || ordered[..i].contains(mutation) {
+                return Err(LearningError::Shape);
+            }
+        }
+        ordered.to_vec()
+    } else {
+        network
+            .gates()
+            .iter()
+            .chain(core::iter::once(network.readout()))
+            .enumerate()
+            .flat_map(|(gate, native)| {
+                (0..native.monomial_count()).map(move |monomial| Mutation { gate, monomial })
+            })
+            .take(pool_size)
+            .collect()
+    };
     let baseline = errors(network, train);
     let mut best = baseline;
     let mut winner = Vec::new();

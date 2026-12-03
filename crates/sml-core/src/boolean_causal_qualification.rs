@@ -105,8 +105,8 @@ fn lessons(panel: &[Episode]) -> Vec<Lesson<'_>> {
 fn initial_network() -> LocalAnfNetwork {
     let gate = LocalAnfGate::from_truth_table(vec![0, 1], &[false, true, false, true], 2)
         .expect("fixed fixture state gate");
-    let readout = LocalAnfGate::from_truth_table(vec![0], &[false, true], 2)
-        .expect("fixed fixture readout");
+    let readout =
+        LocalAnfGate::from_truth_table(vec![0], &[false, true], 2).expect("fixed fixture readout");
     LocalAnfNetwork::new(1, vec![gate], readout).expect("fixed fixture network")
 }
 
@@ -146,7 +146,9 @@ fn reference_flip(network: &LocalAnfNetwork, index: usize) -> LocalAnfNetwork {
     } else {
         let mut readout = candidate.readout().clone();
         readout.flip(index - 4);
-        candidate.set_readout(readout).expect("fixed fixture wiring");
+        candidate
+            .set_readout(readout)
+            .expect("fixed fixture wiring");
     }
     candidate
 }
@@ -255,10 +257,13 @@ mod tests {
             let panel = episodes(Task::Parity, seed);
             let mut seen = [false; 128];
             for episode in panel {
-                let id = episode.inputs.iter().enumerate().fold(
-                    usize::from(episode.initial[0]) << 6,
-                    |id, (i, &x)| id | (usize::from(x) << i),
-                );
+                let id = episode
+                    .inputs
+                    .iter()
+                    .enumerate()
+                    .fold(usize::from(episode.initial[0]) << 6, |id, (i, &x)| {
+                        id | (usize::from(x) << i)
+                    });
                 assert!(!seen[id]);
                 seen[id] = true;
             }

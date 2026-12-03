@@ -219,8 +219,8 @@ mod tests {
 
     fn state() -> PlasticityState {
         // s'=s, readout=s. Input x is wired but dormant.
-        let gate = LocalAnfGate::from_truth_table(vec![0, 1], &[false, true, false, true], 2)
-            .unwrap();
+        let gate =
+            LocalAnfGate::from_truth_table(vec![0, 1], &[false, true, false, true], 2).unwrap();
         let readout = LocalAnfGate::from_truth_table(vec![0], &[false, true], 2).unwrap();
         PlasticityState::new(LocalAnfNetwork::new(1, vec![gate], readout).unwrap()).unwrap()
     }

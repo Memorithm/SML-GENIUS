@@ -56,10 +56,7 @@ fn expand(address: usize, kept: &[usize]) -> usize {
     })
 }
 
-fn reduce(
-    gate: &LocalAnfGate,
-    width: usize,
-) -> Result<(LocalAnfGate, usize, bool), PruningError> {
+fn reduce(gate: &LocalAnfGate, width: usize) -> Result<(LocalAnfGate, usize, bool), PruningError> {
     let old = gate.truth_table();
     let mut support = 0;
     for m in 1..gate.monomial_count() {
@@ -103,7 +100,11 @@ pub fn prune(network: &LocalAnfNetwork) -> Result<PruningReport, PruningError> {
     let mut reduced_gates = 0;
     let mut constant_gates = 0;
     let mut gates = Vec::with_capacity(network.state_bits() + 1);
-    for gate in network.gates().iter().chain(core::iter::once(network.readout())) {
+    for gate in network
+        .gates()
+        .iter()
+        .chain(core::iter::once(network.readout()))
+    {
         let (reduced, checked, constant) = reduce(gate, width)?;
         before.add_gate(gate);
         after.add_gate(&reduced);
@@ -194,7 +195,11 @@ mod tests {
         .unwrap();
         let network = LocalAnfNetwork::with_input_bits(1, 2, vec![gate.clone()], gate).unwrap();
         let reduced = prune(&network).unwrap().network;
-        let mut a = [0x5555_5555_5555_5555, 0x3333_3333_3333_3333, 0xf0f0_f0f0_f0f0_f0f0];
+        let mut a = [
+            0x5555_5555_5555_5555,
+            0x3333_3333_3333_3333,
+            0xf0f0_f0f0_f0f0_f0f0,
+        ];
         let mut b = a;
         let mut next = [0];
         let mut scratch = [0; 8];
