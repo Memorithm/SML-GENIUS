@@ -101,8 +101,7 @@ mod tests {
                     )
                     .unwrap()
                 } else {
-                    let table: Vec<_> =
-                        (0..8).map(|a| (a & 1 != 0) ^ (a & 6 == 6)).collect();
+                    let table: Vec<_> = (0..8).map(|a| (a & 1 != 0) ^ (a & 6 == 6)).collect();
                     LocalAnfGate::from_truth_table(
                         vec![(i + width - 1) % width, i, width],
                         &table,
@@ -112,8 +111,7 @@ mod tests {
                 }
             })
             .collect();
-        let readout =
-            LocalAnfGate::from_truth_table(vec![0], &[false, true], width + 1).unwrap();
+        let readout = LocalAnfGate::from_truth_table(vec![0], &[false, true], width + 1).unwrap();
         LocalAnfNetwork::new(width, gates, readout).unwrap()
     }
 
