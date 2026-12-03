@@ -97,9 +97,7 @@ pub(super) fn learn_ordered_once(
                     .get(mutation.gate)
                     .ok_or(LearningError::Shape)?
             };
-            if mutation.monomial >= native.monomial_count()
-                || ordered[..i].contains(mutation)
-            {
+            if mutation.monomial >= native.monomial_count() || ordered[..i].contains(mutation) {
                 return Err(LearningError::Shape);
             }
         }

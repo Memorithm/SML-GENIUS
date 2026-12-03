@@ -74,8 +74,7 @@ pub fn intervene(
             return Err(InterventionError::DuplicateSource { index });
         }
     }
-    let gate_evaluations =
-        (sources.len() as u64 + 1) * inputs.len() as u64 * (width as u64 + 1);
+    let gate_evaluations = (sources.len() as u64 + 1) * inputs.len() as u64 * (width as u64 + 1);
     if budget > MAX_GATE_EVALUATIONS || gate_evaluations > budget {
         return Err(InterventionError::Budget);
     }
@@ -160,8 +159,7 @@ mod tests {
             gate(vec![0], &[false, true], 2),
         )
         .unwrap();
-        let report = intervene(&network, &[false], &[true, true, false, true], &[0], 16)
-            .unwrap();
+        let report = intervene(&network, &[false], &[true, true, false, true], &[0], 16).unwrap();
         let steps = &report.effects[0].steps;
         assert_eq!(steps[0].changed, vec![0]);
         assert_eq!(steps[1].changed, vec![0]);

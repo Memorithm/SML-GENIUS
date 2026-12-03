@@ -102,8 +102,8 @@ pub fn discover(
         loop {
             // Reserve a deterministic upper-bound work charge for projection,
             // table fitting and all influence scans before evaluating a set.
-            let charge = rows.len() as u64 * (order as u64 + 1)
-                + (1_u64 << order) * (order as u64 + 1);
+            let charge =
+                rows.len() as u64 * (order as u64 + 1) + (1_u64 << order) * (order as u64 + 1);
             if charge > budget - report.work {
                 report.complete = false;
                 return Ok(report);
