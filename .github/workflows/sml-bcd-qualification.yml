@@ -1,0 +1,47 @@
+name: SML-BCD focused qualification
+
+on:
+  pull_request:
+    branches:
+      - main
+      - 'research/sml-bcd-*'
+    paths:
+      - 'crates/sml-core/src/boolean_causal_*.rs'
+      - 'crates/sml-core/src/anf_local.rs'
+      - 'crates/sml-core/examples/boolean_causal_panel.rs'
+      - 'crates/sml-core/examples/boolean_causal_physical.rs'
+      - 'crates/sml-core/examples/boolean_causal_four_backends.rs'
+      - '.github/workflows/sml-bcd-qualification.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bcd-qualification-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  bcd-focused:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CARGO_INCREMENTAL: 0
+      RUSTFLAGS: "-D warnings"
+    steps:
+      - name: Checkout exact PR head without persistent credentials
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Install pinned Rust
+        uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88
+        with:
+          toolchain: 1.89.0
+          components: rustfmt
+      - name: Run BCD mechanism tests
+        run: cargo test --locked --release -p sml-core --lib boolean_causal_ -- --nocapture
+      - name: Emit reproducible BCD comparison
+        run: cargo run --locked --release -p sml-core --example boolean_causal_panel
+      - name: Format
+        run: cargo fmt --all -- --check
