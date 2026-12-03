@@ -62,6 +62,7 @@ pub mod boolean_associative_search;
 pub mod boolean_associative_train;
 pub mod boolean_causal_discovery;
 pub mod boolean_causal_intervention;
+pub mod boolean_causal_joint_learning;
 pub mod boolean_causal_lag;
 pub mod boolean_causal_learning;
 pub mod boolean_causal_plasticity;
