@@ -112,7 +112,8 @@ pub struct Rtrl3EstimatorAudit {
     pub relative_bias: f64,
     /// Root-mean-square error of a single seed's estimate.
     pub relative_rmse: f64,
-    /// Per-coefficient RMS of the exact and estimated sensitivities.
+    /// Per-step RMS over coefficients (and, for the estimate, over seeds) of
+    /// the exact and estimated sensitivities, averaged over steps.
     pub exact_rms: f64,
     pub estimate_rms: f64,
     /// Mean standard deviation of the H states (0 when all are identical).
@@ -471,6 +472,7 @@ impl ElasticRtrl3 {
             exact_rms += g_norm / (p as f64).sqrt();
             let mut mean = vec![0.0f64; p];
             let mut squared = 0.0f64;
+            let mut second_moment = 0.0f64;
             for per_seed in &estimates {
                 let e = &per_seed[t];
                 let e_norm = vector_norm(e);
@@ -479,7 +481,7 @@ impl ElasticRtrl3 {
                 } else {
                     dot(e, g) / (e_norm * g_norm)
                 } / seeds.len() as f64;
-                estimate_rms += e_norm / (p as f64).sqrt() / seeds.len() as f64;
+                second_moment += e.iter().map(|x| x * x).sum::<f64>();
                 for (q, value) in e.iter().enumerate() {
                     mean[q] += value / seeds.len() as f64;
                     squared += (value - g[q]).powi(2) / seeds.len() as f64;
@@ -488,6 +490,9 @@ impl ElasticRtrl3 {
             let error: Vec<f64> = mean.iter().zip(g).map(|(m, x)| m - x).collect();
             bias += vector_norm(&error) / g_norm;
             rmse += squared.sqrt() / g_norm;
+            // RMS over every seed and coefficient of this step: squares are
+            // averaged before the root, so the second moment is not understated.
+            estimate_rms += (second_moment / (seeds.len() * p) as f64).sqrt();
         }
         if counted == 0 {
             return Err("UORO audit sequence has no non-zero exact sensitivity".into());
@@ -1298,6 +1303,32 @@ mod tests {
             .unwrap()
             .audit_uoro_against_exact(&audit_inputs(), &[1])
             .is_err());
+    }
+
+    #[test]
+    fn uoro_audit_estimate_rms_averages_squares_before_the_root() {
+        let model = ElasticRtrl3::for_mor(config(2, 0, 1, 7)).unwrap();
+        let seeds: Vec<u64> = (1..=256).collect();
+        let inputs = [(0u8, 0u8)];
+        let audit = model.audit_uoro_against_exact(&inputs, &seeds).unwrap();
+        let mut squares = 0.0;
+        for &seed in &seeds {
+            let mut m = model.clone();
+            m.reset_state();
+            m.factors[0].rng = Rng(seed ^ 0x9e37_79b9_7f4a_7c15);
+            m.advance(0, 0).unwrap();
+            let mean_u = m.factors[0].u.iter().sum::<f64>() / 2.0;
+            squares += m.factors[0]
+                .v
+                .iter()
+                .map(|v| (mean_u * v).powi(2))
+                .sum::<f64>();
+        }
+        let expected = (squares / (256.0 * 6.0)).sqrt();
+        assert!(
+            (audit.estimate_rms - expected).abs() < 1e-12,
+            "{audit:?} vs {expected}"
+        );
     }
 
     #[test]
