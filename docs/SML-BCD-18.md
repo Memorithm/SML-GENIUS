@@ -37,3 +37,16 @@ Reproduce:
 No new dependency, no runtime integration, no physical target-host
 dispatch. The previous RemoteOps workflow only accepts approved main
 and remains subject to priority SML-TUTOR resource admission.
+
+## First native Rust replay
+
+Run 47224347804, job 144674562958, completed December 3, 2026.
+A fresh timing run on the SAME fixed synthetic topology families gave
+136 packed, 79 hybrid and 9 sparse median winners. The frozen audit
+selected hybrid in 55 cases, sparse in one, packed in 168. One selected
+case was slower than packed; four selected cases failed the 10% margin.
+Sum of twice-median ns: packed 212677755, selected 196676530,
+hindsight oracle 181737366. Ratio packed/selected about 1.0814.
+This is a repeated timing observation, not an independent topology
+family test or a model throughput gain. All 49 targeted tests passed
+on the original BCD-18 revision; formatting corrections follow.
