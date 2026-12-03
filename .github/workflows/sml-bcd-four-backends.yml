@@ -1,0 +1,91 @@
+name: SML-BCD four-backend comparison
+on:
+  pull_request:
+    branches:
+      - main
+      - 'research/sml-bcd-*'
+    paths:
+      - 'crates/sml-core/examples/boolean_causal_four_backends.rs'
+      - 'crates/sml-core/src/boolean_causal_*.rs'
+      - '.github/workflows/sml-bcd-four-backends.yml'
+permissions:
+  contents: read
+concurrency:
+  group: bcd-four-backends-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  bcd-four-backends:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CARGO_INCREMENTAL: 0
+      RUSTFLAGS: "-D warnings"
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88
+        with:
+          toolchain: 1.89.0
+      - name: Compile separately from timing
+        run: cargo build --locked --release -p sml-core --example boolean_causal_four_backends
+      - name: Execute and validate fixed four-backend panel
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/bcd-four-backends"
+          mkdir -p "$out"
+          { git rev-parse HEAD; rustc --version; uname -smr; lscpu; } > "$out/provenance.txt"
+          /usr/bin/time -v -o "$out/resources.txt" timeout 480s target/release/examples/boolean_causal_four_backends > "$out/panel.csv"
+          python3 - "$out/panel.csv" <<'PY'
+          import collections, csv, itertools, statistics, sys
+          cases = collections.defaultdict(list)
+          with open(sys.argv[1], newline="") as f:
+              rows = list(csv.DictReader(f))
+          assert len(rows) == 7168, len(rows)
+          names = ("scalar", "packed", "sparse", "hybrid")
+          expected = set((f, w, k, h, n) for f, w, k, h, n in itertools.product(
+              ("Local", "Modular", "Dispersed", "Hub"), (16,64,128),
+              (3,8), (8,32), (1,4,16,63,64,128)) if n <= w)
+          for row in rows:
+              key = (row["family"], *(int(row[x]) for x in ("width","fan_in","horizon","sources")))
+              cases[key].append(row)
+          assert set(cases) == expected
+          print("family,width,fan_in,horizon,sources,density,fastest,scalar_ns,packed_ns,sparse_ns,hybrid_ns")
+          wins = collections.Counter()
+          for key, group in sorted(cases.items()):
+              _, w, k, h, n = key
+              assert len(group) == 32
+              assert len({(r["repeat"],r["backend"]) for r in group}) == 32
+              assert len({(r["repeat"],r["position"]) for r in group}) == 32
+              density = set()
+              for r in group:
+                  repeat, position = int(r["repeat"]), int(r["position"])
+                  assert 0 <= repeat < 8 and 0 <= position < 4
+                  offset = position if repeat < 4 else 3-position
+                  assert r["backend"] == names[(repeat+offset)%4]
+                  assert int(r["elapsed_ns"]) > 0
+                  assert int(r["logical_gates"]) == (n+1)*h*(w+1)
+                  assert int(r["possible_coordinates"]) == w*h*n
+                  changed = int(r["changed_coordinates"])
+                  assert 0 <= changed <= w*h*n
+                  density.add(changed)
+                  for field in ("scalar_calls","word_calls","edge_visits","buffer_entries"):
+                      assert int(r[field]) >= 0
+              assert len(density) == 1
+              med = {b: statistics.median(int(r["elapsed_ns"]) for r in group if r["backend"]==b) for b in names}
+              best = min(names, key=med.__getitem__)
+              wins[best] += 1
+              print(*key, next(iter(density))/(w*h*n), best, *(med[b] for b in names), sep=",")
+          print("BCD17_CASES", len(cases), "WINNERS", dict(wins))
+          PY
+          cat "$out/resources.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: success()
+        with:
+          name: bcd-four-backends-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/bcd-four-backends/
+          if-no-files-found: error
+          retention-days: 7
