@@ -11,13 +11,12 @@ const REPEATS: usize = 8;
 const ROWS: usize = 7168;
 
 fn main() {
-    let path = std::env::args().nth(1).expect("usage: boolean_causal_multiregime PANEL.csv");
+    let path = std::env::args()
+        .nth(1)
+        .expect("usage: boolean_causal_multiregime PANEL.csv");
     let file = BufReader::new(File::open(path).expect("open BCD17 panel"));
     let mut lines = file.lines();
-    assert_eq!(
-        lines.next().expect("header").expect("read header"),
-        HEADER
-    );
+    assert_eq!(lines.next().expect("header").expect("read header"), HEADER);
     let mut groups = BTreeMap::<(u64, Shape), [[Option<u64>; REPEATS]; 4]>::new();
     let mut count = 0;
     for line in lines {
@@ -26,7 +25,10 @@ fn main() {
         let line = line.expect("read panel row");
         let fields: Vec<_> = line.split(',').collect();
         assert_eq!(fields.len(), 16);
-        let family = FAMILIES.iter().position(|&x| x == fields[0]).expect("family");
+        let family = FAMILIES
+            .iter()
+            .position(|&x| x == fields[0])
+            .expect("family");
         let number = |i: usize| fields[i].parse::<usize>().expect("integer dimension");
         let shape = Shape {
             width: number(1),
@@ -36,7 +38,10 @@ fn main() {
         };
         let repeat = number(5);
         let position = number(6);
-        let backend = BACKENDS.iter().position(|&x| x == fields[7]).expect("backend");
+        let backend = BACKENDS
+            .iter()
+            .position(|&x| x == fields[7])
+            .expect("backend");
         assert!(repeat < REPEATS && position < 4);
         let offset = if repeat < 4 { position } else { 3 - position };
         assert_eq!(backend, (repeat + offset) % 4);
@@ -54,7 +59,11 @@ fn main() {
             values.sort_unstable();
             values[3].checked_add(values[4]).expect("median overflow")
         });
-        cases.push(Case { family, shape, times });
+        cases.push(Case {
+            family,
+            shape,
+            times,
+        });
     }
     let report = audit(&cases).expect("valid offline audit");
     assert_eq!(report.len(), 4);
