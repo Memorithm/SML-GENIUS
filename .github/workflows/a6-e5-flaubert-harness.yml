@@ -1,36 +1,29 @@
 name: A6-E5 Flaubert harness (VAL by default, TEST only behind the frozen SHA)
 
-# Pull requests that touch the harness run TRAIN + outer VAL only and publish
-# the A6_E5_FROZEN SHA-256. The single confirmatory TEST is a manual dispatch
-# (default branch only) that must repeat that exact SHA; the binary refuses
-# to read TEST otherwise. See docs/A6-E5-HARNESS-IMPLEMENTATION-AMENDMENT.md.
+# Manual dispatch only. Empty inputs run TRAIN + outer VAL and publish the
+# A6_E5_FROZEN SHA-256. The single confirmatory TEST needs that exact SHA and
+# the confirmation phrase; the binary refuses to read TEST otherwise. See
+# docs/A6-E5-HARNESS-IMPLEMENTATION-AMENDMENT.md.
+# gutenberg.org answered HTTP 503 to GitHub-hosted runners on 2026-12-03, so
+# this may need a self-hosted runner (RemoteOps) that can reach it.
 
 on:
-  pull_request:
-    branches:
-      - main
-    paths:
-      - crates/sml-core/src/bin/sml-a6e5-flaubert-bench.rs
-      - crates/sml-core/src/anf_e5_*.rs
-      - crates/sml-core/src/anf_byte_backoff.rs
-      - crates/sml-core/src/anf_joint_feature_selection.rs
-      - .github/workflows/a6-e5-flaubert-harness.yml
   workflow_dispatch:
     inputs:
       frozen_sha256:
-        description: "A6_E5_FROZEN sha256 published by a VAL-only run of the same commit"
-        required: true
+        description: "Empty = VAL only. For TEST: the A6_E5_FROZEN sha256 of a VAL run of the same commit"
+        required: false
         type: string
       confirm:
-        description: "Type OPEN-FLAUBERT-TEST-ONCE to read the single confirmatory TEST"
-        required: true
+        description: "For TEST only: type OPEN-FLAUBERT-TEST-ONCE"
+        required: false
         type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: a6-e5-flaubert-harness-${{ github.event.pull_request.number || github.sha }}
+  group: a6-e5-flaubert-harness
   cancel-in-progress: false
 
 jobs:
@@ -43,7 +36,7 @@ jobs:
       - name: Checkout exact SHA read-only
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Install pinned Rust 1.89
         uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88
@@ -59,14 +52,13 @@ jobs:
       - name: Run (TEST sealed unless dispatched with the frozen SHA)
         shell: bash
         env:
-          EVENT: ${{ github.event_name }}
           FROZEN_SHA256: ${{ inputs.frozen_sha256 }}
           CONFIRM: ${{ inputs.confirm }}
         run: |
           set -euo pipefail
           git rev-parse HEAD | tee "$RUNNER_TEMP/a6-e5-harness.txt"
           args=("$RUNNER_TEMP/flaubert-14155.txt")
-          if [ "$EVENT" = "workflow_dispatch" ]; then
+          if [ -n "$FROZEN_SHA256" ] || [ -n "$CONFIRM" ]; then
             if [ "$CONFIRM" != "OPEN-FLAUBERT-TEST-ONCE" ] || ! [[ "$FROZEN_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
               echo "TEST dispatch needs the confirmation phrase and a 64-hex frozen SHA" >&2
               exit 1
@@ -79,6 +71,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: a6-e5-flaubert-harness-${{ github.event_name }}
+          name: a6-e5-flaubert-harness-${{ github.run_id }}
           path: ${{ runner.temp }}/a6-e5-harness.txt
           retention-days: 90
