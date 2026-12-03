@@ -4,9 +4,7 @@
 //! lag L reads only input[t-L] in the same episode, with L strictly positive.
 //! This is an offline conditional-function fit, not a causal graph oracle.
 
-use crate::boolean_causal_discovery::{
-    BcdError, BooleanTransition, Influence, MAX_INPUTS,
-};
+use crate::boolean_causal_discovery::{BcdError, BooleanTransition, Influence, MAX_INPUTS};
 
 pub const MAX_LAG: usize = 4096;
 
@@ -107,9 +105,8 @@ impl LaggedTransition {
         let max_lag = validate_features(features)?;
         let counts = count_rows(episodes, max_lag)?;
         let rows = episodes.iter().flat_map(|episode| {
-            (max_lag..episode.inputs.len()).map(move |t| {
-                (address(features, episode.inputs, t), episode.targets[t])
-            })
+            (max_lag..episode.inputs.len())
+                .map(move |t| (address(features, episode.inputs, t), episode.targets[t]))
         });
         let table = BooleanTransition::fit(features.len(), rows)?;
         Ok(Self {
