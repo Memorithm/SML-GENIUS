@@ -112,7 +112,8 @@ fn main() {
                             intervene(&network, &initial, &inputs, &sources, MAX_GATE_EVALUATIONS)
                                 .unwrap();
                         for &threshold in policies {
-                            let (_, report) = run(&network, &initial, &inputs, &sources, threshold, unique);
+                            let (_, report) =
+                                run(&network, &initial, &inputs, &sources, threshold, unique);
                             assert_eq!(report.logical, oracle);
                         }
                         // Each policy occupies every ordinal position once.
