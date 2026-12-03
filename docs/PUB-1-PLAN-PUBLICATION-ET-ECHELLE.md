@@ -1,6 +1,6 @@
 # PUB-1 — Plan : dater l'apport de SML et atteindre la courbe d'échelle
 
-Date : 3 décembre 2026. Statut : **plan proposé ; stratégie en deux articles (A puis B) choisie par le propriétaire le 3 décembre 2026.** Seuils de SCALE-1 gelés le 3 décembre 2026 ; BASE-1 reste à geler. Ce document n'ouvre aucun échantillon, ne lance aucun run et ne modifie aucun verdict existant.
+Date : 3 décembre 2026. Statut : **plan proposé ; stratégie en deux articles (A puis B) choisie par le propriétaire le 3 décembre 2026.** Seuils de SCALE-1 et protocole BASE-1 gelés le 3 décembre 2026. Ce document n'ouvre aucun échantillon, ne lance aucun run et ne modifie aucun verdict existant.
 
 ## Objectif
 
@@ -42,15 +42,9 @@ La courbe d'échelle ne peut pas être prête pour les ateliers ICLR 2027 : aucu
 | mars – juin 2027 | Runs SCALE-1, 3 tailles × 3 graines × 4 bras | Débit d'entraînement mesuré au pilote |
 | juil. – sept. 2027 | Article B, ateliers NeurIPS 2027 | Verdict SCALE-1 |
 
-## BASE-1 — témoins externes pour l'article A (à geler)
+## BASE-1 — témoins externes pour l'article A (gelé)
 
-Même texte (EVAL5, déjà ouvert par H-3, aucune décision de réglage n'y est prise), même machine (Dell), un seul cœur, mesure en bits/octet de conteneur réel et en µs/octet :
-
-1. **Compresseurs classiques** : `gzip -9`, `zstd -19 --long`, `xz -9e`, `bzip2 -9`, et si disponibles `ppmd` (7-Zip, ordre 8) et `cmix` ou `paq8px` comme borne haute de qualité très lente.
-2. **Petits réseaux entraînés sur le même TRAIN S5h** : le GRU natif existant (1,04 M paramètres), un petit Transformer et un modèle BitNet b1.58 de même taille, au même budget d'octets vus. Le témoin 15 M de S5h (3,655 BPC sur DEV) est rapporté tel quel, avec la mention qu'il semble sous-entraîné.
-3. **Sortie** : un front qualité (BPC) × coût (µs/octet, mémoire résidente) où chaque point est un moteur complet et décodable. Aucune revendication de supériorité hors de ce front.
-
-Critère de publication de l'article A : il est publié **quel que soit** le classement de SML sur ce front. Sa valeur est la datation de l'architecture, la reproductibilité au bit près et les résultats négatifs.
+Protocole complet : `BASE-1-TEMOINS-EXTERNES-PREREGISTRATION.md`. Compresseurs (gzip, bzip2, xz, zstd avec et sans dictionnaire appris sur TRAIN, PPMd, lpaq1), GRU-v1, Transformer ≈ 1 M et ≈ 6 M, BitNet b1.58 ≈ 6 M, 3 graines, sur EVAL5 et EVAL4. Publié quel que soit le classement de SML.
 
 ## Propriété intellectuelle et publication
 
@@ -61,7 +55,7 @@ Critère de publication de l'article A : il est publié **quel que soit** le cla
 
 ## Décisions du propriétaire attendues
 
-1. Geler `BASE-1` tel quel ou l'amender.
+1. ~~Geler `BASE-1`~~ : fait le 3 décembre 2026.
 2. ~~Geler les seuils de `SCALE-1`~~ : fait le 3 décembre 2026.
 3. Choisir les ateliers cibles après le 7 décembre 2026.
 4. Identité d'auteur et affiliation à mettre sur l'article.
