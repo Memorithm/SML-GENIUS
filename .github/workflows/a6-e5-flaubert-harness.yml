@@ -1,0 +1,83 @@
+name: A6-E5 Flaubert harness (VAL by default, TEST only behind the frozen SHA)
+
+# Pull requests that touch the harness run TRAIN + outer VAL only and publish
+# the A6_E5_FROZEN SHA-256. The single confirmatory TEST is a manual dispatch
+# (default branch only) that must repeat that exact SHA; the binary refuses
+# to read TEST otherwise. See docs/A6-E5-HARNESS-IMPLEMENTATION-AMENDMENT.md.
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - crates/sml-core/src/bin/sml-a6e5-flaubert-bench.rs
+      - crates/sml-core/src/anf_e5_*.rs
+      - crates/sml-core/src/anf_byte_backoff.rs
+      - crates/sml-core/src/anf_joint_feature_selection.rs
+      - .github/workflows/a6-e5-flaubert-harness.yml
+  workflow_dispatch:
+    inputs:
+      frozen_sha256:
+        description: "A6_E5_FROZEN sha256 published by a VAL-only run of the same commit"
+        required: true
+        type: string
+      confirm:
+        description: "Type OPEN-FLAUBERT-TEST-ONCE to read the single confirmatory TEST"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: a6-e5-flaubert-harness-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  harness:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - name: Checkout exact SHA read-only
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install pinned Rust 1.89
+        uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88
+        with:
+          toolchain: 1.89.0
+      - name: Harness unit tests (synthetic only)
+        run: cargo test --locked --release -p sml-core --bin sml-a6e5-flaubert-bench
+      - name: Fetch the frozen Flaubert body (fails closed on any drift)
+        run: bash scripts/fetch-flaubert-e5-corpus.sh "$RUNNER_TEMP/flaubert-14155.txt"
+      - name: Build
+        run: cargo build --locked --release -p sml-core --bin sml-a6e5-flaubert-bench
+      - name: Run (TEST sealed unless dispatched with the frozen SHA)
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          FROZEN_SHA256: ${{ inputs.frozen_sha256 }}
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD | tee "$RUNNER_TEMP/a6-e5-harness.txt"
+          args=("$RUNNER_TEMP/flaubert-14155.txt")
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            if [ "$CONFIRM" != "OPEN-FLAUBERT-TEST-ONCE" ] || ! [[ "$FROZEN_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "TEST dispatch needs the confirmation phrase and a 64-hex frozen SHA" >&2
+              exit 1
+            fi
+            args+=(--open-test "$FROZEN_SHA256")
+          fi
+          target/release/sml-a6e5-flaubert-bench "${args[@]}" | tee -a "$RUNNER_TEMP/a6-e5-harness.txt"
+          grep -E '^A6_E5_FROZEN,sha256=' "$RUNNER_TEMP/a6-e5-harness.txt"
+      - name: Archive the result lines (never the book text)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: a6-e5-flaubert-harness-${{ github.event_name }}
+          path: ${{ runner.temp }}/a6-e5-harness.txt
+          retention-days: 90
