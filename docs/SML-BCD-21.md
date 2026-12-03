@@ -45,3 +45,11 @@ Hosted evidence is not target-host qualification. No production policy
 activation, no measured speed claim before execution. If weighting does
 not pass, retain fixed sparse and investigate exact deduplicated
 frontier costs, topology caching and report assembly separately.
+
+## Observed result
+
+Hosted run 47228373518, job 144688583906: 80 cases, 35280 timed calls,
+exact report parity. Neither arm admitted any threshold in any fold.
+Fixed sparse remains the fallback. Elapsed 12.07 s, combined RSS
+3752 KiB. 52 focused tests passed in job 144688582871; its formatting
+failure was corrected. No generalization or physical-host claim.
