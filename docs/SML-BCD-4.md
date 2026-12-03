@@ -24,6 +24,12 @@ The corresponding implication holds for the readout. A violation is an
 explicit error. Counts alone are not used to establish the inclusion:
 membership is checked coordinate by coordinate.
 
+The functional-support bound follows inductively: a differing next-state
+coordinate must read at least one differing essential input, because
+all other input values are identical. With shared external inputs, this
+reduces to a path from the flipped initial state coordinate. The same
+argument applies to the post-transition readout.
+
 The converse implication is false. Reconvergent XOR paths can cancel,
 and shared inputs can mask feedback. A path is a potential influence,
 not necessarily an effect in the tested context. A single observed zero
