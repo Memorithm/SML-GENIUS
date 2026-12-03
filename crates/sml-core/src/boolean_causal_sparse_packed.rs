@@ -233,9 +233,7 @@ mod tests {
                             1 => (i + width / 2) % width,
                             _ => usize::from(i == 0),
                         };
-                        let table: Vec<_> = (0..8)
-                            .map(|a| (a & 1 != 0) ^ (a & 6 == 6))
-                            .collect();
+                        let table: Vec<_> = (0..8).map(|a| (a & 1 != 0) ^ (a & 6 == 6)).collect();
                         gate(vec![j, i, width], &table, width + 1)
                     })
                     .collect();
@@ -245,23 +243,31 @@ mod tests {
                 let inputs = [true, false, true, true, false];
                 let sources: Vec<_> = (0..width).rev().collect();
                 let hybrid = intervene_sparse_packed(
-                    &network, &initial, &inputs, &sources, MAX_GATE_EVALUATIONS,
-                ).unwrap();
-                let scalar = intervene(
-                    &network, &initial, &inputs, &sources, MAX_GATE_EVALUATIONS,
-                ).unwrap();
-                let packed = intervene_packed(
-                    &network, &initial, &inputs, &sources, MAX_GATE_EVALUATIONS,
-                ).unwrap();
-                let sparse = intervene_sparse(
-                    &network, &initial, &inputs, &sources, MAX_GATE_EVALUATIONS,
-                ).unwrap();
+                    &network,
+                    &initial,
+                    &inputs,
+                    &sources,
+                    MAX_GATE_EVALUATIONS,
+                )
+                .unwrap();
+                let scalar =
+                    intervene(&network, &initial, &inputs, &sources, MAX_GATE_EVALUATIONS).unwrap();
+                let packed =
+                    intervene_packed(&network, &initial, &inputs, &sources, MAX_GATE_EVALUATIONS)
+                        .unwrap();
+                let sparse =
+                    intervene_sparse(&network, &initial, &inputs, &sources, MAX_GATE_EVALUATIONS)
+                        .unwrap();
                 assert_eq!(hybrid.logical, scalar);
                 assert_eq!(hybrid.logical, packed.logical);
                 assert_eq!(hybrid.logical, sparse.logical);
                 assert_eq!(hybrid.work.batches, width.div_ceil(LANES));
-                let changed: usize = scalar.effects.iter().flat_map(|e| &e.steps)
-                    .map(|s| s.changed.len()).sum();
+                let changed: usize = scalar
+                    .effects
+                    .iter()
+                    .flat_map(|e| &e.steps)
+                    .map(|s| s.changed.len())
+                    .sum();
                 assert_eq!(hybrid.work.changed_lane_coordinates, changed as u64);
                 assert!(
                     hybrid.work.word_state_gate_calls + hybrid.work.word_readout_calls
