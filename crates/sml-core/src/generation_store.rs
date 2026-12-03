@@ -14,8 +14,9 @@
 //!
 //! # Commit protocol
 //!
-//! 1. Refuse the commit before copying anything if the bytes of the retained
-//!    generations plus the new tree would exceed the caller's byte quota.
+//! 1. Refuse the commit before copying anything if the bytes of every
+//!    generation on disk plus the new tree would exceed the caller's byte
+//!    quota (old generations are only pruned after publication).
 //! 2. Copy the source tree into a fresh `staging/` directory created
 //!    exclusively. Files are copied byte for byte into *new* inodes (never
 //!    hard-linked, symlinks and special files are refused) while their
@@ -30,6 +31,11 @@
 //! generation. Readers never see a mixed or partial generation: staging
 //! directories and complete-but-unpublished generations are ignored by
 //! readers and removed by the next commit.
+//!
+//! Writers hold an exclusive advisory lock on `LOCK` for the whole commit,
+//! readers a shared one for the whole checkout, so concurrent writers never
+//! recover or prune each other's work and retention never removes a
+//! generation that is being read.
 //!
 //! # Reading
 //!
@@ -69,6 +75,7 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 const POINTER: &str = "CURRENT";
 const POINTER_TMP: &str = "CURRENT.tmp";
+const LOCK: &str = "LOCK";
 const GENERATIONS: &str = "generations";
 const STAGING: &str = "staging";
 const MANIFEST: &str = "generation.sha256.tsv";
@@ -92,8 +99,8 @@ pub struct Commitment {
 /// Retention and space limits, fixed by the operator before a run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GenerationPolicy {
-    /// Upper bound on payload bytes of all retained generations, including
-    /// the one being committed. Checked before any copy starts.
+    /// Upper bound on peak payload bytes: every generation on disk plus the
+    /// one being committed. Checked before any copy starts.
     pub quota_bytes: u64,
     /// Number of published generations kept after a commit (at least 1).
     pub keep_generations: usize,
@@ -346,6 +353,29 @@ impl GenerationStore {
         &self.root
     }
 
+    /// Block until this process holds the store lock: exclusive for a
+    /// writer, shared for a reader. Released when the returned file drops.
+    fn lock(&self, exclusive: bool) -> Result<File> {
+        let path = self.root.join(LOCK);
+        if let Ok(meta) = fs::symlink_metadata(&path) {
+            if !meta.is_file() || meta.file_type().is_symlink() {
+                return Err("unsafe generation store lock file".into());
+            }
+        }
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)?;
+        if exclusive {
+            file.lock()?;
+        } else {
+            file.lock_shared()?;
+        }
+        Ok(file)
+    }
+
     /// The published generation, if any, as named by the pointer.
     pub fn current(&self) -> Result<Option<Commitment>> {
         let path = self.root.join(POINTER);
@@ -455,6 +485,9 @@ impl GenerationStore {
     /// Seal `source` (a quiescent, already self-consistent snapshot tree) as
     /// the next generation and atomically publish it. See the module docs.
     pub fn commit(&self, source: &Path) -> Result<Commitment> {
+        // One writer at a time, from pointer read through retention; readers
+        // hold the shared lock, so retention never deletes what they copy.
+        let _guard = self.lock(true)?;
         let current = self.current()?;
         let parent = current.as_ref().map(|c| c.sequence);
         self.recover(parent)?;
@@ -464,12 +497,11 @@ impl GenerationStore {
             .filter(|(_, size)| *size != u64::MAX)
             .map(|(_, size)| *size)
             .sum();
-        // Space gate before any byte is copied: everything still retained
-        // after this commit must fit inside the quota.
-        let retained = self.published_sequences()?;
-        let keep_old = self.policy.keep_generations - 1;
+        // Space gate before any byte is copied. Retention only runs after the
+        // new pointer is durable, so at the peak every generation already on
+        // disk coexists with the new copy: all of them count.
         let mut budget = payload;
-        for &sequence in retained.iter().rev().take(keep_old) {
+        for sequence in self.published_sequences()? {
             budget = budget
                 .checked_add(self.payload_of(sequence)?)
                 .ok_or("generation size overflow")?;
@@ -546,6 +578,7 @@ impl GenerationStore {
     /// Copy the current generation into the new directory `work`, verifying
     /// every copied byte against the manifest. Fails if nothing is published.
     pub fn checkout(&self, work: &Path) -> Result<Commitment> {
+        let _guard = self.lock(false)?;
         let commitment = self.current()?.ok_or("no published generation")?;
         self.checkout_commitment(&commitment, work)?;
         Ok(commitment)
@@ -554,6 +587,7 @@ impl GenerationStore {
     /// Like [`Self::checkout`], but also requires the pointer to match a
     /// commitment held outside the store root (see the trust boundary).
     pub fn checkout_pinned(&self, pinned: &Commitment, work: &Path) -> Result<()> {
+        let _guard = self.lock(false)?;
         let current = self.current()?.ok_or("no published generation")?;
         if &current != pinned {
             return Err("published generation does not match the pinned commitment".into());
@@ -762,6 +796,63 @@ mod tests {
         }
         .validate()
         .is_err());
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn quota_counts_every_generation_that_coexists_with_the_new_copy() {
+        let base = path("peak");
+        fs::create_dir(&base).unwrap();
+        let single = |quota| GenerationPolicy {
+            quota_bytes: quota,
+            keep_generations: 1,
+        };
+        // tree() writes payload + 5 bytes ("cell\n").
+        tree(&base.join("a"), &[1u8; 95]);
+        tree(&base.join("b"), &[2u8; 95]);
+        let first = GenerationStore::open(&base.join("store"), single(199))
+            .unwrap()
+            .commit(&base.join("a"))
+            .unwrap();
+        // Retention keeps one, but the old 100 bytes stay on disk until the
+        // new 100 are published: a 199-byte quota must refuse the commit.
+        let tight = GenerationStore::open(&base.join("store"), single(199)).unwrap();
+        assert!(tight.commit(&base.join("b")).is_err());
+        assert_eq!(tight.current().unwrap(), Some(first));
+        let exact = GenerationStore::open(&base.join("store"), single(200)).unwrap();
+        assert_eq!(exact.commit(&base.join("b")).unwrap().sequence, 2);
+        assert_eq!(exact.published_sequences().unwrap(), vec![2]);
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn concurrent_writers_and_readers_are_serialized() {
+        let base = path("concurrent");
+        fs::create_dir(&base).unwrap();
+        let root = base.join("store");
+        GenerationStore::open(&root, policy()).unwrap();
+        for i in 0..8u8 {
+            tree(&base.join(format!("src-{i}")), &[i; 40]);
+        }
+        let handles: Vec<_> = (0..8u8)
+            .map(|i| {
+                let (root, base) = (root.clone(), base.clone());
+                std::thread::spawn(move || {
+                    let store = GenerationStore::open(&root, policy()).unwrap();
+                    let committed = store.commit(&base.join(format!("src-{i}"))).unwrap();
+                    store.checkout(&base.join(format!("read-{i}"))).unwrap();
+                    committed.sequence
+                })
+            })
+            .collect();
+        let mut sequences: Vec<u64> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+        sequences.sort_unstable();
+        // Every writer got its own sequence; none was lost or reused.
+        assert_eq!(sequences, (1..=8).collect::<Vec<_>>());
+        let store = GenerationStore::open(&root, policy()).unwrap();
+        assert_eq!(store.current().unwrap().unwrap().sequence, 8);
+        assert_eq!(store.published_sequences().unwrap(), vec![7, 8]);
+        store.checkout(&base.join("final")).unwrap();
         fs::remove_dir_all(base).unwrap();
     }
 }
