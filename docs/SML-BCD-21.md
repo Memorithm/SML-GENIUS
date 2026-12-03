@@ -53,3 +53,6 @@ exact report parity. Neither arm admitted any threshold in any fold.
 Fixed sparse remains the fallback. Elapsed 12.07 s, combined RSS
 3752 KiB. 52 focused tests passed in job 144688582871; its formatting
 failure was corrected. No generalization or physical-host claim.
+
+Integration: BCD-20 and BCD-21 are consolidated in #1149. Required
+protected-main checks must pass before automatic squash merge.
