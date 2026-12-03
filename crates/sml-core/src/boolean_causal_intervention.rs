@@ -43,16 +43,14 @@ pub struct InterventionReport {
     pub effects: Vec<SourceEffect>,
 }
 
-/// Evaluate a shared reference trajectory and one trajectory per source.
-/// Refuse the whole panel if the requested work exceeds its budget.
-/// Only the single-input scalar semantics are currently supported.
-pub fn intervene(
+/// Validate common scalar and packed intervention semantics and logical work.
+pub(super) fn validate(
     network: &LocalAnfNetwork,
     initial: &[bool],
     inputs: &[bool],
     sources: &[usize],
     budget: u64,
-) -> Result<InterventionReport, InterventionError> {
+) -> Result<u64, InterventionError> {
     let width = network.state_bits();
     if width == 0 || width > MAX_STATE_BITS || initial.len() != width {
         return Err(InterventionError::StateWidth);
@@ -78,6 +76,22 @@ pub fn intervene(
     if budget > MAX_GATE_EVALUATIONS || gate_evaluations > budget {
         return Err(InterventionError::Budget);
     }
+
+    Ok(gate_evaluations)
+}
+
+/// Evaluate a shared reference trajectory and one trajectory per source.
+/// Refuse the whole panel if the requested work exceeds its budget.
+/// Only the single-input scalar semantics are currently supported.
+pub fn intervene(
+    network: &LocalAnfNetwork,
+    initial: &[bool],
+    inputs: &[bool],
+    sources: &[usize],
+    budget: u64,
+) -> Result<InterventionReport, InterventionError> {
+    let gate_evaluations = validate(network, initial, inputs, sources, budget)?;
+    let width = network.state_bits();
 
     let mut baseline = Vec::with_capacity(inputs.len());
     let mut state = initial.to_vec();
