@@ -40,3 +40,16 @@ features and a held-out family split, accounting for setup and dispatch
 costs. Use an online per-depth policy only if switching semantics are
 proved exact and measured overhead is justified. Physical runner
 admission must not displace priority SML-TUTOR workloads.
+
+## First hosted observation
+
+Run 47221244470, job 144663749940, completed on December 3, 2026.
+All 224 configurations and 7168 timed calls passed exact report parity.
+Median-time winners: dense packed 132, hybrid 80, sparse 12, scalar 0.
+Hybrid led 68 of 122 cases with observed density from 1% to below 10%;
+dense packed led 84 of 102 cases at or above 10%. These density strata
+are retrospective, not a pre-execution selection rule. Maximum observed
+median-time ratio against scalar: 37.86 (modular, W=128, fan-in=8,
+H=32, S=128). Maximum hybrid/packed speedup: 3.55 (modular, W=128,
+fan-in=3, H=32, S=128). Combined process peak RSS 5464 KiB; elapsed
+25.39 seconds. No independent host or held-out-family validation yet.
