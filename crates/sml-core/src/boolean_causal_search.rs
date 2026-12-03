@@ -17,6 +17,7 @@ pub enum SearchError {
     Episode { index: usize },
     RowLimit,
     NoRows,
+    Evidence(BcdError),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,6 +29,7 @@ pub struct Candidate {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchReport {
     pub common_rows: usize,
+    pub common_horizon: usize,
     pub attempted: u64,
     pub incomplete: u64,
     pub conflicting: u64,
@@ -89,6 +91,7 @@ pub fn discover(
     }
     let mut report = SearchReport {
         common_rows: rows.len(),
+        common_horizon: horizon,
         attempted: 0,
         incomplete: 0,
         conflicting: 0,
@@ -100,8 +103,8 @@ pub fn discover(
     for order in 1..=max_order {
         let mut indices: Vec<_> = (0..order).collect();
         loop {
-            // Reserve a deterministic upper-bound work charge for projection,
-            // table fitting and all influence scans before evaluating a set.
+            // Reserve an abstract work charge for projection, table fitting
+            // and influence scans before evaluating a set.
             let charge =
                 rows.len() as u64 * (order as u64 + 1) + (1_u64 << order) * (order as u64 + 1);
             if charge > budget - report.work {
@@ -152,6 +155,58 @@ pub fn discover(
     Ok(report)
 }
 
+/// Confirm one frozen candidate on a separate complete panel at the original
+/// search horizon. Caller must ensure that the episodes are independent.
+pub fn confirm_candidate(
+    candidate: &Candidate,
+    horizon: usize,
+    episodes: &[Episode<'_>],
+) -> Result<bool, SearchError> {
+    if candidate.features.is_empty()
+        || candidate.features.len() > MAX_ORDER
+        || horizon == 0
+        || horizon > MAX_LAG
+    {
+        return Err(SearchError::Configuration);
+    }
+    for (index, feature) in candidate.features.iter().enumerate() {
+        if feature.channel >= 64
+            || feature.lag == 0
+            || feature.lag > horizon
+            || candidate.features[..index].contains(feature)
+        {
+            return Err(SearchError::Feature { index });
+        }
+    }
+    let mut count = 0;
+    for (index, episode) in episodes.iter().enumerate() {
+        if episode.inputs.len() != episode.targets.len() {
+            return Err(SearchError::Episode { index });
+        }
+        let eligible = episode.inputs.len().saturating_sub(horizon);
+        if eligible > MAX_ROWS - count {
+            return Err(SearchError::RowLimit);
+        }
+        count += eligible;
+    }
+    if count == 0 {
+        return Err(SearchError::NoRows);
+    }
+    let rows = episodes.iter().flat_map(|episode| {
+        (horizon..episode.inputs.len()).map(move |t| {
+            let mut address = 0;
+            for (i, feature) in candidate.features.iter().enumerate() {
+                let bit = (episode.inputs[t - feature.lag] >> feature.channel) & 1;
+                address |= (bit as usize) << i;
+            }
+            (address, episode.targets[t])
+        })
+    });
+    let observed =
+        BooleanTransition::fit(candidate.features.len(), rows).map_err(SearchError::Evidence)?;
+    Ok(observed == candidate.table)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -183,6 +238,28 @@ mod tests {
         assert_eq!(report.candidates.len(), 1);
         assert_eq!(report.candidates[0].features, pool()[..2]);
         assert_eq!(report.candidates[0].table.anf_masks(), vec![1, 2]);
+    }
+
+    #[test]
+    fn frozen_confirmation_uses_common_horizon() {
+        let candidate = Candidate {
+            features: vec![pool()[0]],
+            table: BooleanTransition::fit(1, [(0, false), (1, true)]).unwrap(),
+        };
+        let episode = Episode {
+            inputs: &[0, 0, 1, 0, 0],
+            targets: &[false, true, true, true, false],
+        };
+        assert!(confirm_candidate(&candidate, 3, &[episode]).unwrap());
+        assert_eq!(
+            confirm_candidate(&candidate, 1, &[episode]),
+            Err(SearchError::Evidence(BcdError::Conflict { address: 0 }))
+        );
+        let other = Episode {
+            inputs: episode.inputs,
+            targets: &[false, false, false, false, true],
+        };
+        assert!(!confirm_candidate(&candidate, 3, &[other]).unwrap());
     }
 
     #[test]
