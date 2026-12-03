@@ -44,10 +44,19 @@ fn one_shot(
         .map(|c| {
             let result = match policy {
                 None => intervene_sparse_packed(
-                    network, &c.initial, &c.inputs, &c.sources, MAX_GATE_EVALUATIONS,
+                    network,
+                    &c.initial,
+                    &c.inputs,
+                    &c.sources,
+                    MAX_GATE_EVALUATIONS,
                 ),
                 Some(p) => intervene_dynamic(
-                    network, &c.initial, &c.inputs, &c.sources, MAX_GATE_EVALUATIONS, p,
+                    network,
+                    &c.initial,
+                    &c.inputs,
+                    &c.sources,
+                    MAX_GATE_EVALUATIONS,
+                    p,
                 ),
             };
             black_box(result.unwrap())
@@ -78,7 +87,9 @@ fn prepared(
 }
 
 fn main() {
-    println!("width,fan_in,horizon,sources,policy,repeat,first,panels,one_shot_ns,prepare_ns,execute_ns");
+    println!(
+        "width,fan_in,horizon,sources,policy,repeat,first,panels,one_shot_ns,prepare_ns,execute_ns"
+    );
     for width in [32, 128] {
         for fan_in in [3, 8] {
             let network = fixture(width, fan_in);
@@ -129,7 +140,11 @@ fn main() {
                             for (report, expected) in a.iter().zip(&oracle) {
                                 assert_eq!(&report.logical, expected);
                             }
-                            let first = if repeat % 2 == 0 { "one_shot" } else { "prepared" };
+                            let first = if repeat % 2 == 0 {
+                                "one_shot"
+                            } else {
+                                "prepared"
+                            };
                             println!("{width},{fan_in},{horizon},{count},{name},{repeat},{first},{PANELS},{one},{prep},{exec}");
                         }
                     }
