@@ -34,7 +34,7 @@ a causal copy expert further reduces this to 1.91--1.93\,bits/byte on a second u
 We also report preregistered negative results: learned routing among four neural experts does not
 beat a single expert, and a rank-$K$ UORO estimator of recurrent credit has cosine similarity
 0.09--0.21 with the exact RTRL gradient. \todo{one sentence placing SML on the BASE-1 quality/cost
-frontier against xz, zstd, PPMd, cmix, a GRU, a small Transformer and a BitNet model.}
+frontier against gzip, bzip2, xz, zstd, PPMd, lpaq1, a GRU, two byte-level Transformers and a BitNet model.}
 SML does not yet demonstrate that capacity scales at constant active compute; we state the
 preregistered experiment that will test it.
 \end{abstract}
@@ -72,7 +72,7 @@ programmers~\cite{schlag2021fwp}, as in DeltaNet~\cite{yang2024deltanet}, in sig
 \paragraph{Boolean and low-bit networks.} Differentiable logic gate networks~\cite{petersen2022difflogic},
 their recurrent variant~\cite{recurrentdifflogic2025}, and ternary LLMs~\cite{ma2024era,bitnet2b4t,bitnetcpp}.
 \paragraph{Context-mixing compression.} SML's count-bank model is close in spirit to context-mixing
-compressors (PAQ, cmix)~\cite{mahoney2005paq}; we compare against them directly.
+compressors (PAQ)~\cite{mahoney2005paq}; we compare directly against lpaq1, a context-mixing compressor in the same speed class.
 
 \section{Architecture}\label{sec:arch}
 \todo{figure: token state + associative memory $\to$ Boolean routing $\to$ atlas pages $\to$
@@ -107,10 +107,11 @@ Engine (EVAL5, 33.6\,MB, read once) & bits/byte & $\mu$s/byte & source \\
 P1 Boolean count banks & 2.592 & 0.88 & H-3 \\
 P1 + ternary head, seed 11 / 23 & 2.432 / 2.440 & 1.09 & H-3 \\
 \midrule
-gzip -9 / zstd -19 / xz -9e / bzip2 -9 & \todo{} & \todo{} & BASE-1 \\
-PPMd / cmix or paq8px & \todo{} & \todo{} & BASE-1 \\
-GRU 1.04\,M (native) & \todo{} & \todo{} & BASE-1 \\
-Transformer / BitNet b1.58, matched size & \todo{} & \todo{} & BASE-1 \\
+gzip -9 / bzip2 -9 / xz -9e / zstd -19 & \todo{} & \todo{} & BASE-1 \\
+zstd -19 with dictionary trained on TRAIN & \todo{} & \todo{} & BASE-1 \\
+PPMd (order 8) / lpaq1 & \todo{} & \todo{} & BASE-1 \\
+GRU 1.04\,M retrained on TRAIN (3 seeds) & \todo{} & \todo{} & BASE-1 \\
+Transformer 1\,M / 6\,M, BitNet b1.58 6\,M (3 seeds) & \todo{} & \todo{} & BASE-1 \\
 \bottomrule
 \end{tabular}
 \caption{Container bits/byte (real encode/decode, zero round-trip failures, zero oracle mismatches).
