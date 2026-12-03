@@ -66,6 +66,7 @@ pub mod boolean_causal_intervention;
 pub mod boolean_causal_joint_learning;
 pub mod boolean_causal_lag;
 pub mod boolean_causal_learning;
+pub mod boolean_causal_packed;
 pub mod boolean_causal_plasticity;
 pub mod boolean_causal_pruning;
 pub mod boolean_causal_qualification;
