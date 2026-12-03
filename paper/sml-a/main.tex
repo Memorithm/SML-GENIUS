@@ -1,0 +1,146 @@
+% SML paper A -- DRAFT, not submitted. See docs/PUB-1-PLAN-PUBLICATION-ET-ECHELLE.md.
+% Every number below is copied from a RESULTS-* document of this repository and cites it.
+% Placeholders marked \todo{} must be filled from BASE-1 before any submission.
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
+
+\title{State-Memory Lattice: an integer-only, attention-free byte model\\
+with cold paged capacity, bit-exact reproducibility, and preregistered negative results}
+\author{\todo{author names and affiliation, confirmed by the owner}}
+\date{Draft, December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We describe State-Memory Lattice (SML), an attention-free autoregressive architecture designed to
+separate learned capacity from per-token active compute. SML keeps most parameters cold in a
+storage-backed atlas of pages, selects a few pages per token with a Boolean (GF(2)/ANF) router,
+reuses the same pages across internal recurrent-depth cycles, and carries context in a bounded
+recurrent state plus a bounded delta-rule associative memory. All inference arithmetic is integer
+and every engine is bit-exact across machines.
+We report the first end-to-end results on real scientific text (peS2o), each obtained under a
+preregistered protocol on a sample read exactly once: an integer-only engine combining a Boolean
+count-bank model with a 1{,}536-weight ternary correction head reaches 2.432\,bits/byte on a
+33.6\,MB held-out sample at about 1.1\,$\mu$s/byte on one CPU core, bit-identical on two machines;
+a causal copy expert further reduces this to 1.91--1.93\,bits/byte on a second unseen sample.
+We also report preregistered negative results: learned routing among four neural experts does not
+beat a single expert, and a rank-$K$ UORO estimator of recurrent credit has cosine similarity
+0.09--0.21 with the exact RTRL gradient. \todo{one sentence placing SML on the BASE-1 quality/cost
+frontier against xz, zstd, PPMd, cmix, a GRU, a small Transformer and a BitNet model.}
+SML does not yet demonstrate that capacity scales at constant active compute; we state the
+preregistered experiment that will test it.
+\end{abstract}
+
+\section{Introduction}
+Large language models read all (dense) or a fixed fraction (mixture-of-experts) of their weights for
+every token, from fast memory. SML asks whether most learned capacity can instead stay \emph{cold},
+on disk, while each token touches a small, directly addressed subset, so that a model far larger than
+RAM runs on commodity hardware. The long-range engineering target is 25\,B parameters at 1.25 packed
+bits/parameter in 8\,GiB of RAM; \textbf{no such model exists and this paper makes no claim about it.}
+
+\paragraph{Contributions.}
+(1) The SML architecture: Boolean routing over a cold paged atlas, recurrent depth reusing the same
+pages, bounded recurrent state and delta-rule memory, with no attention, no softmax token scoring and no
+KV cache (Section~\ref{sec:arch}).
+(2) An evidence protocol: preregistration frozen before code, samples prepared and read once,
+bit-exact cross-machine replay, and publication of every verdict including STOP/NO\_GO
+(Section~\ref{sec:method}).
+(3) Native integer-only results on real text and their position on a quality/cost frontier against
+external baselines (Section~\ref{sec:results}).
+(4) Negative results on learned expert routing and online recurrent credit assignment
+(Section~\ref{sec:negative}).
+
+\section{Related work}
+\paragraph{Lookup memories and conditional computation.} Engram~\cite{engram2026} adds a hashed
+$n$-gram lookup memory offloaded to host memory; product-key memories~\cite{lample2019pkm} and
+mixture-of-experts~\cite{fedus2021switch} also decouple capacity from compute. SML differs in that page
+selection is a learned Boolean function of the recurrent state, pages are themselves low-bit or Boolean
+circuits, and the atlas is designed to live on storage~\cite{alizadeh2023flash}.
+\paragraph{Recurrent depth.} Mixture-of-Recursions~\cite{bae2025mor} learns per-token recursion depth
+over shared Transformer blocks. SML's recurrent depth reuses atlas pages instead. \emph{Naming note:}
+in this paper ``MOR'' denotes SML's Mixture-of-Routers, unrelated to Mixture-of-Recursions.
+\paragraph{Delta-rule memories.} SML's Delta-KV is the normalized delta rule of fast-weight
+programmers~\cite{schlag2021fwp}, as in DeltaNet~\cite{yang2024deltanet}, in signed Q12 fixed point.
+\paragraph{Boolean and low-bit networks.} Differentiable logic gate networks~\cite{petersen2022difflogic},
+their recurrent variant~\cite{recurrentdifflogic2025}, and ternary LLMs~\cite{ma2024era,bitnet2b4t,bitnetcpp}.
+\paragraph{Context-mixing compression.} SML's count-bank model is close in spirit to context-mixing
+compressors (PAQ, cmix)~\cite{mahoney2005paq}; we compare against them directly.
+
+\section{Architecture}\label{sec:arch}
+\todo{figure: token state + associative memory $\to$ Boolean routing $\to$ atlas pages $\to$
+recurrent workspace, repeated $1..R$ cycles, then COMMIT.}
+\paragraph{Atlas.} A dense O(1) manifest of circuit pages with exact metadata accounting
+(\texttt{sml-core::atlas}). Target physical mix: 85\% Boolean (1 bit), 10\% ternary (2 bits),
+5\% residual 4-bit, i.e.\ 1.25 bits/parameter before metadata.
+\paragraph{Routing.} Latent bits are trained under a budget and frozen into a direct O(1) page router
+(\texttt{routing\_train}); routing uses GF(2) linear maps and ANF features, no floating point.
+\paragraph{Recurrent state and depth.} \todo{state update, cycle budget, COMMIT rule.}
+\paragraph{Delta-KV memory.} Bounded signed-Q12 matrix with normalized delta correction and explicit
+saturation/interference counters.
+\paragraph{Engine evaluated here.} The engine of Section~\ref{sec:results} is a strict subset: P1, a
+Boolean count-bank model (context up to 6 bytes, per-bit counters, integer mixing); H-1d, a
+1{,}536-weight ternary head adding an \texttt{i32} correction to P1's logit; an optional causal copy
+expert; and an exact binary arithmetic coder. It does \emph{not} yet use cold paging, learned routing
+or recurrent depth.
+
+\section{Evidence protocol}\label{sec:method}
+Each experiment has a preregistration committed before implementation, fixing data manifests (SHA-256),
+seeds, metrics, thresholds and verdict names. Held-out samples (EVAL3--EVAL6) are disjoint peS2o
+article sets, prepared at launch, audited for overlap, and read once. Engines are replayed on a second
+machine (Dell T430 and a second host, ``Thor'') and must match bit for bit. All 78 result reports,
+including STOP and NO\_GO verdicts, are public.
+
+\section{Results on real text}\label{sec:results}
+\begin{table}[h]\centering
+\begin{tabular}{lrrl}
+\toprule
+Engine (EVAL5, 33.6\,MB, read once) & bits/byte & $\mu$s/byte & source \\
+\midrule
+P1 Boolean count banks & 2.592 & 0.88 & H-3 \\
+P1 + ternary head, seed 11 / 23 & 2.432 / 2.440 & 1.09 & H-3 \\
+\midrule
+gzip -9 / zstd -19 / xz -9e / bzip2 -9 & \todo{} & \todo{} & BASE-1 \\
+PPMd / cmix or paq8px & \todo{} & \todo{} & BASE-1 \\
+GRU 1.04\,M (native) & \todo{} & \todo{} & BASE-1 \\
+Transformer / BitNet b1.58, matched size & \todo{} & \todo{} & BASE-1 \\
+\bottomrule
+\end{tabular}
+\caption{Container bits/byte (real encode/decode, zero round-trip failures, zero oracle mismatches).
+Single core, Dell T430. Sources: \texttt{RESULTS-HYB-H3-NATIVE-ENGINE.md}.}
+\end{table}
+On EVAL4 (37 articles, 33.6\,MB, read once), adding the causal copy expert to the head reduces
+2.430/2.439 to 1.927/1.906 bits/byte (gain 0.50/0.53, bootstrap 2.5\% bound 0.49/0.52; poisoning the
+second half of each article changes no earlier prediction). This was measured on traces; its native
+cost is not yet measured (\texttt{RESULTS-HYB-H2C-COPY-EVAL4.md}). \todo{H-3c native copy on EVAL6
+if run before submission.}
+
+\section{Negative results}\label{sec:negative}
+\paragraph{Learned routing among neural experts.} Four H-1d experts behind a learned Boolean router
+gain $+0.0012$ / $-0.0027$ bits/byte over a single head (gate: $\ge 0.01$); EM collapses to two
+experts whose prototypes differ by a few bits (\texttt{RESULTS-HYB-H2-S5H-MOR-EXPERTS.md}).
+\paragraph{Online recurrent credit.} Against exact dense RTRL on 256 seeds $\times$ 64 steps, UORO with
+rank 1 reaches cosine 0.21 at 4 hidden units and 0.09 at 16, with relative RMSE 4.7 and 10.4; rank 8
+raises cosine to 0.58 and 0.31 (audit tool of SML \#1119; \todo{replace with the Dell run of issue \#603}). Online low-rank credit is therefore not yet usable at scale.
+
+\section{Limitations and next experiment}
+No result here uses cold paging, learned page routing or recurrent depth on real text; the engine is a
+learned compressor-class model. Samples are English scientific articles only. Energy is not measured.
+The decisive test is SCALE-1 (preregistered in \texttt{docs/SCALE-1-CAPACITE-FROIDE-PREREGISTRATION.md}):
+loss at 4\,M, 16\,M and 64\,M cold weights at constant measured active compute, state-routed versus
+hash-routed pages, against dense Transformers of matched active compute.
+
+\section*{Reproducibility}
+Code: \url{https://github.com/Memorithm/SML-GENIUS} (PolyForm Noncommercial 1.0.0).
+\todo{commit SHA, run identifiers, data manifests.}
+
+\bibliographystyle{plain}
+\bibliography{refs}
+\end{document}
