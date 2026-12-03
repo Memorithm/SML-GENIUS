@@ -37,3 +37,16 @@ admission; no priority SML-TUTOR workload disruption.
 Next: compare degree-bound policy with a cost-weighted frontier that
 accounts for heterogeneous monomial counts and duplicate outgoing edges.
 Use fresh held-out instances before any threshold change.
+
+## First observed result
+
+Hosted run 47227811936, job 144686662639, completed December 3, 2026 UTC.
+All 80 cases and 9680 timed calls completed with exact report parity.
+All four held-out folds selected threshold 0 (fixed sparse packed): no
+single degree-bound threshold achieved the required 10% aggregate
+saving on every training family. The sums of per-case median times
+in ns for fixed sparse were 8442227, 6820207, 9261826 and 9031488.
+Panel elapsed 4.97 seconds; combined process peak RSS 3692 KiB.
+This negative calibration result does not establish that dynamic
+switching is never useful for individual workloads. Do not activate a
+threshold based on this panel. Test a cost-weighted bound next.
