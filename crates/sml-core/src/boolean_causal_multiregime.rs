@@ -134,9 +134,8 @@ pub fn audit(cases: &[Case]) -> Result<Vec<Fold>, AuditError> {
             fold.cases += 1;
             fold.choices[selected] += 1;
             fold.slower_than_packed += usize::from(chosen_time > packed_time);
-            fold.margin_failures += usize::from(
-                selected != PACKED && !faster_with_margin(chosen_time, packed_time),
-            );
+            fold.margin_failures +=
+                usize::from(selected != PACKED && !faster_with_margin(chosen_time, packed_time));
             fold.packed_time += u128::from(packed_time);
             fold.selected_time += u128::from(chosen_time);
             fold.oracle_time += u128::from(*row.times.iter().min().expect("four backends"));
