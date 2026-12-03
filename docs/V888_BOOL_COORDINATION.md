@@ -49,7 +49,19 @@ The previously copied Codex display counts in `V888_CONNECTOME_BOOTSTRAP.md` are
 
 The explicit executable-graph prerequisite is therefore `Memorithm/scirust#1520`, created as a focused downstream gate of #1500. It must retain exact source identities, distinguish directed-pair/contact semantics, validate endpoint and subset rules, retain discrepancies, expose deterministic Rust serialization/checksums and provide the active-node/edge/event accounting needed by SML controls.
 
-Until that gate is qualified, a V888-BOOL-4.0 SML handoff remains blocked.
+**Status (2026-12-03): qualified.** SciRust #1520 was closed on 2026-10-04 by `Memorithm/scirust#1521` (merge commit `f52853dce375612bf0c4af1bd186168b7b152e22`). The exact-head Thor gate (run `37219779463`, head `d8aaa861e8f121e581ed2ca89587debb4fe763b6`) re-ran the frozen V888-BOOL-0.1 source qualification and re-validated the freshly reproduced graph through the public `scirust_graph::v888_executable` API (`scirust.banc-v888.executable-graph/v1`):
+
+| identity | value |
+| --- | --- |
+| canonical `V8CSR001` graph SHA-256 | `385111a69cc8a1d748c0bdfd9b0b738c51fe83cde98f45762553435a2d15a2a4` |
+| graph bytes | 166,466,540 |
+| node-map SHA-256 | `eaa481b3aef42f63fb9e2e8f9c27d1405c073c54d11cbcd656ca9432904f425a` |
+| raw-v3 synapse SHA-256 | `0dfb5cf89ba156d076beab2da38d87eaa63dcbe45d76f86b108570fb5b961dd0` |
+| source run / producer commit | `35717145115` / `d61ffb6a79ebe975c1d867ad1a728fd01126fde0` |
+
+SML pins this evidence as `sml_core::v888_handoff::SCIRUST_1520_QUALIFICATION`. `V888BoolHandoff::validate_bound_to` replaces the self-declared `scirust_executable_graph_qualified` flag with a binding check: the handoff graph SHA-256 must equal the qualified digest, the source scope must name one of the frozen source artifacts, and every typed count supplied must equal the audited value for its scope. Mismatches are reported, never reconciled. SML still has no build-time dependency on SciRust and never reads raw V888 data.
+
+The SciRust prerequisite is therefore no longer what blocks V888-BOOL-4.0. The remaining blockers are SML-side evidence: the delayed-XOR campaign with its three controls and three dynamics rails, the graph-only / router-only / hybrid ablations, and independent SML quality and resource qualification.
 
 ## First functional campaign: delayed XOR
 
@@ -123,7 +135,7 @@ This coordination slice establishes contracts only.
 - No protected final evaluation is opened.
 - No SML runtime default is changed.
 - ITD issue #58 remains the research umbrella.
-- SciRust #1520 remains the executable-graph prerequisite.
+- SciRust #1520 is qualified (PR #1521, Thor gate run 37219779463) and bound in `SCIRUST_1520_QUALIFICATION`.
 - The actual delayed-XOR campaign and V888-BOOL-4.0 qualification remain future evidence work.
 
-Closing SML-GENIUS #59 after this contract is merged means the durable cross-project coordination is complete. It does not close ITD #58, SciRust #1500/#1520, the CSP research programme or the CSP-0.11 admission gate.
+Closing SML-GENIUS #59 after this contract is merged means the durable cross-project coordination is complete. It does not close ITD #58, SciRust #1500, the CSP research programme or the CSP-0.11 admission gate.
