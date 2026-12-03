@@ -101,6 +101,7 @@ pub mod forge_topology;
 pub mod frozen_bit_markov_prior;
 pub mod gb11_p1_stream;
 pub mod gb11_relaxed_anf;
+pub mod generation_store;
 pub mod geometric_anf_circuit;
 pub mod geometric_boolean;
 pub mod geometric_fan;
