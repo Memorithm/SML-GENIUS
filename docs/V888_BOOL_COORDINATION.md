@@ -89,6 +89,21 @@ Binary spikes alone do not establish Boolean-only internal arithmetic.
 
 The dependency-free Rust validator for these requirements is `sml_core::v888_handoff::DelayedXorProtocol`.
 
+### Campaign harness (`sml.v888-delayed-xor/v1`)
+
+`sml_core::v888_delayed_xor` and the binary `sml-v888-delayed-xor CASE_DIR [ARM...]` implement the campaign. They consume the SciRust BOOL-0.2a source cases (`nodes.tsv`, `ports.tsv`, `<arm>.edges.tsv`; reference graph plus the edge-count, degree, degree+reciprocity and degree+reciprocity+block matched controls) and validate `DelayedXorProtocol` before any run.
+
+Frozen protocol (its canonical text is hashed and printed with every result):
+
+- delays `{1, 2, 3, 4, 6, 8}`; 8 training and 8 disjoint held-out episodes of 256 ticks, washout 16, iid Bernoulli(1/2) inputs, `a -> A`, `b -> B` on the original BOOL-0.2a ports;
+- fixed recurrence, unit weight and delay one per directed pair; reset before every episode;
+- four rails with DYN-REF1 semantics: Boolean affine, Boolean parity/AND, integer event (`v/2 + arrivals + 2 ext`, clip ±64, threshold 2), simplified LIF (leak 0.5, threshold 1.5, drive 1.5); all parameters are declared, not biological;
+- readout sees only the current state of 64 nodes (port R plus a seed-ranked, arm-independent node set); two readouts reported side by side without selection: GF(2) affine (greedy incremental elimination, inconsistent rows counted) and ridge-thresholded (λ = 1e-3);
+- controls: exact shift register, no reservoir (`[a[t], b[t]]` only), topology-matched arms;
+- exact accounting per run: ticks, edge visits, arriving events, active node-ticks, clipped updates, direct state bytes.
+
+The output is per-row held-out counts; it computes no topology-advantage verdict. A null or negative result is retained as evidence.
+
 ## CSP mapping
 
 The V888-BOOL programme maps into the existing CSP namespace without renumbering:
