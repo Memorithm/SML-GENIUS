@@ -56,9 +56,7 @@ impl BooleanTransition {
         }
         let mut table = vec![None; 1 << width];
         for (address, value) in rows {
-            let slot = table
-                .get_mut(address)
-                .ok_or(BcdError::Address { address })?;
+            let slot = table.get_mut(address).ok_or(BcdError::Address { address })?;
             if slot.is_some_and(|prior| prior != value) {
                 return Err(BcdError::Conflict { address });
             }
@@ -168,10 +166,8 @@ mod tests {
 
     #[test]
     fn xor_support_without_marginal_signal() {
-        let table = BooleanTransition::fit(3, (0_usize..8).map(|a| {
-            (a, (a & 1 != 0) ^ (a & 2 != 0))
-        }))
-        .unwrap();
+        let rows = (0_usize..8).map(|a| (a, (a & 1 != 0) ^ (a & 2 != 0)));
+        let table = BooleanTransition::fit(3, rows).unwrap();
         assert_eq!(table.anf_masks(), vec![1, 2]);
         for variable in 0..2 {
             let bit = 1 << variable;
@@ -189,10 +185,8 @@ mod tests {
 
     #[test]
     fn nonlinear_support_and_mixed_derivative() {
-        let table = BooleanTransition::fit(3, (0..8).map(|a| {
-            (a, (a & 3 == 3) ^ (a & 4 != 0))
-        }))
-        .unwrap();
+        let rows = (0..8).map(|a| (a, (a & 3 == 3) ^ (a & 4 != 0)));
+        let table = BooleanTransition::fit(3, rows).unwrap();
         assert_eq!(table.anf_masks(), vec![3, 4]);
         assert_eq!(table.influence(0).unwrap().changed_pairs, 2);
         assert_eq!(table.influence(0).unwrap().first_witness, Some(2));
@@ -207,7 +201,10 @@ mod tests {
         assert_eq!(BooleanTransition::fit(0, []), Err(BcdError::Width));
         assert_eq!(BooleanTransition::fit(MAX_INPUTS + 1, []), Err(BcdError::Width));
         assert_eq!(BooleanTransition::fit(2, [(0, false)]), Err(BcdError::Missing { address: 1 }));
-        assert_eq!(BooleanTransition::fit(1, [(0, false), (0, true)]), Err(BcdError::Conflict { address: 0 }));
+        assert_eq!(
+            BooleanTransition::fit(1, [(0, false), (0, true)]),
+            Err(BcdError::Conflict { address: 0 })
+        );
         assert_eq!(BooleanTransition::fit(1, [(2, false)]), Err(BcdError::Address { address: 2 }));
         let table = BooleanTransition::fit(1, [(0, false), (1, true)]).unwrap();
         assert!(table.confirm([(1, true), (0, false), (1, true)]).unwrap());
@@ -221,7 +218,8 @@ mod tests {
     #[test]
     fn exhaustive_three_input_functions_match_independent_anf_oracle() {
         for truth in 0_u16..256 {
-            let table = BooleanTransition::fit(3, (0..8).map(|a| (a, truth & (1 << a) != 0))).unwrap();
+            let rows = (0..8).map(|a| (a, truth & (1 << a) != 0));
+            let table = BooleanTransition::fit(3, rows).unwrap();
             let masks = table.anf_masks();
             for address in 0..8 {
                 let reconstructed = masks.iter().filter(|&&m| address & m == m).count() % 2 == 1;
