@@ -18,7 +18,9 @@ pub struct FrontierPolicy {
 
 impl FrontierPolicy {
     pub fn new(dense_percent: u8) -> Option<Self> {
-        (1..=100).contains(&dense_percent).then_some(Self { dense_percent })
+        (1..=100)
+            .contains(&dense_percent)
+            .then_some(Self { dense_percent })
     }
 }
 
@@ -78,7 +80,14 @@ pub fn intervene_dynamic(
     logical_budget: u64,
     policy: FrontierPolicy,
 ) -> Result<HybridReport, InterventionError> {
-    intervene_with_policy(network, initial, inputs, sources, logical_budget, Some(policy))
+    intervene_with_policy(
+        network,
+        initial,
+        inputs,
+        sources,
+        logical_budget,
+        Some(policy),
+    )
 }
 
 fn intervene_with_policy(
