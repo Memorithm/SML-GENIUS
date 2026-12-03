@@ -204,11 +204,16 @@ mod tests {
                             0 => (i + 1) % width,
                             1 => (i + width / 2) % width,
                             2 => (i / 4) * 4 + (i + 1) % 4,
-                            _ => if i == 0 { 1 } else { 0 },
+                            _ => {
+                                if i == 0 {
+                                    1
+                                } else {
+                                    0
+                                }
+                            }
                         };
                         // Nonlinear dependency on j, i and current input.
-                        let table: Vec<_> =
-                            (0..8).map(|a| (a & 1 != 0) ^ (a & 6 == 6)).collect();
+                        let table: Vec<_> = (0..8).map(|a| (a & 1 != 0) ^ (a & 6 == 6)).collect();
                         gate(vec![j, i, width], &table, width + 1)
                     })
                     .collect();
@@ -221,15 +226,14 @@ mod tests {
                 let initial: Vec<_> = (0..width).map(|i| i % 3 == 0).collect();
                 let inputs = [true, false, true, true, false, false, true];
                 let sources: Vec<_> = (0..width).rev().collect();
-                let sparse = intervene_sparse(
-                    &network, &initial, &inputs, &sources, MAX_GATE_EVALUATIONS,
-                ).unwrap();
-                let scalar = intervene(
-                    &network, &initial, &inputs, &sources, MAX_GATE_EVALUATIONS,
-                ).unwrap();
-                let packed = intervene_packed(
-                    &network, &initial, &inputs, &sources, MAX_GATE_EVALUATIONS,
-                ).unwrap();
+                let sparse =
+                    intervene_sparse(&network, &initial, &inputs, &sources, MAX_GATE_EVALUATIONS)
+                        .unwrap();
+                let scalar =
+                    intervene(&network, &initial, &inputs, &sources, MAX_GATE_EVALUATIONS).unwrap();
+                let packed =
+                    intervene_packed(&network, &initial, &inputs, &sources, MAX_GATE_EVALUATIONS)
+                        .unwrap();
                 assert_eq!(sparse.logical, scalar);
                 assert_eq!(sparse.logical, packed.logical);
                 assert!(sparse.work.gate_calls() <= scalar.gate_evaluations);
