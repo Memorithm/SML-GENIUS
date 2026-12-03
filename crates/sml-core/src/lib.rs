@@ -66,6 +66,7 @@ pub mod boolean_causal_lag;
 pub mod boolean_causal_learning;
 pub mod boolean_causal_plasticity;
 pub mod boolean_causal_pruning;
+pub mod boolean_causal_qualification;
 pub mod boolean_causal_search;
 pub mod boolean_causal_topology;
 pub mod boolean_delta_affine;
