@@ -12,6 +12,7 @@ on:
       - 'crates/sml-core/examples/boolean_causal_physical.rs'
       - 'crates/sml-core/examples/boolean_causal_four_backends.rs'
       - 'crates/sml-core/examples/boolean_causal_thresholds.rs'
+      - 'crates/sml-core/examples/boolean_causal_prepared.rs'
       - '.github/workflows/sml-bcd-qualification.yml'
 
 permissions:
