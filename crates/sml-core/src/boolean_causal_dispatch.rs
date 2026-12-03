@@ -180,10 +180,8 @@ mod tests {
             Profile::from_pairs(&network, &initial, &inputs, &sources, 12, &pairs).unwrap();
         assert_eq!(profile.margin_wins(), 6);
         let packed =
-            intervene_adaptive(&network, &initial, &inputs, &sources, 12, Some(&profile))
-                .unwrap();
-        let scalar =
-            intervene_adaptive(&network, &initial, &inputs, &sources, 12, None).unwrap();
+            intervene_adaptive(&network, &initial, &inputs, &sources, 12, Some(&profile)).unwrap();
+        let scalar = intervene_adaptive(&network, &initial, &inputs, &sources, 12, None).unwrap();
         assert_eq!(packed.backend, Backend::Packed);
         assert_eq!(packed.reason, Reason::MeasuredPackedAdvantage);
         assert_eq!(scalar.reason, Reason::NoProfile);
@@ -192,8 +190,7 @@ mod tests {
         assert_eq!(scalar.backend_gate_calls, 12);
 
         pairs[1] = SLOW;
-        let weak =
-            Profile::from_pairs(&network, &initial, &inputs, &sources, 12, &pairs).unwrap();
+        let weak = Profile::from_pairs(&network, &initial, &inputs, &sources, 12, &pairs).unwrap();
         let rejected =
             intervene_adaptive(&network, &initial, &inputs, &sources, 12, Some(&weak)).unwrap();
         assert_eq!(rejected.backend, Backend::Scalar);
@@ -205,8 +202,7 @@ mod tests {
     fn profile_cannot_transfer_to_a_changed_workload_or_circuit() {
         let network = fixture();
         let profile =
-            Profile::from_pairs(&network, &[false], &[true], &[0], 4, &[FAST; REPEATS])
-                .unwrap();
+            Profile::from_pairs(&network, &[false], &[true], &[0], 4, &[FAST; REPEATS]).unwrap();
         let mut modified = network.clone();
         modified.gates_mut()[0].flip(0);
         for (candidate, initial, inputs) in [
@@ -215,8 +211,7 @@ mod tests {
             (&network, &[false][..], &[false][..]),
         ] {
             let report =
-                intervene_adaptive(candidate, initial, inputs, &[0], 4, Some(&profile))
-                    .unwrap();
+                intervene_adaptive(candidate, initial, inputs, &[0], 4, Some(&profile)).unwrap();
             assert_eq!(report.reason, Reason::ProfileMismatch);
             assert_eq!(
                 report.logical,
