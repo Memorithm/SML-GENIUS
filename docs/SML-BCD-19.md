@@ -40,3 +40,7 @@ measure selection overhead and elapsed time against fixed engines,
 include hub degree duplication and heterogeneous gate costs. Hold out
 topology families and physical hosts. Reuse the exact-boundary design
 for synchronous Boolean parallelism after separate qualification.
+
+Integration note: all 51 focused tests passed on job 144678972456
+(run 47225609299); its remaining failure was rustfmt, now corrected.
+The consolidated BCD-18–19 PR must pass protected-main CI before merge.
