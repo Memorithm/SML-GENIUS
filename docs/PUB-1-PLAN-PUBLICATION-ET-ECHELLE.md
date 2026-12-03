@@ -1,6 +1,6 @@
 # PUB-1 — Plan : dater l'apport de SML et atteindre la courbe d'échelle
 
-Date : 3 décembre 2026. Statut : **plan proposé, non gelé.** Ce document n'ouvre aucun échantillon, ne lance aucun run et ne modifie aucun verdict existant.
+Date : 3 décembre 2026. Statut : **plan proposé ; stratégie en deux articles (A puis B) choisie par le propriétaire le 3 décembre 2026.** BASE-1 et les seuils de SCALE-1 restent à geler. Ce document n'ouvre aucun échantillon, ne lance aucun run et ne modifie aucun verdict existant.
 
 ## Objectif
 
