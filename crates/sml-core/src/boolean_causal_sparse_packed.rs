@@ -19,12 +19,10 @@ pub struct FrontierPolicy {
 
 impl FrontierPolicy {
     pub fn new(dense_percent: u8) -> Option<Self> {
-        (1..=100)
-            .contains(&dense_percent)
-            .then_some(Self {
-                dense_percent,
-                weighted: false,
-            })
+        (1..=100).contains(&dense_percent).then_some(Self {
+            dense_percent,
+            weighted: false,
+        })
     }
 
     /// Weight each target by its native ANF monomial slot count.
@@ -488,8 +486,7 @@ mod tests {
         let table: Vec<_> = (0..256).map(|a| a & 1 != 0).collect();
         let mut gates = vec![gate((0..8).collect(), &table, 9)];
         gates.extend((1..8).map(|_| gate(vec![1], &[false, true], 9)));
-        let network =
-            LocalAnfNetwork::new(width, gates, gate(vec![0], &[false, true], 9)).unwrap();
+        let network = LocalAnfNetwork::new(width, gates, gate(vec![0], &[false, true], 9)).unwrap();
         let initial = [false; 8];
         let inputs = [false];
         for source in [0, 1] {
