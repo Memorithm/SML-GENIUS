@@ -10,12 +10,28 @@ use crate::boolean_causal_topology::topology;
 
 pub const LANES: usize = 64;
 
+/// Explicit experimental crossover threshold, not a calibrated default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FrontierPolicy {
+    dense_percent: u8,
+}
+
+impl FrontierPolicy {
+    pub fn new(dense_percent: u8) -> Option<Self> {
+        (1..=100).contains(&dense_percent).then_some(Self { dense_percent })
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HybridWork {
     pub baseline_gate_calls: u64,
     pub word_state_gate_calls: u64,
     pub word_readout_calls: u64,
     pub edge_visits: u64,
+    pub degree_lookups: u64,
+    pub sparse_steps: u64,
+    pub dense_steps: u64,
+    pub mode_switches: u64,
     pub gathered_words: u64,
     pub changed_lane_coordinates: u64,
     pub extinct_batch_steps: u64,
@@ -47,6 +63,31 @@ pub fn intervene_sparse_packed(
     inputs: &[bool],
     sources: &[usize],
     logical_budget: u64,
+) -> Result<HybridReport, InterventionError> {
+    intervene_with_policy(network, initial, inputs, sources, logical_budget, None)
+}
+
+/// Switch evaluation modes at synchronous boundaries without changing
+/// the baseline, lane assignment, or logical admission. The degree sum
+/// is an upper bound on unique affected gates, not measured density.
+pub fn intervene_dynamic(
+    network: &LocalAnfNetwork,
+    initial: &[bool],
+    inputs: &[bool],
+    sources: &[usize],
+    logical_budget: u64,
+    policy: FrontierPolicy,
+) -> Result<HybridReport, InterventionError> {
+    intervene_with_policy(network, initial, inputs, sources, logical_budget, Some(policy))
+}
+
+fn intervene_with_policy(
+    network: &LocalAnfNetwork,
+    initial: &[bool],
+    inputs: &[bool],
+    sources: &[usize],
+    logical_budget: u64,
+    policy: Option<FrontierPolicy>,
 ) -> Result<HybridReport, InterventionError> {
     let gate_evaluations = validate(network, initial, inputs, sources, logical_budget)?;
     let width = network.state_bits();
@@ -94,6 +135,7 @@ pub fn intervene_sparse_packed(
                 steps: Vec::with_capacity(inputs.len()),
             });
         }
+        let mut previous_dense = None;
         for (t, &input) in inputs.iter().enumerate() {
             if active.is_empty() {
                 work.extinct_batch_steps += (inputs.len() - t) as u64;
@@ -107,16 +149,39 @@ pub fn intervene_sparse_packed(
                 break;
             }
             affected.clear();
-            for &coordinate in &active {
-                for &target in &reverse[coordinate] {
-                    work.edge_visits += 1;
-                    if !marked[target] {
-                        marked[target] = true;
-                        affected.push(target);
+            // Stop the degree estimate as soon as the threshold is met.
+            let dense = policy.is_some_and(|p| {
+                let threshold = (width * usize::from(p.dense_percent)).div_ceil(100);
+                let mut degree_sum = 0;
+                for &coordinate in &active {
+                    work.degree_lookups += 1;
+                    degree_sum += reverse[coordinate].len();
+                    if degree_sum >= threshold {
+                        return true;
                     }
                 }
+                false
+            });
+            if previous_dense.is_some_and(|previous| previous != dense) {
+                work.mode_switches += 1;
             }
-            affected.sort_unstable();
+            previous_dense = Some(dense);
+            if dense {
+                work.dense_steps += 1;
+                affected.extend(0..width);
+            } else {
+                work.sparse_steps += 1;
+                for &coordinate in &active {
+                    for &target in &reverse[coordinate] {
+                        work.edge_visits += 1;
+                        if !marked[target] {
+                            marked[target] = true;
+                            affected.push(target);
+                        }
+                    }
+                }
+                affected.sort_unstable();
+            }
             if !affected.is_empty() {
                 gather(&mut words, &baseline[t], &delta, input);
                 work.gathered_words += width as u64 + 1;
@@ -261,6 +326,18 @@ mod tests {
                 assert_eq!(hybrid.logical, scalar);
                 assert_eq!(hybrid.logical, packed.logical);
                 assert_eq!(hybrid.logical, sparse.logical);
+                for threshold in [1, 50, 100] {
+                    let dynamic = intervene_dynamic(
+                        &network,
+                        &initial,
+                        &inputs,
+                        &sources,
+                        MAX_GATE_EVALUATIONS,
+                        FrontierPolicy::new(threshold).unwrap(),
+                    )
+                    .unwrap();
+                    assert_eq!(dynamic.logical, scalar);
+                }
                 assert_eq!(hybrid.work.batches, width.div_ceil(LANES));
                 let changed: usize = scalar
                     .effects
@@ -275,6 +352,79 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn switches_from_sparse_to_dense_and_preserves_exact_report() {
+        let and = &[false, false, false, true];
+        let network = LocalAnfNetwork::new(
+            4,
+            vec![
+                gate(vec![0, 4], and, 5),
+                gate(vec![0, 4], and, 5),
+                gate(vec![1, 4], and, 5),
+                gate(vec![2, 4], and, 5),
+            ],
+            gate(vec![3], &[false, true], 5),
+        )
+        .unwrap();
+        let initial = [false; 4];
+        let inputs = [true, true, false, true];
+        let dynamic = intervene_dynamic(
+            &network,
+            &initial,
+            &inputs,
+            &[0],
+            40,
+            FrontierPolicy::new(75).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            dynamic.logical,
+            intervene(&network, &initial, &inputs, &[0], 40).unwrap()
+        );
+        assert_eq!(dynamic.work.sparse_steps, 1);
+        assert_eq!(dynamic.work.dense_steps, 2);
+        assert_eq!(dynamic.work.mode_switches, 1);
+        assert_eq!(dynamic.work.extinct_batch_steps, 1);
+        assert_eq!(dynamic.work.edge_visits, 2);
+    }
+
+    #[test]
+    fn switches_from_dense_to_sparse_without_stale_marks() {
+        let network = LocalAnfNetwork::new(
+            4,
+            vec![
+                gate(vec![0], &[false, false], 5),
+                gate(vec![0], &[false, true], 5),
+                gate(vec![0], &[false, true], 5),
+                gate(vec![0], &[false, true], 5),
+            ],
+            gate(vec![3], &[false, true], 5),
+        )
+        .unwrap();
+        let initial = [false; 4];
+        let inputs = [true, false, true];
+        let dynamic = intervene_dynamic(
+            &network,
+            &initial,
+            &inputs,
+            &[0],
+            30,
+            FrontierPolicy::new(75).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            dynamic.logical,
+            intervene(&network, &initial, &inputs, &[0], 30).unwrap()
+        );
+        assert_eq!(dynamic.work.dense_steps, 1);
+        assert_eq!(dynamic.work.sparse_steps, 1);
+        assert_eq!(dynamic.work.mode_switches, 1);
+        assert_eq!(dynamic.work.extinct_batch_steps, 1);
+        assert_eq!(dynamic.work.edge_visits, 0);
+        assert!(FrontierPolicy::new(0).is_none());
+        assert!(FrontierPolicy::new(101).is_none());
     }
 
     #[test]
