@@ -1011,7 +1011,10 @@ mod tests {
             },
             ..bound_handoff()
         };
-        assert_eq!(partial.validate_bound_to(SCIRUST_1520_QUALIFICATION), Ok(()));
+        assert_eq!(
+            partial.validate_bound_to(SCIRUST_1520_QUALIFICATION),
+            Ok(())
+        );
     }
 
     #[test]
@@ -1022,8 +1025,7 @@ mod tests {
         );
         let foreign_source = V888BoolHandoff {
             source: SourceScope {
-                artifact_sha256:
-                    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                artifact_sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                 ..bound_handoff().source
             },
             ..bound_handoff()
