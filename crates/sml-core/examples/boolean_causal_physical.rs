@@ -26,8 +26,9 @@ fn fixture(width: usize, fan_in: usize) -> LocalAnfNetwork {
             LocalAnfGate::from_truth_table(wiring, &table, width + 1).unwrap()
         })
         .collect();
-    let readout = LocalAnfGate::from_truth_table(vec![0, width - 1], &[false, true, true, false], width + 1)
-        .unwrap();
+    let readout =
+        LocalAnfGate::from_truth_table(vec![0, width - 1], &[false, true, true, false], width + 1)
+            .unwrap();
     LocalAnfNetwork::new(width, gates, readout).unwrap()
 }
 
@@ -61,7 +62,8 @@ fn scalar(
     sources: &[usize],
 ) -> (u128, InterventionReport) {
     let start = Instant::now();
-    let report = black_box(intervene(network, initial, inputs, sources, MAX_GATE_EVALUATIONS).unwrap());
+    let report =
+        black_box(intervene(network, initial, inputs, sources, MAX_GATE_EVALUATIONS).unwrap());
     (start.elapsed().as_nanos(), report)
 }
 
@@ -72,7 +74,9 @@ fn packed(
     sources: &[usize],
 ) -> (u128, InterventionReport, u64) {
     let start = Instant::now();
-    let report = black_box(intervene_packed(network, initial, inputs, sources, MAX_GATE_EVALUATIONS).unwrap());
+    let report = black_box(
+        intervene_packed(network, initial, inputs, sources, MAX_GATE_EVALUATIONS).unwrap(),
+    );
     let elapsed = start.elapsed().as_nanos();
     (elapsed, report.logical, report.word_gate_evaluations)
 }
@@ -106,8 +110,12 @@ fn main() {
                             (st, a, pt, b, w)
                         };
                         assert_eq!(a, b);
-                        let changed: usize = a.effects.iter().flat_map(|e| &e.steps)
-                            .map(|s| s.changed.len()).sum();
+                        let changed: usize = a
+                            .effects
+                            .iter()
+                            .flat_map(|e| &e.steps)
+                            .map(|s| s.changed.len())
+                            .sum();
                         let first = if repeat % 2 == 0 { "scalar" } else { "packed" };
                         println!(
                             "{width},{fan_in},{horizon},{count},{repeat},{first},{scalar_ns},{packed_ns},{},{word_gates},{changed},{:016x}",
