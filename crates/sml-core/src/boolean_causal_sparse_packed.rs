@@ -224,7 +224,9 @@ fn intervene_with_policy(
                 crossed
             } else {
                 policy.is_some_and(|p| {
-                    let total = weighted_costs.as_ref().map_or(width, |(total, _, _)| *total);
+                    let total = weighted_costs
+                        .as_ref()
+                        .map_or(width, |(total, _, _)| *total);
                     let threshold = (total * usize::from(p.dense_percent)).div_ceil(100);
                     let mut cost_sum = 0;
                     for &coordinate in &active {
