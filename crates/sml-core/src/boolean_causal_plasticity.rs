@@ -127,12 +127,8 @@ mod tests {
 
     fn original() -> LocalAnfNetwork {
         // s'=s, x is wired but currently absent from the ANF.
-        let gate = LocalAnfGate::from_truth_table(
-            vec![0, 1],
-            &[false, true, false, true],
-            2,
-        )
-        .unwrap();
+        let gate =
+            LocalAnfGate::from_truth_table(vec![0, 1], &[false, true, false, true], 2).unwrap();
         let readout = LocalAnfGate::from_truth_table(vec![0], &[false, true], 2).unwrap();
         LocalAnfNetwork::new(1, vec![gate], readout).unwrap()
     }

@@ -115,9 +115,13 @@ pub fn learn_guided_once(
                     (out_address, true)
                 } else {
                     let local = address(native, &previous, input);
-                    let effect = readout.inputs().iter().position(|&i| i == g).is_some_and(
-                        |i| readout_table[out_address] != readout_table[out_address ^ (1 << i)],
-                    );
+                    let effect = readout
+                        .inputs()
+                        .iter()
+                        .position(|&i| i == g)
+                        .is_some_and(|i| {
+                            readout_table[out_address] != readout_table[out_address ^ (1 << i)]
+                        });
                     (local, effect)
                 };
                 let end = offset + native.monomial_count();
@@ -184,8 +188,7 @@ mod tests {
             LocalAnfGate::zero(vec![0], 3).unwrap(),
             LocalAnfGate::from_truth_table(vec![1], &[false, true], 3).unwrap(),
         ];
-        let readout =
-            LocalAnfGate::from_truth_table(vec![1], &[false, true], 3).unwrap();
+        let readout = LocalAnfGate::from_truth_table(vec![1], &[false, true], 3).unwrap();
         PlasticityState::new(LocalAnfNetwork::new(2, gates, readout).unwrap()).unwrap()
     }
 
@@ -216,9 +219,21 @@ mod tests {
         assert_eq!(result.joint.decision, Decision::Accepted);
         assert_eq!(result.joint.train_after, 0);
         assert_eq!(result.joint.dev_errors, Some((4, 0)));
-        assert_eq!(result.selected[0].mutation, Mutation { gate: 2, monomial: 0 });
+        assert_eq!(
+            result.selected[0].mutation,
+            Mutation {
+                gate: 2,
+                monomial: 0
+            }
+        );
         assert_eq!(result.selected[0].corrected, 4);
-        assert_eq!(result.selected[1].mutation, Mutation { gate: 0, monomial: 0 });
+        assert_eq!(
+            result.selected[1].mutation,
+            Mutation {
+                gate: 0,
+                monomial: 0
+            }
+        );
         assert_eq!(result.ranking_gate_evaluations, 12);
         assert_eq!(result.ranking_coefficient_visits, 24);
         assert_eq!(fixed.generation(), 0);
