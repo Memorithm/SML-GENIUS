@@ -147,6 +147,31 @@ impl Default for Head {
     }
 }
 
+/// Frozen-weight recurrence gradients of one document (issue #595), in
+/// nats summed over every predicted bit. See
+/// [`MorAnfRecurrent::frozen_recurrence_gradients`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FrozenRecurrenceGradients {
+    pub loss_nats: f64,
+    pub events: u64,
+    pub blocks: u64,
+    pub bptt: [f64; 3],
+    pub rtrl: [f64; 3],
+    pub hybrid: [f64; 3],
+}
+
+/// How the hybrid credits the adjoint reaching a block start. Only `Exact`
+/// is reachable from the public API; the others exist so tests can prove
+/// that a reset or double-counted boundary is detected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HybridBoundary {
+    Exact,
+    #[cfg_attr(not(test), allow(dead_code))]
+    ResetJ,
+    #[cfg_attr(not(test), allow(dead_code))]
+    DoubleCount,
+}
+
 struct MixturePrediction {
     p: f64,
     gate: f64,
@@ -679,6 +704,176 @@ impl MorAnfRecurrent {
             return Err("nonfinite evaluation loss".into());
         }
         Ok((loss, events))
+    }
+
+    /// Frozen-weight loss (nats) and `dL/dh_t` summed over the bit targets
+    /// of one predicted byte. Nothing is updated; only the page cache moves.
+    fn frozen_step(&mut self, a: u8, b: u8, target: u8, h: f64) -> Result<(f64, f64)> {
+        let trace = Trace { h, dh: [0.0; 3] };
+        let mut loss = 0.0f64;
+        let mut credit = 0.0f64;
+        for (bit, label) in self.decisions(target) {
+            let MixturePrediction {
+                p,
+                gate,
+                p0,
+                p1,
+                bucket,
+                ..
+            } = self.prediction(a, b, bit, trace)?;
+            let y = f64::from(u8::from(label));
+            loss -= if label { p.ln() } else { (1.0 - p).ln() };
+            let dl_dp = (p - y) / (p * (1.0 - p));
+            credit += dl_dp * (p0 - p1) * gate * (1.0 - gate) * self.head.gate[bucket][2];
+        }
+        if !loss.is_finite() || !credit.is_finite() {
+            return Err("nonfinite frozen recurrent credit".into());
+        }
+        Ok((loss, credit))
+    }
+
+    /// HYB-2 (issue #595): the exact gradient of the whole document's loss
+    /// with respect to the three recurrence parameters, with *every* weight
+    /// frozen, computed three ways so they can be compared:
+    ///
+    /// * `bptt`: full unrolled reverse mode over all stored states (O(T) RAM);
+    /// * `rtrl`: forward-mode eligibility `J_t = dh_t/dtheta` (O(1) RAM);
+    /// * `hybrid`: Williams/Zipser-style blocks of `block_bytes` predicted
+    ///   bytes. `h` and `J` are carried across block boundaries; inside a
+    ///   block, local losses are back-propagated through the stored block
+    ///   states only, and the adjoint reaching the block start is credited
+    ///   through the carried boundary sensitivity (`lambda_boundary * J`).
+    ///   RAM is O(block_bytes).
+    ///
+    /// No parameter, counter or page is written. These are frozen-weight
+    /// gradients: once parameters change between blocks, none of the three
+    /// is the exact gradient of the online trajectory.
+    pub fn frozen_recurrence_gradients(
+        &mut self,
+        text: &[u8],
+        block_bytes: usize,
+    ) -> Result<FrozenRecurrenceGradients> {
+        self.frozen_recurrence_gradients_with(text, block_bytes, HybridBoundary::Exact)
+    }
+
+    fn frozen_recurrence_gradients_with(
+        &mut self,
+        text: &[u8],
+        block_bytes: usize,
+        boundary: HybridBoundary,
+    ) -> Result<FrozenRecurrenceGradients> {
+        if text.len() < 3 || block_bytes == 0 {
+            return Err("frozen gradients need three bytes and a positive block".into());
+        }
+        let w = self.head.recurrence;
+        // One forward pass of the frozen recurrence. The hybrid consumes it
+        // block by block and keeps only the current block; the BPTT
+        // reference keeps every state.
+        let mut loss = 0.0f64;
+        let mut rtrl = [0.0f64; 3];
+        let mut trace = Trace::default();
+        // (h_prev, x, nonlinear, h, credit) for every step, for the reference.
+        let mut all = Vec::with_capacity(text.len() - 2);
+        // Hybrid state.
+        let mut hybrid = [0.0f64; 3];
+        let mut boundary_j = [0.0f64; 3];
+        let mut block = Vec::with_capacity(block_bytes.min(text.len()));
+        let mut blocks = 0u64;
+        let flush = |block: &mut Vec<(f64, f64, f64, f64, f64)>,
+                     boundary_j: &mut [f64; 3],
+                     hybrid: &mut [f64; 3]|
+         -> u64 {
+            if block.is_empty() {
+                return 0;
+            }
+            // Reverse pass over the block's local losses only.
+            let mut lambda = 0.0f64;
+            for &(h_prev, x, nl, h, credit) in block.iter().rev() {
+                lambda += credit;
+                let d = 1.0 - h * h;
+                let local = lambda * d;
+                hybrid[0] += local * h_prev;
+                hybrid[1] += local * x;
+                hybrid[2] += local * nl;
+                lambda = local * w[0];
+            }
+            // `lambda` is now dL_block / dh_{start-1}: credit it through the
+            // sensitivity carried in from all earlier blocks.
+            let factor = match boundary {
+                HybridBoundary::Exact => 1.0,
+                HybridBoundary::ResetJ => 0.0,
+                HybridBoundary::DoubleCount => 2.0,
+            };
+            for k in 0..3 {
+                hybrid[k] += factor * lambda * boundary_j[k];
+            }
+            // Carry J forward through the block for the next boundary.
+            let mut j = match boundary {
+                HybridBoundary::ResetJ => [0.0; 3],
+                _ => *boundary_j,
+            };
+            for &(h_prev, x, nl, h, _) in block.iter() {
+                let d = 1.0 - h * h;
+                j = [
+                    d * (h_prev + w[0] * j[0]),
+                    d * (x + w[0] * j[1]),
+                    d * (nl + w[0] * j[2]),
+                ];
+            }
+            *boundary_j = j;
+            block.clear();
+            1
+        };
+        for triple in text.windows(3) {
+            let h_prev = trace.h;
+            trace = trace.advance(triple[0], triple[1], &w);
+            let (cost, credit) = self.frozen_step(triple[0], triple[1], triple[2], trace.h)?;
+            loss += cost;
+            for (g, dh) in rtrl.iter_mut().zip(trace.dh) {
+                *g += credit * dh;
+            }
+            let step = (
+                h_prev,
+                signal(triple[1]),
+                anf_monomial(triple[0], triple[1]),
+                trace.h,
+                credit,
+            );
+            all.push(step);
+            block.push(step);
+            if block.len() == block_bytes {
+                blocks += flush(&mut block, &mut boundary_j, &mut hybrid);
+            }
+        }
+        blocks += flush(&mut block, &mut boundary_j, &mut hybrid);
+        // Full unrolled BPTT reference over every stored state.
+        let mut bptt = [0.0f64; 3];
+        let mut lambda = 0.0f64;
+        for &(h_prev, x, nl, h, credit) in all.iter().rev() {
+            lambda += credit;
+            let local = lambda * (1.0 - h * h);
+            bptt[0] += local * h_prev;
+            bptt[1] += local * x;
+            bptt[2] += local * nl;
+            lambda = local * w[0];
+        }
+        if !loss.is_finite()
+            || bptt
+                .iter()
+                .chain(&rtrl)
+                .chain(&hybrid)
+                .any(|g| !g.is_finite())
+        {
+            return Err("nonfinite frozen recurrence gradient".into());
+        }
+        Ok(FrozenRecurrenceGradients {
+            loss_nats: loss,
+            events: all.len() as u64,
+            blocks,
+            bptt,
+            rtrl,
+            hybrid,
+        })
     }
 
     fn encode_head(&self, rtrl3: bool) -> String {
@@ -1733,6 +1928,122 @@ impl MorAnfRecurrent {
 
 #[cfg(test)]
 mod paged_bptt_tests {
+
+    // ---- issue #595: HYB-2 exact block-boundary hybrid ----
+
+    const HYB_TEXT: &[u8] =
+        b"abcabd\x00\xffzq the quick brown fox; abcabd\x7f\x80 jumps over 0123 abcabd zz";
+
+    fn hyb_model() -> (MorAnfRecurrent, std::path::PathBuf) {
+        let (mut m, root) = model();
+        // Train a little so the router readout of h is non-trivial, then use
+        // a long-memory recurrence (w0 close to 1) for multi-block credit.
+        for _ in 0..3 {
+            m.train_document(HYB_TEXT).unwrap();
+        }
+        m.head.recurrence = [0.97, 0.4, 0.3];
+        for row in m.head.gate.iter_mut() {
+            row[2] = 1.5;
+        }
+        (m, root)
+    }
+
+    fn close(a: f64, b: f64, tol: f64) -> bool {
+        (a - b).abs() <= tol * (1.0 + a.abs().max(b.abs()))
+    }
+
+    #[test]
+    fn hybrid_frozen_gradient_equals_bptt_rtrl_and_finite_differences() {
+        let (mut m, root) = hyb_model();
+        let head = m.encode_head(false);
+        let counters = m.counters();
+        let updates = m.atlas_counters().parameter_updates;
+        let reference = m
+            .frozen_recurrence_gradients(HYB_TEXT, HYB_TEXT.len())
+            .unwrap();
+        assert!(
+            reference.bptt.iter().all(|g| g.abs() > 1e-6),
+            "{reference:?}"
+        );
+        for block in [1, 2, 3, 4, 7, 16, HYB_TEXT.len()] {
+            let g = m.frozen_recurrence_gradients(HYB_TEXT, block).unwrap();
+            assert_eq!(g.loss_nats.to_bits(), reference.loss_nats.to_bits());
+            assert_eq!(g.blocks, (HYB_TEXT.len() as u64 - 2).div_ceil(block as u64));
+            for k in 0..3 {
+                assert!(close(g.hybrid[k], g.bptt[k], 1e-9), "block {block}: {g:?}");
+                assert!(close(g.rtrl[k], g.bptt[k], 1e-9), "block {block}: {g:?}");
+            }
+        }
+        // Central finite differences of the frozen document loss.
+        let eps = 1e-6;
+        for k in 0..3 {
+            let base = m.head.recurrence;
+            m.head.recurrence[k] = base[k] + eps;
+            let up = m
+                .frozen_recurrence_gradients(HYB_TEXT, 4)
+                .unwrap()
+                .loss_nats;
+            m.head.recurrence[k] = base[k] - eps;
+            let down = m
+                .frozen_recurrence_gradients(HYB_TEXT, 4)
+                .unwrap()
+                .loss_nats;
+            m.head.recurrence = base;
+            let numeric = (up - down) / (2.0 * eps);
+            assert!(
+                close(numeric, reference.bptt[k], 1e-5),
+                "param {k}: numeric {numeric} vs {}",
+                reference.bptt[k]
+            );
+        }
+        // Strictly read-only: weights, counters and expert updates unchanged.
+        assert_eq!(m.encode_head(false), head);
+        assert_eq!(m.counters(), counters);
+        assert_eq!(m.atlas_counters().parameter_updates, updates);
+        drop(m);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn hybrid_detects_reset_or_double_counted_boundary_credit() {
+        let (mut m, root) = hyb_model();
+        let block = 4;
+        // The recurrence carries a real dependency across at least 3 blocks:
+        // changing only the first input byte still moves h 4 blocks later.
+        let mut changed = HYB_TEXT.to_vec();
+        changed[1] ^= 0xff;
+        let (mut a, mut b) = (Trace::default(), Trace::default());
+        let w = m.head.recurrence;
+        for (t, (x, y)) in HYB_TEXT.windows(3).zip(changed.windows(3)).enumerate() {
+            a = a.advance(x[0], x[1], &w);
+            b = b.advance(y[0], y[1], &w);
+            if t == 4 * block {
+                assert!(
+                    (a.h - b.h).abs() > 1e-4,
+                    "dependency vanished: {}",
+                    a.h - b.h
+                );
+            }
+        }
+        let exact = m.frozen_recurrence_gradients(HYB_TEXT, block).unwrap();
+        for fault in [HybridBoundary::ResetJ, HybridBoundary::DoubleCount] {
+            let wrong = m
+                .frozen_recurrence_gradients_with(HYB_TEXT, block, fault)
+                .unwrap();
+            // The faulty variants agree on loss and on the BPTT reference ...
+            assert_eq!(wrong.bptt, exact.bptt);
+            // ... but their hybrid gradient visibly misses the reference.
+            let error = (0..3)
+                .map(|k| (wrong.hybrid[k] - exact.bptt[k]).abs())
+                .fold(0.0, f64::max);
+            assert!(error > 1e-4, "{fault:?} not detected: {error}");
+            assert!((0..3).any(|k| !close(wrong.hybrid[k], exact.bptt[k], 1e-7)));
+        }
+        assert!(m.frozen_recurrence_gradients(HYB_TEXT, 0).is_err());
+        assert!(m.frozen_recurrence_gradients(b"ab", 4).is_err());
+        drop(m);
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn bptt_mean_unclipped_trajectory_matches_historical_trainer() {
