@@ -43,3 +43,11 @@ qualifies, prioritize eliminating graph construction and full-width
 gather overhead over further global threshold sweeps. The unique
 frontier design is reusable in synchronous Boolean scheduling,
 but requires separate qualification there.
+
+## Observed result
+
+Hosted run 47229951369, job 144694101875: 80 cases, 35280 timed calls,
+exact report parity. Neither weighted arm admitted any threshold in
+any fold. Fixed sparse remains the fallback. Elapsed 13.27 s, combined
+RSS 4092 KiB. 53 focused tests passed in job 144694090014; its remaining
+formatting failure was corrected. Prioritize reusable graph preparation.
