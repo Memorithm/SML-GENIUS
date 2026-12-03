@@ -56,7 +56,9 @@ impl BooleanTransition {
         }
         let mut table = vec![None; 1 << width];
         for (address, value) in rows {
-            let slot = table.get_mut(address).ok_or(BcdError::Address { address })?;
+            let slot = table
+                .get_mut(address)
+                .ok_or(BcdError::Address { address })?;
             if slot.is_some_and(|prior| prior != value) {
                 return Err(BcdError::Conflict { address });
             }
@@ -72,10 +74,7 @@ impl BooleanTransition {
 
     /// Check a separate complete panel without modifying the learned function.
     /// Caller owns panel provenance and split isolation.
-    pub fn confirm(
-        &self,
-        rows: impl IntoIterator<Item = (usize, bool)>,
-    ) -> Result<bool, BcdError> {
+    pub fn confirm(&self, rows: impl IntoIterator<Item = (usize, bool)>) -> Result<bool, BcdError> {
         Ok(*self == Self::fit(self.width, rows)?)
     }
 
@@ -199,18 +198,30 @@ mod tests {
     #[test]
     fn rejects_incomplete_conflicting_and_invalid_evidence() {
         assert_eq!(BooleanTransition::fit(0, []), Err(BcdError::Width));
-        assert_eq!(BooleanTransition::fit(MAX_INPUTS + 1, []), Err(BcdError::Width));
-        assert_eq!(BooleanTransition::fit(2, [(0, false)]), Err(BcdError::Missing { address: 1 }));
+        assert_eq!(
+            BooleanTransition::fit(MAX_INPUTS + 1, []),
+            Err(BcdError::Width)
+        );
+        assert_eq!(
+            BooleanTransition::fit(2, [(0, false)]),
+            Err(BcdError::Missing { address: 1 })
+        );
         assert_eq!(
             BooleanTransition::fit(1, [(0, false), (0, true)]),
             Err(BcdError::Conflict { address: 0 })
         );
-        assert_eq!(BooleanTransition::fit(1, [(2, false)]), Err(BcdError::Address { address: 2 }));
+        assert_eq!(
+            BooleanTransition::fit(1, [(2, false)]),
+            Err(BcdError::Address { address: 2 })
+        );
         let table = BooleanTransition::fit(1, [(0, false), (1, true)]).unwrap();
         assert!(table.confirm([(1, true), (0, false), (1, true)]).unwrap());
         assert!(!table.confirm([(0, false), (1, false)]).unwrap());
         assert!(table.confirm([(0, false)]).is_err());
-        assert_eq!(table.derivative(0, &[0, 0]), Err(BcdError::DuplicateVariable));
+        assert_eq!(
+            table.derivative(0, &[0, 0]),
+            Err(BcdError::DuplicateVariable)
+        );
         assert_eq!(table.influence(1), Err(BcdError::Variable { variable: 1 }));
         assert_eq!(table.evaluate(2), Err(BcdError::Address { address: 2 }));
     }
@@ -228,7 +239,10 @@ mod tests {
             for variable in 0..3 {
                 let bit = 1 << variable;
                 let active = masks.iter().any(|&m| m & bit != 0);
-                assert_eq!(table.influence(variable).unwrap().changed_pairs != 0, active);
+                assert_eq!(
+                    table.influence(variable).unwrap().changed_pairs != 0,
+                    active
+                );
             }
         }
     }
