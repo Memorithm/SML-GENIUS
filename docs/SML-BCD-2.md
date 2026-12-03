@@ -25,9 +25,9 @@ No automatic activation or pruning, no inference/runtime changes.
 
 Tests include balanced lagged XOR with a distractor, triple parity,
 insufficient search budget and common horizon with short episodes.
-These are synthetic mechanism checks only. Caller must independently
-confirm frozen candidates on disjoint episodes using the same horizon
-before considering intervention qualification.
+These are synthetic mechanism checks only. The report retains the common horizon; confirm_candidate checks a frozen
+candidate on a complete disjoint panel using that same horizon. Caller
+must establish episode independence before intervention qualification.
 
 Next: compare bounded candidate generation with this exhaustive control,
 including ambiguous observational fits and sparse high-dimensional parity.
