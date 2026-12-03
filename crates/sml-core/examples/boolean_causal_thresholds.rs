@@ -12,8 +12,7 @@ const THRESHOLDS: [u8; 11] = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
 // Weighted policies use codes 110..=200, representing thresholds 10..=100.
 // Keep BCD-20's original panel unchanged unless explicitly requested.
 const WEIGHTED: [u8; 21] = [
-    0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180,
-    190, 200,
+    0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190, 200,
 ];
 
 fn fixture(width: usize, family: usize, seed: usize) -> LocalAnfNetwork {
