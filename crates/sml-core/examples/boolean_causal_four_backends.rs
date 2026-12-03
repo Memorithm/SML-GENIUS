@@ -62,12 +62,9 @@ fn fixture(width: usize, fan_in: usize, family: Family) -> LocalAnfNetwork {
             LocalAnfGate::from_truth_table(wiring, &table, width + 1).unwrap()
         })
         .collect();
-    let readout = LocalAnfGate::from_truth_table(
-        vec![0, width - 1],
-        &[false, true, true, false],
-        width + 1,
-    )
-    .unwrap();
+    let readout =
+        LocalAnfGate::from_truth_table(vec![0, width - 1], &[false, true, true, false], width + 1)
+            .unwrap();
     LocalAnfNetwork::new(width, gates, readout).unwrap()
 }
 
@@ -140,7 +137,8 @@ fn main() {
                         let sources: Vec<_> = (0..count).rev().collect();
                         let (_, oracle, _) = run(0, &network, &initial, &inputs, &sources);
                         for backend in 1..4 {
-                            let (_, report, _) = run(backend, &network, &initial, &inputs, &sources);
+                            let (_, report, _) =
+                                run(backend, &network, &initial, &inputs, &sources);
                             assert_eq!(oracle, report);
                         }
                         let changed: usize = oracle
