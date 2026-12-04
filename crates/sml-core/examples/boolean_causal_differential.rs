@@ -1304,7 +1304,9 @@ fn joint_bitset_panel() {
 }
 
 fn fused_bitset_panel() {
-    println!("atoms,family,horizon,sources,pattern,codec,window,repeat,first,joint_ns,event_ns,fused_ns");
+    println!(
+        "atoms,family,horizon,sources,pattern,codec,window,repeat,first,joint_ns,event_ns,fused_ns"
+    );
     for n in [5, 10, 20] {
         for family in 0..3 {
             let (anf, terms) = formula(n, family);
