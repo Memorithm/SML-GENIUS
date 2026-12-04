@@ -2133,6 +2133,7 @@ impl SourceIndex<'_> {
         anf: &TemporalAnf,
         lo: usize,
         hi: usize,
+        stable_intervals: bool,
     ) -> Result<TemporalDifferentials, CompactError> {
         anf.validate(self.header, lo, hi)?;
         let sources = (0..self.width())
@@ -2169,10 +2170,19 @@ impl SourceIndex<'_> {
             let mut engine = IncrementalDifferential::new(anf, assignments[0])?;
             let mut signatures = Vec::with_capacity(assignments.len());
             let mut interactions = vec![None; pair_count(n)];
-            for (offset, &assignment) in assignments.iter().enumerate() {
+            let mut offset = 0;
+            while offset < assignments.len() {
+                let assignment = assignments[offset];
+                let mut end = offset + 1;
+                if stable_intervals {
+                    while end < assignments.len() && assignments[end] == assignment {
+                        end += 1;
+                    }
+                }
                 engine.update(assignment)?;
-                signatures.push(engine.gradient());
+                signatures.resize(end, engine.gradient());
                 let depth = lo + offset;
+                let last_depth = lo + end - 1;
                 for (first, &row) in engine.hessian_rows().iter().enumerate() {
                     let bit = 1_u64 << first;
                     let mut right = row & !(bit | (bit - 1));
@@ -2188,10 +2198,11 @@ impl SourceIndex<'_> {
                                 last_depth: depth,
                             },
                         );
-                        entry.changed_steps += 1;
-                        entry.last_depth = depth;
+                        entry.changed_steps += end - offset;
+                        entry.last_depth = last_depth;
                     }
                 }
+                offset = end;
             }
             result.sensitivities.push(TemporalSensitivity {
                 source,
@@ -3182,7 +3193,21 @@ impl InverseIndex<'_> {
         lo: usize,
         hi: usize,
     ) -> Result<TemporalDifferentials, CompactError> {
-        self.source.temporal_differentials_incremental(anf, lo, hi)
+        self.source
+            .temporal_differentials_incremental(anf, lo, hi, false)
+    }
+
+    /// Experimental exact interval backend. Consecutive equal assignments
+    /// share one differential evaluation and weighted Hessian aggregation.
+    /// The scalar admission bound and dense signature output are unchanged.
+    pub fn temporal_differentials_stable_intervals(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<TemporalDifferentials, CompactError> {
+        self.source
+            .temporal_differentials_incremental(anf, lo, hi, true)
     }
 
     /// A zero first derivative does not imply zero mixed derivatives.
@@ -6739,6 +6764,12 @@ mod tests {
                         .temporal_differentials_incremental(&anf, lo, hi)
                         .unwrap();
                     assert_eq!(
+                        index
+                            .temporal_differentials_stable_intervals(&anf, lo, hi)
+                            .unwrap(),
+                        result
+                    );
+                    assert_eq!(
                         result.sensitivities,
                         index.temporal_sensitivities(&anf, lo, hi).unwrap()
                     );
@@ -6758,6 +6789,57 @@ mod tests {
             admit_incremental_temporal(&anf, usize::MAX, 128),
             Err(CompactError::Budget)
         );
+    }
+
+    #[test]
+    fn stable_intervals_preserve_disjoint_hits_and_exact_anchor_counts() {
+        use TemporalGate::{And, Literal};
+        let gates: Vec<_> = (0..3)
+            .map(|i| {
+                Literal(SignedEffect::Present(ElasticEffect {
+                    target: EffectTarget::Coordinate(i),
+                    min_lag: 0,
+                    max_lag: 0,
+                }))
+            })
+            .chain([And(0, 1), And(3, 2)])
+            .collect();
+        let anf = TemporalAnf::compile(&TemporalCircuit::compile(&gates).unwrap()).unwrap();
+        let mut original = report(64, 130, vec![]);
+        for step in &mut original.effects[0].steps {
+            if (1..=64).contains(&step.depth) || (96..=130).contains(&step.depth) {
+                step.changed = vec![2];
+            }
+        }
+        for encoded in [
+            CompactReport::encode(&original).unwrap(),
+            CompactReport::encode_adaptive(&original).unwrap(),
+        ] {
+            let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+            let result = index
+                .temporal_differentials_stable_intervals(&anf, 63, 100)
+                .unwrap();
+            assert_eq!(result.sensitivities[0].signatures, vec![0; 38]);
+            assert_eq!(
+                result.hessians[0].interactions,
+                vec![TemporalInteraction {
+                    first_atom: 0,
+                    second_atom: 1,
+                    changed_steps: 7,
+                    first_depth: 63,
+                    last_depth: 100,
+                }]
+            );
+            assert_eq!(
+                result,
+                index.temporal_differentials_incremental(&anf, 63, 100).unwrap()
+            );
+            let stationary = index
+                .temporal_differentials_stable_intervals(&anf, 65, 95)
+                .unwrap();
+            assert!(stationary.hessians[0].interactions.is_empty());
+            assert_eq!(stationary.sensitivities[0].signatures, vec![0; 31]);
+        }
     }
 
     #[test]
