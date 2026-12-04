@@ -1137,6 +1137,125 @@ impl SensitivityScratch {
     }
 }
 
+/// Experimental state-local first/second differential engine.
+/// Tracks the number of zero factors in each canonical monomial.
+/// A transition updates only monomials incident to changed atoms.
+/// Results describe derivatives at the current assignment, not a
+/// causal claim about the physical system that supplied the bits.
+pub struct IncrementalDifferential<'a> {
+    anf: &'a TemporalAnf,
+    incident: Vec<Vec<usize>>,
+    zeros: Vec<u8>,
+    assignment: u64,
+    gradient: u64,
+    hessian: Vec<u64>,
+}
+
+impl<'a> IncrementalDifferential<'a> {
+    pub fn new(anf: &'a TemporalAnf, assignment: u64) -> Result<Self, CompactError> {
+        anf.evaluate_assignment(assignment)?;
+        let mut incident = vec![Vec::new(); anf.atoms.len()];
+        let mut zeros = Vec::with_capacity(anf.monomials.len());
+        let mut result = Self {
+            anf,
+            incident: Vec::new(),
+            zeros: Vec::new(),
+            assignment,
+            gradient: 0,
+            hessian: vec![0; anf.atoms.len()],
+        };
+        for (index, &term) in anf.monomials.iter().enumerate() {
+            let mut bits = term;
+            while bits != 0 {
+                let i = bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                incident[i].push(index);
+            }
+            let count = (term & !assignment).count_ones() as u8;
+            zeros.push(count);
+            result.toggle_term(term, count, assignment);
+        }
+        result.incident = incident;
+        result.zeros = zeros;
+        Ok(result)
+    }
+
+    fn toggle_term(&mut self, term: u64, zeros: u8, assignment: u64) {
+        let missing = term & !assignment;
+        self.gradient ^= match zeros {
+            0 => term,
+            1 => missing,
+            _ => 0,
+        };
+        if zeros > 2 {
+            return;
+        }
+        let mut left = if zeros == 0 { term } else { missing };
+        while left != 0 {
+            let first = left.trailing_zeros() as usize;
+            let bit = 1_u64 << first;
+            left &= left - 1;
+            let partners = match zeros {
+                0 => term & !(bit | (bit - 1)),
+                1 => term & !bit,
+                _ => left,
+            };
+            self.hessian[first] ^= partners;
+            let mut right = partners;
+            while right != 0 {
+                let second = right.trailing_zeros() as usize;
+                right &= right - 1;
+                self.hessian[second] ^= bit;
+            }
+        }
+    }
+
+    pub fn assignment(&self) -> u64 {
+        self.assignment
+    }
+
+    pub fn gradient(&self) -> u64 {
+        self.gradient
+    }
+
+    /// Symmetric row masks; the diagonal is always zero.
+    pub fn hessian_rows(&self) -> &[u64] {
+        &self.hessian
+    }
+
+    /// Return the number of distinct monomials visited by the transition.
+    /// Invalid assignments are rejected before modifying any state.
+    pub fn update(&mut self, next: u64) -> Result<usize, CompactError> {
+        if self.anf.atoms.len() < 64 && next >> self.anf.atoms.len() != 0 {
+            return Err(CompactError::Step);
+        }
+        let mut changed = self.assignment ^ next;
+        let mut visited = 0;
+        while changed != 0 {
+            let i = changed.trailing_zeros() as usize;
+            let bit = 1_u64 << i;
+            // Each affected monomial is visited once, even when several
+            // of its factors changed. Its lowest changed bit owns it.
+            for j in 0..self.incident[i].len() {
+                let index = self.incident[i][j];
+                let term = self.anf.monomials[index];
+                if term & (self.assignment ^ next) & (bit - 1) != 0 {
+                    continue;
+                }
+                let old_zeros = self.zeros[index];
+                let new_zeros = (term & !next).count_ones() as u8;
+                self.toggle_term(term, old_zeros, self.assignment);
+                self.toggle_term(term, new_zeros, next);
+                self.zeros[index] = new_zeros;
+                visited += 1;
+            }
+            changed &= changed - 1;
+        }
+        self.assignment = next;
+        Ok(visited)
+    }
+}
+
 /// Conservative admission limit on monomial/pair/source contributions.
 /// Each contribution operates on a bounded temporal bitset.
 pub const MAX_HESSIAN_PAIR_UPDATES: usize = 8_000_000;
@@ -1158,6 +1277,294 @@ pub struct TemporalInteraction {
 pub struct TemporalHessian {
     pub source: usize,
     pub interactions: Vec<TemporalInteraction>,
+}
+
+/// Joint first- and second-order temporal results from the experimental
+/// incremental backend. Uses the same source and anchor semantics as
+/// the separate shared kernels.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TemporalDifferentials {
+    pub sensitivities: Vec<TemporalSensitivity>,
+    pub hessians: Vec<TemporalHessian>,
+}
+
+/// A maximal consecutive run of equal gradient signatures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TemporalGradientRun {
+    pub len: usize,
+    pub signature: u64,
+}
+
+/// Lossless run-length representation of the gradient on an anchor window.
+/// Runs include zero signatures and never cross source boundaries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TemporalSensitivityRuns {
+    pub source: usize,
+    pub lo: usize,
+    pub runs: Vec<TemporalGradientRun>,
+}
+
+/// Joint differential output with compressed gradient signatures.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TemporalDifferentialRuns {
+    pub sensitivities: Vec<TemporalSensitivityRuns>,
+    pub hessians: Vec<TemporalHessian>,
+}
+
+/// Adaptive lossless gradient payload. Selection minimizes logical
+/// element bytes, excluding vector capacity and enum metadata.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TemporalGradientPayload {
+    Dense(Vec<u64>),
+    Runs(Vec<TemporalGradientRun>),
+}
+
+impl TemporalGradientPayload {
+    pub fn payload_bytes(&self) -> usize {
+        match self {
+            Self::Dense(values) => values.len() * core::mem::size_of::<u64>(),
+            Self::Runs(runs) => runs.len() * core::mem::size_of::<TemporalGradientRun>(),
+        }
+    }
+}
+
+/// One observed source, with an explicit anchor window and adaptive payload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TemporalSensitivityAdaptive {
+    pub source: usize,
+    pub lo: usize,
+    pub payload: TemporalGradientPayload,
+}
+
+impl TemporalSensitivityAdaptive {
+    /// Summarize active gradient bits directly from either representation.
+    /// Reject malformed externally constructed profiles before consumption.
+    /// No dense expansion, no assumptions about unused atom bits.
+    pub fn atom_hits(&self, atom_count: usize) -> Result<Vec<(usize, SourceHit)>, CompactError> {
+        if atom_count > MAX_ANF_ATOMS
+            || self.lo == 0
+            || self.lo > MAX_HORIZON
+            || self.source >= MAX_STATE_BITS
+        {
+            return Err(CompactError::Step);
+        }
+        let limit = MAX_HORIZON - self.lo + 1;
+        let allowed = if atom_count == 64 {
+            u64::MAX
+        } else {
+            (1_u64 << atom_count) - 1
+        };
+        let mut length = 0_usize;
+        let mut previous = None;
+        match &self.payload {
+            TemporalGradientPayload::Dense(values) => {
+                if values.is_empty()
+                    || values.len() > limit
+                    || values.iter().any(|&v| v & !allowed != 0)
+                {
+                    return Err(CompactError::Step);
+                }
+            }
+            TemporalGradientPayload::Runs(runs) => {
+                for run in runs {
+                    if run.len == 0
+                        || run.len > limit - length
+                        || run.signature & !allowed != 0
+                        || previous == Some(run.signature)
+                    {
+                        return Err(CompactError::Step);
+                    }
+                    previous = Some(run.signature);
+                    length += run.len;
+                }
+                if length == 0 {
+                    return Err(CompactError::Step);
+                }
+            }
+        }
+        let mut hits = vec![None; atom_count];
+        let mut append = |offset: usize, len: usize, mut bits: u64| {
+            let first = self.lo + offset;
+            let last = first + len - 1;
+            while bits != 0 {
+                let atom = bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                let entry = hits[atom].get_or_insert(SourceHit {
+                    source: self.source,
+                    changed_steps: 0,
+                    first_depth: first,
+                    last_depth: first,
+                });
+                entry.changed_steps += len;
+                entry.last_depth = last;
+            }
+        };
+        match &self.payload {
+            TemporalGradientPayload::Dense(values) => {
+                for (offset, &signature) in values.iter().enumerate() {
+                    append(offset, 1, signature);
+                }
+            }
+            TemporalGradientPayload::Runs(runs) => {
+                let mut offset = 0;
+                for run in runs {
+                    append(offset, run.len, run.signature);
+                    offset += run.len;
+                }
+            }
+        }
+        Ok(hits
+            .into_iter()
+            .enumerate()
+            .filter_map(|(atom, hit)| hit.map(|h| (atom, h)))
+            .collect())
+    }
+}
+
+/// Joint differential output with bounded logical gradient payload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TemporalDifferentialAdaptive {
+    pub sensitivities: Vec<TemporalSensitivityAdaptive>,
+    pub hessians: Vec<TemporalHessian>,
+}
+
+struct AdaptiveGradientOutput {
+    anchors: usize,
+    payload: TemporalGradientPayload,
+}
+
+impl GradientOutput for AdaptiveGradientOutput {
+    type Profile = TemporalSensitivityAdaptive;
+
+    fn for_anchors(anchors: usize) -> Self {
+        Self {
+            anchors,
+            payload: TemporalGradientPayload::Runs(Vec::new()),
+        }
+    }
+
+    fn append_interval(&mut self, offset: usize, end: usize, signature: u64) {
+        let TemporalGradientPayload::Runs(runs) = &mut self.payload else {
+            if let TemporalGradientPayload::Dense(values) = &mut self.payload {
+                values.append_interval(offset, end, signature);
+            }
+            return;
+        };
+        if let Some(last) = runs.last_mut() {
+            if last.signature == signature {
+                last.len += end - offset;
+                return;
+            }
+        }
+        let next_bytes = (runs.len() + 1) * core::mem::size_of::<TemporalGradientRun>();
+        let dense_bytes = self.anchors * core::mem::size_of::<u64>();
+        // Run count is monotone. Once the threshold is crossed, no future
+        // interval can make runs strictly smaller than the dense payload.
+        // Ties prefer dense. Convert the prefix once, never oscillate.
+        if next_bytes >= dense_bytes {
+            let mut dense = Vec::with_capacity(self.anchors);
+            for run in runs.iter() {
+                dense.resize(dense.len() + run.len, run.signature);
+            }
+            debug_assert_eq!(dense.len(), offset);
+            dense.resize(end, signature);
+            self.payload = TemporalGradientPayload::Dense(dense);
+        } else {
+            runs.push(TemporalGradientRun {
+                len: end - offset,
+                signature,
+            });
+        }
+    }
+
+    fn finish(self, source: usize, lo: usize) -> Self::Profile {
+        TemporalSensitivityAdaptive {
+            source,
+            lo,
+            payload: self.payload,
+        }
+    }
+}
+
+trait GradientOutput {
+    type Profile;
+
+    fn for_anchors(anchors: usize) -> Self;
+    fn append_interval(&mut self, offset: usize, end: usize, signature: u64);
+    fn finish(self, source: usize, lo: usize) -> Self::Profile;
+}
+
+impl GradientOutput for Vec<u64> {
+    type Profile = TemporalSensitivity;
+
+    fn for_anchors(anchors: usize) -> Self {
+        Self::with_capacity(anchors)
+    }
+
+    fn append_interval(&mut self, offset: usize, end: usize, signature: u64) {
+        debug_assert_eq!(self.len(), offset);
+        self.resize(end, signature);
+    }
+
+    fn finish(self, source: usize, lo: usize) -> Self::Profile {
+        TemporalSensitivity {
+            source,
+            lo,
+            signatures: self,
+        }
+    }
+}
+
+impl GradientOutput for Vec<TemporalGradientRun> {
+    type Profile = TemporalSensitivityRuns;
+
+    fn for_anchors(_anchors: usize) -> Self {
+        Self::new()
+    }
+
+    fn append_interval(&mut self, offset: usize, end: usize, signature: u64) {
+        let len = end - offset;
+        if let Some(last) = self.last_mut() {
+            if last.signature == signature {
+                last.len += len;
+                return;
+            }
+        }
+        self.push(TemporalGradientRun { len, signature });
+    }
+
+    fn finish(self, source: usize, lo: usize) -> Self::Profile {
+        TemporalSensitivityRuns {
+            source,
+            lo,
+            runs: self,
+        }
+    }
+}
+
+/// Separate conservative work limit for scalar anchor-by-anchor updates.
+/// Unlike the bitset budget, this admission includes the anchor count.
+pub const MAX_INCREMENTAL_TEMPORAL_WORK: usize = 8_000_000;
+
+fn admit_incremental_temporal(
+    anf: &TemporalAnf,
+    sources: usize,
+    anchors: usize,
+) -> Result<(), CompactError> {
+    let n = anf.atoms.len();
+    let term_work: usize = anf
+        .monomials
+        .iter()
+        .map(|term| {
+            let degree = term.count_ones() as usize;
+            1 + 4 * degree + 4 * pair_count(degree)
+        })
+        .sum();
+    let per_anchor = 1 + 2 * n + pair_count(n) + term_work;
+    if per_anchor.saturating_mul(sources).saturating_mul(anchors) > MAX_INCREMENTAL_TEMPORAL_WORK {
+        return Err(CompactError::Budget);
+    }
+    Ok(())
 }
 
 fn pair_count(n: usize) -> usize {
@@ -1571,6 +1978,161 @@ fn depth_present(words: &[u64; DEPTH_WORDS], depth: usize) -> bool {
     words[(depth - 1) / 64] & (1_u64 << ((depth - 1) % 64)) != 0
 }
 
+// Exact transition stream, relative to the first requested anchor.
+struct AssignmentTransitions {
+    initial: u64,
+    changes: Vec<(usize, u64)>,
+}
+
+impl AssignmentTransitions {
+    fn from_masks(masks: &[[u64; DEPTH_WORDS]], support: u64, lo: usize, hi: usize) -> Self {
+        let initial = initial_assignment(masks, support, lo);
+        let mut changes = Vec::new();
+        visit_assignment_changes(masks, support, lo, hi, |offset, delta| {
+            changes.push((offset, delta));
+        });
+        Self { initial, changes }
+    }
+}
+
+fn initial_assignment(masks: &[[u64; DEPTH_WORDS]], support: u64, lo: usize) -> u64 {
+    let mut initial = 0;
+    let mut active = support;
+    while active != 0 {
+        let i = active.trailing_zeros() as usize;
+        active &= active - 1;
+        if depth_present(&masks[i], lo) {
+            initial |= 1_u64 << i;
+        }
+    }
+    initial
+}
+
+// Stream ordered transitions with one fixed-size word-local accumulator.
+// No horizon-sized event list, and no transition outside the anchor window.
+fn visit_assignment_changes(
+    masks: &[[u64; DEPTH_WORDS]],
+    support: u64,
+    lo: usize,
+    hi: usize,
+    mut visit: impl FnMut(usize, u64),
+) {
+    if lo == hi || support == 0 {
+        return;
+    }
+    let mut window = [0; DEPTH_WORDS];
+    mark_depths(&mut window, lo + 1, hi);
+    for (w, &allowed) in window.iter().enumerate() {
+        if allowed == 0 {
+            continue;
+        }
+        let mut deltas = [0_u64; 64];
+        let mut occupied = 0;
+        let mut active = support;
+        while active != 0 {
+            let i = active.trailing_zeros() as usize;
+            active &= active - 1;
+            let current = masks[i][w];
+            let carry = if w == 0 { 0 } else { masks[i][w - 1] >> 63 };
+            let previous = (current << 1) | carry;
+            let mut flips = (current ^ previous) & allowed;
+            occupied |= flips;
+            while flips != 0 {
+                let bit = flips.trailing_zeros() as usize;
+                flips &= flips - 1;
+                deltas[bit] |= 1_u64 << i;
+            }
+        }
+        while occupied != 0 {
+            let bit = occupied.trailing_zeros() as usize;
+            occupied &= occupied - 1;
+            visit(w * 64 + bit + 1 - lo, deltas[bit]);
+        }
+    }
+}
+
+fn accumulate_differential_interval(
+    engine: &IncrementalDifferential<'_>,
+    signatures: &mut impl GradientOutput,
+    interactions: &mut [Option<TemporalInteraction>],
+    lo: usize,
+    offset: usize,
+    end: usize,
+) {
+    signatures.append_interval(offset, end, engine.gradient());
+    let depth = lo + offset;
+    let last_depth = lo + end - 1;
+    for (first, &row) in engine.hessian_rows().iter().enumerate() {
+        let bit = 1_u64 << first;
+        let mut right = row & !(bit | (bit - 1));
+        while right != 0 {
+            let second = right.trailing_zeros() as usize;
+            right &= right - 1;
+            let entry =
+                interactions[pair_offset(first, second)].get_or_insert(TemporalInteraction {
+                    first_atom: first,
+                    second_atom: second,
+                    changed_steps: 0,
+                    first_depth: depth,
+                    last_depth: depth,
+                });
+            entry.changed_steps += end - offset;
+            entry.last_depth = last_depth;
+        }
+    }
+}
+
+// Open intervals are closed only when the corresponding Hessian bit
+// turns off, or at the exclusive end of the requested window.
+struct HessianTransitionAccumulator {
+    previous: [u64; MAX_ANF_ATOMS],
+    opened: Vec<usize>,
+}
+
+impl HessianTransitionAccumulator {
+    fn new(n: usize) -> Self {
+        Self {
+            previous: [0; MAX_ANF_ATOMS],
+            opened: vec![0; pair_count(n)],
+        }
+    }
+
+    fn observe(
+        &mut self,
+        rows: &[u64],
+        depth: usize,
+        interactions: &mut [Option<TemporalInteraction>],
+    ) {
+        for (first, &row) in rows.iter().enumerate() {
+            let bit = 1_u64 << first;
+            let upper = row & !(bit | (bit - 1));
+            let mut changed = upper ^ self.previous[first];
+            self.previous[first] = upper;
+            while changed != 0 {
+                let second = changed.trailing_zeros() as usize;
+                let second_bit = 1_u64 << second;
+                changed &= changed - 1;
+                let slot = pair_offset(first, second);
+                if upper & second_bit != 0 {
+                    self.opened[slot] = depth;
+                    interactions[slot].get_or_insert(TemporalInteraction {
+                        first_atom: first,
+                        second_atom: second,
+                        changed_steps: 0,
+                        first_depth: depth,
+                        last_depth: depth,
+                    });
+                } else {
+                    let entry = interactions[slot].as_mut().expect("open interaction");
+                    entry.changed_steps += depth - self.opened[slot];
+                    entry.last_depth = depth - 1;
+                    self.opened[slot] = 0;
+                }
+            }
+        }
+    }
+}
+
 // Propagate valid suffix dates backwards. The nearest feasible successor
 // at or after depth + min_gap is sufficient to decide the bounded edge.
 fn retain_predecessors(
@@ -1588,6 +2150,80 @@ fn retain_predecessors(
         if nearest.is_none_or(|next| next - depth > max_gap) {
             current[(depth - 1) / 64] &= !(1_u64 << ((depth - 1) % 64));
         }
+    }
+}
+
+// Query-local target routing: a coordinate can feed several distinct
+// temporal predicates. Construct only after validating the complete ANF.
+struct AtomTargetIndex {
+    coordinates: [u64; MAX_STATE_BITS],
+    requested: [u8; MAX_STATE_BITS / 8],
+    readout: u64,
+    support: u64,
+}
+
+impl AtomTargetIndex {
+    fn new(anf: &TemporalAnf, support: u64) -> Self {
+        let mut index = Self {
+            coordinates: [0; MAX_STATE_BITS],
+            requested: [0; MAX_STATE_BITS / 8],
+            readout: 0,
+            support,
+        };
+        let mut active = support;
+        while active != 0 {
+            let i = active.trailing_zeros() as usize;
+            let bit = 1_u64 << i;
+            active &= active - 1;
+            match anf.atoms[i].target {
+                EffectTarget::Coordinate(target) => {
+                    index.coordinates[target] |= bit;
+                    index.requested[target / 8] |= 1 << (target % 8);
+                }
+                EffectTarget::Readout => index.readout |= bit,
+            }
+        }
+        index
+    }
+
+    fn matching(&self, run: &RunView<'_>, anf: &TemporalAnf) -> u64 {
+        // Intersect encoded bitmaps with the requested coordinate mask.
+        // Byte order is exactly the on-wire order; no alignment assumption.
+        // Keep individual membership for small supports or wide sparse runs.
+        // These dispatch thresholds are structural, not latency-tuned.
+        if let RunPayload::Bitmap(bitmap) = run.payload {
+            if bitmap.len() <= self.support.count_ones() as usize {
+                let mut matching = if run.readout_changed { self.readout } else { 0 };
+                for (j, (&observed, &requested)) in bitmap.iter().zip(&self.requested).enumerate() {
+                    let mut bits = observed & requested;
+                    while bits != 0 {
+                        let coordinate = j * 8 + bits.trailing_zeros() as usize;
+                        bits &= bits - 1;
+                        matching |= self.coordinates[coordinate];
+                    }
+                }
+                return matching;
+            }
+        }
+        if let RunPayload::Sparse(indices) = run.payload {
+            if indices.len() <= self.support.count_ones() as usize {
+                let mut matching = if run.readout_changed { self.readout } else { 0 };
+                for &coordinate in indices {
+                    matching |= self.coordinates[usize::from(coordinate)];
+                }
+                return matching;
+            }
+        }
+        let mut matching = 0;
+        let mut active = self.support;
+        while active != 0 {
+            let i = active.trailing_zeros() as usize;
+            active &= active - 1;
+            if run.has_effect(anf.atoms[i].target) {
+                matching |= 1_u64 << i;
+            }
+        }
+        matching
     }
 }
 
@@ -1686,9 +2322,23 @@ impl SourceIndex<'_> {
         &self,
         source: usize,
         anf: &TemporalAnf,
+        targets: &AtomTargetIndex,
+        window: (usize, usize),
+        masks: &mut [[u64; DEPTH_WORDS]],
+    ) -> Result<(), CompactError> {
+        self.positive_atom_masks_routed(source, anf, targets.support, window, masks, |run| {
+            targets.matching(run, anf)
+        })
+    }
+
+    fn positive_atom_masks_routed(
+        &self,
+        source: usize,
+        anf: &TemporalAnf,
         support: u64,
         window: (usize, usize),
         masks: &mut [[u64; DEPTH_WORDS]],
+        mut route: impl FnMut(&RunView<'_>) -> u64,
     ) -> Result<(), CompactError> {
         if support == 0 {
             return Ok(());
@@ -1706,14 +2356,14 @@ impl SourceIndex<'_> {
         let mut reader = Reader { bytes, at: 0 };
         walk_window(&mut reader, self.header, source, 1, last, |run| {
             let run_end = run.depth + run.len - 1;
-            let mut active = support;
+            let mut active = route(&run);
             while active != 0 {
                 let i = active.trailing_zeros() as usize;
                 active &= active - 1;
                 let term = anf.atoms[i];
                 let start = (lo + term.min_lag).max(run.depth);
                 let end = (hi + term.max_lag).min(run_end);
-                if start <= end && run.has_effect(term.target) {
+                if start <= end {
                     let anchor_start = lo.max(start.saturating_sub(term.max_lag));
                     let anchor_end = hi.min(end - term.min_lag);
                     if anchor_start <= anchor_end {
@@ -1752,10 +2402,11 @@ impl SourceIndex<'_> {
         lo: usize,
         hi: usize,
         scratch: &mut SensitivityScratch,
+        targets: &AtomTargetIndex,
     ) -> Result<TemporalSensitivity, CompactError> {
         let mut window = [0_u64; DEPTH_WORDS];
         mark_depths(&mut window, lo, hi);
-        self.positive_atom_masks(source, anf, anf.support(), (lo, hi), &mut scratch.atoms)?;
+        self.positive_atom_masks(source, anf, targets, (lo, hi), &mut scratch.atoms)?;
         scratch.accumulate(&anf.monomials, window);
         Ok(TemporalSensitivity {
             source,
@@ -1773,10 +2424,11 @@ impl SourceIndex<'_> {
     ) -> Result<Vec<TemporalSensitivity>, CompactError> {
         anf.validate(self.header, lo, hi)?;
         let mut scratch = SensitivityScratch::new(anf.atoms.len());
+        let targets = AtomTargetIndex::new(anf, anf.support());
         let mut profiles = Vec::new();
         for source in 0..self.width() {
             if self.source_bytes(source).is_some() {
-                profiles.push(self.sensitivity(source, anf, lo, hi, &mut scratch)?);
+                profiles.push(self.sensitivity(source, anf, lo, hi, &mut scratch, &targets)?);
             }
         }
         Ok(profiles)
@@ -1873,21 +2525,195 @@ impl SourceIndex<'_> {
         let mut window = [0_u64; DEPTH_WORDS];
         mark_depths(&mut window, lo, hi);
         let mut profiles = Vec::with_capacity(sources);
+        let targets = AtomTargetIndex::new(plan.anf, plan.higher_support);
         for source in 0..self.width() {
             if self.source_bytes(source).is_none() {
                 continue;
             }
-            self.positive_atom_masks(
-                source,
-                plan.anf,
-                plan.higher_support,
-                (lo, hi),
-                &mut scratch.atoms,
-            )?;
+            self.positive_atom_masks(source, plan.anf, &targets, (lo, hi), &mut scratch.atoms)?;
             scratch.accumulate(&plan.constant_pairs, &plan.higher_terms, window);
             profiles.push(scratch.summarize(source));
         }
         Ok(profiles)
+    }
+
+    fn temporal_differentials_incremental(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+        stable_intervals: bool,
+    ) -> Result<TemporalDifferentials, CompactError> {
+        anf.validate(self.header, lo, hi)?;
+        let sources = (0..self.width())
+            .filter(|&source| self.source_bytes(source).is_some())
+            .count();
+        admit_hessian(&anf.monomials, sources)?;
+        admit_incremental_temporal(anf, sources, hi - lo + 1)?;
+        let n = anf.atoms.len();
+        let support = anf.support();
+        let targets = AtomTargetIndex::new(anf, support);
+        let mut masks = vec![[0; DEPTH_WORDS]; n];
+        let mut assignments = vec![0_u64; hi - lo + 1];
+        let mut result = TemporalDifferentials {
+            sensitivities: Vec::with_capacity(sources),
+            hessians: Vec::with_capacity(sources),
+        };
+        for source in 0..self.width() {
+            if self.source_bytes(source).is_none() {
+                continue;
+            }
+            self.positive_atom_masks(source, anf, &targets, (lo, hi), &mut masks)?;
+            assignments.fill(0);
+            let mut active = support;
+            while active != 0 {
+                let i = active.trailing_zeros() as usize;
+                active &= active - 1;
+                for (offset, assignment) in assignments.iter_mut().enumerate() {
+                    if depth_present(&masks[i], lo + offset) {
+                        *assignment |= 1_u64 << i;
+                    }
+                }
+            }
+            // Each source starts with a fresh engine. No cross-source state.
+            let mut engine = IncrementalDifferential::new(anf, assignments[0])?;
+            let mut signatures = Vec::with_capacity(assignments.len());
+            let mut interactions = vec![None; pair_count(n)];
+            let mut offset = 0;
+            while offset < assignments.len() {
+                let assignment = assignments[offset];
+                let mut end = offset + 1;
+                if stable_intervals {
+                    while end < assignments.len() && assignments[end] == assignment {
+                        end += 1;
+                    }
+                }
+                engine.update(assignment)?;
+                accumulate_differential_interval(
+                    &engine,
+                    &mut signatures,
+                    &mut interactions,
+                    lo,
+                    offset,
+                    end,
+                );
+                offset = end;
+            }
+            result.sensitivities.push(TemporalSensitivity {
+                source,
+                lo,
+                signatures,
+            });
+            result.hessians.push(TemporalHessian {
+                source,
+                interactions: interactions.into_iter().flatten().collect(),
+            });
+        }
+        Ok(result)
+    }
+
+    fn temporal_differentials_events(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+        streamed: bool,
+        changed_pairs_only: bool,
+    ) -> Result<TemporalDifferentials, CompactError> {
+        let (sensitivities, hessians) = self.temporal_differentials_events_with::<Vec<u64>>(
+            anf,
+            lo,
+            hi,
+            streamed,
+            changed_pairs_only,
+        )?;
+        Ok(TemporalDifferentials {
+            sensitivities,
+            hessians,
+        })
+    }
+
+    fn temporal_differentials_events_with<G: GradientOutput>(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+        streamed: bool,
+        changed_pairs_only: bool,
+    ) -> Result<(Vec<G::Profile>, Vec<TemporalHessian>), CompactError> {
+        anf.validate(self.header, lo, hi)?;
+        let sources = (0..self.width())
+            .filter(|&source| self.source_bytes(source).is_some())
+            .count();
+        admit_hessian(&anf.monomials, sources)?;
+        admit_incremental_temporal(anf, sources, hi - lo + 1)?;
+        let n = anf.atoms.len();
+        let support = anf.support();
+        let targets = AtomTargetIndex::new(anf, support);
+        let mut masks = vec![[0; DEPTH_WORDS]; n];
+        let mut sensitivities = Vec::with_capacity(sources);
+        let mut hessians = Vec::with_capacity(sources);
+        let anchors = hi - lo + 1;
+        for source in 0..self.width() {
+            if self.source_bytes(source).is_none() {
+                continue;
+            }
+            self.positive_atom_masks(source, anf, &targets, (lo, hi), &mut masks)?;
+            let events =
+                (!streamed).then(|| AssignmentTransitions::from_masks(&masks, support, lo, hi));
+            let initial = events.as_ref().map_or_else(
+                || initial_assignment(&masks, support, lo),
+                |events| events.initial,
+            );
+            let mut engine = IncrementalDifferential::new(anf, initial)?;
+            let mut signatures = G::for_anchors(anchors);
+            let mut interactions = vec![None; pair_count(n)];
+            let mut offset = 0;
+            let mut pair_tracker = changed_pairs_only.then(|| HessianTransitionAccumulator::new(n));
+            let mut failure = None;
+            let mut consume = |end, delta| {
+                if failure.is_some() {
+                    return;
+                }
+                if let Some(tracker) = &mut pair_tracker {
+                    signatures.append_interval(offset, end, engine.gradient());
+                    tracker.observe(engine.hessian_rows(), lo + offset, &mut interactions);
+                } else {
+                    accumulate_differential_interval(
+                        &engine,
+                        &mut signatures,
+                        &mut interactions,
+                        lo,
+                        offset,
+                        end,
+                    );
+                }
+                if end < anchors {
+                    failure = engine.update(engine.assignment() ^ delta).err();
+                }
+                offset = end;
+            };
+            if let Some(events) = events {
+                for (end, delta) in events.changes {
+                    consume(end, delta);
+                }
+            } else {
+                visit_assignment_changes(&masks, support, lo, hi, &mut consume);
+            }
+            consume(anchors, 0);
+            if let Some(error) = failure {
+                return Err(error);
+            }
+            if let Some(tracker) = &mut pair_tracker {
+                tracker.observe(&[0; MAX_ANF_ATOMS][..n], hi + 1, &mut interactions);
+            }
+            sensitivities.push(signatures.finish(source, lo));
+            hessians.push(TemporalHessian {
+                source,
+                interactions: interactions.into_iter().flatten().collect(),
+            });
+        }
+        Ok((sensitivities, hessians))
     }
 
     fn anf_hit(
@@ -2858,6 +3684,105 @@ impl InverseIndex<'_> {
 }
 
 impl InverseIndex<'_> {
+    /// Experimental explicit incremental backend. Computes both orders
+    /// together; the default bitset kernels are unchanged.
+    pub fn temporal_differentials_incremental(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<TemporalDifferentials, CompactError> {
+        self.source
+            .temporal_differentials_incremental(anf, lo, hi, false)
+    }
+
+    /// Experimental exact interval backend. Consecutive equal assignments
+    /// share one differential evaluation and weighted Hessian aggregation.
+    /// The scalar admission bound and dense signature output are unchanged.
+    pub fn temporal_differentials_stable_intervals(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<TemporalDifferentials, CompactError> {
+        self.source
+            .temporal_differentials_incremental(anf, lo, hi, true)
+    }
+
+    /// Experimental event-driven backend: derive transitions directly
+    /// from temporal masks, with exact cross-word carry and window clipping.
+    pub fn temporal_differentials_events(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<TemporalDifferentials, CompactError> {
+        self.source
+            .temporal_differentials_events(anf, lo, hi, false, false)
+    }
+
+    /// Experimental streaming transition backend. Uses fixed-size local
+    /// event scratch instead of allocating a list of all transitions.
+    pub fn temporal_differentials_streamed_events(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<TemporalDifferentials, CompactError> {
+        self.source
+            .temporal_differentials_events(anf, lo, hi, true, false)
+    }
+
+    /// Experimental streamed backend aggregating only Hessian pair transitions.
+    /// Exact summaries include disjoint activation intervals and final closure.
+    pub fn temporal_differentials_pair_transitions(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<TemporalDifferentials, CompactError> {
+        self.source
+            .temporal_differentials_events(anf, lo, hi, true, true)
+    }
+
+    /// Stream exact differential results with run-length encoded gradients.
+    /// No dense gradient buffer is constructed; zero runs are retained.
+    pub fn temporal_differential_runs(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<TemporalDifferentialRuns, CompactError> {
+        let (sensitivities, hessians) = self
+            .source
+            .temporal_differentials_events_with::<Vec<TemporalGradientRun>>(
+                anf, lo, hi, true, true,
+            )?;
+        Ok(TemporalDifferentialRuns {
+            sensitivities,
+            hessians,
+        })
+    }
+
+    /// Stream joint differential results, choosing the smaller gradient
+    /// payload per source. Dense wins ties; no second differential pass.
+    pub fn temporal_differentials_adaptive(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<TemporalDifferentialAdaptive, CompactError> {
+        let (sensitivities, hessians) = self
+            .source
+            .temporal_differentials_events_with::<AdaptiveGradientOutput>(
+                anf, lo, hi, true, true,
+            )?;
+        Ok(TemporalDifferentialAdaptive {
+            sensitivities,
+            hessians,
+        })
+    }
+
     /// A zero first derivative does not imply zero mixed derivatives.
     pub fn temporal_hessians(
         &self,
@@ -5720,10 +6645,11 @@ mod tests {
             for (lo, hi) in [(1, 1), (1, 65), (63, 65), (64, 64), (65, 65)] {
                 anf.validate(index.header, lo, hi).unwrap();
                 for support in 0..(1_u64 << atoms.len()) {
+                    let targets = AtomTargetIndex::new(&anf, support);
                     let sentinel = [u64::MAX; DEPTH_WORDS];
                     let mut masks = vec![sentinel; atoms.len()];
                     index
-                        .positive_atom_masks(64, &anf, support, (lo, hi), &mut masks)
+                        .positive_atom_masks(64, &anf, &targets, (lo, hi), &mut masks)
                         .unwrap();
                     for (i, &atom) in atoms.iter().enumerate() {
                         let expected = if support & (1_u64 << i) == 0 {
@@ -5737,7 +6663,7 @@ mod tests {
                     }
                     // Exercise a shorter window on the same buffers.
                     index
-                        .positive_atom_masks(64, &anf, support, (lo, lo), &mut masks)
+                        .positive_atom_masks(64, &anf, &targets, (lo, lo), &mut masks)
                         .unwrap();
                     for (i, &atom) in atoms.iter().enumerate() {
                         if support & (1_u64 << i) != 0 {
@@ -5752,6 +6678,1057 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn target_dispatch_preserves_duplicate_targets_and_high_atom_bits() {
+        let gates: Vec<_> = (0..64)
+            .map(|i| {
+                let target = match i {
+                    0 | 63 => EffectTarget::Coordinate(255),
+                    31 => EffectTarget::Readout,
+                    _ => EffectTarget::Coordinate(i),
+                };
+                TemporalGate::Literal(SignedEffect::Present(ElasticEffect {
+                    target,
+                    min_lag: 0,
+                    max_lag: usize::from(i == 63),
+                }))
+            })
+            .collect();
+        let anf = TemporalAnf::compile(&TemporalCircuit::compile(&gates).unwrap()).unwrap();
+        assert_eq!(anf.atoms().len(), 64);
+        let support = 1 | (1_u64 << 31) | (1_u64 << 63);
+        let targets = AtomTargetIndex::new(&anf, support);
+        assert_eq!(targets.coordinates[255], 1 | (1_u64 << 63));
+        assert_eq!(targets.readout, 1_u64 << 31);
+        let mut original = report(256, 70, vec![]);
+        for step in &mut original.effects[0].steps {
+            step.changed = match step.depth % 4 {
+                0 => (0..256).collect(),
+                1 => vec![255],
+                2 => vec![0, 1, 2, 255],
+                _ => vec![],
+            };
+            step.readout_changed = step.depth % 3 == 0;
+        }
+        for encoded in [
+            CompactReport::encode(&original).unwrap(),
+            CompactReport::encode_adaptive(&original).unwrap(),
+        ] {
+            let index = SourceIndex::new(encoded.as_bytes()).unwrap();
+            anf.validate(index.header, 1, 69).unwrap();
+            for support in [support, u64::MAX, 0, 1_u64 << 63] {
+                let targets = AtomTargetIndex::new(&anf, support);
+                let mut masks = vec![[0; DEPTH_WORDS]; 64];
+                index
+                    .positive_atom_masks(255, &anf, &targets, (1, 69), &mut masks)
+                    .unwrap();
+                for (i, &atom) in anf.atoms().iter().enumerate() {
+                    let expected = if support & (1_u64 << i) == 0 {
+                        [0; DEPTH_WORDS]
+                    } else {
+                        index
+                            .literal_mask(255, SignedEffect::Present(atom), 1, 69)
+                            .unwrap()
+                    };
+                    assert_eq!(masks[i], expected);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bitmap_target_intersection_matches_membership_at_every_width() {
+        for width in [1, 7, 8, 9, 63, 64, 65, 127, 128, 129, 255, 256] {
+            let gates: Vec<_> = (0..64)
+                .map(|i| {
+                    let target = if i == 31 {
+                        EffectTarget::Readout
+                    } else {
+                        EffectTarget::Coordinate((i * 17) % width)
+                    };
+                    TemporalGate::Literal(SignedEffect::Present(ElasticEffect {
+                        target,
+                        min_lag: 0,
+                        max_lag: i,
+                    }))
+                })
+                .collect();
+            let anf = TemporalAnf::compile(&TemporalCircuit::compile(&gates).unwrap()).unwrap();
+            assert_eq!(anf.atoms().len(), 64);
+            for support in [0, 1, 1_u64 << 63, 0x5555_5555_5555_5555, u64::MAX] {
+                let targets = AtomTargetIndex::new(&anf, support);
+                for pattern in 0..5 {
+                    let coordinates: Vec<_> = (0..width)
+                        .filter(|&i| match pattern {
+                            0 => false,
+                            1 => i == width - 1,
+                            2 => i % 7 == 0,
+                            3 => i % 3 != 0,
+                            _ => true,
+                        })
+                        .collect();
+                    let mut bitmap = vec![0_u8; width.div_ceil(8)];
+                    for &coordinate in &coordinates {
+                        bitmap[coordinate / 8] |= 1 << (coordinate % 8);
+                    }
+                    for readout_changed in [false, true] {
+                        let run = RunView {
+                            offset: 0,
+                            source: 0,
+                            depth: 1,
+                            len: 1,
+                            readout_changed,
+                            payload: RunPayload::Bitmap(&bitmap),
+                        };
+                        let expected =
+                            anf.atoms()
+                                .iter()
+                                .enumerate()
+                                .fold(0_u64, |matching, (i, atom)| {
+                                    let present = match atom.target {
+                                        EffectTarget::Coordinate(c) => coordinates.contains(&c),
+                                        EffectTarget::Readout => readout_changed,
+                                    };
+                                    matching | ((support & (1_u64 << i)) * u64::from(present))
+                                });
+                        assert_eq!(targets.matching(&run, &anf), expected);
+                    }
+                }
+            }
+        }
+    }
+
+    // Research-only routing candidates. Do not select a production path
+    // using the timings from this panel until the holdout has been audited.
+    fn bcd54_distinct(targets: &AtomTargetIndex, run: &RunView<'_>, distinct: &[usize]) -> u64 {
+        let mut matching = if run.readout_changed {
+            targets.readout
+        } else {
+            0
+        };
+        for &coordinate in distinct {
+            if run.has_effect(EffectTarget::Coordinate(coordinate)) {
+                matching |= targets.coordinates[coordinate];
+            }
+        }
+        matching
+    }
+
+    fn bcd54_direct(targets: &AtomTargetIndex, run: &RunView<'_>) -> u64 {
+        let mut matching = if run.readout_changed {
+            targets.readout
+        } else {
+            0
+        };
+        match run.payload {
+            RunPayload::Sparse(indices) => {
+                for &coordinate in indices {
+                    matching |= targets.coordinates[usize::from(coordinate)];
+                }
+            }
+            RunPayload::Bitmap(bitmap) => {
+                for (j, (&observed, &requested)) in
+                    bitmap.iter().zip(&targets.requested).enumerate()
+                {
+                    let mut bits = observed & requested;
+                    while bits != 0 {
+                        let coordinate = j * 8 + bits.trailing_zeros() as usize;
+                        bits &= bits - 1;
+                        matching |= targets.coordinates[coordinate];
+                    }
+                }
+            }
+        }
+        matching
+    }
+
+    fn bcd54_route(
+        candidate: usize,
+        targets: &AtomTargetIndex,
+        run: &RunView<'_>,
+        anf: &TemporalAnf,
+        distinct: &[usize],
+    ) -> u64 {
+        match candidate {
+            0 => targets.matching(run, anf),
+            1 => bcd54_distinct(targets, run, distinct),
+            2 => bcd54_direct(targets, run),
+            3..=5 => {
+                let cost = match run.payload {
+                    RunPayload::Sparse(indices) => indices.len(),
+                    RunPayload::Bitmap(bitmap) => {
+                        bitmap.len()
+                            + bitmap
+                                .iter()
+                                .zip(&targets.requested)
+                                .map(|(&a, &b)| (a & b).count_ones() as usize)
+                                .sum::<usize>()
+                    }
+                };
+                if cost <= distinct.len() * (1 << (candidate - 3)) {
+                    bcd54_direct(targets, run)
+                } else {
+                    bcd54_distinct(targets, run, distinct)
+                }
+            }
+            _ => unreachable!("fixed research candidates"),
+        }
+    }
+
+    #[test]
+    #[ignore = "release-mode routing microbenchmark; dedicated CI audits DEV and holdout"]
+    fn bcd54_routing_calibration_panel() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        const CALLS: usize = 128;
+        println!("BCD54_HEADER split,width,atoms,sharing,density,codec,repeat,candidate,ns,distinct,observed");
+        for split in 0..2 {
+            let widths = if split == 0 {
+                [32, 64, 128, 256]
+            } else {
+                [17, 65, 129, 255]
+            };
+            let counts = if split == 0 {
+                [8, 16, 32, 64]
+            } else {
+                [5, 13, 29, 61]
+            };
+            for width in widths {
+                for n in counts {
+                    for sharing in [1, 2, 4] {
+                        let target_count = (n / sharing).max(1).min(width);
+                        let gates: Vec<_> = (0..n)
+                            .map(|i| {
+                                let target = if i == n - 1 {
+                                    EffectTarget::Readout
+                                } else {
+                                    EffectTarget::Coordinate(
+                                        (i % target_count * 17 + split * 3) % width,
+                                    )
+                                };
+                                TemporalGate::Literal(SignedEffect::Present(ElasticEffect {
+                                    target,
+                                    min_lag: 0,
+                                    max_lag: i,
+                                }))
+                            })
+                            .collect();
+                        let anf = TemporalAnf::compile(&TemporalCircuit::compile(&gates).unwrap())
+                            .unwrap();
+                        let support = u64::MAX >> (64 - n);
+                        let targets = AtomTargetIndex::new(&anf, support);
+                        let distinct: Vec<_> = (0..width)
+                            .filter(|&i| targets.coordinates[i] != 0)
+                            .collect();
+                        for density in 0..5 {
+                            let coordinates: Vec<_> = (0..width)
+                                .filter(|&i| {
+                                    let hash = (i * 73 + n * 19 + width * 11 + split * 31) % 257;
+                                    match density {
+                                        0 => false,
+                                        1 => i == width - 1,
+                                        2 => hash < 19,
+                                        3 => hash < 128,
+                                        _ => hash < 240,
+                                    }
+                                })
+                                .collect();
+                            let sparse: Vec<_> = coordinates.iter().map(|&i| i as u8).collect();
+                            let mut bitmap = vec![0_u8; width.div_ceil(8)];
+                            for &i in &coordinates {
+                                bitmap[i / 8] |= 1 << (i % 8);
+                            }
+                            for codec in 0..2 {
+                                let run = RunView {
+                                    offset: 0,
+                                    source: 0,
+                                    depth: 1,
+                                    len: 1,
+                                    readout_changed: (density + split) % 2 == 0,
+                                    payload: if codec == 0 {
+                                        RunPayload::Sparse(&sparse)
+                                    } else {
+                                        RunPayload::Bitmap(&bitmap)
+                                    },
+                                };
+                                let expected = anf.atoms().iter().enumerate().fold(
+                                    0_u64,
+                                    |bits, (i, atom)| {
+                                        let present = match atom.target {
+                                            EffectTarget::Coordinate(c) => coordinates.contains(&c),
+                                            EffectTarget::Readout => run.readout_changed,
+                                        };
+                                        bits | (u64::from(present) << i)
+                                    },
+                                );
+                                for repeat in 0..6 {
+                                    // Every candidate occupies every timing position once.
+                                    for offset in 0..6 {
+                                        let candidate = (repeat + offset) % 6;
+                                        assert_eq!(
+                                            bcd54_route(candidate, &targets, &run, &anf, &distinct),
+                                            expected
+                                        );
+                                        let start = Instant::now();
+                                        let mut checksum = 0;
+                                        for _ in 0..CALLS {
+                                            checksum ^= black_box(bcd54_route(
+                                                black_box(candidate),
+                                                black_box(&targets),
+                                                black_box(&run),
+                                                black_box(&anf),
+                                                black_box(&distinct),
+                                            ));
+                                        }
+                                        let ns = start.elapsed().as_nanos();
+                                        assert_eq!(black_box(checksum), 0);
+                                        println!(
+                                            "BCD54_ROW {split},{width},{n},{sharing},{density},{codec},{repeat},{candidate},{ns},{},{}",
+                                            distinct.len(),
+                                            coordinates.len()
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // The chosen IDs are supplied by the BCD54 DEV-only audit.
+    // These fixtures are a third, report-level panel, not calibration data.
+    #[test]
+    #[ignore = "release-mode complete temporal extraction comparison"]
+    fn bcd55_report_routing_holdout() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        let selected = ["BCD54_SPARSE", "BCD54_BITMAP"].map(|name| {
+            let value: usize = std::env::var(name).unwrap().parse().unwrap();
+            assert!(value < 6);
+            value
+        });
+        println!("BCD55_HEADER width,atoms,sharing,pattern,horizon,sources,codec,window,repeat,first,baseline_ns,selected_ns");
+        for width in [24_usize, 96, 193] {
+            for n in [7, 23, 47] {
+                for sharing in [1, 4] {
+                    let gates: Vec<_> = (0..n)
+                        .map(|i| {
+                            let target = if i == n - 1 {
+                                EffectTarget::Readout
+                            } else {
+                                EffectTarget::Coordinate((i / sharing * 11 + 7) % width)
+                            };
+                            TemporalGate::Literal(SignedEffect::Present(ElasticEffect {
+                                target,
+                                min_lag: i % 2,
+                                max_lag: i % 2 + i % 5,
+                            }))
+                        })
+                        .collect();
+                    let anf =
+                        TemporalAnf::compile(&TemporalCircuit::compile(&gates).unwrap()).unwrap();
+                    let support = u64::MAX >> (64 - anf.atoms().len());
+                    for pattern in 0..3 {
+                        for horizon in [24, 96] {
+                            for sources in [1, 4] {
+                                let mut original = report(width, horizon, vec![]);
+                                original.effects = (0..sources)
+                                    .map(|source| SourceEffect {
+                                        source,
+                                        steps: (1..=horizon)
+                                            .map(|depth| StepEffect {
+                                                depth,
+                                                changed: (0..width)
+                                                    .filter(|&i| {
+                                                        let phase =
+                                                            (i * 43 + depth * 17 + source * 29)
+                                                                % 101;
+                                                        match pattern {
+                                                            0 => phase < 5,
+                                                            1 => phase < 80,
+                                                            _ => {
+                                                                (i * 43
+                                                                    + (depth / 8) * 17
+                                                                    + source * 29)
+                                                                    % 101
+                                                                    < 40
+                                                            }
+                                                        }
+                                                    })
+                                                    .collect(),
+                                                readout_changed: (depth + source) % 3 == 0,
+                                            })
+                                            .collect(),
+                                    })
+                                    .collect();
+                                original.gate_evaluations =
+                                    (sources as u64 + 1) * horizon as u64 * (width as u64 + 1);
+                                for (codec, encoded) in [
+                                    (1, CompactReport::encode(&original).unwrap()),
+                                    (2, CompactReport::encode_adaptive(&original).unwrap()),
+                                ] {
+                                    let index = SourceIndex::new(encoded.as_bytes()).unwrap();
+                                    for (window, lo, hi) in
+                                        [(0, 1, horizon - 5), (1, horizon - 8, horizon - 5)]
+                                    {
+                                        anf.validate(index.header, lo, hi).unwrap();
+                                        let expected: Vec<Vec<_>> = (0..sources)
+                                            .map(|source| {
+                                                anf.atoms()
+                                                    .iter()
+                                                    .map(|&atom| {
+                                                        index
+                                                            .literal_mask(
+                                                                source,
+                                                                SignedEffect::Present(atom),
+                                                                lo,
+                                                                hi,
+                                                            )
+                                                            .unwrap()
+                                                    })
+                                                    .collect()
+                                            })
+                                            .collect();
+                                        let baseline = || {
+                                            let targets = AtomTargetIndex::new(&anf, support);
+                                            (0..sources)
+                                                .map(|source| {
+                                                    let mut masks =
+                                                        vec![[0; DEPTH_WORDS]; anf.atoms().len()];
+                                                    index
+                                                        .positive_atom_masks(
+                                                            source,
+                                                            &anf,
+                                                            &targets,
+                                                            (lo, hi),
+                                                            &mut masks,
+                                                        )
+                                                        .unwrap();
+                                                    masks
+                                                })
+                                                .collect::<Vec<_>>()
+                                        };
+                                        let candidate = || {
+                                            let targets = AtomTargetIndex::new(&anf, support);
+                                            let distinct: Vec<_> =
+                                                if selected.iter().any(|&id| id == 1 || id >= 3) {
+                                                    (0..width)
+                                                        .filter(|&i| targets.coordinates[i] != 0)
+                                                        .collect()
+                                                } else {
+                                                    Vec::new()
+                                                };
+                                            (0..sources)
+                                                .map(|source| {
+                                                    let mut masks =
+                                                        vec![[0; DEPTH_WORDS]; anf.atoms().len()];
+                                                    index
+                                                        .positive_atom_masks_routed(
+                                                            source,
+                                                            &anf,
+                                                            support,
+                                                            (lo, hi),
+                                                            &mut masks,
+                                                            |run| {
+                                                                let id = match run.payload {
+                                                                    RunPayload::Sparse(_) => {
+                                                                        selected[0]
+                                                                    }
+                                                                    RunPayload::Bitmap(_) => {
+                                                                        selected[1]
+                                                                    }
+                                                                };
+                                                                bcd54_route(
+                                                                    id, &targets, run, &anf,
+                                                                    &distinct,
+                                                                )
+                                                            },
+                                                        )
+                                                        .unwrap();
+                                                    masks
+                                                })
+                                                .collect::<Vec<_>>()
+                                        };
+                                        assert_eq!(baseline(), expected);
+                                        assert_eq!(candidate(), expected);
+                                        for repeat in 0..5 {
+                                            let timed =
+                                                |f: &dyn Fn() -> Vec<Vec<[u64; DEPTH_WORDS]>>| {
+                                                    let start = Instant::now();
+                                                    let result = black_box(f());
+                                                    let elapsed = start.elapsed().as_nanos();
+                                                    assert_eq!(result, expected);
+                                                    elapsed
+                                                };
+                                            let (a, b) = if repeat % 2 == 0 {
+                                                (timed(&baseline), timed(&candidate))
+                                            } else {
+                                                let b = timed(&candidate);
+                                                (timed(&baseline), b)
+                                            };
+                                            println!("BCD55_ROW {width},{n},{sharing},{pattern},{horizon},{sources},{codec},{window},{repeat},{},{a},{b}", repeat % 2);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn incremental_differentials_match_independent_flips_at_every_transition() {
+        use TemporalGate::{And, Literal, Not, Or, Xor};
+        let literal = |i| {
+            Literal(SignedEffect::Present(ElasticEffect {
+                target: EffectTarget::Coordinate(i),
+                min_lag: 0,
+                max_lag: 0,
+            }))
+        };
+        let a = literal(0);
+        let b = literal(1);
+        let c = literal(2);
+        let d = literal(3);
+        let inputs: &[&[TemporalGate]] = &[
+            &[a, b, c, d, And(0, 1), And(2, 3), Xor(4, 5)],
+            &[a, b, c, d, Or(0, 1), Not(2), And(4, 5), Xor(6, 3)],
+            &[a, b, c, d, And(0, 1), And(4, 2), And(5, 3)],
+            &[a, b, c, d, Xor(0, 0), And(4, 1)],
+        ];
+        for &input in inputs {
+            let anf = TemporalAnf::compile(&TemporalCircuit::compile(input).unwrap()).unwrap();
+            let mut engine = IncrementalDifferential::new(&anf, 0).unwrap();
+            for previous in 0..16_u64 {
+                engine.update(previous).unwrap();
+                for next in 0..16_u64 {
+                    engine.update(previous).unwrap();
+                    let expected_visits = anf
+                        .monomials()
+                        .iter()
+                        .filter(|&&term| term & (previous ^ next) != 0)
+                        .count();
+                    assert_eq!(engine.update(next).unwrap(), expected_visits);
+                    assert_eq!(engine.assignment(), next);
+                    for i in 0..4 {
+                        let bit = 1_u64 << i;
+                        assert_eq!(
+                            engine.gradient() & bit != 0,
+                            oracle_mixed_derivative(input, anf.atoms(), next, bit)
+                        );
+                        for j in 0..4 {
+                            let other = 1_u64 << j;
+                            let expected = i != j
+                                && oracle_mixed_derivative(input, anf.atoms(), next, bit | other);
+                            assert_eq!(engine.hessian_rows()[i] & other != 0, expected);
+                        }
+                    }
+                    assert_eq!(engine.update(next).unwrap(), 0);
+                    let before = (engine.gradient(), engine.hessian_rows().to_vec());
+                    assert!(matches!(engine.update(16), Err(CompactError::Step)));
+                    assert_eq!(engine.assignment(), next);
+                    assert_eq!(engine.gradient(), before.0);
+                    assert_eq!(engine.hessian_rows(), before.1);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn incremental_differential_handles_high_bit_and_empty_support() {
+        use TemporalGate::{And, Constant, Literal};
+        let mut gates: Vec<_> = (0..64)
+            .map(|i| {
+                Literal(SignedEffect::Present(ElasticEffect {
+                    target: EffectTarget::Coordinate(i),
+                    min_lag: 0,
+                    max_lag: 0,
+                }))
+            })
+            .collect();
+        gates.extend([And(0, 63), And(64, 31)]);
+        let anf = TemporalAnf::compile(&TemporalCircuit::compile(&gates).unwrap()).unwrap();
+        let mut engine = IncrementalDifferential::new(&anf, u64::MAX).unwrap();
+        for assignment in [u64::MAX, 0, 1_u64 << 63, 1 | (1_u64 << 31), u64::MAX] {
+            engine.update(assignment).unwrap();
+            for i in [0, 31, 63] {
+                assert_eq!(
+                    engine.gradient() & (1_u64 << i) != 0,
+                    anf.derivative(&[i])
+                        .unwrap()
+                        .evaluate_assignment(assignment)
+                        .unwrap()
+                );
+                for j in [0, 31, 63] {
+                    if i != j {
+                        assert_eq!(
+                            engine.hessian_rows()[i] & (1_u64 << j) != 0,
+                            anf.derivative(&[i, j])
+                                .unwrap()
+                                .evaluate_assignment(assignment)
+                                .unwrap()
+                        );
+                    }
+                }
+            }
+        }
+        let zero =
+            TemporalAnf::compile(&TemporalCircuit::compile(&[Constant(false)]).unwrap()).unwrap();
+        let mut engine = IncrementalDifferential::new(&zero, 0).unwrap();
+        assert_eq!(engine.update(0).unwrap(), 0);
+        assert_eq!(engine.gradient(), 0);
+        assert!(engine.hessian_rows().is_empty());
+        assert_eq!(engine.update(1), Err(CompactError::Step));
+    }
+
+    #[test]
+    fn incremental_temporal_matches_shared_kernels_across_sources_and_windows() {
+        use TemporalGate::{And, Constant, Literal, Xor};
+        let literal = |i, max_lag| {
+            Literal(SignedEffect::Present(ElasticEffect {
+                target: EffectTarget::Coordinate(i),
+                min_lag: 0,
+                max_lag,
+            }))
+        };
+        let a = literal(0, 0);
+        let b = literal(63, 1);
+        let c = literal(64, 2);
+        let inputs: &[&[TemporalGate]] = &[
+            &[Constant(false)],
+            &[a, b, Xor(0, 1)],
+            &[a, b, c, And(0, 1), And(3, 2), Xor(3, 4)],
+            &[a, b, c, Xor(0, 0)],
+        ];
+        let mut original = report(65, 130, vec![0, 63]);
+        for step in &mut original.effects[0].steps {
+            if step.depth % 3 == 0 {
+                step.changed.push(64);
+            }
+        }
+        original.effects.push(SourceEffect {
+            source: 0,
+            steps: (1..=130)
+                .map(|depth| StepEffect {
+                    depth,
+                    changed: if depth % 2 == 0 { vec![64] } else { vec![] },
+                    readout_changed: false,
+                })
+                .collect(),
+        });
+        original.gate_evaluations = 3 * 130 * 66;
+        for encoded in [
+            CompactReport::encode(&original).unwrap(),
+            CompactReport::encode_adaptive(&original).unwrap(),
+        ] {
+            let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+            for &input in inputs {
+                let anf = TemporalAnf::compile(&TemporalCircuit::compile(input).unwrap()).unwrap();
+                for (lo, hi) in [(1, 1), (63, 66), (1, 128), (128, 128)] {
+                    let result = index
+                        .temporal_differentials_incremental(&anf, lo, hi)
+                        .unwrap();
+                    assert_eq!(
+                        index
+                            .temporal_differentials_stable_intervals(&anf, lo, hi)
+                            .unwrap(),
+                        result
+                    );
+                    assert_eq!(
+                        index.temporal_differentials_events(&anf, lo, hi).unwrap(),
+                        result
+                    );
+                    assert_eq!(
+                        index
+                            .temporal_differentials_streamed_events(&anf, lo, hi)
+                            .unwrap(),
+                        result
+                    );
+                    assert_eq!(
+                        index
+                            .temporal_differentials_pair_transitions(&anf, lo, hi)
+                            .unwrap(),
+                        result
+                    );
+                    let compressed = index.temporal_differential_runs(&anf, lo, hi).unwrap();
+                    let adaptive = index.temporal_differentials_adaptive(&anf, lo, hi).unwrap();
+                    assert_eq!(adaptive.hessians, result.hessians);
+                    assert_eq!(adaptive.sensitivities.len(), result.sensitivities.len());
+                    for ((a, d), r) in adaptive
+                        .sensitivities
+                        .iter()
+                        .zip(&result.sensitivities)
+                        .zip(&compressed.sensitivities)
+                    {
+                        assert_eq!((a.source, a.lo), (d.source, d.lo));
+                        let dense_bytes = d.signatures.len() * core::mem::size_of::<u64>();
+                        let run_bytes = r.runs.len() * core::mem::size_of::<TemporalGradientRun>();
+                        assert_eq!(a.payload.payload_bytes(), dense_bytes.min(run_bytes));
+                        match &a.payload {
+                            TemporalGradientPayload::Dense(values) => {
+                                assert_eq!(values, &d.signatures);
+                                assert!(dense_bytes <= run_bytes);
+                            }
+                            TemporalGradientPayload::Runs(runs) => {
+                                assert_eq!(runs, &r.runs);
+                                assert!(run_bytes < dense_bytes);
+                            }
+                        }
+                    }
+                    assert_eq!(compressed.hessians, result.hessians);
+                    assert_eq!(compressed.sensitivities.len(), result.sensitivities.len());
+                    for (runs, dense) in compressed.sensitivities.iter().zip(&result.sensitivities)
+                    {
+                        assert_eq!((runs.source, runs.lo), (dense.source, dense.lo));
+                        assert!(runs.runs.iter().all(|r| r.len > 0));
+                        assert!(runs
+                            .runs
+                            .windows(2)
+                            .all(|p| p[0].signature != p[1].signature));
+                        let expanded: Vec<_> = runs
+                            .runs
+                            .iter()
+                            .flat_map(|r| std::iter::repeat_n(r.signature, r.len))
+                            .collect();
+                        assert_eq!(expanded, dense.signatures);
+                    }
+                    assert_eq!(
+                        result.sensitivities,
+                        index.temporal_sensitivities(&anf, lo, hi).unwrap()
+                    );
+                    assert_eq!(
+                        result.hessians,
+                        index.temporal_hessians(&anf, lo, hi).unwrap()
+                    );
+                }
+                assert!(index
+                    .temporal_differentials_incremental(&anf, 0, 1)
+                    .is_err());
+            }
+        }
+        let anf = TemporalAnf::compile(&TemporalCircuit::compile(inputs[2]).unwrap()).unwrap();
+        assert!(admit_incremental_temporal(&anf, 2, 128).is_ok());
+        assert_eq!(
+            admit_incremental_temporal(&anf, usize::MAX, 128),
+            Err(CompactError::Budget)
+        );
+    }
+
+    #[test]
+    fn stable_intervals_preserve_disjoint_hits_and_exact_anchor_counts() {
+        use TemporalGate::{And, Literal};
+        let gates: Vec<_> = (0..3)
+            .map(|i| {
+                Literal(SignedEffect::Present(ElasticEffect {
+                    target: EffectTarget::Coordinate(i),
+                    min_lag: 0,
+                    max_lag: 0,
+                }))
+            })
+            .chain([And(0, 1), And(3, 2)])
+            .collect();
+        let anf = TemporalAnf::compile(&TemporalCircuit::compile(&gates).unwrap()).unwrap();
+        let mut original = report(64, 130, vec![]);
+        for step in &mut original.effects[0].steps {
+            if (1..=64).contains(&step.depth) || (96..=130).contains(&step.depth) {
+                step.changed = vec![2];
+            }
+        }
+        for encoded in [
+            CompactReport::encode(&original).unwrap(),
+            CompactReport::encode_adaptive(&original).unwrap(),
+        ] {
+            let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+            let result = index
+                .temporal_differentials_stable_intervals(&anf, 63, 100)
+                .unwrap();
+            assert_eq!(result.sensitivities[0].signatures, vec![0; 38]);
+            assert_eq!(
+                result.hessians[0].interactions,
+                vec![TemporalInteraction {
+                    first_atom: 0,
+                    second_atom: 1,
+                    changed_steps: 7,
+                    first_depth: 63,
+                    last_depth: 100,
+                }]
+            );
+            assert_eq!(
+                result,
+                index
+                    .temporal_differentials_incremental(&anf, 63, 100)
+                    .unwrap()
+            );
+            let stationary = index
+                .temporal_differentials_stable_intervals(&anf, 65, 95)
+                .unwrap();
+            assert!(stationary.hessians[0].interactions.is_empty());
+            assert_eq!(stationary.sensitivities[0].signatures, vec![0; 31]);
+        }
+    }
+
+    #[test]
+    fn transition_events_match_scalar_assignments_at_every_word_boundary() {
+        let mut masks = vec![[0; DEPTH_WORDS]; 64];
+        for depth in 1..=1024 {
+            for (i, words) in masks.iter_mut().enumerate() {
+                if (depth / (i + 1) + i) % 3 == 0 {
+                    mark_depths(words, depth, depth);
+                }
+            }
+        }
+        for support in [0, 1, 1_u64 << 63, 0x5555_5555_5555_5555, u64::MAX] {
+            for (lo, hi) in [
+                (1, 1),
+                (1, 1024),
+                (63, 66),
+                (64, 65),
+                (65, 65),
+                (127, 129),
+                (1023, 1024),
+            ] {
+                let expected: Vec<_> = (lo..=hi)
+                    .map(|depth| {
+                        masks.iter().enumerate().fold(0_u64, |bits, (i, words)| {
+                            bits | (u64::from(depth_present(words, depth)) << i)
+                        }) & support
+                    })
+                    .collect();
+                let events = AssignmentTransitions::from_masks(&masks, support, lo, hi);
+                assert_eq!(events.initial, expected[0]);
+                let changes: Vec<_> = expected
+                    .windows(2)
+                    .enumerate()
+                    .filter_map(|(i, pair)| {
+                        let delta = pair[0] ^ pair[1];
+                        (delta != 0).then_some((i + 1, delta))
+                    })
+                    .collect();
+                assert_eq!(events.changes, changes);
+                let mut streamed = Vec::new();
+                visit_assignment_changes(&masks, support, lo, hi, |offset, delta| {
+                    streamed.push((offset, delta));
+                });
+                assert_eq!(streamed, changes);
+                assert_eq!(initial_assignment(&masks, support, lo), expected[0]);
+            }
+        }
+    }
+
+    #[test]
+    fn pair_transition_aggregation_closes_disjoint_high_bit_intervals() {
+        let mut tracker = HessianTransitionAccumulator::new(64);
+        let mut summaries = vec![None; pair_count(64)];
+        let mut rows = [0_u64; 64];
+        rows[0] = 1_u64 << 63;
+        rows[63] = 1;
+        tracker.observe(&rows, 63, &mut summaries);
+        tracker.observe(&rows, 64, &mut summaries);
+        tracker.observe(&[0; 64], 65, &mut summaries);
+        tracker.observe(&rows, 96, &mut summaries);
+        rows[1] = 1_u64 << 63;
+        rows[63] |= 2;
+        tracker.observe(&rows, 98, &mut summaries);
+        tracker.observe(&[0; 64], 101, &mut summaries);
+        assert!(tracker.opened.iter().all(|&depth| depth == 0));
+        assert_eq!(
+            summaries.into_iter().flatten().collect::<Vec<_>>(),
+            vec![
+                TemporalInteraction {
+                    first_atom: 0,
+                    second_atom: 63,
+                    changed_steps: 7,
+                    first_depth: 63,
+                    last_depth: 100,
+                },
+                TemporalInteraction {
+                    first_atom: 1,
+                    second_atom: 63,
+                    changed_steps: 3,
+                    first_depth: 98,
+                    last_depth: 100,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn compressed_gradient_merges_equal_signatures_even_when_assignments_change() {
+        let mut runs = Vec::<TemporalGradientRun>::for_anchors(1024);
+        runs.append_interval(0, 1, 0);
+        runs.append_interval(1, 64, 0);
+        runs.append_interval(64, 65, 1_u64 << 63);
+        runs.append_interval(65, 1023, 1_u64 << 63);
+        runs.append_interval(1023, 1024, 0);
+        assert_eq!(
+            runs.finish(7, 1),
+            TemporalSensitivityRuns {
+                source: 7,
+                lo: 1,
+                runs: vec![
+                    TemporalGradientRun {
+                        len: 64,
+                        signature: 0
+                    },
+                    TemporalGradientRun {
+                        len: 959,
+                        signature: 1_u64 << 63
+                    },
+                    TemporalGradientRun {
+                        len: 1,
+                        signature: 0
+                    },
+                ],
+            }
+        );
+    }
+
+    #[test]
+    fn adaptive_gradient_selects_minimum_payload_exhaustively() {
+        for anchors in 1..=12 {
+            for bits in 0..(1_u64 << anchors) {
+                let mut output = AdaptiveGradientOutput::for_anchors(anchors);
+                let mut reference = Vec::<TemporalGradientRun>::for_anchors(anchors);
+                let dense: Vec<_> = (0..anchors).map(|i| (bits >> i) & 1).collect();
+                for (offset, &signature) in dense.iter().enumerate() {
+                    output.append_interval(offset, offset + 1, signature);
+                    reference.append_interval(offset, offset + 1, signature);
+                }
+                let selected = output.finish(3, 63);
+                let dense_bytes = anchors * core::mem::size_of::<u64>();
+                let run_bytes = reference.len() * core::mem::size_of::<TemporalGradientRun>();
+                assert_eq!(selected.payload.payload_bytes(), dense_bytes.min(run_bytes));
+                assert_eq!((selected.source, selected.lo), (3, 63));
+                if run_bytes < dense_bytes {
+                    assert_eq!(selected.payload, TemporalGradientPayload::Runs(reference));
+                } else {
+                    assert_eq!(selected.payload, TemporalGradientPayload::Dense(dense));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn adaptive_gradient_preserves_long_prefix_during_single_conversion() {
+        let mut output = AdaptiveGradientOutput::for_anchors(8);
+        output.append_interval(0, 3, 0);
+        output.append_interval(3, 5, 1_u64 << 63);
+        output.append_interval(5, 6, 0);
+        output.append_interval(6, 7, 1);
+        output.append_interval(7, 8, 1);
+        assert_eq!(
+            output.finish(0, 1).payload,
+            TemporalGradientPayload::Dense(vec![0, 0, 0, 1_u64 << 63, 1_u64 << 63, 0, 1, 1])
+        );
+    }
+
+    #[test]
+    fn adaptive_gradient_consumption_matches_scalar_hits_and_rejects_malformed_profiles() {
+        for anchors in 1..=12 {
+            for bits in 0..(1_u64 << anchors) {
+                let values: Vec<_> = (0..anchors)
+                    .map(|i| {
+                        let bit = (bits >> i) & 1;
+                        bit | ((1 ^ bit) << 63)
+                    })
+                    .collect();
+                let mut runs = Vec::<TemporalGradientRun>::for_anchors(anchors);
+                let mut adaptive = AdaptiveGradientOutput::for_anchors(anchors);
+                for (offset, &signature) in values.iter().enumerate() {
+                    runs.append_interval(offset, offset + 1, signature);
+                    adaptive.append_interval(offset, offset + 1, signature);
+                }
+                let expected: Vec<_> = [0, 63]
+                    .into_iter()
+                    .filter_map(|atom| {
+                        let depths: Vec<_> = values
+                            .iter()
+                            .enumerate()
+                            .filter(|&(_, &v)| v & (1_u64 << atom) != 0)
+                            .map(|(i, _)| 63 + i)
+                            .collect();
+                        depths.first().map(|&first| {
+                            (
+                                atom,
+                                SourceHit {
+                                    source: 7,
+                                    changed_steps: depths.len(),
+                                    first_depth: first,
+                                    last_depth: *depths.last().unwrap(),
+                                },
+                            )
+                        })
+                    })
+                    .collect();
+                for profile in [
+                    TemporalSensitivityAdaptive {
+                        source: 7,
+                        lo: 63,
+                        payload: TemporalGradientPayload::Dense(values),
+                    },
+                    TemporalSensitivityAdaptive {
+                        source: 7,
+                        lo: 63,
+                        payload: TemporalGradientPayload::Runs(runs),
+                    },
+                    adaptive.finish(7, 63),
+                ] {
+                    assert_eq!(profile.atom_hits(64).unwrap(), expected);
+                    if bits != (1_u64 << anchors) - 1 {
+                        assert_eq!(profile.atom_hits(63), Err(CompactError::Step));
+                    }
+                }
+            }
+        }
+        for payload in [
+            TemporalGradientPayload::Dense(vec![]),
+            TemporalGradientPayload::Dense(vec![0; MAX_HORIZON + 1]),
+            TemporalGradientPayload::Runs(vec![]),
+            TemporalGradientPayload::Runs(vec![TemporalGradientRun {
+                len: 0,
+                signature: 0,
+            }]),
+            TemporalGradientPayload::Runs(vec![TemporalGradientRun {
+                len: usize::MAX,
+                signature: 0,
+            }]),
+            TemporalGradientPayload::Runs(vec![
+                TemporalGradientRun {
+                    len: 1,
+                    signature: 0
+                };
+                2
+            ]),
+            TemporalGradientPayload::Runs(vec![TemporalGradientRun {
+                len: 1,
+                signature: 4,
+            }]),
+        ] {
+            let profile = TemporalSensitivityAdaptive {
+                source: 0,
+                lo: 1,
+                payload,
+            };
+            assert_eq!(profile.atom_hits(2), Err(CompactError::Step));
+        }
+        let profile = TemporalSensitivityAdaptive {
+            source: 0,
+            lo: MAX_HORIZON,
+            payload: TemporalGradientPayload::Runs(vec![TemporalGradientRun {
+                len: 1,
+                signature: 0,
+            }]),
+        };
+        assert_eq!(profile.atom_hits(0).unwrap(), vec![]);
+        assert_eq!(profile.atom_hits(65), Err(CompactError::Step));
     }
 
     #[test]
