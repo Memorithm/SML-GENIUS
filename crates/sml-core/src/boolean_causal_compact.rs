@@ -8669,6 +8669,54 @@ mod tests {
     }
 
     #[test]
+    fn temporal_dispatch_falls_back_when_incremental_budget_is_exceeded() {
+        use TemporalGate::{And, Literal};
+        let mut gates: Vec<_> = (0..64)
+            .map(|i| {
+                Literal(SignedEffect::Present(ElasticEffect {
+                    target: EffectTarget::Coordinate(i),
+                    min_lag: 0,
+                    max_lag: 0,
+                }))
+            })
+            .collect();
+        let mut last = 0;
+        for i in 1..64 {
+            gates.push(And(last, i));
+            last = gates.len() - 1;
+        }
+        let anf = TemporalAnf::compile(&TemporalCircuit::compile(&gates).unwrap()).unwrap();
+        let encoded = CompactReport::encode(&report(64, MAX_HORIZON, vec![])).unwrap();
+        let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+        assert_eq!(
+            index.temporal_work_model(&anf, 1, MAX_HORIZON),
+            Err(CompactError::Budget)
+        );
+        let policy = TemporalDispatchPolicy {
+            bitset: TemporalLinearCost {
+                intercept_ns: 100.0,
+                coefficients_ns: [0.0; 7],
+            },
+            event: TemporalLinearCost {
+                intercept_ns: 1.0,
+                coefficients_ns: [0.0; 10],
+            },
+            profile_cost_ns: 0.0,
+            min_savings_ns: 0.0,
+        };
+        let selected = index
+            .temporal_differentials_selected(&anf, 1, MAX_HORIZON, Some(&policy))
+            .unwrap();
+        assert_eq!(selected.engine, TemporalEngine::Bitset);
+        assert_eq!(selected.reason, TemporalDispatchReason::IncrementalBudget);
+        assert_eq!(selected.estimates_ns, None);
+        let baseline = index
+            .temporal_differentials_selected(&anf, 1, MAX_HORIZON, None)
+            .unwrap();
+        assert_eq!(selected.result, baseline.result);
+    }
+
+    #[test]
     fn temporal_hessian_pair_storage_and_work_are_bounded() {
         assert_eq!(pair_count(64), 2016);
         assert_eq!(pair_offset(62, 63), 2015);
