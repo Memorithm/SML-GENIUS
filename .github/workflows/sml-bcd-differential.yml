@@ -78,6 +78,91 @@ jobs:
           print("BCD45_CASES",len(cases),"PAIRED_TRIALS",sum(map(len,cases.values())))
           PY
           cat "$out/resources.txt"
+      - name: Prepared Hessian plan amortization audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/bcd-differential"
+          /usr/bin/time -v -o "$out/prepared-resources.txt" timeout 480s target/release/examples/boolean_causal_differential --prepared > "$out/prepared.csv"
+          python3 - "$out" <<'PY' | tee "$out/prepared-audit.txt"
+          import collections, csv, itertools, statistics, sys
+          from pathlib import Path
+          out=Path(sys.argv[1])
+          fields=("atoms","horizon","sources","pattern","family","codec","queries")
+          cases=collections.defaultdict(list)
+          with (out/"prepared.csv").open(newline="") as stream:
+              for row in csv.DictReader(stream):
+                  cases[tuple(int(row[k]) for k in fields)].append(row)
+          assert set(cases)==set(itertools.product((4,16,32),(16,128),(1,8),range(3),range(3),(1,2),(1,8,32)))
+          groups=collections.defaultdict(list)
+          print(",".join(fields)+",build_median_ns,one_shot_median_ns,prepared_median_ns,cold_median_ns,paired_warm_ratio,paired_cold_ratio,pair_masks")
+          for key,rows in sorted(cases.items()):
+              assert len(rows)==5
+              assert {int(r["repeat"]) for r in rows}==set(range(5))
+              n=key[0]
+              family=key[4]
+              expected_masks=0 if family==0 else n*(n-1)//2 if family==1 else 3*len(range(0,n-2,3))+1
+              for r in rows:
+                  assert r["first"]==("one_shot" if int(r["repeat"])%2==0 else "prepared")
+                  assert int(r["pair_masks"])==expected_masks
+                  assert all(int(r[k])>0 for k in ("build_ns","one_shot_ns","prepared_ns"))
+              build=[int(r["build_ns"]) for r in rows]
+              a=[int(r["one_shot_ns"]) for r in rows]
+              b=[int(r["prepared_ns"]) for r in rows]
+              cold=[x+y for x,y in zip(build,b)]
+              ma,mb,mc=map(statistics.median,(a,b,cold))
+              warm=statistics.median(x/y for x,y in zip(a,b))
+              cr=statistics.median(x/y for x,y in zip(a,cold))
+              groups[(family,key[-1])].append((ma,mb,mc,warm,cr))
+              print(*key,statistics.median(build),ma,mb,mc,warm,cr,expected_masks,sep=",")
+          for (family,n),rows in sorted(groups.items()):
+              print("BCD49_GROUP",family,n,"CASES",len(rows),"WARM_WINS",sum(r[3]>1 for r in rows),"COLD_WINS",sum(r[4]>1 for r in rows),"SUM_MEDIANS_WARM_RATIO",sum(r[0] for r in rows)/sum(r[1] for r in rows),"SUM_MEDIANS_COLD_RATIO",sum(r[0] for r in rows)/sum(r[2] for r in rows))
+          print("BCD49_CASES",len(cases),"PAIRED_TRIALS",sum(map(len,cases.values())))
+          PY
+          cat "$out/prepared-resources.txt"
+      - name: Reusable workspace allocation audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/bcd-differential"
+          /usr/bin/time -v -o "$out/workspace-resources.txt" timeout 480s target/release/examples/boolean_causal_differential --workspace > "$out/workspace.csv"
+          python3 - "$out" <<'PY' | tee "$out/workspace-audit.txt"
+          import collections, csv, itertools, statistics, sys
+          from pathlib import Path
+          out=Path(sys.argv[1])
+          fields=("atoms","horizon","sources","pattern","family","codec","queries")
+          cases=collections.defaultdict(list)
+          with (out/"workspace.csv").open(newline="") as stream:
+              for row in csv.DictReader(stream):
+                  cases[tuple(int(row[k]) for k in fields)].append(row)
+          assert set(cases)==set(itertools.product((4,16,32),(16,128),(1,8),range(3),range(3),(1,2),(1,8,32)))
+          groups=collections.defaultdict(list)
+          print(",".join(fields)+",build_median_ns,fresh_median_ns,reused_median_ns,cold_median_ns,paired_warm_ratio,paired_cold_ratio,scratch_bytes")
+          for key,rows in sorted(cases.items()):
+              assert len(rows)==5
+              assert {int(r["repeat"]) for r in rows}==set(range(5))
+              n=key[0]
+              family=key[4]
+              masks=n*(n-1)//2 if family==1 else 3*len(range(0,n-2,3))+1
+              expected_bytes=0 if family==0 else (3*n+2+masks)*128
+              for r in rows:
+                  assert r["first"]==("fresh" if int(r["repeat"])%2==0 else "reused")
+                  assert int(r["scratch_bytes"])==expected_bytes
+                  assert all(int(r[k])>0 for k in ("workspace_build_ns","fresh_ns","reused_ns"))
+              build=[int(r["workspace_build_ns"]) for r in rows]
+              a=[int(r["fresh_ns"]) for r in rows]
+              b=[int(r["reused_ns"]) for r in rows]
+              cold=[x+y for x,y in zip(build,b)]
+              ma,mb,mc=map(statistics.median,(a,b,cold))
+              warm=statistics.median(x/y for x,y in zip(a,b))
+              cr=statistics.median(x/y for x,y in zip(a,cold))
+              groups[(family,key[-1])].append((ma,mb,mc,warm,cr))
+              print(*key,statistics.median(build),ma,mb,mc,warm,cr,expected_bytes,sep=",")
+          for (family,n),rows in sorted(groups.items()):
+              print("BCD50_GROUP",family,n,"CASES",len(rows),"WARM_WINS",sum(r[3]>1 for r in rows),"COLD_WINS",sum(r[4]>1 for r in rows),"SUM_MEDIANS_WARM_RATIO",sum(r[0] for r in rows)/sum(r[1] for r in rows),"SUM_MEDIANS_COLD_RATIO",sum(r[0] for r in rows)/sum(r[2] for r in rows))
+          print("BCD50_CASES",len(cases),"PAIRED_TRIALS",sum(map(len,cases.values())))
+          PY
+          cat "$out/workspace-resources.txt"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: success()
         with:
