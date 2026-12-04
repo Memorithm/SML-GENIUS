@@ -868,6 +868,37 @@ jobs:
           print("BCD74_ZERO_MASK",json.dumps(result,sort_keys=True))
           (out/"zero-mask-audit.json").write_text(json.dumps(result,indent=2)+"\n")
           PY
+      - name: Word-local exact pruning comparison
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/bcd-differential"
+          timeout 480s target/release/examples/boolean_causal_differential --word-local > "$out/word-local.csv"
+          python3 - "$out" <<'PY' | tee "$out/word-local-audit.txt"
+          import collections, csv, itertools, json, statistics, sys
+          from pathlib import Path
+          out=Path(sys.argv[1])
+          fields=("atoms","family","horizon","sources","pattern","codec","window")
+          groups=collections.defaultdict(list)
+          with (out/"word-local.csv").open(newline="") as stream:
+              for row in csv.DictReader(stream):
+                  row={k:int(v) for k,v in row.items()}
+                  groups[tuple(row[k] for k in fields)].append(row)
+          assert set(groups)==set(itertools.product((5,10,20),range(3),(24,80,192),(1,8),range(3),(1,2),range(2)))
+          cases=[]
+          for key,rows in sorted(groups.items()):
+              assert [(r["repeat"],r["first"]) for r in rows]==list(enumerate((0,1,2,0,1,2)))
+              ts=("zero_ns","event_ns","word_ns")
+              assert all(r[t]>0 for r in rows for t in ts)
+              z,e,w=(statistics.median(r[t] for r in rows) for t in ts)
+              cases.append((key,z,e,w))
+          def summarize(rows):
+              z,e,w=(sum(r[i] for r in rows) for i in (1,2,3))
+              return {"cases":len(rows),"zero_ns":z,"event_ns":e,"word_ns":w,"speedup_vs_zero":z/w,"speedup_vs_event":e/w,"wins_vs_zero":sum(r[3]<r[1] for r in rows),"wins_vs_event":sum(r[3]<r[2] for r in rows)}
+          result={"all":summarize(cases),"horizons":{str(k):summarize([r for r in cases if r[0][2]==k]) for k in (24,80,192)},"families":{str(k):summarize([r for r in cases if r[0][1]==k]) for k in range(3)},"matched_trials":sum(map(len,groups.values()))}
+          print("BCD75_WORD_LOCAL",json.dumps(result,sort_keys=True))
+          (out/"word-local-audit.json").write_text(json.dumps(result,indent=2)+"\n")
+          PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: success()
         with:
