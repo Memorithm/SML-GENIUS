@@ -5258,7 +5258,13 @@ mod tests {
                 }))
             })
             .collect();
-        gates.extend([And(0, 31), And(64, 63), Xor(64, 65), And(1, 62), Xor(66, 67)]);
+        gates.extend([
+            And(0, 31),
+            And(64, 63),
+            Xor(64, 65),
+            And(1, 62),
+            Xor(66, 67),
+        ]);
         let anf = TemporalAnf::compile(&TemporalCircuit::compile(&gates).unwrap()).unwrap();
         assert_eq!(anf.atoms().len(), 64);
         let mut original = report(64, 70, vec![0, 31]);
