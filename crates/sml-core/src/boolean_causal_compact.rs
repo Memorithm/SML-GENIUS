@@ -1068,6 +1068,75 @@ impl TemporalAnf {
     }
 }
 
+/// Exact first-order sensitivities on a fully observed anchor window.
+/// Bit i in signatures[t-lo] is the Boolean derivative for atom i.
+/// Zero signatures are retained; missing sources are never synthesized.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TemporalSensitivity {
+    pub source: usize,
+    pub lo: usize,
+    pub signatures: Vec<u64>,
+}
+
+struct SensitivityScratch {
+    atoms: Vec<[u64; DEPTH_WORDS]>,
+    derivatives: Vec<[u64; DEPTH_WORDS]>,
+    prefix: Vec<[u64; DEPTH_WORDS]>,
+}
+
+impl SensitivityScratch {
+    fn new(atom_count: usize) -> Self {
+        Self {
+            atoms: vec![[0; DEPTH_WORDS]; atom_count],
+            derivatives: vec![[0; DEPTH_WORDS]; atom_count],
+            prefix: vec![[0; DEPTH_WORDS]; atom_count + 1],
+        }
+    }
+
+    // Prefix/suffix products exclude the differentiated atom without
+    // dividing by its value. This remains exact even at zero-valued atoms.
+    fn accumulate(&mut self, monomials: &[u64], window: [u64; DEPTH_WORDS]) {
+        self.derivatives.fill([0; DEPTH_WORDS]);
+        for &monomial in monomials {
+            let mut ids = [0_usize; MAX_ANF_ATOMS];
+            let mut count = 0;
+            let mut bits = monomial;
+            self.prefix[0] = window;
+            while bits != 0 {
+                let i = bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                ids[count] = i;
+                self.prefix[count + 1] =
+                    core::array::from_fn(|w| self.prefix[count][w] & self.atoms[i][w]);
+                count += 1;
+            }
+            let mut suffix = window;
+            for k in (0..count).rev() {
+                let i = ids[k];
+                for (w, word) in suffix.iter_mut().enumerate() {
+                    self.derivatives[i][w] ^= self.prefix[k][w] & *word;
+                    *word &= self.atoms[i][w];
+                }
+            }
+        }
+    }
+
+    fn signatures(&self, lo: usize, hi: usize) -> Vec<u64> {
+        let mut signatures = vec![0_u64; hi - lo + 1];
+        for (atom, words) in self.derivatives.iter().enumerate() {
+            for (w, &word) in words.iter().enumerate() {
+                let mut bits = word;
+                while bits != 0 {
+                    let depth = w * 64 + bits.trailing_zeros() as usize + 1;
+                    bits &= bits - 1;
+                    signatures[depth - lo] |= 1_u64 << atom;
+                }
+            }
+        }
+        signatures
+    }
+}
+
 /// A strictly later effect, with delay measured from the preceding event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChainLink {
@@ -1368,6 +1437,49 @@ impl SourceIndex<'_> {
             }
         }
         Ok(summarize_depths(source, &anchors))
+    }
+
+    fn sensitivity(
+        &self,
+        source: usize,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+        scratch: &mut SensitivityScratch,
+    ) -> Result<TemporalSensitivity, CompactError> {
+        let mut window = [0_u64; DEPTH_WORDS];
+        mark_depths(&mut window, lo, hi);
+        let mut support = anf.support();
+        while support != 0 {
+            let i = support.trailing_zeros() as usize;
+            support &= support - 1;
+            scratch.atoms[i] =
+                self.literal_mask(source, SignedEffect::Present(anf.atoms[i]), lo, hi)?;
+        }
+        scratch.accumulate(&anf.monomials, window);
+        Ok(TemporalSensitivity {
+            source,
+            lo,
+            signatures: scratch.signatures(lo, hi),
+        })
+    }
+
+    /// Validate before producing any result. Reuse scratch across sources.
+    pub fn temporal_sensitivities(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<TemporalSensitivity>, CompactError> {
+        anf.validate(self.header, lo, hi)?;
+        let mut scratch = SensitivityScratch::new(anf.atoms.len());
+        let mut profiles = Vec::new();
+        for source in 0..self.width() {
+            if self.source_bytes(source).is_some() {
+                profiles.push(self.sensitivity(source, anf, lo, hi, &mut scratch)?);
+            }
+        }
+        Ok(profiles)
     }
 
     fn anf_hit(
@@ -1808,6 +1920,27 @@ impl CompactReport {
     }
 }
 
+impl CompactReport {
+    /// Return every observed source, including insensitive sources.
+    pub fn temporal_sensitivities(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<TemporalSensitivity>, CompactError> {
+        Self::temporal_sensitivities_bytes(&self.bytes, anf, lo, hi)
+    }
+
+    pub fn temporal_sensitivities_bytes(
+        bytes: &[u8],
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<TemporalSensitivity>, CompactError> {
+        SourceIndex::new(bytes)?.temporal_sensitivities(anf, lo, hi)
+    }
+}
+
 const SOURCE_WORDS: usize = MAX_STATE_BITS.div_ceil(64);
 
 /// Exact whole-horizon inverse membership, followed by window-specific
@@ -2242,6 +2375,19 @@ impl InverseIndex<'_> {
             }
         }
         Ok(hits)
+    }
+}
+
+impl InverseIndex<'_> {
+    /// Do not filter by output truth: a false output can still be sensitive.
+    /// No extra persistent index tables are required.
+    pub fn temporal_sensitivities(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<TemporalSensitivity>, CompactError> {
+        self.source.temporal_sensitivities(anf, lo, hi)
     }
 }
 
@@ -4292,6 +4438,150 @@ mod tests {
         assert_eq!(anf.derivative(&[0, 63]).unwrap().monomials(), &[0]);
         assert!(anf.evaluate_assignment(u64::MAX).unwrap());
         assert_eq!(anf.derivative(&[64]), Err(CompactError::Step));
+    }
+
+    #[test]
+    fn temporal_sensitivity_matches_scalar_flips_on_both_codecs() {
+        use EffectTarget::{Coordinate, Readout};
+        use SignedEffect::{Absent, Present};
+        use TemporalGate::{And, Constant, Literal, Not, Or, Xor};
+        let horizon = 70;
+        let mut original = report(65, horizon, vec![]);
+        original.effects.clear();
+        for source in [64, 63, 0] {
+            original.effects.push(SourceEffect {
+                source,
+                steps: (1..=horizon)
+                    .map(|depth| StepEffect {
+                        depth,
+                        changed: (0..65)
+                            .filter(|&i| (depth + source) & (1 << (i % 4)) != 0)
+                            .collect(),
+                        readout_changed: (depth + source) % 3 == 0,
+                    })
+                    .collect(),
+            });
+        }
+        original.gate_evaluations = 4 * horizon as u64 * 66;
+        let a = Literal(Present(ElasticEffect {
+            target: Coordinate(1),
+            min_lag: 0,
+            max_lag: 0,
+        }));
+        let b = Literal(Present(ElasticEffect {
+            target: Coordinate(2),
+            min_lag: 1,
+            max_lag: 2,
+        }));
+        let r = Literal(Absent(ElasticEffect {
+            target: Readout,
+            min_lag: 0,
+            max_lag: 1,
+        }));
+        let inputs: &[&[TemporalGate]] = &[
+            &[a, b, r, And(0, 1), And(3, 2), Xor(4, 0)],
+            &[a, b, r, Or(0, 1), Not(2), And(3, 4)],
+            &[a, b, Xor(0, 0)],
+            &[a, Not(0), Or(0, 1)],
+            &[Constant(true)],
+            &[a, b, And(0, 1)],
+        ];
+        for encoded in [
+            CompactReport::encode(&original).unwrap(),
+            CompactReport::encode_adaptive(&original).unwrap(),
+        ] {
+            let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+            for &input in inputs {
+                let anf = TemporalAnf::compile(&TemporalCircuit::compile(input).unwrap()).unwrap();
+                for (lo, hi) in [(1, 1), (1, 16), (1, 68), (63, 65), (65, 68)] {
+                    let mut expected = Vec::new();
+                    for effect in &original.effects {
+                        let signatures = (lo..=hi)
+                            .map(|depth| {
+                                let mut assignment = 0;
+                                for (i, &atom) in anf.atoms().iter().enumerate() {
+                                    if oracle_signed(&effect.steps, depth, Present(atom)) {
+                                        assignment |= 1_u64 << i;
+                                    }
+                                }
+                                let base = oracle_assignment(input, anf.atoms(), assignment);
+                                let mut signature = 0;
+                                for i in 0..anf.atoms().len() {
+                                    let changed = oracle_assignment(
+                                        input,
+                                        anf.atoms(),
+                                        assignment ^ (1_u64 << i),
+                                    );
+                                    if base != changed {
+                                        signature |= 1_u64 << i;
+                                    }
+                                }
+                                signature
+                            })
+                            .collect();
+                        expected.push(TemporalSensitivity {
+                            source: effect.source,
+                            lo,
+                            signatures,
+                        });
+                    }
+                    expected.sort_by_key(|profile| profile.source);
+                    assert_eq!(
+                        encoded.temporal_sensitivities(&anf, lo, hi).unwrap(),
+                        expected
+                    );
+                    assert_eq!(
+                        index.temporal_sensitivities(&anf, lo, hi).unwrap(),
+                        expected
+                    );
+                }
+            }
+            let canceled =
+                TemporalAnf::compile(&TemporalCircuit::compile(&[b, Xor(0, 0)]).unwrap()).unwrap();
+            assert_eq!(
+                index.temporal_sensitivities(&canceled, 1, horizon),
+                Err(CompactError::Step)
+            );
+            let mut invalid = encoded.as_bytes().to_vec();
+            invalid.push(0);
+            assert!(
+                CompactReport::temporal_sensitivities_bytes(&invalid, &canceled, 1, 1).is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn temporal_sensitivity_retains_zero_contexts_and_high_atom_bit() {
+        use TemporalGate::{And, Literal};
+        let mut gates: Vec<_> = (0..64)
+            .map(|i| {
+                Literal(SignedEffect::Present(ElasticEffect {
+                    target: EffectTarget::Coordinate(i),
+                    min_lag: 0,
+                    max_lag: 0,
+                }))
+            })
+            .collect();
+        gates.push(And(0, 63));
+        let anf = TemporalAnf::compile(&TemporalCircuit::compile(&gates).unwrap()).unwrap();
+        let mut original = report(64, 70, vec![]);
+        for step in &mut original.effects[0].steps {
+            step.changed = match step.depth {
+                63 => vec![0],
+                64 => vec![63],
+                65 => vec![0, 63],
+                _ => vec![],
+            };
+        }
+        let encoded = CompactReport::encode_adaptive(&original).unwrap();
+        assert_eq!(
+            encoded.temporal_sensitivities(&anf, 62, 66).unwrap(),
+            vec![TemporalSensitivity {
+                source: 63,
+                lo: 62,
+                signatures: vec![0, 1_u64 << 63, 1, 1 | (1_u64 << 63), 0],
+            }]
+        );
     }
 
     #[test]
