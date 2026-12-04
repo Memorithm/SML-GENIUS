@@ -321,6 +321,46 @@ jobs:
           print("BCD58_CASES",len(cases),"MATCHED_TRIALS",sum(len(v)//4 for v in cases.values()))
           PY
           cat "$out/stable-resources.txt"
+      - name: Event-driven differential backend comparison
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/bcd-differential"
+          /usr/bin/time -v -o "$out/events-resources.txt" timeout 480s target/release/examples/boolean_causal_differential --events > "$out/events.csv"
+          python3 - "$out" <<'PY' | tee "$out/events-audit.txt"
+          import collections, csv, itertools, statistics, sys
+          from pathlib import Path
+          out=Path(sys.argv[1])
+          fields=("atoms","horizon","sources","pattern","family","codec","window")
+          cases=collections.defaultdict(list)
+          with (out/"events.csv").open(newline="") as stream:
+              for row in csv.DictReader(stream):
+                  cases[tuple(int(row[k]) for k in fields)].append(row)
+          assert set(cases)==set(itertools.product((4,8,16),(16,128),(1,8),range(3),range(3),(1,2),range(2)))
+          groups=collections.defaultdict(list)
+          print(",".join(fields)+",interval_fraction,independent_ns,shared_ns,incremental_ns,stable_ns,event_ns,intervals,anchors")
+          for key,rows in sorted(cases.items()):
+              assert len(rows)==25
+              assert [(int(r["repeat"]),int(r["backend"])) for r in rows]==[(i,(i+j)%5) for i in range(5) for j in range(5)]
+              assert len({tuple(r[k] for k in ("flips","opportunities","intervals","anchors")) for r in rows})==1
+              flips,opportunities,intervals,anchors=(int(rows[0][k]) for k in ("flips","opportunities","intervals","anchors"))
+              assert anchors==key[2]*(key[1]-3 if key[-1]==0 else 4)
+              assert 0<=flips<=opportunities and opportunities>0
+              assert key[2]<=intervals<=anchors
+              assert (intervals==key[2])==(flips==0)
+              assert intervals-key[2]<=flips
+              assert all(int(r["ns"])>0 for r in rows)
+              med=[statistics.median(int(r["ns"]) for r in rows if int(r["backend"])==b) for b in range(5)]
+              fraction=intervals/anchors
+              bucket="stationary" if flips==0 else "compressed" if fraction<=0.5 else "dynamic"
+              groups[(key[0],key[4],bucket)].append((*med,intervals,anchors))
+              print(*key,fraction,*med,intervals,anchors,sep=",")
+          for key,rows in sorted(groups.items()):
+              totals=[sum(r[i] for r in rows) for i in range(7)]
+              print("BCD59_GROUP",*key,"CASES",len(rows),"EVENT_WINS_STABLE",sum(r[4]<r[3] for r in rows),"EVENT_WINS_SHARED",sum(r[4]<r[1] for r in rows),"INDEPENDENT_RATIO",totals[0]/totals[4],"SHARED_RATIO",totals[1]/totals[4],"INCREMENTAL_RATIO",totals[2]/totals[4],"STABLE_RATIO",totals[3]/totals[4],"ANCHORS_PER_INTERVAL",totals[6]/totals[5])
+          print("BCD59_CASES",len(cases),"MATCHED_TRIALS",sum(len(v)//5 for v in cases.values()))
+          PY
+          cat "$out/events-resources.txt"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: success()
         with:
