@@ -397,10 +397,14 @@ fn workspace_panel() {
     }
 }
 
-fn incremental_panel() {
-    println!(
-        "atoms,horizon,sources,pattern,family,codec,window,repeat,backend,ns,flips,opportunities"
-    );
+fn incremental_panel(stable: bool) {
+    if stable {
+        println!("atoms,horizon,sources,pattern,family,codec,window,repeat,backend,ns,flips,opportunities,intervals,anchors");
+    } else {
+        println!(
+            "atoms,horizon,sources,pattern,family,codec,window,repeat,backend,ns,flips,opportunities"
+        );
+    }
     for n in [4, 8, 16] {
         for family in 0..3 {
             let (anf, terms) = formula(n, family);
@@ -422,6 +426,7 @@ fn incremental_panel() {
                             {
                                 let expected = oracle(&report, &anf, &terms, &queries, lo, hi);
                                 let mut flips = 0;
+                                let mut intervals = sources;
                                 for effect in &report.effects {
                                     let mut previous: Option<u64> = None;
                                     for depth in lo..=hi {
@@ -445,6 +450,7 @@ fn incremental_panel() {
                                         ) & support;
                                         if let Some(old) = previous {
                                             flips += (assignment ^ old).count_ones() as usize;
+                                            intervals += usize::from(assignment != old);
                                         }
                                         previous = Some(assignment);
                                     }
@@ -465,17 +471,32 @@ fn incremental_panel() {
                                     output.extend(summaries(n, result.hessians));
                                     output
                                 };
-                                let backends: [&dyn Fn() -> Results; 3] =
-                                    [&separate, &shared, &incremental];
+                                let stable_intervals = || {
+                                    let result = index
+                                        .temporal_differentials_stable_intervals(&anf, lo, hi)
+                                        .unwrap();
+                                    let mut output = sensitivity_summaries(n, result.sensitivities);
+                                    output.extend(summaries(n, result.hessians));
+                                    output
+                                };
+                                let all_backends: [&dyn Fn() -> Results; 4] =
+                                    [&separate, &shared, &incremental, &stable_intervals];
+                                let count = if stable { 4 } else { 3 };
+                                let backends = &all_backends[..count];
                                 for backend in backends {
                                     assert_eq!(backend(), expected);
                                 }
-                                for repeat in 0..3 {
-                                    for offset in 0..3 {
-                                        let backend = (repeat + offset) % 3;
+                                for repeat in 0..count {
+                                    for offset in 0..count {
+                                        let backend = (repeat + offset) % count;
                                         let (ns, result) = timed(backends[backend]);
                                         assert_eq!(result, expected);
-                                        println!("{n},{horizon},{sources},{pattern},{family},{codec},{window},{repeat},{backend},{ns},{flips},{opportunities}");
+                                        if stable {
+                                            let anchors = sources * (hi - lo + 1);
+                                            println!("{n},{horizon},{sources},{pattern},{family},{codec},{window},{repeat},{backend},{ns},{flips},{opportunities},{intervals},{anchors}");
+                                        } else {
+                                            println!("{n},{horizon},{sources},{pattern},{family},{codec},{window},{repeat},{backend},{ns},{flips},{opportunities}");
+                                        }
                                     }
                                 }
                             }
@@ -488,8 +509,12 @@ fn incremental_panel() {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--stable-intervals") {
+        incremental_panel(true);
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("--incremental") {
-        incremental_panel();
+        incremental_panel(false);
         return;
     }
     if std::env::args().nth(1).as_deref() == Some("--workspace") {
