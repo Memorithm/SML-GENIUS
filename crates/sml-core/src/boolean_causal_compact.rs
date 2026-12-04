@@ -774,6 +774,28 @@ impl From<LaggedEffect> for ElasticEffect {
     }
 }
 
+/// Positive means at least one effect in the interval; negative means
+/// no effect at any observed cycle in that interval.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignedEffect {
+    Present(ElasticEffect),
+    Absent(ElasticEffect),
+}
+
+impl SignedEffect {
+    fn effect(self) -> ElasticEffect {
+        match self {
+            Self::Present(effect) | Self::Absent(effect) => effect,
+        }
+    }
+}
+
+impl From<ElasticEffect> for SignedEffect {
+    fn from(effect: ElasticEffect) -> Self {
+        Self::Present(effect)
+    }
+}
+
 /// A strictly later effect, with delay measured from the preceding event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChainLink {
@@ -854,6 +876,21 @@ fn validate_elastic_motif(
         if term.min_lag > term.max_lag || term.max_lag > header.horizon - hi {
             return Err(CompactError::Step);
         }
+    }
+    Ok(())
+}
+
+fn validate_signed_motif(
+    header: ReportHeader,
+    terms: &[SignedEffect],
+    lo: usize,
+    hi: usize,
+) -> Result<(), CompactError> {
+    if terms.is_empty() {
+        return Err(CompactError::Step);
+    }
+    for &term in terms {
+        validate_elastic_motif(header, &[term.effect()], lo, hi)?;
     }
     Ok(())
 }
@@ -989,17 +1026,19 @@ impl SourceIndex<'_> {
 
     // Requires a present source and validated motif. Reuse two fixed
     // horizon bitsets; no expanded report or per-term table is retained.
-    fn motif_hit(
+    fn motif_hit<T: Into<SignedEffect>>(
         &self,
         source: usize,
-        terms: impl IntoIterator<Item = ElasticEffect>,
+        terms: impl IntoIterator<Item = T>,
         lo: usize,
         hi: usize,
     ) -> Result<Option<SourceHit>, CompactError> {
         let bytes = &self.bytes[self.starts[source] as usize..self.ends[source] as usize];
         let mut anchors = [0_u64; DEPTH_WORDS];
         mark_depths(&mut anchors, lo, hi);
-        for term in terms {
+        for signed in terms {
+            let signed = signed.into();
+            let term = signed.effect();
             let mut matching = [0_u64; DEPTH_WORDS];
             let mut reader = Reader { bytes, at: 0 };
             let first = lo + term.min_lag;
@@ -1018,7 +1057,10 @@ impl SourceIndex<'_> {
                 }
             })?;
             for (word, mask) in anchors.iter_mut().zip(matching) {
-                *word &= mask;
+                *word &= match signed {
+                    SignedEffect::Present(_) => mask,
+                    SignedEffect::Absent(_) => !mask,
+                };
             }
             if anchors.iter().all(|&word| word == 0) {
                 return Ok(None);
@@ -1228,6 +1270,40 @@ impl CompactReport {
         for source in 0..index.width() {
             if index.source_bytes(source).is_some() {
                 if let Some(hit) = index.chain_hit(source, first, links, lo, hi)? {
+                    hits.push(hit);
+                }
+            }
+        }
+        Ok(hits)
+    }
+}
+
+impl CompactReport {
+    /// Match existential positive terms and universally absent terms.
+    /// All lag windows must be fully observed. Missing intervention
+    /// sources are not evidence of absence.
+    pub fn sources_for_signed_motif(
+        &self,
+        terms: &[SignedEffect],
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<SourceHit>, CompactError> {
+        Self::sources_for_signed_motif_bytes(&self.bytes, terms, lo, hi)
+    }
+
+    /// Validate the complete report before accepting negative evidence.
+    pub fn sources_for_signed_motif_bytes(
+        bytes: &[u8],
+        terms: &[SignedEffect],
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<SourceHit>, CompactError> {
+        let index = SourceIndex::new(bytes)?;
+        validate_signed_motif(index.header, terms, lo, hi)?;
+        let mut hits = Vec::new();
+        for source in 0..index.width() {
+            if index.source_bytes(source).is_some() {
+                if let Some(hit) = index.motif_hit(source, terms.iter().copied(), lo, hi)? {
                     hits.push(hit);
                 }
             }
@@ -1467,6 +1543,48 @@ impl InverseIndex<'_> {
                 let source = word * 64 + bits.trailing_zeros() as usize;
                 bits &= bits - 1;
                 if let Some(hit) = self.source.chain_hit(source, first, links, lo, hi)? {
+                    hits.push(hit);
+                }
+            }
+        }
+        Ok(hits)
+    }
+}
+
+impl InverseIndex<'_> {
+    /// Only positive membership can exclude a source at the prefilter.
+    /// A target present elsewhere may still be absent in the query window.
+    /// Negative-only queries consider every actually observed source.
+    pub fn sources_for_signed_motif(
+        &self,
+        terms: &[SignedEffect],
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<SourceHit>, CompactError> {
+        validate_signed_motif(self.source.header, terms, lo, hi)?;
+        let mut candidates = [0_u64; SOURCE_WORDS];
+        for source in 0..self.source.width() {
+            if self.source.source_bytes(source).is_some() {
+                candidates[source / 64] |= 1_u64 << (source % 64);
+            }
+        }
+        for &term in terms {
+            if let SignedEffect::Present(effect) = term {
+                for (word, mask) in candidates.iter_mut().zip(self.membership(effect.target)) {
+                    *word &= *mask;
+                }
+            }
+        }
+        let mut hits = Vec::new();
+        for (word, membership) in candidates.into_iter().enumerate() {
+            let mut bits = membership;
+            while bits != 0 {
+                let source = word * 64 + bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                if let Some(hit) = self
+                    .source
+                    .motif_hit(source, terms.iter().copied(), lo, hi)?
+                {
                     hits.push(hit);
                 }
             }
@@ -2649,6 +2767,200 @@ mod tests {
                 changed_steps: 1,
                 first_depth: 63,
                 last_depth: 63,
+            }]
+        );
+    }
+
+    fn oracle_signed(steps: &[StepEffect], depth: usize, signed: SignedEffect) -> bool {
+        let term = signed.effect();
+        let any = (term.min_lag..=term.max_lag).any(|lag| {
+            let step = &steps[depth + lag - 1];
+            match term.target {
+                EffectTarget::Coordinate(i) => step.changed.contains(&i),
+                EffectTarget::Readout => step.readout_changed,
+            }
+        });
+        match signed {
+            SignedEffect::Present(_) => any,
+            SignedEffect::Absent(_) => !any,
+        }
+    }
+
+    #[test]
+    fn signed_motif_matches_full_oracle_and_never_invents_missing_sources() {
+        use EffectTarget::{Coordinate, Readout};
+        use SignedEffect::{Absent, Present};
+        let horizon = 7;
+        let mut original = report(65, horizon, vec![]);
+        original.effects.clear();
+        for source in [64, 63, 0] {
+            original.effects.push(SourceEffect {
+                source,
+                steps: (1..=horizon)
+                    .map(|depth| StepEffect {
+                        depth,
+                        changed: match (source, depth) {
+                            (0 | 63, 1 | 3) => vec![1],
+                            (63, 2) => vec![2],
+                            (0, 6) => vec![2],
+                            (64, 2..=4) => (0..65).collect(),
+                            _ => vec![],
+                        },
+                        readout_changed: (depth + source) % 3 == 0,
+                    })
+                    .collect(),
+            });
+        }
+        original.gate_evaluations = 4 * horizon as u64 * 66;
+        let a = ElasticEffect {
+            target: Coordinate(1),
+            min_lag: 0,
+            max_lag: 0,
+        };
+        let b = ElasticEffect {
+            target: Coordinate(2),
+            min_lag: 1,
+            max_lag: 1,
+        };
+        let later_a = ElasticEffect {
+            min_lag: 2,
+            max_lag: 2,
+            ..a
+        };
+        for encoded in [
+            CompactReport::encode(&original).unwrap(),
+            CompactReport::encode_adaptive(&original).unwrap(),
+        ] {
+            let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+            assert_eq!(index.index_bytes(), 10272);
+            let terms = [Present(a), Absent(b), Present(later_a)];
+            let hits = index.sources_for_signed_motif(&terms, 1, 1).unwrap();
+            assert_eq!(
+                hits,
+                vec![SourceHit {
+                    source: 0,
+                    changed_steps: 1,
+                    first_depth: 1,
+                    last_depth: 1,
+                }]
+            );
+            let absent_everywhere = Absent(ElasticEffect {
+                target: Coordinate(2),
+                min_lag: 0,
+                max_lag: 0,
+            });
+            let hits = index
+                .sources_for_signed_motif(&[absent_everywhere], 1, 1)
+                .unwrap();
+            assert_eq!(
+                hits.iter().map(|hit| hit.source).collect::<Vec<_>>(),
+                vec![0, 63, 64]
+            );
+            for target in [Coordinate(2), Readout, Coordinate(64)] {
+                for min_lag in 0..horizon {
+                    for max_lag in min_lag..horizon {
+                        let term = ElasticEffect {
+                            target,
+                            min_lag,
+                            max_lag,
+                        };
+                        let queries: &[&[SignedEffect]] = &[
+                            &[Absent(term)],
+                            &[Present(a), Absent(term)],
+                            &[Absent(a), Present(term)],
+                            &[Absent(a), Absent(term)],
+                            &[Present(term), Absent(term)],
+                            &[Present(a), Present(term)],
+                        ];
+                        for &terms in queries {
+                            for lo in 1..=horizon - max_lag {
+                                for hi in lo..=horizon - max_lag {
+                                    let mut expected = Vec::new();
+                                    for effect in &original.effects {
+                                        let anchors: Vec<_> = (lo..=hi)
+                                            .filter(|&depth| {
+                                                terms.iter().all(|&signed| {
+                                                    oracle_signed(&effect.steps, depth, signed)
+                                                })
+                                            })
+                                            .collect();
+                                        if let Some(&first) = anchors.first() {
+                                            expected.push(SourceHit {
+                                                source: effect.source,
+                                                changed_steps: anchors.len(),
+                                                first_depth: first,
+                                                last_depth: *anchors.last().unwrap(),
+                                            });
+                                        }
+                                    }
+                                    expected.sort_by_key(|hit| hit.source);
+                                    assert_eq!(
+                                        encoded.sources_for_signed_motif(terms, lo, hi).unwrap(),
+                                        expected
+                                    );
+                                    assert_eq!(
+                                        index.sources_for_signed_motif(terms, lo, hi).unwrap(),
+                                        expected
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            assert_eq!(
+                index.sources_for_signed_motif(&[Present(a), Present(b)], 1, 6),
+                index.sources_for_elastic_motif(&[a, b], 1, 6)
+            );
+            assert_eq!(
+                index.sources_for_signed_motif(&[Absent(b)], 1, horizon),
+                Err(CompactError::Step)
+            );
+            assert_eq!(
+                index.sources_for_signed_motif(&[], 1, 1),
+                Err(CompactError::Step)
+            );
+            let invalid_target = Absent(ElasticEffect {
+                target: Coordinate(65),
+                ..a
+            });
+            assert_eq!(
+                index.sources_for_signed_motif(&[invalid_target], 1, 1),
+                Err(CompactError::Step)
+            );
+            let mut invalid = encoded.as_bytes().to_vec();
+            invalid.push(0);
+            assert!(CompactReport::sources_for_signed_motif_bytes(
+                &invalid,
+                &[absent_everywhere],
+                1,
+                1,
+            )
+            .is_err());
+        }
+    }
+
+    #[test]
+    fn negative_interval_crosses_word_boundary_without_padding_hits() {
+        let horizon = 130;
+        let mut original = report(64, horizon, vec![]);
+        for step in &mut original.effects[0].steps {
+            step.changed = if step.depth == 66 { vec![1] } else { vec![] };
+        }
+        let encoded = CompactReport::encode_adaptive(&original).unwrap();
+        let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+        let term = SignedEffect::Absent(ElasticEffect {
+            target: EffectTarget::Coordinate(1),
+            min_lag: 0,
+            max_lag: 2,
+        });
+        assert_eq!(
+            index.sources_for_signed_motif(&[term], 63, 68).unwrap(),
+            vec![SourceHit {
+                source: 63,
+                changed_steps: 3,
+                first_depth: 63,
+                last_depth: 68,
             }]
         );
     }
