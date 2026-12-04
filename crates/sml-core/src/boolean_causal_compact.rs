@@ -1159,6 +1159,13 @@ pub struct TemporalSensitivity {
     pub signatures: Vec<u64>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum JointBitsetMode {
+    Separate,
+    Fused,
+    ZeroMasks,
+}
+
 struct SensitivityScratch {
     atoms: Vec<[u64; DEPTH_WORDS]>,
     derivatives: Vec<[u64; DEPTH_WORDS]>,
@@ -1904,9 +1911,18 @@ impl<'a> HessianScratch<'a> {
         gradient: &mut SensitivityScratch,
         monomials: &[u64],
         window: [u64; DEPTH_WORDS],
+        specialize: bool,
     ) {
         self.pairs.fill([0; DEPTH_WORDS]);
         gradient.derivatives.fill([0; DEPTH_WORDS]);
+        let mut zero_atoms = 0_u64;
+        if specialize {
+            for (i, mask) in gradient.atoms.iter().enumerate() {
+                if mask.iter().all(|&word| word == 0) {
+                    zero_atoms |= 1_u64 << i;
+                }
+            }
+        }
         for &term in monomials {
             let degree = term.count_ones() as usize;
             if degree == 0 {
@@ -1928,6 +1944,64 @@ impl<'a> HessianScratch<'a> {
                     pair[w] ^= active;
                 }
                 continue;
+            }
+            let missing = term & zero_atoms;
+            match missing.count_ones() {
+                0 => {}
+                1 => {
+                    let absent = missing.trailing_zeros() as usize;
+                    let mut ids = [0_usize; MAX_ANF_ATOMS];
+                    let mut count = 0;
+                    let mut bits = term & !missing;
+                    gradient.prefix[0] = window;
+                    while bits != 0 {
+                        let i = bits.trailing_zeros() as usize;
+                        bits &= bits - 1;
+                        ids[count] = i;
+                        gradient.prefix[count + 1] = core::array::from_fn(|w| {
+                            gradient.prefix[count][w] & gradient.atoms[i][w]
+                        });
+                        count += 1;
+                    }
+                    for (d, w) in gradient.derivatives[absent]
+                        .iter_mut()
+                        .zip(gradient.prefix[count])
+                    {
+                        *d ^= w;
+                    }
+                    let mut suffix = window;
+                    for k in (0..count).rev() {
+                        let other = ids[k];
+                        let (first, second) = (absent.min(other), absent.max(other));
+                        let pair = &mut self.pairs[self.layout.slot(pair_offset(first, second))];
+                        for (w, word) in suffix.iter_mut().enumerate() {
+                            pair[w] ^= gradient.prefix[k][w] & *word;
+                            *word &= gradient.atoms[other][w];
+                        }
+                    }
+                    continue;
+                }
+                2 => {
+                    let first = missing.trailing_zeros() as usize;
+                    let second = (u64::BITS - 1 - missing.leading_zeros()) as usize;
+                    let mut product = window;
+                    let mut bits = term & !missing;
+                    while bits != 0 {
+                        let i = bits.trailing_zeros() as usize;
+                        bits &= bits - 1;
+                        for (word, factor) in product.iter_mut().zip(gradient.atoms[i]) {
+                            *word &= factor;
+                        }
+                    }
+                    let pair = &mut self.pairs[self.layout.slot(pair_offset(first, second))];
+                    for (word, value) in pair.iter_mut().zip(product) {
+                        *word ^= value;
+                    }
+                    continue;
+                }
+                // Differentiating at most two factors cannot remove
+                // three identically zero factors from the product.
+                _ => continue,
             }
             let mut ids = [0_usize; MAX_ANF_ATOMS];
             let mut count = 0;
@@ -3111,7 +3185,7 @@ impl SourceIndex<'_> {
         anf: &TemporalAnf,
         lo: usize,
         hi: usize,
-        fused: bool,
+        mode: JointBitsetMode,
     ) -> Result<TemporalDifferentials, CompactError> {
         anf.validate(self.header, lo, hi)?;
         let sources = self.header.count;
@@ -3146,8 +3220,13 @@ impl SourceIndex<'_> {
             }
             self.positive_atom_masks(source, anf, &targets, (lo, hi), &mut gradient.atoms)?;
             let hessian = if let Some(scratch) = &mut workspace.scratch {
-                if fused {
-                    scratch.accumulate_fused(&mut gradient, &anf.monomials, window);
+                if mode != JointBitsetMode::Separate {
+                    scratch.accumulate_fused(
+                        &mut gradient,
+                        &anf.monomials,
+                        window,
+                        mode == JointBitsetMode::ZeroMasks,
+                    );
                 } else {
                     gradient.accumulate(&anf.monomials, window);
                     scratch.atoms.copy_from_slice(&gradient.atoms);
@@ -4637,7 +4716,7 @@ impl InverseIndex<'_> {
         hi: usize,
     ) -> Result<TemporalDifferentials, CompactError> {
         self.source
-            .temporal_differentials_joint_bitset(anf, lo, hi, false)
+            .temporal_differentials_joint_bitset(anf, lo, hi, JointBitsetMode::Separate)
     }
 
     /// Exact joint kernel sharing higher-order monomial products.
@@ -4649,7 +4728,19 @@ impl InverseIndex<'_> {
         hi: usize,
     ) -> Result<TemporalDifferentials, CompactError> {
         self.source
-            .temporal_differentials_joint_bitset(anf, lo, hi, true)
+            .temporal_differentials_joint_bitset(anf, lo, hi, JointBitsetMode::Fused)
+    }
+
+    /// Fused joint kernel with exact zero-mask pruning. An identically
+    /// absent factor may still contribute through a mixed derivative.
+    pub fn temporal_differentials_zero_mask_bitset(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<TemporalDifferentials, CompactError> {
+        self.source
+            .temporal_differentials_joint_bitset(anf, lo, hi, JointBitsetMode::ZeroMasks)
     }
 
     /// A zero first derivative does not imply zero mixed derivatives.
@@ -8308,6 +8399,12 @@ mod tests {
                             .unwrap(),
                         result
                     );
+                    assert_eq!(
+                        index
+                            .temporal_differentials_zero_mask_bitset(&anf, lo, hi)
+                            .unwrap(),
+                        result
+                    );
                     let compressed = index.temporal_differential_runs(&anf, lo, hi).unwrap();
                     let adaptive = index.temporal_differentials_adaptive(&anf, lo, hi).unwrap();
                     assert_eq!(adaptive.hessians, result.hessians);
@@ -9174,6 +9271,39 @@ mod tests {
                 index.temporal_differentials_static(&anf, 1, 10, &policy),
                 Err(CompactError::Step)
             );
+        }
+    }
+
+    #[test]
+    fn zero_mask_specialization_exhaustive_two_anchor_masks() {
+        let terms: Vec<u64> = (0..16).collect();
+        let layout = HessianLayout::new(4, &terms);
+        let mut generic = HessianScratch::new(4, &layout);
+        let mut specialized = HessianScratch::new(4, &layout);
+        let mut g = SensitivityScratch::new(4);
+        let mut h = SensitivityScratch::new(4);
+        let mut window = [0; DEPTH_WORDS];
+        window[0] = 1 << 63;
+        window[1] = 1;
+        for packed in 0..256 {
+            for i in 0..4 {
+                let pattern = (packed >> (2 * i)) & 3;
+                g.atoms[i][0] = if pattern & 1 != 0 { window[0] } else { 0 };
+                g.atoms[i][1] = if pattern & 2 != 0 { window[1] } else { 0 };
+            }
+            h.atoms.copy_from_slice(&g.atoms);
+            // Test every nonempty monomial independently, then the
+            // complete polynomial to exercise XOR cancellation.
+            for term in 1..16 {
+                generic.accumulate_fused(&mut g, &[term], window, false);
+                specialized.accumulate_fused(&mut h, &[term], window, true);
+                assert_eq!(g.derivatives, h.derivatives);
+                assert_eq!(generic.pairs, specialized.pairs);
+            }
+            generic.accumulate_fused(&mut g, &terms, window, false);
+            specialized.accumulate_fused(&mut h, &terms, window, true);
+            assert_eq!(g.derivatives, h.derivatives);
+            assert_eq!(generic.pairs, specialized.pairs);
         }
     }
 
