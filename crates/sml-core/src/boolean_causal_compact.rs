@@ -1595,6 +1595,7 @@ fn retain_predecessors(
 // temporal predicates. Construct only after validating the complete ANF.
 struct AtomTargetIndex {
     coordinates: [u64; MAX_STATE_BITS],
+    requested: [u8; MAX_STATE_BITS / 8],
     readout: u64,
     support: u64,
 }
@@ -1603,6 +1604,7 @@ impl AtomTargetIndex {
     fn new(anf: &TemporalAnf, support: u64) -> Self {
         let mut index = Self {
             coordinates: [0; MAX_STATE_BITS],
+            requested: [0; MAX_STATE_BITS / 8],
             readout: 0,
             support,
         };
@@ -1612,7 +1614,10 @@ impl AtomTargetIndex {
             let bit = 1_u64 << i;
             active &= active - 1;
             match anf.atoms[i].target {
-                EffectTarget::Coordinate(target) => index.coordinates[target] |= bit,
+                EffectTarget::Coordinate(target) => {
+                    index.coordinates[target] |= bit;
+                    index.requested[target / 8] |= 1 << (target % 8);
+                }
                 EffectTarget::Readout => index.readout |= bit,
             }
         }
@@ -1620,10 +1625,24 @@ impl AtomTargetIndex {
     }
 
     fn matching(&self, run: &RunView<'_>, anf: &TemporalAnf) -> u64 {
-        // Sparse runs can dispatch directly from observed coordinates.
-        // For wider sparse payloads and bitmaps, retain the bounded
-        // per-predicate membership path. This is a structural choice,
-        // not an empirically tuned latency threshold.
+        // Intersect encoded bitmaps with the requested coordinate mask.
+        // Byte order is exactly the on-wire order; no alignment assumption.
+        // Keep individual membership for small supports or wide sparse runs.
+        // These dispatch thresholds are structural, not latency-tuned.
+        if let RunPayload::Bitmap(bitmap) = run.payload {
+            if bitmap.len() <= self.support.count_ones() as usize {
+                let mut matching = if run.readout_changed { self.readout } else { 0 };
+                for (j, (&observed, &requested)) in bitmap.iter().zip(&self.requested).enumerate() {
+                    let mut bits = observed & requested;
+                    while bits != 0 {
+                        let coordinate = j * 8 + bits.trailing_zeros() as usize;
+                        bits &= bits - 1;
+                        matching |= self.coordinates[coordinate];
+                    }
+                }
+                return matching;
+            }
+        }
         if let RunPayload::Sparse(indices) = run.payload {
             if indices.len() <= self.support.count_ones() as usize {
                 let mut matching = if run.readout_changed { self.readout } else { 0 };
@@ -5861,6 +5880,68 @@ mod tests {
                             .unwrap()
                     };
                     assert_eq!(masks[i], expected);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bitmap_target_intersection_matches_membership_at_every_width() {
+        for width in [1, 7, 8, 9, 63, 64, 65, 127, 128, 129, 255, 256] {
+            let gates: Vec<_> = (0..64)
+                .map(|i| {
+                    let target = if i == 31 {
+                        EffectTarget::Readout
+                    } else {
+                        EffectTarget::Coordinate((i * 17) % width)
+                    };
+                    TemporalGate::Literal(SignedEffect::Present(ElasticEffect {
+                        target,
+                        min_lag: 0,
+                        max_lag: i,
+                    }))
+                })
+                .collect();
+            let anf = TemporalAnf::compile(&TemporalCircuit::compile(&gates).unwrap()).unwrap();
+            assert_eq!(anf.atoms().len(), 64);
+            for support in [0, 1, 1_u64 << 63, 0x5555_5555_5555_5555, u64::MAX] {
+                let targets = AtomTargetIndex::new(&anf, support);
+                for pattern in 0..5 {
+                    let coordinates: Vec<_> = (0..width)
+                        .filter(|&i| match pattern {
+                            0 => false,
+                            1 => i == width - 1,
+                            2 => i % 7 == 0,
+                            3 => i % 3 != 0,
+                            _ => true,
+                        })
+                        .collect();
+                    let mut bitmap = vec![0_u8; width.div_ceil(8)];
+                    for &coordinate in &coordinates {
+                        bitmap[coordinate / 8] |= 1 << (coordinate % 8);
+                    }
+                    for readout_changed in [false, true] {
+                        let run = RunView {
+                            offset: 0,
+                            source: 0,
+                            depth: 1,
+                            len: 1,
+                            readout_changed,
+                            payload: RunPayload::Bitmap(&bitmap),
+                        };
+                        let expected =
+                            anf.atoms()
+                                .iter()
+                                .enumerate()
+                                .fold(0_u64, |matching, (i, atom)| {
+                                    let present = match atom.target {
+                                        EffectTarget::Coordinate(c) => coordinates.contains(&c),
+                                        EffectTarget::Readout => readout_changed,
+                                    };
+                                    matching | ((support & (1_u64 << i)) * u64::from(present))
+                                });
+                        assert_eq!(targets.matching(&run, &anf), expected);
+                    }
                 }
             }
         }
