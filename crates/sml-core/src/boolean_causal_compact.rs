@@ -1915,9 +1915,7 @@ impl InverseIndex<'_> {
                 TemporalGate::Constant(true)
                 | TemporalGate::Not(_)
                 | TemporalGate::Literal(SignedEffect::Absent(_)) => observed,
-                TemporalGate::Literal(SignedEffect::Present(term)) => {
-                    *self.membership(term.target)
-                }
+                TemporalGate::Literal(SignedEffect::Present(term)) => *self.membership(term.target),
                 TemporalGate::And(a, b) => {
                     core::array::from_fn(|w| possible[a][w] & possible[b][w])
                 }
@@ -1935,7 +1933,10 @@ impl InverseIndex<'_> {
             while bits != 0 {
                 let source = word * 64 + bits.trailing_zeros() as usize;
                 bits &= bits - 1;
-                if let Some(hit) = self.source.circuit_hit(source, circuit, lo, hi, &mut scratch)? {
+                if let Some(hit) = self
+                    .source
+                    .circuit_hit(source, circuit, lo, hi, &mut scratch)?
+                {
                     hits.push(hit);
                 }
             }
@@ -3601,9 +3602,7 @@ mod tests {
             );
             let mut invalid = encoded.as_bytes().to_vec();
             invalid.push(0);
-            assert!(
-                CompactReport::sources_for_circuit_bytes(&invalid, &tautology, 1, 1).is_err()
-            );
+            assert!(CompactReport::sources_for_circuit_bytes(&invalid, &tautology, 1, 1).is_err());
         }
     }
 
@@ -3611,10 +3610,7 @@ mod tests {
     fn temporal_circuit_rejects_invalid_graphs_before_execution() {
         use TemporalGate::{And, Constant, Not};
         assert_eq!(TemporalCircuit::compile(&[]), Err(CompactError::Step));
-        assert_eq!(
-            TemporalCircuit::compile(&[Not(0)]),
-            Err(CompactError::Step)
-        );
+        assert_eq!(TemporalCircuit::compile(&[Not(0)]), Err(CompactError::Step));
         assert_eq!(
             TemporalCircuit::compile(&[Constant(true), And(0, 2)]),
             Err(CompactError::Step)
@@ -3624,7 +3620,10 @@ mod tests {
             Err(CompactError::Step)
         );
         let excessive = vec![Constant(true); MAX_TEMPORAL_GATES + 1];
-        assert_eq!(TemporalCircuit::compile(&excessive), Err(CompactError::Budget));
+        assert_eq!(
+            TemporalCircuit::compile(&excessive),
+            Err(CompactError::Budget)
+        );
         let admitted = vec![Constant(true); MAX_TEMPORAL_GATES];
         assert_eq!(TemporalCircuit::compile(&admitted).unwrap().gate_count(), 1);
     }
