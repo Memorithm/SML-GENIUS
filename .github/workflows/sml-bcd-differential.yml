@@ -6,6 +6,7 @@ on:
       - 'research/sml-bcd-*'
     paths:
       - 'crates/sml-core/examples/boolean_causal_differential.rs'
+      - 'crates/sml-core/src/boolean_causal_compact.rs'
       - '.github/workflows/sml-bcd-differential.yml'
 permissions:
   contents: read
