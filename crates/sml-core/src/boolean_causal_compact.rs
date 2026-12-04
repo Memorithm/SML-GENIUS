@@ -4,6 +4,7 @@ use crate::boolean_causal_intervention::{
 };
 
 const MAGIC: &[u8; 4] = b"BCD1";
+const ADAPTIVE_MAGIC: &[u8; 4] = b"BCD2";
 const HEADER: usize = 10;
 const MAX_BYTES: usize = HEADER + MAX_STATE_BITS * (1 + MAX_HORIZON * 35);
 
@@ -128,6 +129,64 @@ impl CompactReport {
         Ok(Self { bytes })
     }
 
+    /// BCD2 elides the run length for isolated steps. Repeated runs
+    /// retain the same cost as BCD1. Legacy encoding remains available.
+    pub fn encode_adaptive(report: &InterventionReport) -> Result<Self, CompactError> {
+        Self::encode(report)?.into_adaptive()
+    }
+
+    /// Convert trusted compact output without expanding the full report.
+    /// This temporarily retains both encoded byte vectors.
+    pub fn into_adaptive(self) -> Result<Self, CompactError> {
+        if self.bytes.starts_with(ADAPTIVE_MAGIC) {
+            return Ok(self);
+        }
+        let mut r = Reader {
+            bytes: &self.bytes,
+            at: 0,
+        };
+        if r.take(4)? != MAGIC {
+            return Err(CompactError::Encoding);
+        }
+        let width = r.u16()?;
+        let horizon = r.u16()?;
+        let count = r.u16()?;
+        logical_cost(width, horizon, count)?;
+        let mut bytes = ADAPTIVE_MAGIC.to_vec();
+        put_u16(&mut bytes, width);
+        put_u16(&mut bytes, horizon);
+        put_u16(&mut bytes, count);
+        for _ in 0..count {
+            bytes.push(r.byte()?);
+            let mut steps = 0;
+            while steps < horizon {
+                let run = r.u16()?;
+                let tag = r.byte()?;
+                if run == 0 || run > horizon - steps || tag > 3 {
+                    return Err(CompactError::Encoding);
+                }
+                if run == 1 {
+                    bytes.push(tag);
+                } else {
+                    bytes.push(tag | 4);
+                    put_u16(&mut bytes, run);
+                }
+                if tag & 2 == 0 {
+                    let n = r.byte()?;
+                    bytes.push(n);
+                    bytes.extend_from_slice(r.take(usize::from(n))?);
+                } else {
+                    bytes.extend_from_slice(r.take(width.div_ceil(8))?);
+                }
+                steps += run;
+            }
+        }
+        if r.at != self.bytes.len() {
+            return Err(CompactError::Encoding);
+        }
+        Ok(Self { bytes })
+    }
+
     pub fn as_bytes(&self) -> &[u8] {
         &self.bytes
     }
@@ -148,7 +207,9 @@ impl CompactReport {
             return Err(CompactError::Encoding);
         }
         let mut r = Reader { bytes, at: 0 };
-        if r.take(4)? != MAGIC {
+        let magic = r.take(4)?;
+        let adaptive = magic == ADAPTIVE_MAGIC;
+        if !adaptive && magic != MAGIC {
             return Err(CompactError::Encoding);
         }
         let width = r.u16()?;
@@ -166,11 +227,26 @@ impl CompactReport {
             seen[source] = true;
             let mut steps = Vec::with_capacity(horizon);
             while steps.len() < horizon {
-                let run = r.u16()?;
+                let (run, tag) = if adaptive {
+                    let tag = r.byte()?;
+                    if tag > 7 {
+                        return Err(CompactError::Encoding);
+                    }
+                    if tag & 4 != 0 {
+                        let run = r.u16()?;
+                        if run < 2 {
+                            return Err(CompactError::Encoding);
+                        }
+                        (run, tag & 3)
+                    } else {
+                        (1, tag)
+                    }
+                } else {
+                    (r.u16()?, r.byte()?)
+                };
                 if run == 0 || run > horizon - steps.len() {
                     return Err(CompactError::Encoding);
                 }
-                let tag = r.byte()?;
                 let changed: Vec<usize> = match tag {
                     0 | 1 => {
                         let n = usize::from(r.byte()?);
@@ -423,6 +499,62 @@ mod tests {
         invalid = original;
         invalid.gate_evaluations += 1;
         assert_eq!(CompactReport::encode(&invalid), Err(CompactError::Budget));
+    }
+
+    #[test]
+    fn adaptive_never_exceeds_legacy_or_declared_raw_size() {
+        for width in [1, 7, 8, 9, 63, 64, 65, 255, 256] {
+            for horizon in [1, 2, 17, 128] {
+                for pattern in 0..4 {
+                    let mut original = report(width, horizon, vec![]);
+                    for step in &mut original.effects[0].steps {
+                        step.changed = match pattern {
+                            0 => vec![],
+                            1 => vec![step.depth % width],
+                            2 => (0..width).filter(|i| (i + step.depth) % 3 != 0).collect(),
+                            _ => vec![width - 1],
+                        };
+                        step.readout_changed = pattern == 1 && step.depth % 2 == 0;
+                    }
+                    let legacy = CompactReport::encode(&original).unwrap();
+                    let adaptive = CompactReport::encode_adaptive(&original).unwrap();
+                    let raw = 11
+                        + original.effects[0]
+                            .steps
+                            .iter()
+                            .map(|s| 3 + s.changed.len())
+                            .sum::<usize>();
+                    assert!(adaptive.as_bytes().len() <= raw);
+                    assert!(adaptive.as_bytes().len() <= legacy.as_bytes().len());
+                    assert_eq!(adaptive.decode().unwrap(), original);
+                    assert_eq!(legacy.decode().unwrap(), original);
+                    assert_eq!(legacy.into_adaptive().unwrap(), adaptive);
+                    assert_eq!(adaptive.clone().into_adaptive().unwrap(), adaptive);
+                    for end in [0, 4, 9, adaptive.as_bytes().len() - 1] {
+                        assert!(CompactReport::decode_bytes(&adaptive.as_bytes()[..end]).is_err());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn adaptive_rejects_bad_tags_and_nonpositive_or_single_runs() {
+        let compact = CompactReport::encode_adaptive(&report(9, 2, vec![1])).unwrap();
+        let mut bytes = compact.as_bytes().to_vec();
+        bytes[11] = 8;
+        assert_eq!(
+            CompactReport::decode_bytes(&bytes),
+            Err(CompactError::Encoding)
+        );
+        for count in [0, 1, 3] {
+            let mut bytes = compact.as_bytes().to_vec();
+            bytes[12] = count;
+            assert_eq!(
+                CompactReport::decode_bytes(&bytes),
+                Err(CompactError::Encoding)
+            );
+        }
     }
 
     #[test]
