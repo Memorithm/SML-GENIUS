@@ -2895,9 +2895,7 @@ mod tests {
                                     }
                                     expected.sort_by_key(|hit| hit.source);
                                     assert_eq!(
-                                        encoded
-                                            .sources_for_signed_motif(terms, lo, hi)
-                                            .unwrap(),
+                                        encoded.sources_for_signed_motif(terms, lo, hi).unwrap(),
                                         expected
                                     );
                                     assert_eq!(
@@ -2932,15 +2930,13 @@ mod tests {
             );
             let mut invalid = encoded.as_bytes().to_vec();
             invalid.push(0);
-            assert!(
-                CompactReport::sources_for_signed_motif_bytes(
-                    &invalid,
-                    &[absent_everywhere],
-                    1,
-                    1,
-                )
-                .is_err()
-            );
+            assert!(CompactReport::sources_for_signed_motif_bytes(
+                &invalid,
+                &[absent_everywhere],
+                1,
+                1,
+            )
+            .is_err());
         }
     }
 
