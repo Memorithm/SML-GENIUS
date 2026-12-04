@@ -1614,6 +1614,33 @@ impl SourceIndex<'_> {
             .filter(|&source| self.source_bytes(source).is_some())
             .count();
         admit_hessian(&anf.monomials, sources)?;
+        // For degree <= 2 the strict upper triangle is exactly the
+        // quadratic coefficients. Validation and the observed source
+        // universe still apply, but no temporal predicate masks are read.
+        if anf.degree().unwrap_or(0) <= 2 {
+            let mut interactions: Vec<_> = anf
+                .monomials
+                .iter()
+                .copied()
+                .filter(|term| term.count_ones() == 2)
+                .map(|term| TemporalInteraction {
+                    first_atom: term.trailing_zeros() as usize,
+                    second_atom: (u64::BITS - 1 - term.leading_zeros()) as usize,
+                    changed_steps: hi - lo + 1,
+                    first_depth: lo,
+                    last_depth: hi,
+                })
+                .collect();
+            // The general kernel emits in strict triangular order.
+            interactions.sort_unstable_by_key(|pair| (pair.second_atom, pair.first_atom));
+            return Ok((0..self.width())
+                .filter(|&source| self.source_bytes(source).is_some())
+                .map(|source| TemporalHessian {
+                    source,
+                    interactions: interactions.clone(),
+                })
+                .collect());
+        }
         let mut scratch = HessianScratch::new(anf.atoms.len());
         let mut window = [0_u64; DEPTH_WORDS];
         mark_depths(&mut window, lo, hi);
@@ -4910,6 +4937,110 @@ mod tests {
                 }],
             }]
         );
+    }
+
+    #[test]
+    fn quadratic_hessian_is_exact_independent_of_context() {
+        use EffectTarget::Coordinate;
+        use SignedEffect::{Absent, Present};
+        use TemporalGate::{And, Constant, Literal, Xor};
+        let literal = |i| ElasticEffect {
+            target: Coordinate(i),
+            min_lag: 0,
+            max_lag: 2,
+        };
+        let a = Literal(Present(literal(0)));
+        let b = Literal(Absent(literal(1)));
+        let c = Literal(Present(literal(63)));
+        let input = [
+            a,
+            b,
+            c,
+            And(0, 1),
+            And(0, 2),
+            And(1, 2),
+            Xor(3, 4),
+            Xor(6, 5),
+            Xor(7, 0),
+        ];
+        let anf = TemporalAnf::compile(&TemporalCircuit::compile(&input).unwrap()).unwrap();
+        assert_eq!(anf.degree(), Some(2));
+        let mut original = report(64, 130, vec![]);
+        original.effects.push(SourceEffect {
+            source: 0,
+            steps: (1..=130)
+                .map(|depth| StepEffect {
+                    depth,
+                    changed: vec![depth % 64],
+                    readout_changed: depth % 2 == 0,
+                })
+                .collect(),
+        });
+        original.gate_evaluations = 3 * 130 * 65;
+        for encoded in [
+            CompactReport::encode(&original).unwrap(),
+            CompactReport::encode_adaptive(&original).unwrap(),
+        ] {
+            let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+            for (lo, hi) in [(1, 1), (63, 65), (1, 128), (128, 128)] {
+                let mut expected = Vec::new();
+                for source in [0, 63] {
+                    let interactions = [(0, 1), (0, 2), (1, 2)]
+                        .into_iter()
+                        .map(|(first_atom, second_atom)| TemporalInteraction {
+                            first_atom,
+                            second_atom,
+                            changed_steps: hi - lo + 1,
+                            first_depth: lo,
+                            last_depth: hi,
+                        })
+                        .collect();
+                    expected.push(TemporalHessian {
+                        source,
+                        interactions,
+                    });
+                }
+                assert_eq!(index.temporal_hessians(&anf, lo, hi).unwrap(), expected);
+                assert_eq!(encoded.temporal_hessians(&anf, lo, hi).unwrap(), expected);
+                for profile in &expected {
+                    for pair in &profile.interactions {
+                        let derivative = anf
+                            .derivative(&[pair.first_atom, pair.second_atom])
+                            .unwrap();
+                        let hits = index.sources_for_anf(&derivative, lo, hi).unwrap();
+                        assert!(hits.contains(&SourceHit {
+                            source: profile.source,
+                            changed_steps: pair.changed_steps,
+                            first_depth: pair.first_depth,
+                            last_depth: pair.last_depth,
+                        }));
+                    }
+                }
+            }
+            // Even canceled predicates must retain their horizon validation.
+            let zero =
+                TemporalAnf::compile(&TemporalCircuit::compile(&[a, Xor(0, 0)]).unwrap()).unwrap();
+            assert_eq!(
+                index.temporal_hessians(&zero, 1, 130),
+                Err(CompactError::Step)
+            );
+            let constant =
+                TemporalAnf::compile(&TemporalCircuit::compile(&[Constant(true)]).unwrap())
+                    .unwrap();
+            assert_eq!(
+                index.temporal_hessians(&constant, 1, 130).unwrap(),
+                vec![
+                    TemporalHessian {
+                        source: 0,
+                        interactions: vec![],
+                    },
+                    TemporalHessian {
+                        source: 63,
+                        interactions: vec![],
+                    },
+                ]
+            );
+        }
     }
 
     #[test]
