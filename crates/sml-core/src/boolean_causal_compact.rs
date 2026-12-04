@@ -141,7 +141,10 @@ impl CompactReport {
         if self.bytes.starts_with(ADAPTIVE_MAGIC) {
             return Ok(self);
         }
-        let mut r = Reader { bytes: &self.bytes, at: 0 };
+        let mut r = Reader {
+            bytes: &self.bytes,
+            at: 0,
+        };
         if r.take(4)? != MAGIC {
             return Err(CompactError::Encoding);
         }
@@ -515,8 +518,12 @@ mod tests {
                     }
                     let legacy = CompactReport::encode(&original).unwrap();
                     let adaptive = CompactReport::encode_adaptive(&original).unwrap();
-                    let raw = 11 + original.effects[0].steps.iter()
-                        .map(|s| 3 + s.changed.len()).sum::<usize>();
+                    let raw = 11
+                        + original.effects[0]
+                            .steps
+                            .iter()
+                            .map(|s| 3 + s.changed.len())
+                            .sum::<usize>();
                     assert!(adaptive.as_bytes().len() <= raw);
                     assert!(adaptive.as_bytes().len() <= legacy.as_bytes().len());
                     assert_eq!(adaptive.decode().unwrap(), original);
@@ -536,11 +543,17 @@ mod tests {
         let compact = CompactReport::encode_adaptive(&report(9, 2, vec![1])).unwrap();
         let mut bytes = compact.as_bytes().to_vec();
         bytes[11] = 8;
-        assert_eq!(CompactReport::decode_bytes(&bytes), Err(CompactError::Encoding));
+        assert_eq!(
+            CompactReport::decode_bytes(&bytes),
+            Err(CompactError::Encoding)
+        );
         for count in [0, 1, 3] {
             let mut bytes = compact.as_bytes().to_vec();
             bytes[12] = count;
-            assert_eq!(CompactReport::decode_bytes(&bytes), Err(CompactError::Encoding));
+            assert_eq!(
+                CompactReport::decode_bytes(&bytes),
+                Err(CompactError::Encoding)
+            );
         }
     }
 
