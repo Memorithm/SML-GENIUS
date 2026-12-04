@@ -256,7 +256,11 @@ impl LaneWriter {
         self.run_offset = Some(self.bytes.len());
         put_u16(&mut self.bytes, run);
         let bitmap_len = width.div_ceil(8);
-        let count = self.current.iter().map(|b| b.count_ones() as usize).sum::<usize>();
+        let count = self
+            .current
+            .iter()
+            .map(|b| b.count_ones() as usize)
+            .sum::<usize>();
         let tag = u8::from(self.readout);
         if count < bitmap_len {
             self.bytes.push(tag);
@@ -291,12 +295,17 @@ impl StreamingBuilder {
         put_u16(&mut bytes, width);
         put_u16(&mut bytes, horizon);
         put_u16(&mut bytes, count);
-        Self { width, bytes, lanes: Vec::new() }
+        Self {
+            width,
+            bytes,
+            lanes: Vec::new(),
+        }
     }
 
     pub(super) fn begin_batch(&mut self, sources: &[usize]) {
         debug_assert!(self.lanes.is_empty());
-        self.lanes.extend(sources.iter().map(|&s| LaneWriter::new(s)));
+        self.lanes
+            .extend(sources.iter().map(|&s| LaneWriter::new(s)));
     }
 
     pub(super) fn begin_step(&mut self) {
