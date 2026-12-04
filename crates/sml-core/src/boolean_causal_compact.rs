@@ -771,6 +771,21 @@ fn validate_query(
     Ok(())
 }
 
+fn validate_joint_query(
+    header: ReportHeader,
+    targets: &[EffectTarget],
+    lo: usize,
+    hi: usize,
+) -> Result<(), CompactError> {
+    if targets.is_empty() {
+        return Err(CompactError::Step);
+    }
+    for &target in targets {
+        validate_query(header, target, lo, hi)?;
+    }
+    Ok(())
+}
+
 impl RunView<'_> {
     fn has_effect(&self, target: EffectTarget) -> bool {
         match target {
@@ -789,9 +804,19 @@ impl RunView<'_> {
         hi: usize,
         hit: &mut Option<SourceHit>,
     ) {
+        self.accumulate_joint_hit(core::slice::from_ref(&target), lo, hi, hit);
+    }
+
+    fn accumulate_joint_hit(
+        &self,
+        targets: &[EffectTarget],
+        lo: usize,
+        hi: usize,
+        hit: &mut Option<SourceHit>,
+    ) {
         let start = lo.max(self.depth);
         let end = hi.min(self.depth + self.len - 1);
-        if start > end || !self.has_effect(target) {
+        if start > end || !targets.iter().all(|&target| self.has_effect(target)) {
             return;
         }
         let entry = hit.get_or_insert(SourceHit {
@@ -828,6 +853,33 @@ impl CompactReport {
         let mut hits = [None; MAX_STATE_BITS];
         walk_runs(reader, header, |run| {
             run.accumulate_hit(target, lo, hi, &mut hits[run.source]);
+        })?;
+        Ok(hits.into_iter().flatten().collect())
+    }
+
+    /// Sources that affect every requested target in the same cycle.
+    /// The empty conjunction is rejected; repeated targets are idempotent.
+    pub fn sources_for_all(
+        &self,
+        targets: &[EffectTarget],
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<SourceHit>, CompactError> {
+        Self::sources_for_all_bytes(&self.bytes, targets, lo, hi)
+    }
+
+    /// Linear oracle that validates the entire encoded report.
+    pub fn sources_for_all_bytes(
+        bytes: &[u8],
+        targets: &[EffectTarget],
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<SourceHit>, CompactError> {
+        let (reader, header) = read_header(bytes)?;
+        validate_joint_query(header, targets, lo, hi)?;
+        let mut hits = [None; MAX_STATE_BITS];
+        walk_runs(reader, header, |run| {
+            run.accumulate_joint_hit(targets, lo, hi, &mut hits[run.source]);
         })?;
         Ok(hits.into_iter().flatten().collect())
     }
@@ -904,6 +956,26 @@ impl<'a> InverseIndex<'a> {
             .sum())
     }
 
+    fn joint_membership(&self, targets: &[EffectTarget]) -> [u64; SOURCE_WORDS] {
+        let mut words = *self.membership(targets[0]);
+        for &target in &targets[1..] {
+            for (word, mask) in words.iter_mut().zip(self.membership(target)) {
+                *word &= *mask;
+            }
+        }
+        words
+    }
+
+    /// Whole-horizon intersection size, an upper bound on synchronous hits.
+    pub fn joint_candidate_count(&self, targets: &[EffectTarget]) -> Result<usize, CompactError> {
+        validate_joint_query(self.source.header, targets, 1, self.source.header.horizon)?;
+        Ok(self
+            .joint_membership(targets)
+            .iter()
+            .map(|w| w.count_ones() as usize)
+            .sum())
+    }
+
     /// Read only sources known to affect the target somewhere, then
     /// confirm each hit in the requested interval using the shared parser.
     pub fn sources_for(
@@ -912,10 +984,21 @@ impl<'a> InverseIndex<'a> {
         lo: usize,
         hi: usize,
     ) -> Result<Vec<SourceHit>, CompactError> {
+        self.sources_for_all(core::slice::from_ref(&target), lo, hi)
+    }
+
+    /// Intersect whole-horizon membership, then verify synchronous effects.
+    /// Membership alone never establishes co-occurrence.
+    pub fn sources_for_all(
+        &self,
+        targets: &[EffectTarget],
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<SourceHit>, CompactError> {
         let header = self.source.header;
-        validate_query(header, target, lo, hi)?;
+        validate_joint_query(header, targets, lo, hi)?;
         let mut hits = Vec::new();
-        for (word, &membership) in self.membership(target).iter().enumerate() {
+        for (word, &membership) in self.joint_membership(targets).iter().enumerate() {
             let mut bits = membership;
             while bits != 0 {
                 let source = word * 64 + bits.trailing_zeros() as usize;
@@ -927,7 +1010,7 @@ impl<'a> InverseIndex<'a> {
                 };
                 let mut hit = None;
                 walk_window(&mut reader, header, source, 1, hi, |run| {
-                    run.accumulate_hit(target, lo, hi, &mut hit);
+                    run.accumulate_joint_hit(targets, lo, hi, &mut hit);
                 })?;
                 if let Some(hit) = hit {
                     hits.push(hit);
@@ -1506,6 +1589,104 @@ mod tests {
                     .is_err()
             );
             assert!(InverseIndex::new(&invalid[..invalid.len() - 2]).is_err());
+        }
+    }
+
+    #[test]
+    fn joint_inverse_requires_same_cycle_in_both_formats() {
+        use EffectTarget::{Coordinate, Readout};
+        let horizon = 9;
+        let mut original = report(256, horizon, vec![]);
+        original.effects.clear();
+        for source in [255, 64, 63, 0] {
+            original.effects.push(SourceEffect {
+                source,
+                steps: (1..=horizon)
+                    .map(|depth| StepEffect {
+                        depth,
+                        changed: match (source, depth) {
+                            (0, 1..=4) => vec![1],
+                            (0, _) => vec![2],
+                            (63, 3..=6) => vec![1, 2],
+                            (64, 2..=7) => (0..256).collect(),
+                            (255, _) => vec![1, 2],
+                            _ => vec![],
+                        },
+                        readout_changed: depth % 2 == 0 && source != 255,
+                    })
+                    .collect(),
+            });
+        }
+        original.gate_evaluations = 5 * horizon as u64 * 257;
+        let queries: &[&[EffectTarget]] = &[
+            &[Coordinate(1), Coordinate(2)],
+            &[Coordinate(1), Coordinate(2), Readout],
+            &[Readout, Coordinate(255)],
+            &[Coordinate(1), Coordinate(1)],
+            &[Coordinate(0), Coordinate(254)],
+            &[Coordinate(1), Coordinate(2), Coordinate(255), Readout],
+        ];
+        for encoded in [
+            CompactReport::encode(&original).unwrap(),
+            CompactReport::encode_adaptive(&original).unwrap(),
+        ] {
+            let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+            assert_eq!(index.index_bytes(), 10272);
+            assert_eq!(index.joint_candidate_count(queries[0]).unwrap(), 4);
+            let hits = index.sources_for_all(queries[0], 1, horizon).unwrap();
+            assert_eq!(
+                hits.iter().map(|hit| hit.source).collect::<Vec<_>>(),
+                vec![63, 64, 255]
+            );
+            for &targets in queries {
+                let candidates = index.joint_candidate_count(targets).unwrap();
+                for lo in 1..=horizon {
+                    for hi in lo..=horizon {
+                        let mut expected = Vec::new();
+                        for effect in &original.effects {
+                            let steps: Vec<_> = effect.steps[lo - 1..hi]
+                                .iter()
+                                .filter(|s| {
+                                    targets.iter().all(|target| match target {
+                                        Coordinate(i) => s.changed.contains(i),
+                                        Readout => s.readout_changed,
+                                    })
+                                })
+                                .collect();
+                            if let Some(first) = steps.first() {
+                                expected.push(SourceHit {
+                                    source: effect.source,
+                                    changed_steps: steps.len(),
+                                    first_depth: first.depth,
+                                    last_depth: steps.last().unwrap().depth,
+                                });
+                            }
+                        }
+                        expected.sort_by_key(|hit| hit.source);
+                        assert!(expected.len() <= candidates);
+                        assert_eq!(encoded.sources_for_all(targets, lo, hi).unwrap(), expected);
+                        assert_eq!(index.sources_for_all(targets, lo, hi).unwrap(), expected);
+                    }
+                }
+            }
+            assert_eq!(
+                index.sources_for_all(&[], 1, horizon),
+                Err(CompactError::Step)
+            );
+            assert_eq!(index.joint_candidate_count(&[]), Err(CompactError::Step));
+            assert_eq!(
+                index.sources_for_all(&[Coordinate(1), Coordinate(256)], 1, horizon),
+                Err(CompactError::Step)
+            );
+            assert_eq!(
+                index.sources_for_all(queries[0], 0, horizon),
+                Err(CompactError::Step)
+            );
+            let mut invalid = encoded.as_bytes().to_vec();
+            invalid.push(0);
+            assert!(
+                CompactReport::sources_for_all_bytes(&invalid, queries[0], 1, horizon).is_err()
+            );
         }
     }
 
