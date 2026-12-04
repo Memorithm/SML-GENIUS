@@ -709,19 +709,31 @@ fn gradient_consumption_panel() {
                             {
                                 use sml_core::boolean_causal_compact::TemporalGradientPayload;
                                 let expected = oracle(&report, &anf, &terms, &queries, lo, hi);
-                                let output = index.temporal_differentials_adaptive(&anf, lo, hi).unwrap();
+                                let output =
+                                    index.temporal_differentials_adaptive(&anf, lo, hi).unwrap();
                                 let profiles = &output.sensitivities;
-                                let payload_bytes: usize = profiles.iter().map(|p| p.payload.payload_bytes()).sum();
+                                let payload_bytes: usize =
+                                    profiles.iter().map(|p| p.payload.payload_bytes()).sum();
                                 let expanded = || {
-                                    let dense = profiles.iter().map(|p| {
-                                        let signatures = match &p.payload {
-                                            TemporalGradientPayload::Dense(v) => v.clone(),
-                                            TemporalGradientPayload::Runs(runs) => runs.iter()
-                                                .flat_map(|r| std::iter::repeat_n(r.signature, r.len))
-                                                .collect(),
-                                        };
-                                        TemporalSensitivity { source: p.source, lo: p.lo, signatures }
-                                    }).collect();
+                                    let dense = profiles
+                                        .iter()
+                                        .map(|p| {
+                                            let signatures = match &p.payload {
+                                                TemporalGradientPayload::Dense(v) => v.clone(),
+                                                TemporalGradientPayload::Runs(runs) => runs
+                                                    .iter()
+                                                    .flat_map(|r| {
+                                                        std::iter::repeat_n(r.signature, r.len)
+                                                    })
+                                                    .collect(),
+                                            };
+                                            TemporalSensitivity {
+                                                source: p.source,
+                                                lo: p.lo,
+                                                signatures,
+                                            }
+                                        })
+                                        .collect();
                                     sensitivity_summaries(n, dense)
                                 };
                                 let direct = || {
