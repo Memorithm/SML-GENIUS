@@ -108,6 +108,7 @@ enum RunPayload<'a> {
 }
 
 struct RunView<'a> {
+    offset: usize,
     source: usize,
     depth: usize,
     len: usize,
@@ -162,14 +163,91 @@ fn read_header(bytes: &[u8]) -> Result<(Reader<'_>, ReportHeader), CompactError>
     ))
 }
 
-// One parser for full reconstruction and selective analysis. No run
-// expansion or allocation occurs here; the visitor receives borrowed payloads.
-fn walk_runs(
-    mut r: Reader<'_>,
+// Shared parser: validate one source's complete run sequence.
+fn walk_source<'a>(
+    r: &mut Reader<'a>,
     header: ReportHeader,
-    mut visit: impl FnMut(RunView<'_>),
+    source: usize,
+    visit: impl FnMut(RunView<'a>),
+) -> Result<(), CompactError> {
+    walk_window(r, header, source, 1, header.horizon, visit)
+}
+
+// Start only at a validated run boundary. The original horizon still
+// bounds each run, even when the requested interval ends inside it.
+fn walk_window<'a>(
+    r: &mut Reader<'a>,
+    header: ReportHeader,
+    source: usize,
+    start_depth: usize,
+    last_depth: usize,
+    mut visit: impl FnMut(RunView<'a>),
 ) -> Result<(), CompactError> {
     let bitmap_len = header.width.div_ceil(8);
+    let mut steps = start_depth - 1;
+    while steps < last_depth {
+        let offset = r.at;
+        let (len, tag) = if header.adaptive {
+            let tag = r.byte()?;
+            if tag > 7 {
+                return Err(CompactError::Encoding);
+            }
+            if tag & 4 != 0 {
+                let len = r.u16()?;
+                if len < 2 {
+                    return Err(CompactError::Encoding);
+                }
+                (len, tag & 3)
+            } else {
+                (1, tag)
+            }
+        } else {
+            (r.u16()?, r.byte()?)
+        };
+        if len == 0 || len > header.horizon - steps {
+            return Err(CompactError::Encoding);
+        }
+        let payload = match tag {
+            0 | 1 => {
+                let n = usize::from(r.byte()?);
+                let indices = r.take(n)?;
+                if indices.iter().any(|&i| usize::from(i) >= header.width)
+                    || indices.windows(2).any(|p| p[0] >= p[1])
+                {
+                    return Err(CompactError::Step);
+                }
+                RunPayload::Sparse(indices)
+            }
+            2 | 3 => {
+                let bitmap = r.take(bitmap_len)?;
+                if header.width % 8 != 0 && bitmap[bitmap_len - 1] >> (header.width % 8) != 0 {
+                    return Err(CompactError::Encoding);
+                }
+                RunPayload::Bitmap(bitmap)
+            }
+            _ => return Err(CompactError::Encoding),
+        };
+        visit(RunView {
+            offset,
+            source,
+            depth: steps + 1,
+            len,
+            readout_changed: tag & 1 != 0,
+            payload,
+        });
+        steps += len;
+    }
+    Ok(())
+}
+
+// The offset callback is internal. No index is published until the
+// complete report, including the suffix, has passed validation.
+fn walk_sources<'a>(
+    mut r: Reader<'a>,
+    header: ReportHeader,
+    mut visit: impl FnMut(RunView<'a>),
+    mut offset: impl FnMut(usize, usize, usize),
+) -> Result<(), CompactError> {
     let mut seen = [false; MAX_STATE_BITS];
     for _ in 0..header.count {
         let source = usize::from(r.byte()?);
@@ -177,62 +255,22 @@ fn walk_runs(
             return Err(CompactError::Source);
         }
         seen[source] = true;
-        let mut steps = 0;
-        while steps < header.horizon {
-            let (len, tag) = if header.adaptive {
-                let tag = r.byte()?;
-                if tag > 7 {
-                    return Err(CompactError::Encoding);
-                }
-                if tag & 4 != 0 {
-                    let len = r.u16()?;
-                    if len < 2 {
-                        return Err(CompactError::Encoding);
-                    }
-                    (len, tag & 3)
-                } else {
-                    (1, tag)
-                }
-            } else {
-                (r.u16()?, r.byte()?)
-            };
-            if len == 0 || len > header.horizon - steps {
-                return Err(CompactError::Encoding);
-            }
-            let payload = match tag {
-                0 | 1 => {
-                    let n = usize::from(r.byte()?);
-                    let indices = r.take(n)?;
-                    if indices.iter().any(|&i| usize::from(i) >= header.width)
-                        || indices.windows(2).any(|p| p[0] >= p[1])
-                    {
-                        return Err(CompactError::Step);
-                    }
-                    RunPayload::Sparse(indices)
-                }
-                2 | 3 => {
-                    let bitmap = r.take(bitmap_len)?;
-                    if header.width % 8 != 0 && bitmap[bitmap_len - 1] >> (header.width % 8) != 0 {
-                        return Err(CompactError::Encoding);
-                    }
-                    RunPayload::Bitmap(bitmap)
-                }
-                _ => return Err(CompactError::Encoding),
-            };
-            visit(RunView {
-                source,
-                depth: steps + 1,
-                len,
-                readout_changed: tag & 1 != 0,
-                payload,
-            });
-            steps += len;
-        }
+        let start = r.at;
+        walk_source(&mut r, header, source, &mut visit)?;
+        offset(source, start, r.at);
     }
     if r.at != r.bytes.len() {
         return Err(CompactError::Encoding);
     }
     Ok(())
+}
+
+fn walk_runs<'a>(
+    r: Reader<'a>,
+    header: ReportHeader,
+    visit: impl FnMut(RunView<'a>),
+) -> Result<(), CompactError> {
+    walk_sources(r, header, visit, |_, _, _| {})
 }
 
 impl CompactReport {
@@ -423,66 +461,283 @@ impl CompactReport {
         if first_depth == 0 || first_depth > last_depth || last_depth > header.horizon {
             return Err(CompactError::Step);
         }
+        let mut accumulator = SummaryAccumulator::new(source, first_depth, last_depth);
         let mut found = false;
-        let mut counts = [0_usize; MAX_STATE_BITS];
-        let mut first = [0_usize; MAX_STATE_BITS];
-        let mut last = [0_usize; MAX_STATE_BITS];
-        let mut summary = SourceSummary {
-            source,
-            first_depth,
-            last_depth,
-            state_changed_steps: 0,
-            readout_changed_steps: 0,
-            first_effect_depth: None,
-            last_effect_depth: None,
-            max_changed_coordinates: 0,
-            coordinates: Vec::new(),
-        };
         walk_runs(reader, header, |run| {
-            if run.source != source {
-                return;
+            if run.source == source {
+                found = true;
+                accumulator.add(run);
             }
-            found = true;
-            let lo = first_depth.max(run.depth);
-            let hi = last_depth.min(run.depth + run.len - 1);
-            if lo > hi {
-                return;
-            }
-            let overlap = hi - lo + 1;
-            let mut changed = 0;
-            run.coordinates(|i| {
-                changed += 1;
-                counts[i] += overlap;
-                if first[i] == 0 {
-                    first[i] = lo;
-                }
-                last[i] = hi;
-            });
-            if changed != 0 {
-                summary.state_changed_steps += overlap;
-            }
-            if run.readout_changed {
-                summary.readout_changed_steps += overlap;
-            }
-            if changed != 0 || run.readout_changed {
-                summary.first_effect_depth.get_or_insert(lo);
-                summary.last_effect_depth = Some(hi);
-            }
-            summary.max_changed_coordinates = summary.max_changed_coordinates.max(changed);
         })?;
         if !found {
             return Err(CompactError::Source);
         }
-        summary.coordinates = (0..header.width)
-            .filter(|&i| counts[i] != 0)
+        Ok(accumulator.finish(header.width))
+    }
+}
+
+struct SummaryAccumulator {
+    summary: SourceSummary,
+    counts: [usize; MAX_STATE_BITS],
+    first: [usize; MAX_STATE_BITS],
+    last: [usize; MAX_STATE_BITS],
+}
+
+impl SummaryAccumulator {
+    fn new(source: usize, first_depth: usize, last_depth: usize) -> Self {
+        Self {
+            summary: SourceSummary {
+                source,
+                first_depth,
+                last_depth,
+                state_changed_steps: 0,
+                readout_changed_steps: 0,
+                first_effect_depth: None,
+                last_effect_depth: None,
+                max_changed_coordinates: 0,
+                coordinates: Vec::new(),
+            },
+            counts: [0; MAX_STATE_BITS],
+            first: [0; MAX_STATE_BITS],
+            last: [0; MAX_STATE_BITS],
+        }
+    }
+
+    fn add(&mut self, run: RunView<'_>) {
+        let lo = self.summary.first_depth.max(run.depth);
+        let hi = self.summary.last_depth.min(run.depth + run.len - 1);
+        if lo > hi {
+            return;
+        }
+        let overlap = hi - lo + 1;
+        let mut changed = 0;
+        run.coordinates(|i| {
+            changed += 1;
+            self.counts[i] += overlap;
+            if self.first[i] == 0 {
+                self.first[i] = lo;
+            }
+            self.last[i] = hi;
+        });
+        if changed != 0 {
+            self.summary.state_changed_steps += overlap;
+        }
+        if run.readout_changed {
+            self.summary.readout_changed_steps += overlap;
+        }
+        if changed != 0 || run.readout_changed {
+            self.summary.first_effect_depth.get_or_insert(lo);
+            self.summary.last_effect_depth = Some(hi);
+        }
+        self.summary.max_changed_coordinates = self.summary.max_changed_coordinates.max(changed);
+    }
+
+    fn finish(mut self, width: usize) -> SourceSummary {
+        self.summary.coordinates = (0..width)
+            .filter(|&i| self.counts[i] != 0)
             .map(|i| CoordinateSummary {
                 coordinate: i,
-                changed_steps: counts[i],
-                first_depth: first[i],
-                last_depth: last[i],
+                changed_steps: self.counts[i],
+                first_depth: self.first[i],
+                last_depth: self.last[i],
             })
             .collect();
-        Ok(summary)
+        self.summary
+    }
+}
+
+/// Validated immutable source-offset index, borrowing the exact BCD1/BCD2
+/// byte slice. The borrow prevents safe mutation while the index is live.
+/// No full report or per-depth index is retained.
+pub struct SourceIndex<'a> {
+    bytes: &'a [u8],
+    header: ReportHeader,
+    starts: [u32; MAX_STATE_BITS],
+    ends: [u32; MAX_STATE_BITS],
+}
+
+impl<'a> SourceIndex<'a> {
+    pub fn new(bytes: &'a [u8]) -> Result<Self, CompactError> {
+        let (reader, header) = read_header(bytes)?;
+        let mut starts = [0; MAX_STATE_BITS];
+        let mut ends = [0; MAX_STATE_BITS];
+        // MAX_BYTES is strictly below u32::MAX. Zero is reserved for
+        // missing sources; every payload begins after the header.
+        walk_sources(
+            reader,
+            header,
+            |_| {},
+            |source, start, end| {
+                starts[source] = start as u32;
+                ends[source] = end as u32;
+            },
+        )?;
+        Ok(Self {
+            bytes,
+            header,
+            starts,
+            ends,
+        })
+    }
+
+    pub fn width(&self) -> usize {
+        self.header.width
+    }
+
+    pub fn horizon(&self) -> usize {
+        self.header.horizon
+    }
+
+    pub fn source_count(&self) -> usize {
+        self.header.count
+    }
+
+    /// Retained offset table bytes, excluding metadata and borrowed input.
+    pub fn offset_bytes(&self) -> usize {
+        core::mem::size_of_val(&self.starts) + core::mem::size_of_val(&self.ends)
+    }
+
+    /// Return the encoded run slice length for a present source.
+    pub fn source_bytes(&self, source: usize) -> Option<usize> {
+        if source >= self.header.width || self.starts[source] == 0 {
+            return None;
+        }
+        Some((self.ends[source] - self.starts[source]) as usize)
+    }
+
+    pub fn summarize_source(
+        &self,
+        source: usize,
+        first_depth: usize,
+        last_depth: usize,
+    ) -> Result<SourceSummary, CompactError> {
+        if self.source_bytes(source).is_none() {
+            return Err(CompactError::Source);
+        }
+        if first_depth == 0 || first_depth > last_depth || last_depth > self.header.horizon {
+            return Err(CompactError::Step);
+        }
+        let mut reader = Reader {
+            bytes: &self.bytes[self.starts[source] as usize..self.ends[source] as usize],
+            at: 0,
+        };
+        let mut accumulator = SummaryAccumulator::new(source, first_depth, last_depth);
+        walk_source(&mut reader, self.header, source, |run| accumulator.add(run))?;
+        if reader.at != reader.bytes.len() {
+            return Err(CompactError::Encoding);
+        }
+        Ok(accumulator.finish(self.header.width))
+    }
+}
+
+/// Fixed checkpoint interval; no measured optimality is assumed.
+pub const TEMPORAL_STRIDE: usize = 16;
+
+#[derive(Clone, Copy)]
+struct Checkpoint {
+    offset: u32,
+    depth: u32,
+}
+
+/// Validated source and temporal index over immutable encoded bytes.
+/// One checkpoint per 16-cycle block of each present source. A checkpoint
+/// points to the run containing that block's first depth, not to an
+/// invented boundary inside a repeated run.
+pub struct TemporalIndex<'a> {
+    source: SourceIndex<'a>,
+    groups: [u32; MAX_STATE_BITS],
+    checkpoints: Vec<Checkpoint>,
+}
+
+impl<'a> TemporalIndex<'a> {
+    pub fn new(bytes: &'a [u8]) -> Result<Self, CompactError> {
+        let (reader, header) = read_header(bytes)?;
+        let mut starts = [0; MAX_STATE_BITS];
+        let mut ends = [0; MAX_STATE_BITS];
+        let mut groups = [u32::MAX; MAX_STATE_BITS];
+        let blocks = header.horizon.div_ceil(TEMPORAL_STRIDE);
+        let mut checkpoints = Vec::with_capacity(header.count * blocks);
+        walk_sources(
+            reader,
+            header,
+            |run| {
+                if run.depth == 1 {
+                    groups[run.source] = checkpoints.len() as u32;
+                }
+                // Block starts are 1,17,33,... . Find all such starts
+                // inside this run; long runs may cover many blocks.
+                let first = (run.depth - 1).div_ceil(TEMPORAL_STRIDE);
+                let last = (run.depth + run.len - 2) / TEMPORAL_STRIDE;
+                if first <= last {
+                    for _ in first..=last {
+                        checkpoints.push(Checkpoint {
+                            offset: run.offset as u32,
+                            depth: run.depth as u32,
+                        });
+                    }
+                }
+            },
+            |source, start, end| {
+                starts[source] = start as u32;
+                ends[source] = end as u32;
+            },
+        )?;
+        if checkpoints.len() != header.count * blocks {
+            return Err(CompactError::Encoding);
+        }
+        Ok(Self {
+            source: SourceIndex {
+                bytes,
+                header,
+                starts,
+                ends,
+            },
+            groups,
+            checkpoints,
+        })
+    }
+
+    pub fn checkpoint_count(&self) -> usize {
+        self.checkpoints.len()
+    }
+
+    /// Retained table capacity in bytes, excluding metadata and input.
+    pub fn index_bytes(&self) -> usize {
+        self.source.offset_bytes()
+            + core::mem::size_of_val(&self.groups)
+            + self.checkpoints.capacity() * core::mem::size_of::<Checkpoint>()
+    }
+
+    pub fn summarize_source(
+        &self,
+        source: usize,
+        first_depth: usize,
+        last_depth: usize,
+    ) -> Result<SourceSummary, CompactError> {
+        let header = self.source.header;
+        if self.source.source_bytes(source).is_none() {
+            return Err(CompactError::Source);
+        }
+        if first_depth == 0 || first_depth > last_depth || last_depth > header.horizon {
+            return Err(CompactError::Step);
+        }
+        let block = (first_depth - 1) / TEMPORAL_STRIDE;
+        let checkpoint = self.checkpoints[self.groups[source] as usize + block];
+        let mut reader = Reader {
+            bytes: &self.source.bytes
+                [checkpoint.offset as usize..self.source.ends[source] as usize],
+            at: 0,
+        };
+        let mut accumulator = SummaryAccumulator::new(source, first_depth, last_depth);
+        walk_window(
+            &mut reader,
+            header,
+            source,
+            checkpoint.depth as usize,
+            last_depth,
+            |run| accumulator.add(run),
+        )?;
+        Ok(accumulator.finish(header.width))
     }
 }
 
@@ -843,6 +1098,132 @@ mod tests {
             assert_eq!(
                 CompactReport::summarize_bytes(&bytes, 8, 1, 2),
                 Err(CompactError::Encoding)
+            );
+        }
+    }
+
+    #[test]
+    fn source_index_preserves_queries_and_rejects_bad_suffixes() {
+        let mut original = report(65, 12, vec![0, 64]);
+        for source in [0, 63, 1] {
+            let mut effect = original.effects[0].clone();
+            effect.source = source;
+            for step in &mut effect.steps {
+                step.changed = if step.depth % 3 == 0 {
+                    (0..65).collect()
+                } else {
+                    vec![source]
+                };
+                step.readout_changed = step.depth % 2 == 0;
+            }
+            original.effects.push(effect);
+        }
+        original.gate_evaluations = 5 * 12 * 66;
+        for encoded in [
+            CompactReport::encode(&original).unwrap(),
+            CompactReport::encode_adaptive(&original).unwrap(),
+        ] {
+            let index = SourceIndex::new(encoded.as_bytes()).unwrap();
+            assert_eq!(index.width(), 65);
+            assert_eq!(index.horizon(), 12);
+            assert_eq!(index.source_count(), 4);
+            assert_eq!(index.offset_bytes(), 2048);
+            for source in [64, 0, 63, 1] {
+                assert!(index.source_bytes(source).unwrap() > 0);
+                for lo in 1..=12 {
+                    for hi in lo..=12 {
+                        assert_eq!(
+                            index.summarize_source(source, lo, hi),
+                            encoded.summarize_source(source, lo, hi)
+                        );
+                    }
+                }
+            }
+            assert_eq!(index.source_bytes(2), None);
+            assert_eq!(index.source_bytes(65), None);
+            assert_eq!(index.summarize_source(2, 1, 12), Err(CompactError::Source));
+            assert_eq!(index.summarize_source(0, 0, 12), Err(CompactError::Step));
+            assert_eq!(index.summarize_source(0, 1, 13), Err(CompactError::Step));
+            for end in 0..encoded.as_bytes().len() {
+                assert!(SourceIndex::new(&encoded.as_bytes()[..end]).is_err());
+            }
+            let mut bytes = encoded.as_bytes().to_vec();
+            bytes.push(0);
+            assert!(SourceIndex::new(&bytes).is_err());
+        }
+    }
+
+    #[test]
+    fn temporal_index_handles_long_runs_and_boundary_windows() {
+        let width = 65;
+        let horizon = 70;
+        let mut original = report(width, horizon, vec![64]);
+        for source in [0, 17] {
+            let mut effect = original.effects[0].clone();
+            effect.source = source;
+            original.effects.push(effect);
+        }
+        original.gate_evaluations = 4 * horizon as u64 * 66;
+        for effect in &mut original.effects {
+            for step in &mut effect.steps {
+                step.changed = match step.depth {
+                    1..=34 => vec![effect.source],
+                    35..=49 => (0..width).collect(),
+                    50..=67 => vec![],
+                    _ => vec![0, 64],
+                };
+                step.readout_changed = step.depth == 16 || step.depth >= 68;
+            }
+        }
+        for encoded in [
+            CompactReport::encode(&original).unwrap(),
+            CompactReport::encode_adaptive(&original).unwrap(),
+        ] {
+            let temporal = TemporalIndex::new(encoded.as_bytes()).unwrap();
+            let source_index = SourceIndex::new(encoded.as_bytes()).unwrap();
+            assert_eq!(temporal.checkpoint_count(), 15);
+            assert!(temporal.index_bytes() >= 3072 + 15 * 8);
+            for source in [64, 0, 17] {
+                for lo in 1..=horizon {
+                    for hi in lo..=horizon {
+                        assert_eq!(
+                            temporal.summarize_source(source, lo, hi),
+                            source_index.summarize_source(source, lo, hi)
+                        );
+                    }
+                }
+            }
+            assert_eq!(
+                temporal.summarize_source(1, 1, 70),
+                Err(CompactError::Source)
+            );
+            assert_eq!(temporal.summarize_source(0, 0, 70), Err(CompactError::Step));
+            assert_eq!(
+                temporal.summarize_source(0, 70, 71),
+                Err(CompactError::Step)
+            );
+            assert!(
+                TemporalIndex::new(&encoded.as_bytes()[..encoded.as_bytes().len() - 1]).is_err()
+            );
+            let mut invalid = encoded.as_bytes().to_vec();
+            invalid.push(0);
+            assert!(TemporalIndex::new(&invalid).is_err());
+        }
+    }
+
+    #[test]
+    fn temporal_index_bounds_maximum_horizon_and_single_cycle() {
+        for horizon in [1, 16, 17, 1024] {
+            let original = report(256, horizon, vec![255]);
+            let encoded = CompactReport::encode_adaptive(&original).unwrap();
+            let temporal = TemporalIndex::new(encoded.as_bytes()).unwrap();
+            assert_eq!(
+                temporal.checkpoint_count(),
+                horizon.div_ceil(TEMPORAL_STRIDE)
+            );
+            assert_eq!(
+                temporal.summarize_source(255, horizon, horizon),
+                encoded.summarize_source(255, horizon, horizon)
             );
         }
     }
