@@ -298,7 +298,11 @@ impl<'a> PreparedHybrid<'a> {
         };
         // Local gathering must retain the previous differences intact
         // until every affected gate has been evaluated.
-        let mut next_delta = if local { vec![0_u64; width] } else { Vec::new() };
+        let mut next_delta = if local {
+            vec![0_u64; width]
+        } else {
+            Vec::new()
+        };
         let mut next_active = Vec::with_capacity(if local { width } else { 0 });
         let mut products = vec![0_u64; network.scratch_len()];
         let mut delta = vec![0_u64; width];
@@ -614,12 +618,12 @@ mod tests {
                         FrontierPolicy::weighted(threshold),
                         FrontierPolicy::unique_weighted(threshold),
                     ] {
-                        let plan = PreparedHybrid::with_gather_mode(
-                            &network, policy, GatherMode::Local,
-                        ).unwrap();
-                        let result = plan.execute(
-                            &initial, &inputs, &sources, MAX_GATE_EVALUATIONS,
-                        ).unwrap();
+                        let plan =
+                            PreparedHybrid::with_gather_mode(&network, policy, GatherMode::Local)
+                                .unwrap();
+                        let result = plan
+                            .execute(&initial, &inputs, &sources, MAX_GATE_EVALUATIONS)
+                            .unwrap();
                         assert_eq!(result.logical, scalar);
                         assert_eq!(
                             result.work.local_gather_calls,
@@ -877,12 +881,19 @@ mod tests {
         let initial = [false; 4];
         let inputs = [true, false, true];
         let sources = [0];
-        let full = PreparedHybrid::new(&network, None).unwrap()
-            .execute(&initial, &inputs, &sources, 30).unwrap();
-        let local = PreparedHybrid::with_gather_mode(&network, None, GatherMode::Local).unwrap()
-            .execute(&initial, &inputs, &sources, 30).unwrap();
+        let full = PreparedHybrid::new(&network, None)
+            .unwrap()
+            .execute(&initial, &inputs, &sources, 30)
+            .unwrap();
+        let local = PreparedHybrid::with_gather_mode(&network, None, GatherMode::Local)
+            .unwrap()
+            .execute(&initial, &inputs, &sources, 30)
+            .unwrap();
         assert_eq!(local.logical, full.logical);
-        assert_eq!(local.logical, intervene(&network, &initial, &inputs, &sources, 30).unwrap());
+        assert_eq!(
+            local.logical,
+            intervene(&network, &initial, &inputs, &sources, 30).unwrap()
+        );
         assert_eq!(full.work.gathered_words, 20);
         assert_eq!(local.work.gathered_words, 5);
         assert_eq!(local.work.local_gather_calls, 4);
