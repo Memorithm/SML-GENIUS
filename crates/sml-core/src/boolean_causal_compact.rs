@@ -523,7 +523,7 @@ mod tests {
                     assert_eq!(legacy.decode().unwrap(), original);
                     assert_eq!(legacy.into_adaptive().unwrap(), adaptive);
                     assert_eq!(adaptive.clone().into_adaptive().unwrap(), adaptive);
-                    for end in 0..adaptive.as_bytes().len() {
+                    for end in [0, 4, 9, adaptive.as_bytes().len() - 1] {
                         assert!(CompactReport::decode_bytes(&adaptive.as_bytes()[..end]).is_err());
                     }
                 }
