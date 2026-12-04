@@ -2059,6 +2059,116 @@ fn depth_present(words: &[u64; DEPTH_WORDS], depth: usize) -> bool {
     words[(depth - 1) / 64] & (1_u64 << ((depth - 1) % 64)) != 0
 }
 
+/// Exact observed dynamics for a single source and anchor window.
+/// Counts describe supported predicate assignments, not physical causes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TemporalDynamicsProfile {
+    pub source: usize,
+    pub lo: usize,
+    pub anchors: usize,
+    pub support: u64,
+    pub initial_assignment: u64,
+    pub intervals: usize,
+    pub atom_flips: usize,
+    pub max_simultaneous_flips: usize,
+    pub per_atom_flips: [usize; MAX_ANF_ATOMS],
+    pub per_atom_active_anchors: [usize; MAX_ANF_ATOMS],
+    /// Sum over transitions and changed atoms of their monomial incidence.
+    /// Counts repeated incident terms separately.
+    pub incident_term_visits: usize,
+    /// Number of distinct affected monomials, summed over transitions.
+    pub affected_terms: usize,
+    /// Sum of degrees of distinct affected monomials.
+    pub affected_factors: usize,
+    /// Sum of choose(degree, 2) of distinct affected monomials.
+    pub affected_pairs: usize,
+}
+
+// Query-local incidence index. Built once and reused across sources.
+// Lowest changed atom owns a monomial when several factors flip.
+struct DynamicsIncidence {
+    terms: Vec<Vec<u64>>,
+}
+
+impl DynamicsIncidence {
+    fn new(anf: &TemporalAnf) -> Self {
+        let mut terms = vec![Vec::new(); anf.atoms.len()];
+        for &term in &anf.monomials {
+            let mut active = term;
+            while active != 0 {
+                let i = active.trailing_zeros() as usize;
+                active &= active - 1;
+                terms[i].push(term);
+            }
+        }
+        Self { terms }
+    }
+
+    fn observe(&self, delta: u64, profile: &mut TemporalDynamicsProfile) {
+        profile.intervals += 1;
+        let flips = delta.count_ones() as usize;
+        profile.atom_flips += flips;
+        profile.max_simultaneous_flips = profile.max_simultaneous_flips.max(flips);
+        let mut active = delta;
+        while active != 0 {
+            let i = active.trailing_zeros() as usize;
+            let bit = 1_u64 << i;
+            active &= active - 1;
+            profile.per_atom_flips[i] += 1;
+            profile.incident_term_visits += self.terms[i].len();
+            for &term in &self.terms[i] {
+                if term & delta & (bit - 1) != 0 {
+                    continue;
+                }
+                let degree = term.count_ones() as usize;
+                profile.affected_terms += 1;
+                profile.affected_factors += degree;
+                profile.affected_pairs += pair_count(degree);
+            }
+        }
+    }
+}
+
+fn describe_temporal_dynamics(
+    masks: &[[u64; DEPTH_WORDS]],
+    support: u64,
+    incidence: &DynamicsIncidence,
+    source: usize,
+    lo: usize,
+    hi: usize,
+) -> TemporalDynamicsProfile {
+    let mut profile = TemporalDynamicsProfile {
+        source,
+        lo,
+        anchors: hi - lo + 1,
+        support,
+        initial_assignment: initial_assignment(masks, support, lo),
+        intervals: 1,
+        atom_flips: 0,
+        max_simultaneous_flips: 0,
+        per_atom_flips: [0; MAX_ANF_ATOMS],
+        per_atom_active_anchors: [0; MAX_ANF_ATOMS],
+        incident_term_visits: 0,
+        affected_terms: 0,
+        affected_factors: 0,
+        affected_pairs: 0,
+    };
+    let mut window = [0; DEPTH_WORDS];
+    mark_depths(&mut window, lo, hi);
+    let mut active = support;
+    while active != 0 {
+        let i = active.trailing_zeros() as usize;
+        active &= active - 1;
+        profile.per_atom_active_anchors[i] = masks[i].iter().zip(window)
+            .map(|(&word, allowed)| (word & allowed).count_ones() as usize)
+            .sum();
+    }
+    visit_assignment_changes(masks, support, lo, hi, |_, delta| {
+        incidence.observe(delta, &mut profile);
+    });
+    profile
+}
+
 // Exact transition stream, relative to the first requested anchor.
 struct AssignmentTransitions {
     initial: u64,
@@ -2712,6 +2822,36 @@ impl SourceIndex<'_> {
             sensitivities,
             hessians,
         })
+    }
+
+    fn temporal_dynamics_profiles(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<TemporalDynamicsProfile>, CompactError> {
+        anf.validate(self.header, lo, hi)?;
+        let sources = (0..self.width())
+            .filter(|&source| self.source_bytes(source).is_some())
+            .count();
+        // Keep profiling bounded by the existing conservative incremental
+        // admission. Do not silently relax the execution budget.
+        admit_incremental_temporal(anf, sources, hi - lo + 1)?;
+        let support = anf.support();
+        let incidence = DynamicsIncidence::new(anf);
+        let targets = AtomTargetIndex::new(anf, support);
+        let mut masks = vec![[0; DEPTH_WORDS]; anf.atoms.len()];
+        let mut profiles = Vec::with_capacity(sources);
+        for source in 0..self.width() {
+            if self.source_bytes(source).is_none() {
+                continue;
+            }
+            self.positive_atom_masks(source, anf, &targets, (lo, hi), &mut masks)?;
+            profiles.push(describe_temporal_dynamics(
+                &masks, support, &incidence, source, lo, hi,
+            ));
+        }
+        Ok(profiles)
     }
 
     fn temporal_differentials_events_with<G: GradientOutput>(
@@ -3843,6 +3983,18 @@ impl InverseIndex<'_> {
             sensitivities,
             hessians,
         })
+    }
+
+    /// Describe exact supported-predicate dynamics without evaluating
+    /// derivatives. Uses the same validated windows and bounded admission
+    /// as the incremental engines; no automatic dispatch.
+    pub fn temporal_dynamics_profiles(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<TemporalDynamicsProfile>, CompactError> {
+        self.source.temporal_dynamics_profiles(anf, lo, hi)
     }
 
     /// Stream joint differential results, choosing the smaller gradient
@@ -7922,6 +8074,73 @@ mod tests {
         assert_eq!(profile.constant_only_pairs, 0);
         assert_eq!(profile.atom_incidence[63], 2);
         assert_eq!(profile.pair_rows[63], 1 | (1_u64 << 31));
+    }
+
+    #[test]
+    fn dynamics_profile_counts_exact_distinct_incidence_and_activity() {
+        use TemporalGate::{And, Literal, Xor};
+        let gates: Vec<_> = (0..4)
+            .map(|i| {
+                Literal(SignedEffect::Present(ElasticEffect {
+                    target: EffectTarget::Coordinate(i),
+                    min_lag: 0,
+                    max_lag: 0,
+                }))
+            })
+            .chain([And(0, 1), And(4, 2), And(1, 3), Xor(5, 6)])
+            .collect();
+        let anf = TemporalAnf::compile(&TemporalCircuit::compile(&gates).unwrap()).unwrap();
+        let incidence = DynamicsIncidence::new(&anf);
+        for pattern in 0..4 {
+            let mut masks = vec![[0; DEPTH_WORDS]; 4];
+            for depth in 1..=130 {
+                for (i, words) in masks.iter_mut().enumerate() {
+                    let active = match pattern {
+                        0 => false,
+                        1 => true,
+                        2 => (depth + i) % 2 == 0,
+                        _ => (depth / (i + 1) + i) % 3 == 0,
+                    };
+                    if active {
+                        mark_depths(words, depth, depth);
+                    }
+                }
+            }
+            for (lo, hi) in [(1, 1), (1, 130), (63, 66), (64, 65), (129, 130)] {
+                let profile = describe_temporal_dynamics(&masks, anf.support(), &incidence, 7, lo, hi);
+                let assignments: Vec<_> = (lo..=hi).map(|depth| {
+                    masks.iter().enumerate().fold(0_u64, |bits, (i, words)| {
+                        bits | (u64::from(depth_present(words, depth)) << i)
+                    })
+                }).collect();
+                assert_eq!(profile.initial_assignment, assignments[0]);
+                assert_eq!(profile.anchors, assignments.len());
+                let changes: Vec<_> = assignments.windows(2).map(|w| w[0] ^ w[1]).collect();
+                assert_eq!(profile.intervals, 1 + changes.iter().filter(|&&d| d != 0).count());
+                assert_eq!(profile.atom_flips, changes.iter().map(|d| d.count_ones() as usize).sum::<usize>());
+                assert_eq!(profile.max_simultaneous_flips, changes.iter().map(|d| d.count_ones() as usize).max().unwrap_or(0));
+                for i in 0..4 {
+                    let bit = 1_u64 << i;
+                    assert_eq!(profile.per_atom_flips[i], changes.iter().filter(|&&d| d & bit != 0).count());
+                    assert_eq!(profile.per_atom_active_anchors[i], assignments.iter().filter(|&&x| x & bit != 0).count());
+                }
+                let mut visits = 0;
+                let mut affected = 0;
+                let mut factors = 0;
+                let mut pairs = 0;
+                for delta in changes {
+                    for &term in anf.monomials() {
+                        visits += (term & delta).count_ones() as usize;
+                        if term & delta != 0 {
+                            affected += 1;
+                            factors += term.count_ones() as usize;
+                            pairs += pair_count(term.count_ones() as usize);
+                        }
+                    }
+                }
+                assert_eq!((profile.incident_term_visits, profile.affected_terms, profile.affected_factors, profile.affected_pairs), (visits, affected, factors, pairs));
+            }
+        }
     }
 
     #[test]
