@@ -245,6 +245,42 @@ jobs:
           print("BCD55_TOTAL_RATIO",sum(a for a,b in rows)/sum(b for a,b in rows))
           print("BCD55_CASES",len(cases),"PAIRED_TRIALS",sum(map(len,cases.values())))
           PY
+      - name: Incremental differential backend comparison
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/bcd-differential"
+          /usr/bin/time -v -o "$out/incremental-resources.txt" timeout 480s target/release/examples/boolean_causal_differential --incremental > "$out/incremental.csv"
+          python3 - "$out" <<'PY' | tee "$out/incremental-audit.txt"
+          import collections, csv, itertools, statistics, sys
+          from pathlib import Path
+          out=Path(sys.argv[1])
+          fields=("atoms","horizon","sources","pattern","family","codec","window")
+          cases=collections.defaultdict(list)
+          with (out/"incremental.csv").open(newline="") as stream:
+              for row in csv.DictReader(stream):
+                  cases[tuple(int(row[k]) for k in fields)].append(row)
+          assert set(cases)==set(itertools.product((4,8,16),(16,128),(1,8),range(3),range(3),(1,2),range(2)))
+          groups=collections.defaultdict(list)
+          print(",".join(fields)+",flip_fraction,independent_ns,shared_ns,incremental_ns")
+          for key,rows in sorted(cases.items()):
+              assert len(rows)==9
+              assert [(int(r["repeat"]),int(r["backend"])) for r in rows]==[(i,(i+j)%3) for i in range(3) for j in range(3)]
+              assert len({(r["flips"],r["opportunities"]) for r in rows})==1
+              flips,opportunities=int(rows[0]["flips"]),int(rows[0]["opportunities"])
+              assert 0<=flips<=opportunities and opportunities>0
+              assert all(int(r["ns"])>0 for r in rows)
+              med=[statistics.median(int(r["ns"]) for r in rows if int(r["backend"])==b) for b in range(3)]
+              fraction=flips/opportunities
+              bucket="stationary" if flips==0 else "low" if fraction<=0.1 else "high"
+              groups[(key[0],key[4],bucket)].append(med)
+              print(*key,fraction,*med,sep=",")
+          for key,rows in sorted(groups.items()):
+              totals=[sum(r[i] for r in rows) for i in range(3)]
+              print("BCD57_GROUP",*key,"CASES",len(rows),"INCREMENTAL_WINS_SHARED",sum(r[2]<r[1] for r in rows),"INDEPENDENT_RATIO",totals[0]/totals[2],"SHARED_RATIO",totals[1]/totals[2])
+          print("BCD57_CASES",len(cases),"MATCHED_TRIALS",sum(len(v)//3 for v in cases.values()))
+          PY
+          cat "$out/incremental-resources.txt"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: success()
         with:
