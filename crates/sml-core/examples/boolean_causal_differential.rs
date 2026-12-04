@@ -347,14 +347,19 @@ fn workspace_panel() {
                                 };
                                 for repeat in 0..5 {
                                     let start = Instant::now();
-                                    let mut workspace = black_box(TemporalHessianWorkspace::new(&plan));
+                                    let mut workspace =
+                                        black_box(TemporalHessianWorkspace::new(&plan));
                                     let build = start.elapsed().as_nanos();
                                     let reused = || {
                                         windows[..count]
                                             .iter()
                                             .map(|&(lo, hi)| {
                                                 index
-                                                    .temporal_hessians_with_workspace(&mut workspace, lo, hi)
+                                                    .temporal_hessians_with_workspace(
+                                                        &mut workspace,
+                                                        lo,
+                                                        hi,
+                                                    )
                                                     .unwrap()
                                             })
                                             .collect::<Vec<_>>()
@@ -372,11 +377,7 @@ fn workspace_panel() {
                                     for (profiles, want) in ar.into_iter().zip(&expected[..count]) {
                                         assert_eq!(&summaries(n, profiles), want);
                                     }
-                                    let first = if repeat % 2 == 0 {
-                                        "fresh"
-                                    } else {
-                                        "reused"
-                                    };
+                                    let first = if repeat % 2 == 0 { "fresh" } else { "reused" };
                                     println!("{n},{horizon},{sources},{pattern},{family},{codec},{count},{repeat},{first},{build},{a},{b},{}", workspace.scratch_bytes());
                                 }
                             }
