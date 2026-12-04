@@ -48,3 +48,12 @@ Run:
 No format change, no production routing or target-host dispatch.
 The next phase can study a validated source-offset index for repeated
 queries and direct BCD2 streaming, separately from this linear reader.
+
+## Observed result
+
+Hosted run 47298421298, job 144923595484: 192 cases, 1344 paired
+trials, exact summary parity. All 192 cases faster with selective
+reader; paired median ratios 1.7641–252.7739. Ratio of summed case
+medians 29.2700. Combined process RSS 9656 KiB, elapsed 0.15 s.
+65 focused tests passed in job 144923600047; rustfmt corrected.
+These are controlled report-query timings, not model throughput.
