@@ -1591,6 +1591,61 @@ fn retain_predecessors(
     }
 }
 
+// Query-local target routing: a coordinate can feed several distinct
+// temporal predicates. Construct only after validating the complete ANF.
+struct AtomTargetIndex {
+    coordinates: [u64; MAX_STATE_BITS],
+    readout: u64,
+    support: u64,
+}
+
+impl AtomTargetIndex {
+    fn new(anf: &TemporalAnf, support: u64) -> Self {
+        let mut index = Self {
+            coordinates: [0; MAX_STATE_BITS],
+            readout: 0,
+            support,
+        };
+        let mut active = support;
+        while active != 0 {
+            let i = active.trailing_zeros() as usize;
+            let bit = 1_u64 << i;
+            active &= active - 1;
+            match anf.atoms[i].target {
+                EffectTarget::Coordinate(target) => index.coordinates[target] |= bit,
+                EffectTarget::Readout => index.readout |= bit,
+            }
+        }
+        index
+    }
+
+    fn matching(&self, run: &RunView<'_>, anf: &TemporalAnf) -> u64 {
+        // Sparse runs can dispatch directly from observed coordinates.
+        // For wider sparse payloads and bitmaps, retain the bounded
+        // per-predicate membership path. This is a structural choice,
+        // not an empirically tuned latency threshold.
+        if let RunPayload::Sparse(indices) = run.payload {
+            if indices.len() <= self.support.count_ones() as usize {
+                let mut matching = if run.readout_changed { self.readout } else { 0 };
+                for &coordinate in indices {
+                    matching |= self.coordinates[usize::from(coordinate)];
+                }
+                return matching;
+            }
+        }
+        let mut matching = 0;
+        let mut active = self.support;
+        while active != 0 {
+            let i = active.trailing_zeros() as usize;
+            active &= active - 1;
+            if run.has_effect(anf.atoms[i].target) {
+                matching |= 1_u64 << i;
+            }
+        }
+        matching
+    }
+}
+
 impl SourceIndex<'_> {
     fn effect_depths(
         &self,
@@ -1686,10 +1741,11 @@ impl SourceIndex<'_> {
         &self,
         source: usize,
         anf: &TemporalAnf,
-        support: u64,
+        targets: &AtomTargetIndex,
         window: (usize, usize),
         masks: &mut [[u64; DEPTH_WORDS]],
     ) -> Result<(), CompactError> {
+        let support = targets.support;
         if support == 0 {
             return Ok(());
         }
@@ -1706,14 +1762,14 @@ impl SourceIndex<'_> {
         let mut reader = Reader { bytes, at: 0 };
         walk_window(&mut reader, self.header, source, 1, last, |run| {
             let run_end = run.depth + run.len - 1;
-            let mut active = support;
+            let mut active = targets.matching(&run, anf);
             while active != 0 {
                 let i = active.trailing_zeros() as usize;
                 active &= active - 1;
                 let term = anf.atoms[i];
                 let start = (lo + term.min_lag).max(run.depth);
                 let end = (hi + term.max_lag).min(run_end);
-                if start <= end && run.has_effect(term.target) {
+                if start <= end {
                     let anchor_start = lo.max(start.saturating_sub(term.max_lag));
                     let anchor_end = hi.min(end - term.min_lag);
                     if anchor_start <= anchor_end {
@@ -1752,10 +1808,11 @@ impl SourceIndex<'_> {
         lo: usize,
         hi: usize,
         scratch: &mut SensitivityScratch,
+        targets: &AtomTargetIndex,
     ) -> Result<TemporalSensitivity, CompactError> {
         let mut window = [0_u64; DEPTH_WORDS];
         mark_depths(&mut window, lo, hi);
-        self.positive_atom_masks(source, anf, anf.support(), (lo, hi), &mut scratch.atoms)?;
+        self.positive_atom_masks(source, anf, targets, (lo, hi), &mut scratch.atoms)?;
         scratch.accumulate(&anf.monomials, window);
         Ok(TemporalSensitivity {
             source,
@@ -1773,10 +1830,11 @@ impl SourceIndex<'_> {
     ) -> Result<Vec<TemporalSensitivity>, CompactError> {
         anf.validate(self.header, lo, hi)?;
         let mut scratch = SensitivityScratch::new(anf.atoms.len());
+        let targets = AtomTargetIndex::new(anf, anf.support());
         let mut profiles = Vec::new();
         for source in 0..self.width() {
             if self.source_bytes(source).is_some() {
-                profiles.push(self.sensitivity(source, anf, lo, hi, &mut scratch)?);
+                profiles.push(self.sensitivity(source, anf, lo, hi, &mut scratch, &targets)?);
             }
         }
         Ok(profiles)
@@ -1873,17 +1931,12 @@ impl SourceIndex<'_> {
         let mut window = [0_u64; DEPTH_WORDS];
         mark_depths(&mut window, lo, hi);
         let mut profiles = Vec::with_capacity(sources);
+        let targets = AtomTargetIndex::new(plan.anf, plan.higher_support);
         for source in 0..self.width() {
             if self.source_bytes(source).is_none() {
                 continue;
             }
-            self.positive_atom_masks(
-                source,
-                plan.anf,
-                plan.higher_support,
-                (lo, hi),
-                &mut scratch.atoms,
-            )?;
+            self.positive_atom_masks(source, plan.anf, &targets, (lo, hi), &mut scratch.atoms)?;
             scratch.accumulate(&plan.constant_pairs, &plan.higher_terms, window);
             profiles.push(scratch.summarize(source));
         }
@@ -5720,10 +5773,11 @@ mod tests {
             for (lo, hi) in [(1, 1), (1, 65), (63, 65), (64, 64), (65, 65)] {
                 anf.validate(index.header, lo, hi).unwrap();
                 for support in 0..(1_u64 << atoms.len()) {
+                    let targets = AtomTargetIndex::new(&anf, support);
                     let sentinel = [u64::MAX; DEPTH_WORDS];
                     let mut masks = vec![sentinel; atoms.len()];
                     index
-                        .positive_atom_masks(64, &anf, support, (lo, hi), &mut masks)
+                        .positive_atom_masks(64, &anf, &targets, (lo, hi), &mut masks)
                         .unwrap();
                     for (i, &atom) in atoms.iter().enumerate() {
                         let expected = if support & (1_u64 << i) == 0 {
@@ -5737,7 +5791,7 @@ mod tests {
                     }
                     // Exercise a shorter window on the same buffers.
                     index
-                        .positive_atom_masks(64, &anf, support, (lo, lo), &mut masks)
+                        .positive_atom_masks(64, &anf, &targets, (lo, lo), &mut masks)
                         .unwrap();
                     for (i, &atom) in atoms.iter().enumerate() {
                         if support & (1_u64 << i) != 0 {
@@ -5749,6 +5803,64 @@ mod tests {
                             );
                         }
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn target_dispatch_preserves_duplicate_targets_and_high_atom_bits() {
+        let gates: Vec<_> = (0..64)
+            .map(|i| {
+                let target = match i {
+                    0 | 63 => EffectTarget::Coordinate(255),
+                    31 => EffectTarget::Readout,
+                    _ => EffectTarget::Coordinate(i),
+                };
+                TemporalGate::Literal(SignedEffect::Present(ElasticEffect {
+                    target,
+                    min_lag: 0,
+                    max_lag: usize::from(i == 63),
+                }))
+            })
+            .collect();
+        let anf = TemporalAnf::compile(&TemporalCircuit::compile(&gates).unwrap()).unwrap();
+        assert_eq!(anf.atoms().len(), 64);
+        let support = 1 | (1_u64 << 31) | (1_u64 << 63);
+        let targets = AtomTargetIndex::new(&anf, support);
+        assert_eq!(targets.coordinates[255], 1 | (1_u64 << 63));
+        assert_eq!(targets.readout, 1_u64 << 31);
+        let mut original = report(256, 70, vec![]);
+        for step in &mut original.effects[0].steps {
+            step.changed = match step.depth % 4 {
+                0 => (0..256).collect(),
+                1 => vec![255],
+                2 => vec![0, 1, 2, 255],
+                _ => vec![],
+            };
+            step.readout_changed = step.depth % 3 == 0;
+        }
+        for encoded in [
+            CompactReport::encode(&original).unwrap(),
+            CompactReport::encode_adaptive(&original).unwrap(),
+        ] {
+            let index = SourceIndex::new(encoded.as_bytes()).unwrap();
+            anf.validate(index.header, 1, 69).unwrap();
+            for support in [support, u64::MAX, 0, 1_u64 << 63] {
+                let targets = AtomTargetIndex::new(&anf, support);
+                let mut masks = vec![[0; DEPTH_WORDS]; 64];
+                index
+                    .positive_atom_masks(255, &anf, &targets, (1, 69), &mut masks)
+                    .unwrap();
+                for (i, &atom) in anf.atoms().iter().enumerate() {
+                    let expected = if support & (1_u64 << i) == 0 {
+                        [0; DEPTH_WORDS]
+                    } else {
+                        index
+                            .literal_mask(255, SignedEffect::Present(atom), 1, 69)
+                            .unwrap()
+                    };
+                    assert_eq!(masks[i], expected);
                 }
             }
         }
