@@ -897,7 +897,11 @@ impl<'a> InverseIndex<'a> {
     /// stored horizon. Does not imply effects in a narrower window.
     pub fn candidate_count(&self, target: EffectTarget) -> Result<usize, CompactError> {
         validate_query(self.source.header, target, 1, self.source.header.horizon)?;
-        Ok(self.membership(target).iter().map(|w| w.count_ones() as usize).sum())
+        Ok(self
+            .membership(target)
+            .iter()
+            .map(|w| w.count_ones() as usize)
+            .sum())
     }
 
     /// Read only sources known to affect the target somewhere, then
@@ -917,8 +921,8 @@ impl<'a> InverseIndex<'a> {
                 let source = word * 64 + bits.trailing_zeros() as usize;
                 bits &= bits - 1;
                 let mut reader = Reader {
-                    bytes: &self.source.bytes[self.source.starts[source] as usize
-                        ..self.source.ends[source] as usize],
+                    bytes: &self.source.bytes
+                        [self.source.starts[source] as usize..self.source.ends[source] as usize],
                     at: 0,
                 };
                 let mut hit = None;
@@ -1486,12 +1490,21 @@ mod tests {
                     }
                 }
             }
-            assert_eq!(index.sources_for(EffectTarget::Coordinate(256), 1, horizon), Err(CompactError::Step));
-            assert_eq!(index.sources_for(EffectTarget::Readout, 0, horizon), Err(CompactError::Step));
+            assert_eq!(
+                index.sources_for(EffectTarget::Coordinate(256), 1, horizon),
+                Err(CompactError::Step)
+            );
+            assert_eq!(
+                index.sources_for(EffectTarget::Readout, 0, horizon),
+                Err(CompactError::Step)
+            );
             let mut invalid = encoded.as_bytes().to_vec();
             invalid.push(0);
             assert!(InverseIndex::new(&invalid).is_err());
-            assert!(CompactReport::sources_for_bytes(&invalid, EffectTarget::Readout, 1, horizon).is_err());
+            assert!(
+                CompactReport::sources_for_bytes(&invalid, EffectTarget::Readout, 1, horizon)
+                    .is_err()
+            );
             assert!(InverseIndex::new(&invalid[..invalid.len() - 2]).is_err());
         }
     }
