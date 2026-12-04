@@ -774,6 +774,14 @@ impl From<LaggedEffect> for ElasticEffect {
     }
 }
 
+/// A strictly later effect, with delay measured from the preceding event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChainLink {
+    pub target: EffectTarget,
+    pub min_gap: usize,
+    pub max_gap: usize,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SourceHit {
     pub source: usize,
@@ -850,6 +858,25 @@ fn validate_elastic_motif(
     Ok(())
 }
 
+fn validate_chain(
+    header: ReportHeader,
+    first: EffectTarget,
+    links: &[ChainLink],
+    lo: usize,
+    hi: usize,
+) -> Result<(), CompactError> {
+    validate_query(header, first, lo, hi)?;
+    let mut remaining = header.horizon - hi;
+    for link in links {
+        validate_query(header, link.target, lo, hi)?;
+        if link.min_gap == 0 || link.min_gap > link.max_gap || link.max_gap > remaining {
+            return Err(CompactError::Step);
+        }
+        remaining -= link.max_gap;
+    }
+    Ok(())
+}
+
 // Set inclusive one-based anchor depths. All callers clip to a
 // validated horizon; neither shift can reach 64.
 fn mark_depths(words: &mut [u64; DEPTH_WORDS], start: usize, end: usize) {
@@ -866,7 +893,100 @@ fn mark_depths(words: &mut [u64; DEPTH_WORDS], start: usize, end: usize) {
     }
 }
 
+fn summarize_depths(source: usize, anchors: &[u64; DEPTH_WORDS]) -> Option<SourceHit> {
+    let mut hit = None;
+    for (i, &word) in anchors.iter().enumerate() {
+        if word == 0 {
+            continue;
+        }
+        let first = i * 64 + word.trailing_zeros() as usize + 1;
+        let last = i * 64 + 64 - word.leading_zeros() as usize;
+        let entry = hit.get_or_insert(SourceHit {
+            source,
+            changed_steps: 0,
+            first_depth: first,
+            last_depth: first,
+        });
+        entry.changed_steps += word.count_ones() as usize;
+        entry.last_depth = last;
+    }
+    hit
+}
+
+fn depth_present(words: &[u64; DEPTH_WORDS], depth: usize) -> bool {
+    words[(depth - 1) / 64] & (1_u64 << ((depth - 1) % 64)) != 0
+}
+
+// Propagate valid suffix dates backwards. The nearest feasible successor
+// at or after depth + min_gap is sufficient to decide the bounded edge.
+fn retain_predecessors(
+    current: &mut [u64; DEPTH_WORDS],
+    suffix: &[u64; DEPTH_WORDS],
+    horizon: usize,
+    min_gap: usize,
+    max_gap: usize,
+) {
+    let mut nearest = None;
+    for depth in (1..=horizon).rev() {
+        if depth <= horizon - min_gap && depth_present(suffix, depth + min_gap) {
+            nearest = Some(depth + min_gap);
+        }
+        if !nearest.is_some_and(|next| next - depth <= max_gap) {
+            current[(depth - 1) / 64] &= !(1_u64 << ((depth - 1) % 64));
+        }
+    }
+}
+
 impl SourceIndex<'_> {
+    fn effect_depths(
+        &self,
+        source: usize,
+        target: EffectTarget,
+    ) -> Result<[u64; DEPTH_WORDS], CompactError> {
+        let bytes = &self.bytes[self.starts[source] as usize..self.ends[source] as usize];
+        let mut reader = Reader { bytes, at: 0 };
+        let mut words = [0_u64; DEPTH_WORDS];
+        walk_source(&mut reader, self.header, source, |run| {
+            if run.has_effect(target) {
+                mark_depths(&mut words, run.depth, run.depth + run.len - 1);
+            }
+        })?;
+        Ok(words)
+    }
+
+    fn chain_hit(
+        &self,
+        source: usize,
+        first: EffectTarget,
+        links: &[ChainLink],
+        lo: usize,
+        hi: usize,
+    ) -> Result<Option<SourceHit>, CompactError> {
+        let last = links.last().map_or(first, |link| link.target);
+        let mut suffix = self.effect_depths(source, last)?;
+        for (i, link) in links.iter().enumerate().rev() {
+            if suffix.iter().all(|&word| word == 0) {
+                return Ok(None);
+            }
+            let previous = if i == 0 { first } else { links[i - 1].target };
+            let mut current = self.effect_depths(source, previous)?;
+            retain_predecessors(
+                &mut current,
+                &suffix,
+                self.header.horizon,
+                link.min_gap,
+                link.max_gap,
+            );
+            suffix = current;
+        }
+        let mut window = [0_u64; DEPTH_WORDS];
+        mark_depths(&mut window, lo, hi);
+        for (word, mask) in suffix.iter_mut().zip(window) {
+            *word &= mask;
+        }
+        Ok(summarize_depths(source, &suffix))
+    }
+
     // Requires a present source and validated motif. Reuse two fixed
     // horizon bitsets; no expanded report or per-term table is retained.
     fn motif_hit(
@@ -904,23 +1024,7 @@ impl SourceIndex<'_> {
                 return Ok(None);
             }
         }
-        let mut hit = None;
-        for (i, &word) in anchors.iter().enumerate() {
-            if word == 0 {
-                continue;
-            }
-            let first = i * 64 + word.trailing_zeros() as usize + 1;
-            let last = i * 64 + 64 - word.leading_zeros() as usize;
-            let entry = hit.get_or_insert(SourceHit {
-                source,
-                changed_steps: 0,
-                first_depth: first,
-                last_depth: first,
-            });
-            entry.changed_steps += word.count_ones() as usize;
-            entry.last_depth = last;
-        }
-        Ok(hit)
+        Ok(summarize_depths(source, &anchors))
     }
 }
 
@@ -1088,6 +1192,42 @@ impl CompactReport {
         for source in 0..index.width() {
             if index.source_bytes(source).is_some() {
                 if let Some(hit) = index.motif_hit(source, terms.iter().copied(), lo, hi)? {
+                    hits.push(hit);
+                }
+            }
+        }
+        Ok(hits)
+    }
+}
+
+impl CompactReport {
+    /// Match strictly ordered chains with inclusive relative gaps.
+    /// The full maximum-gap window must fit in the observed horizon.
+    /// Hits count distinct first-event depths, not witness paths.
+    pub fn sources_for_chain(
+        &self,
+        first: EffectTarget,
+        links: &[ChainLink],
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<SourceHit>, CompactError> {
+        Self::sources_for_chain_bytes(&self.bytes, first, links, lo, hi)
+    }
+
+    /// Validate the complete report, then search all present sources.
+    pub fn sources_for_chain_bytes(
+        bytes: &[u8],
+        first: EffectTarget,
+        links: &[ChainLink],
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<SourceHit>, CompactError> {
+        let index = SourceIndex::new(bytes)?;
+        validate_chain(index.header, first, links, lo, hi)?;
+        let mut hits = Vec::new();
+        for source in 0..index.width() {
+            if index.source_bytes(source).is_some() {
+                if let Some(hit) = index.chain_hit(source, first, links, lo, hi)? {
                     hits.push(hit);
                 }
             }
@@ -1295,6 +1435,38 @@ impl InverseIndex<'_> {
                     .source
                     .motif_hit(source, terms.iter().copied(), lo, hi)?
                 {
+                    hits.push(hit);
+                }
+            }
+        }
+        Ok(hits)
+    }
+}
+
+impl InverseIndex<'_> {
+    /// Inverse membership prefilter followed by exact suffix propagation.
+    /// No persistent index growth; a zero-link chain is a single effect.
+    pub fn sources_for_chain(
+        &self,
+        first: EffectTarget,
+        links: &[ChainLink],
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<SourceHit>, CompactError> {
+        validate_chain(self.source.header, first, links, lo, hi)?;
+        let mut candidates = *self.membership(first);
+        for link in links {
+            for (word, mask) in candidates.iter_mut().zip(self.membership(link.target)) {
+                *word &= *mask;
+            }
+        }
+        let mut hits = Vec::new();
+        for (word, membership) in candidates.into_iter().enumerate() {
+            let mut bits = membership;
+            while bits != 0 {
+                let source = word * 64 + bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                if let Some(hit) = self.source.chain_hit(source, first, links, lo, hi)? {
                     hits.push(hit);
                 }
             }
@@ -2286,6 +2458,184 @@ mod tests {
                 changed_steps: 30,
                 first_depth: 1,
                 last_depth: 30,
+            }]
+        );
+    }
+
+    fn oracle_chain(steps: &[StepEffect], depth: usize, links: &[ChainLink]) -> bool {
+        let Some((link, tail)) = links.split_first() else {
+            return true;
+        };
+        (link.min_gap..=link.max_gap).any(|gap| {
+            let next = depth + gap;
+            steps.get(next - 1).is_some_and(|step| {
+                let matches = match link.target {
+                    EffectTarget::Coordinate(i) => step.changed.contains(&i),
+                    EffectTarget::Readout => step.readout_changed,
+                };
+                matches && oracle_chain(steps, next, tail)
+            })
+        })
+    }
+
+    #[test]
+    fn ordered_chain_requires_consistent_witnesses() {
+        use EffectTarget::{Coordinate, Readout};
+        let horizon = 9;
+        let mut original = report(65, horizon, vec![]);
+        original.effects.clear();
+        for source in [64, 63, 0] {
+            original.effects.push(SourceEffect {
+                source,
+                steps: (1..=horizon)
+                    .map(|depth| StepEffect {
+                        depth,
+                        changed: match (source, depth) {
+                            (0 | 63, 1) => vec![1],
+                            (0, 2 | 5) => vec![2],
+                            (63, 3 | 5) => vec![2],
+                            (64, 1..=7) => (0..65).collect(),
+                            _ => vec![],
+                        },
+                        readout_changed: depth == 4 || (source == 64 && depth == 7),
+                    })
+                    .collect(),
+            });
+        }
+        original.gate_evaluations = 4 * horizon as u64 * 66;
+        for encoded in [
+            CompactReport::encode(&original).unwrap(),
+            CompactReport::encode_adaptive(&original).unwrap(),
+        ] {
+            let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+            assert_eq!(index.index_bytes(), 10272);
+            let links = [
+                ChainLink {
+                    target: Coordinate(2),
+                    min_gap: 1,
+                    max_gap: 4,
+                },
+                ChainLink {
+                    target: Readout,
+                    min_gap: 1,
+                    max_gap: 1,
+                },
+            ];
+            let hits = index.sources_for_chain(Coordinate(1), &links, 1, 1).unwrap();
+            assert_eq!(
+                hits.iter().map(|hit| hit.source).collect::<Vec<_>>(),
+                vec![63, 64]
+            );
+            for target in [Coordinate(2), Readout, Coordinate(64)] {
+                for min_a in 1..=3 {
+                    for max_a in min_a..=3 {
+                        for min_b in 1..=3 {
+                            for max_b in min_b..=3 {
+                                let links = [
+                                    ChainLink {
+                                        target,
+                                        min_gap: min_a,
+                                        max_gap: max_a,
+                                    },
+                                    ChainLink {
+                                        target: Readout,
+                                        min_gap: min_b,
+                                        max_gap: max_b,
+                                    },
+                                ];
+                                for lo in 1..=horizon - max_a - max_b {
+                                    for hi in lo..=horizon - max_a - max_b {
+                                        let mut expected = Vec::new();
+                                        for effect in &original.effects {
+                                            let anchors: Vec<_> = (lo..=hi)
+                                                .filter(|&depth| {
+                                                    effect.steps[depth - 1].changed.contains(&1)
+                                                        && oracle_chain(&effect.steps, depth, &links)
+                                                })
+                                                .collect();
+                                            if let Some(&first) = anchors.first() {
+                                                expected.push(SourceHit {
+                                                    source: effect.source,
+                                                    changed_steps: anchors.len(),
+                                                    first_depth: first,
+                                                    last_depth: *anchors.last().unwrap(),
+                                                });
+                                            }
+                                        }
+                                        expected.sort_by_key(|hit| hit.source);
+                                        assert_eq!(
+                                            encoded.sources_for_chain(Coordinate(1), &links, lo, hi).unwrap(),
+                                            expected
+                                        );
+                                        assert_eq!(
+                                            index.sources_for_chain(Coordinate(1), &links, lo, hi).unwrap(),
+                                            expected
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            assert_eq!(
+                index.sources_for_chain(Coordinate(1), &[], 1, horizon),
+                index.sources_for(Coordinate(1), 1, horizon)
+            );
+            for (min_gap, max_gap) in [(0, 1), (2, 1), (1, usize::MAX), (1, horizon)] {
+                let bad = ChainLink {
+                    target: Readout,
+                    min_gap,
+                    max_gap,
+                };
+                assert_eq!(
+                    index.sources_for_chain(Coordinate(1), &[bad], 1, 1),
+                    Err(CompactError::Step)
+                );
+            }
+            assert_eq!(
+                index.sources_for_chain(Coordinate(1), &links, 1, horizon),
+                Err(CompactError::Step)
+            );
+            let mut invalid = encoded.as_bytes().to_vec();
+            invalid.push(0);
+            assert!(CompactReport::sources_for_chain_bytes(&invalid, Coordinate(1), &links, 1, 1).is_err());
+        }
+    }
+
+    #[test]
+    fn ordered_chain_crosses_bitset_words_without_reusing_events() {
+        let horizon = 130;
+        let mut original = report(64, horizon, vec![]);
+        for step in &mut original.effects[0].steps {
+            step.changed = if [63, 64, 66, 129].contains(&step.depth) {
+                vec![1]
+            } else {
+                vec![]
+            };
+        }
+        let encoded = CompactReport::encode_adaptive(&original).unwrap();
+        let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+        let first = EffectTarget::Coordinate(1);
+        let links = [
+            ChainLink {
+                target: first,
+                min_gap: 1,
+                max_gap: 2,
+            },
+            ChainLink {
+                target: first,
+                min_gap: 1,
+                max_gap: 2,
+            },
+        ];
+        assert_eq!(
+            index.sources_for_chain(first, &links, 1, 126).unwrap(),
+            vec![SourceHit {
+                source: 63,
+                changed_steps: 1,
+                first_depth: 63,
+                last_depth: 63,
             }]
         );
     }
