@@ -931,7 +931,7 @@ fn retain_predecessors(
         if depth <= horizon - min_gap && depth_present(suffix, depth + min_gap) {
             nearest = Some(depth + min_gap);
         }
-        if !nearest.is_some_and(|next| next - depth <= max_gap) {
+        if nearest.is_none_or(|next| next - depth > max_gap) {
             current[(depth - 1) / 64] &= !(1_u64 << ((depth - 1) % 64));
         }
     }
@@ -2521,7 +2521,9 @@ mod tests {
                     max_gap: 1,
                 },
             ];
-            let hits = index.sources_for_chain(Coordinate(1), &links, 1, 1).unwrap();
+            let hits = index
+                .sources_for_chain(Coordinate(1), &links, 1, 1)
+                .unwrap();
             assert_eq!(
                 hits.iter().map(|hit| hit.source).collect::<Vec<_>>(),
                 vec![63, 64]
@@ -2550,7 +2552,11 @@ mod tests {
                                             let anchors: Vec<_> = (lo..=hi)
                                                 .filter(|&depth| {
                                                     effect.steps[depth - 1].changed.contains(&1)
-                                                        && oracle_chain(&effect.steps, depth, &links)
+                                                        && oracle_chain(
+                                                            &effect.steps,
+                                                            depth,
+                                                            &links,
+                                                        )
                                                 })
                                                 .collect();
                                             if let Some(&first) = anchors.first() {
@@ -2564,11 +2570,15 @@ mod tests {
                                         }
                                         expected.sort_by_key(|hit| hit.source);
                                         assert_eq!(
-                                            encoded.sources_for_chain(Coordinate(1), &links, lo, hi).unwrap(),
+                                            encoded
+                                                .sources_for_chain(Coordinate(1), &links, lo, hi)
+                                                .unwrap(),
                                             expected
                                         );
                                         assert_eq!(
-                                            index.sources_for_chain(Coordinate(1), &links, lo, hi).unwrap(),
+                                            index
+                                                .sources_for_chain(Coordinate(1), &links, lo, hi)
+                                                .unwrap(),
                                             expected
                                         );
                                     }
@@ -2599,7 +2609,10 @@ mod tests {
             );
             let mut invalid = encoded.as_bytes().to_vec();
             invalid.push(0);
-            assert!(CompactReport::sources_for_chain_bytes(&invalid, Coordinate(1), &links, 1, 1).is_err());
+            assert!(
+                CompactReport::sources_for_chain_bytes(&invalid, Coordinate(1), &links, 1, 1)
+                    .is_err()
+            );
         }
     }
 
