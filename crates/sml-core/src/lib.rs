@@ -72,6 +72,7 @@ pub mod boolean_causal_plasticity;
 pub mod boolean_causal_pruning;
 pub mod boolean_causal_qualification;
 pub mod boolean_causal_search;
+pub mod boolean_causal_signature;
 pub mod boolean_causal_topology;
 pub mod boolean_delta_affine;
 pub mod boolean_delta_engine;
