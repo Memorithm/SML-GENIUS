@@ -1277,6 +1277,44 @@ impl<'a> TemporalHessianPlan<'a> {
     }
 }
 
+/// Caller-owned reusable execution buffers bound to one immutable plan.
+/// No report references or cached query results are retained. The buffers
+/// are cleared after each execution (not a secure memory-erasure API).
+pub struct TemporalHessianWorkspace<'p, 'a> {
+    plan: &'p TemporalHessianPlan<'a>,
+    scratch: Option<HessianScratch<'p>>,
+}
+
+impl<'p, 'a> TemporalHessianWorkspace<'p, 'a> {
+    pub fn new(plan: &'p TemporalHessianPlan<'a>) -> Self {
+        let scratch = plan
+            .layout
+            .as_ref()
+            .map(|layout| HessianScratch::new(plan.anf.atoms.len(), layout));
+        Self { plan, scratch }
+    }
+
+    /// Logical mask payload bytes, excluding vector metadata and capacity.
+    pub fn scratch_bytes(&self) -> usize {
+        self.scratch.as_ref().map_or(0, |scratch| {
+            (scratch.atoms.len()
+                + scratch.prefix.len()
+                + scratch.suffix.len()
+                + scratch.pairs.len())
+                * core::mem::size_of::<[u64; DEPTH_WORDS]>()
+        })
+    }
+
+    fn clear(&mut self) {
+        if let Some(scratch) = &mut self.scratch {
+            scratch.atoms.fill([0; DEPTH_WORDS]);
+            scratch.prefix.fill([0; DEPTH_WORDS]);
+            scratch.suffix.fill([0; DEPTH_WORDS]);
+            scratch.pairs.fill([0; DEPTH_WORDS]);
+        }
+    }
+}
+
 struct HessianScratch<'a> {
     layout: &'a HessianLayout,
     atoms: Vec<[u64; DEPTH_WORDS]>,
@@ -1736,6 +1774,24 @@ impl SourceIndex<'_> {
         self.execute_hessian(plan, lo, hi, sources)
     }
 
+    /// Execute against this report with a caller-owned reusable workspace.
+    /// Admission is checked on every invocation, not only on plan creation.
+    pub fn temporal_hessians_with_workspace(
+        &self,
+        workspace: &mut TemporalHessianWorkspace<'_, '_>,
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<TemporalHessian>, CompactError> {
+        workspace.plan.anf.validate(self.header, lo, hi)?;
+        let sources = (0..self.width())
+            .filter(|&source| self.source_bytes(source).is_some())
+            .count();
+        admit_hessian(&workspace.plan.anf.monomials, sources)?;
+        let result = self.run_hessian(workspace, lo, hi, sources);
+        workspace.clear();
+        result
+    }
+
     fn execute_hessian(
         &self,
         plan: &TemporalHessianPlan<'_>,
@@ -1743,7 +1799,19 @@ impl SourceIndex<'_> {
         hi: usize,
         sources: usize,
     ) -> Result<Vec<TemporalHessian>, CompactError> {
-        let Some(layout) = &plan.layout else {
+        let mut workspace = TemporalHessianWorkspace::new(plan);
+        self.run_hessian(&mut workspace, lo, hi, sources)
+    }
+
+    fn run_hessian(
+        &self,
+        workspace: &mut TemporalHessianWorkspace<'_, '_>,
+        lo: usize,
+        hi: usize,
+        sources: usize,
+    ) -> Result<Vec<TemporalHessian>, CompactError> {
+        let plan = workspace.plan;
+        let Some(scratch) = &mut workspace.scratch else {
             let interactions: Vec<_> = plan
                 .constant_pairs
                 .iter()
@@ -1763,7 +1831,6 @@ impl SourceIndex<'_> {
                 })
                 .collect());
         };
-        let mut scratch = HessianScratch::new(plan.anf.atoms.len(), layout);
         let mut window = [0_u64; DEPTH_WORDS];
         mark_depths(&mut window, lo, hi);
         let mut profiles = Vec::with_capacity(sources);
@@ -2281,6 +2348,24 @@ impl CompactReport {
     ) -> Result<Vec<TemporalHessian>, CompactError> {
         SourceIndex::new(bytes)?.temporal_hessians_prepared(plan, lo, hi)
     }
+
+    pub fn temporal_hessians_with_workspace(
+        &self,
+        workspace: &mut TemporalHessianWorkspace<'_, '_>,
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<TemporalHessian>, CompactError> {
+        Self::temporal_hessians_with_workspace_bytes(&self.bytes, workspace, lo, hi)
+    }
+
+    pub fn temporal_hessians_with_workspace_bytes(
+        bytes: &[u8],
+        workspace: &mut TemporalHessianWorkspace<'_, '_>,
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<TemporalHessian>, CompactError> {
+        SourceIndex::new(bytes)?.temporal_hessians_with_workspace(workspace, lo, hi)
+    }
 }
 
 const SOURCE_WORDS: usize = MAX_STATE_BITS.div_ceil(64);
@@ -2751,6 +2836,15 @@ impl InverseIndex<'_> {
         hi: usize,
     ) -> Result<Vec<TemporalHessian>, CompactError> {
         self.source.temporal_hessians_prepared(plan, lo, hi)
+    }
+
+    pub fn temporal_hessians_with_workspace(
+        &self,
+        workspace: &mut TemporalHessianWorkspace<'_, '_>,
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<TemporalHessian>, CompactError> {
+        self.source.temporal_hessians_with_workspace(workspace, lo, hi)
     }
 }
 
@@ -5452,6 +5546,82 @@ mod tests {
                 narrow.temporal_hessians_prepared(&plan, 1, 69),
                 Err(CompactError::Step)
             );
+        }
+    }
+
+    #[test]
+    fn reusable_hessian_workspace_clears_masks_and_preserves_owned_results() {
+        use TemporalGate::{And, Literal, Xor};
+        let literal = |i| {
+            Literal(SignedEffect::Present(ElasticEffect {
+                target: EffectTarget::Coordinate(i),
+                min_lag: 0,
+                max_lag: 1,
+            }))
+        };
+        let gates = [
+            literal(0),
+            literal(1),
+            literal(63),
+            And(0, 1),
+            And(3, 2),
+            Xor(3, 4),
+        ];
+        for input in [&gates[..4], &gates[..]] {
+            let anf = TemporalAnf::compile(&TemporalCircuit::compile(input).unwrap()).unwrap();
+            let plan = TemporalHessianPlan::new(&anf);
+            let mut workspace = TemporalHessianWorkspace::new(&plan);
+            let bytes = workspace.scratch_bytes();
+            assert_eq!(bytes == 0, input.len() == 4);
+            let mut previous = Vec::new();
+            for changed in [vec![0, 1], vec![0, 1, 63], vec![], vec![0, 1]] {
+                let original = report(64, 70, changed);
+                for encoded in [
+                    CompactReport::encode(&original).unwrap(),
+                    CompactReport::encode_adaptive(&original).unwrap(),
+                ] {
+                    let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+                    for (lo, hi) in [(1, 69), (63, 66), (1, 1)] {
+                        let expected = index.temporal_hessians_prepared(&plan, lo, hi).unwrap();
+                        let result = index
+                            .temporal_hessians_with_workspace(&mut workspace, lo, hi)
+                            .unwrap();
+                        assert_eq!(result, expected);
+                        assert_eq!(
+                            encoded
+                                .temporal_hessians_with_workspace(&mut workspace, lo, hi)
+                                .unwrap(),
+                            expected
+                        );
+                        previous.push((result, expected));
+                        if let Some(scratch) = &workspace.scratch {
+                            for masks in [
+                                &scratch.atoms,
+                                &scratch.prefix,
+                                &scratch.suffix,
+                                &scratch.pairs,
+                            ] {
+                                assert!(masks.iter().flatten().all(|&word| word == 0));
+                            }
+                        }
+                        assert_eq!(workspace.scratch_bytes(), bytes);
+                    }
+                    assert_eq!(
+                        index.temporal_hessians_with_workspace(&mut workspace, 1, 70),
+                        Err(CompactError::Step)
+                    );
+                    let mut malformed = encoded.as_bytes().to_vec();
+                    malformed.push(0);
+                    assert!(CompactReport::temporal_hessians_with_workspace_bytes(
+                        &malformed,
+                        &mut workspace,
+                        1,
+                        1
+                    )
+                    .is_err());
+                }
+            }
+            assert!(previous.iter().all(|(actual, expected)| actual == expected));
         }
     }
 
