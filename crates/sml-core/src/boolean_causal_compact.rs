@@ -1137,6 +1137,125 @@ impl SensitivityScratch {
     }
 }
 
+/// Experimental state-local first/second differential engine.
+/// Tracks the number of zero factors in each canonical monomial.
+/// A transition updates only monomials incident to changed atoms.
+/// Results describe derivatives at the current assignment, not a
+/// causal claim about the physical system that supplied the bits.
+pub struct IncrementalDifferential<'a> {
+    anf: &'a TemporalAnf,
+    incident: Vec<Vec<usize>>,
+    zeros: Vec<u8>,
+    assignment: u64,
+    gradient: u64,
+    hessian: Vec<u64>,
+}
+
+impl<'a> IncrementalDifferential<'a> {
+    pub fn new(anf: &'a TemporalAnf, assignment: u64) -> Result<Self, CompactError> {
+        anf.evaluate_assignment(assignment)?;
+        let mut incident = vec![Vec::new(); anf.atoms.len()];
+        let mut zeros = Vec::with_capacity(anf.monomials.len());
+        let mut result = Self {
+            anf,
+            incident: Vec::new(),
+            zeros: Vec::new(),
+            assignment,
+            gradient: 0,
+            hessian: vec![0; anf.atoms.len()],
+        };
+        for (index, &term) in anf.monomials.iter().enumerate() {
+            let mut bits = term;
+            while bits != 0 {
+                let i = bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                incident[i].push(index);
+            }
+            let count = (term & !assignment).count_ones() as u8;
+            zeros.push(count);
+            result.toggle_term(term, count, assignment);
+        }
+        result.incident = incident;
+        result.zeros = zeros;
+        Ok(result)
+    }
+
+    fn toggle_term(&mut self, term: u64, zeros: u8, assignment: u64) {
+        let missing = term & !assignment;
+        self.gradient ^= match zeros {
+            0 => term,
+            1 => missing,
+            _ => 0,
+        };
+        if zeros > 2 {
+            return;
+        }
+        let mut left = if zeros == 0 { term } else { missing };
+        while left != 0 {
+            let first = left.trailing_zeros() as usize;
+            let bit = 1_u64 << first;
+            left &= left - 1;
+            let partners = match zeros {
+                0 => term & !(bit | (bit - 1)),
+                1 => term & !bit,
+                _ => left,
+            };
+            self.hessian[first] ^= partners;
+            let mut right = partners;
+            while right != 0 {
+                let second = right.trailing_zeros() as usize;
+                right &= right - 1;
+                self.hessian[second] ^= bit;
+            }
+        }
+    }
+
+    pub fn assignment(&self) -> u64 {
+        self.assignment
+    }
+
+    pub fn gradient(&self) -> u64 {
+        self.gradient
+    }
+
+    /// Symmetric row masks; the diagonal is always zero.
+    pub fn hessian_rows(&self) -> &[u64] {
+        &self.hessian
+    }
+
+    /// Return the number of distinct monomials visited by the transition.
+    /// Invalid assignments are rejected before modifying any state.
+    pub fn update(&mut self, next: u64) -> Result<usize, CompactError> {
+        if self.anf.atoms.len() < 64 && next >> self.anf.atoms.len() != 0 {
+            return Err(CompactError::Step);
+        }
+        let mut changed = self.assignment ^ next;
+        let mut visited = 0;
+        while changed != 0 {
+            let i = changed.trailing_zeros() as usize;
+            let bit = 1_u64 << i;
+            // Each affected monomial is visited once, even when several
+            // of its factors changed. Its lowest changed bit owns it.
+            for j in 0..self.incident[i].len() {
+                let index = self.incident[i][j];
+                let term = self.anf.monomials[index];
+                if term & (self.assignment ^ next) & (bit - 1) != 0 {
+                    continue;
+                }
+                let old_zeros = self.zeros[index];
+                let new_zeros = (term & !next).count_ones() as u8;
+                self.toggle_term(term, old_zeros, self.assignment);
+                self.toggle_term(term, new_zeros, next);
+                self.zeros[index] = new_zeros;
+                visited += 1;
+            }
+            changed &= changed - 1;
+        }
+        self.assignment = next;
+        Ok(visited)
+    }
+}
+
 /// Conservative admission limit on monomial/pair/source contributions.
 /// Each contribution operates on a bounded temporal bitset.
 pub const MAX_HESSIAN_PAIR_UPDATES: usize = 8_000_000;
@@ -6342,6 +6461,108 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn incremental_differentials_match_independent_flips_at_every_transition() {
+        use TemporalGate::{And, Literal, Not, Or, Xor};
+        let literal = |i| {
+            Literal(SignedEffect::Present(ElasticEffect {
+                target: EffectTarget::Coordinate(i),
+                min_lag: 0,
+                max_lag: 0,
+            }))
+        };
+        let a = literal(0);
+        let b = literal(1);
+        let c = literal(2);
+        let d = literal(3);
+        let inputs: &[&[TemporalGate]] = &[
+            &[a, b, c, d, And(0, 1), And(2, 3), Xor(4, 5)],
+            &[a, b, c, d, Or(0, 1), Not(2), And(4, 5), Xor(6, 3)],
+            &[a, b, c, d, And(0, 1), And(4, 2), And(5, 3)],
+            &[a, b, c, d, Xor(0, 0), And(4, 1)],
+        ];
+        for &input in inputs {
+            let anf = TemporalAnf::compile(&TemporalCircuit::compile(input).unwrap()).unwrap();
+            let mut engine = IncrementalDifferential::new(&anf, 0).unwrap();
+            for previous in 0..16_u64 {
+                engine.update(previous).unwrap();
+                for next in 0..16_u64 {
+                    engine.update(previous).unwrap();
+                    let expected_visits = anf
+                        .monomials()
+                        .iter()
+                        .filter(|&&term| term & (previous ^ next) != 0)
+                        .count();
+                    assert_eq!(engine.update(next).unwrap(), expected_visits);
+                    assert_eq!(engine.assignment(), next);
+                    for i in 0..4 {
+                        let bit = 1_u64 << i;
+                        assert_eq!(
+                            engine.gradient() & bit != 0,
+                            oracle_mixed_derivative(input, anf.atoms(), next, bit)
+                        );
+                        for j in 0..4 {
+                            let other = 1_u64 << j;
+                            let expected = i != j
+                                && oracle_mixed_derivative(input, anf.atoms(), next, bit | other);
+                            assert_eq!(engine.hessian_rows()[i] & other != 0, expected);
+                        }
+                    }
+                    assert_eq!(engine.update(next).unwrap(), 0);
+                    let before = (engine.gradient(), engine.hessian_rows().to_vec());
+                    assert!(matches!(engine.update(16), Err(CompactError::Step)));
+                    assert_eq!(engine.assignment(), next);
+                    assert_eq!(engine.gradient(), before.0);
+                    assert_eq!(engine.hessian_rows(), before.1);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn incremental_differential_handles_high_bit_and_empty_support() {
+        use TemporalGate::{And, Constant, Literal};
+        let mut gates: Vec<_> = (0..64)
+            .map(|i| {
+                Literal(SignedEffect::Present(ElasticEffect {
+                    target: EffectTarget::Coordinate(i),
+                    min_lag: 0,
+                    max_lag: 0,
+                }))
+            })
+            .collect();
+        gates.extend([And(0, 63), And(64, 31)]);
+        let anf = TemporalAnf::compile(&TemporalCircuit::compile(&gates).unwrap()).unwrap();
+        let mut engine = IncrementalDifferential::new(&anf, u64::MAX).unwrap();
+        for assignment in [u64::MAX, 0, 1_u64 << 63, 1 | (1_u64 << 31), u64::MAX] {
+            engine.update(assignment).unwrap();
+            for i in [0, 31, 63] {
+                assert_eq!(
+                    engine.gradient() & (1_u64 << i) != 0,
+                    anf.derivative(&[i]).unwrap().evaluate_assignment(assignment).unwrap()
+                );
+                for j in [0, 31, 63] {
+                    if i != j {
+                        assert_eq!(
+                            engine.hessian_rows()[i] & (1_u64 << j) != 0,
+                            anf.derivative(&[i, j])
+                                .unwrap()
+                                .evaluate_assignment(assignment)
+                                .unwrap()
+                        );
+                    }
+                }
+            }
+        }
+        let zero = TemporalAnf::compile(&TemporalCircuit::compile(&[Constant(false)]).unwrap())
+            .unwrap();
+        let mut engine = IncrementalDifferential::new(&zero, 0).unwrap();
+        assert_eq!(engine.update(0).unwrap(), 0);
+        assert_eq!(engine.gradient(), 0);
+        assert!(engine.hessian_rows().is_empty());
+        assert_eq!(engine.update(1), Err(CompactError::Step));
     }
 
     #[test]
