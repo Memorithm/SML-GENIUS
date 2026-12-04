@@ -3037,6 +3037,68 @@ impl SourceIndex<'_> {
         Ok(profiles)
     }
 
+    // One routed extraction per source. Reuse the canonical higher-order
+    // Hessian plan and existing arithmetic kernels; copy masks into the
+    // Hessian scratch only when contextual terms require them.
+    fn temporal_differentials_joint_bitset(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<TemporalDifferentials, CompactError> {
+        anf.validate(self.header, lo, hi)?;
+        let sources = self.header.count;
+        admit_hessian(&anf.monomials, sources)?;
+        let plan = TemporalHessianPlan::new(anf);
+        let mut workspace = TemporalHessianWorkspace::new(&plan);
+        let mut gradient = SensitivityScratch::new(anf.atoms.len());
+        let targets = AtomTargetIndex::new(anf, anf.support());
+        let mut window = [0; DEPTH_WORDS];
+        mark_depths(&mut window, lo, hi);
+        let constant = if workspace.scratch.is_none() {
+            plan.constant_pairs
+                .iter()
+                .map(|&(first_atom, second_atom)| TemporalInteraction {
+                    first_atom,
+                    second_atom,
+                    changed_steps: hi - lo + 1,
+                    first_depth: lo,
+                    last_depth: hi,
+                })
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        let mut result = TemporalDifferentials {
+            sensitivities: Vec::with_capacity(sources),
+            hessians: Vec::with_capacity(sources),
+        };
+        for source in 0..self.width() {
+            if self.source_bytes(source).is_none() {
+                continue;
+            }
+            self.positive_atom_masks(source, anf, &targets, (lo, hi), &mut gradient.atoms)?;
+            gradient.accumulate(&anf.monomials, window);
+            result.sensitivities.push(TemporalSensitivity {
+                source,
+                lo,
+                signatures: gradient.signatures(lo, hi),
+            });
+            let hessian = if let Some(scratch) = &mut workspace.scratch {
+                scratch.atoms.copy_from_slice(&gradient.atoms);
+                scratch.accumulate(&plan.constant_pairs, &plan.higher_terms, window);
+                scratch.summarize(source)
+            } else {
+                TemporalHessian {
+                    source,
+                    interactions: constant.clone(),
+                }
+            };
+            result.hessians.push(hessian);
+        }
+        Ok(result)
+    }
+
     fn temporal_differentials_incremental(
         &self,
         anf: &TemporalAnf,
@@ -4491,6 +4553,18 @@ impl InverseIndex<'_> {
             sensitivities,
             hessians,
         })
+    }
+
+    /// Joint exact bitset gradient and Hessian with one mask extraction
+    /// per observed source. Existing standalone and selector APIs remain
+    /// unchanged; Hessian admission is checked before any execution.
+    pub fn temporal_differentials_joint_bitset(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<TemporalDifferentials, CompactError> {
+        self.source.temporal_differentials_joint_bitset(anf, lo, hi)
     }
 
     /// A zero first derivative does not imply zero mixed derivatives.
@@ -8083,6 +8157,7 @@ mod tests {
         let inputs: &[&[TemporalGate]] = &[
             &[Constant(false)],
             &[a, b, Xor(0, 1)],
+            &[a, b, And(0, 1)],
             &[a, b, c, And(0, 1), And(3, 2), Xor(3, 4)],
             &[a, b, c, Xor(0, 0)],
         ];
@@ -8133,6 +8208,12 @@ mod tests {
                     assert_eq!(
                         index
                             .temporal_differentials_pair_transitions(&anf, lo, hi)
+                            .unwrap(),
+                        result
+                    );
+                    assert_eq!(
+                        index
+                            .temporal_differentials_joint_bitset(&anf, lo, hi)
                             .unwrap(),
                         result
                     );
