@@ -163,6 +163,50 @@ jobs:
           print("BCD50_CASES",len(cases),"PAIRED_TRIALS",sum(map(len,cases.values())))
           PY
           cat "$out/workspace-resources.txt"
+      - name: Routing calibration and independent holdout audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/bcd-differential"
+          timeout 480s cargo test --locked --release -p sml-core --lib bcd54_routing_calibration_panel -- --ignored --nocapture > "$out/routing-raw.txt"
+          python3 - "$out" <<'PY' | tee "$out/routing-audit.txt"
+          import collections, csv, itertools, statistics, sys
+          from pathlib import Path
+          out=Path(sys.argv[1])
+          cases=collections.defaultdict(list)
+          header="split,width,atoms,sharing,density,codec,repeat,candidate,ns,distinct,observed"
+          with (out/"routing-raw.txt").open() as stream, (out/"routing.csv").open("w") as dest:
+              dest.write(header+"\n")
+              for line in stream:
+                  if line.startswith("BCD54_ROW "):
+                      row=line.removeprefix("BCD54_ROW ").strip()
+                      dest.write(row+"\n")
+                      values=tuple(map(int,row.split(",")))
+                      assert len(values)==11
+                      cases[values[:6]].append(values[6:])
+          expected=set()
+          for split,widths,counts in ((0,(32,64,128,256),(8,16,32,64)),(1,(17,65,129,255),(5,13,29,61))):
+              expected.update(itertools.product((split,),widths,counts,(1,2,4),range(5),range(2)))
+          assert set(cases)==expected
+          medians={}
+          for key,rows in sorted(cases.items()):
+              assert len(rows)==36
+              assert [(r[0],r[1]) for r in rows]==[(repeat,(repeat+offset)%6) for repeat in range(6) for offset in range(6)]
+              assert len({(r[3],r[4]) for r in rows})==1
+              assert all(r[2]>0 and 0<=r[3]<=key[2] and 0<=r[4]<=key[1] for r in rows)
+              medians[key]=[statistics.median(r[2] for r in rows if r[1]==c) for c in range(6)]
+          # Fixed objective: minimum total median time on DEV, separately per codec.
+          # Never tune the candidate, threshold or objective on holdout.
+          for codec in range(2):
+              dev=[v for k,v in medians.items() if k[0]==0 and k[-1]==codec]
+              holdout=[v for k,v in medians.items() if k[0]==1 and k[-1]==codec]
+              selected=min(range(6),key=lambda c:sum(v[c] for v in dev))
+              for label,rows in (("DEV",dev),("HOLDOUT",holdout)):
+                  totals=[sum(v[c] for v in rows) for c in range(6)]
+                  regret=[v[selected]/min(v) for v in rows]
+                  print("BCD54_GROUP",codec,label,"SELECTED",selected,"CASES",len(rows),"BASELINE_RATIO",totals[0]/totals[selected],"WINS",sum(v[selected]<v[0] for v in rows),"MEDIAN_ORACLE_REGRET",statistics.median(regret),"MAX_ORACLE_REGRET",max(regret),"CANDIDATE_TOTALS_NS",totals)
+          print("BCD54_CASES",len(cases),"TIMED_BATCHES",sum(map(len,cases.values())),"CALLS_PER_BATCH",128)
+          PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: success()
         with:
