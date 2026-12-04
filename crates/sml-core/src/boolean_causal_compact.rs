@@ -2159,7 +2159,9 @@ fn describe_temporal_dynamics(
     while active != 0 {
         let i = active.trailing_zeros() as usize;
         active &= active - 1;
-        profile.per_atom_active_anchors[i] = masks[i].iter().zip(window)
+        profile.per_atom_active_anchors[i] = masks[i]
+            .iter()
+            .zip(window)
             .map(|(&word, allowed)| (word & allowed).count_ones() as usize)
             .sum();
     }
@@ -8107,22 +8109,47 @@ mod tests {
                 }
             }
             for (lo, hi) in [(1, 1), (1, 130), (63, 66), (64, 65), (129, 130)] {
-                let profile = describe_temporal_dynamics(&masks, anf.support(), &incidence, 7, lo, hi);
-                let assignments: Vec<_> = (lo..=hi).map(|depth| {
-                    masks.iter().enumerate().fold(0_u64, |bits, (i, words)| {
-                        bits | (u64::from(depth_present(words, depth)) << i)
+                let profile =
+                    describe_temporal_dynamics(&masks, anf.support(), &incidence, 7, lo, hi);
+                let assignments: Vec<_> = (lo..=hi)
+                    .map(|depth| {
+                        masks.iter().enumerate().fold(0_u64, |bits, (i, words)| {
+                            bits | (u64::from(depth_present(words, depth)) << i)
+                        })
                     })
-                }).collect();
+                    .collect();
                 assert_eq!(profile.initial_assignment, assignments[0]);
                 assert_eq!(profile.anchors, assignments.len());
                 let changes: Vec<_> = assignments.windows(2).map(|w| w[0] ^ w[1]).collect();
-                assert_eq!(profile.intervals, 1 + changes.iter().filter(|&&d| d != 0).count());
-                assert_eq!(profile.atom_flips, changes.iter().map(|d| d.count_ones() as usize).sum::<usize>());
-                assert_eq!(profile.max_simultaneous_flips, changes.iter().map(|d| d.count_ones() as usize).max().unwrap_or(0));
+                assert_eq!(
+                    profile.intervals,
+                    1 + changes.iter().filter(|&&d| d != 0).count()
+                );
+                assert_eq!(
+                    profile.atom_flips,
+                    changes
+                        .iter()
+                        .map(|d| d.count_ones() as usize)
+                        .sum::<usize>()
+                );
+                assert_eq!(
+                    profile.max_simultaneous_flips,
+                    changes
+                        .iter()
+                        .map(|d| d.count_ones() as usize)
+                        .max()
+                        .unwrap_or(0)
+                );
                 for i in 0..4 {
                     let bit = 1_u64 << i;
-                    assert_eq!(profile.per_atom_flips[i], changes.iter().filter(|&&d| d & bit != 0).count());
-                    assert_eq!(profile.per_atom_active_anchors[i], assignments.iter().filter(|&&x| x & bit != 0).count());
+                    assert_eq!(
+                        profile.per_atom_flips[i],
+                        changes.iter().filter(|&&d| d & bit != 0).count()
+                    );
+                    assert_eq!(
+                        profile.per_atom_active_anchors[i],
+                        assignments.iter().filter(|&&x| x & bit != 0).count()
+                    );
                 }
                 let mut visits = 0;
                 let mut affected = 0;
@@ -8138,7 +8165,15 @@ mod tests {
                         }
                     }
                 }
-                assert_eq!((profile.incident_term_visits, profile.affected_terms, profile.affected_factors, profile.affected_pairs), (visits, affected, factors, pairs));
+                assert_eq!(
+                    (
+                        profile.incident_term_visits,
+                        profile.affected_terms,
+                        profile.affected_factors,
+                        profile.affected_pairs
+                    ),
+                    (visits, affected, factors, pairs)
+                );
             }
         }
     }
