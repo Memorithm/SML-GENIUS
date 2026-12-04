@@ -51,3 +51,13 @@ Potential next step: use measured collection costs and exact frontier
 size to choose collection strategy, or investigate scratch reuse if
 collection gains are limited. Cross-project reuse in synchronous
 Boolean execution requires separate qualification.
+
+## Observed result
+
+Hosted run 47231802567, job 144700531409: 64 cases and 448 paired
+trials with exact full-report parity. Local won 50 cases and lost 14;
+paired median speedup ranged from 0.9619 to 1.1122. Only 32 cases
+reconstructed fewer words locally. Thus gathered-word count alone
+is not an adequate timing predictor. Combined process RSS 4316 KiB;
+elapsed 0.91 s. 55 focused tests passed in job 144700530661, whose
+remaining rustfmt failure was corrected. Full remains the default.
