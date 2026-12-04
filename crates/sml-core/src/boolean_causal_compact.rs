@@ -2334,10 +2334,12 @@ impl SourceIndex<'_> {
                 continue;
             }
             self.positive_atom_masks(source, anf, &targets, (lo, hi), &mut masks)?;
-            let events = (!streamed).then(|| AssignmentTransitions::from_masks(&masks, support, lo, hi));
-            let initial = events
-                .as_ref()
-                .map_or_else(|| initial_assignment(&masks, support, lo), |events| events.initial);
+            let events =
+                (!streamed).then(|| AssignmentTransitions::from_masks(&masks, support, lo, hi));
+            let initial = events.as_ref().map_or_else(
+                || initial_assignment(&masks, support, lo),
+                |events| events.initial,
+            );
             let mut engine = IncrementalDifferential::new(anf, initial)?;
             let mut signatures = Vec::with_capacity(anchors);
             let mut interactions = vec![None; pair_count(n)];
@@ -3385,7 +3387,8 @@ impl InverseIndex<'_> {
         lo: usize,
         hi: usize,
     ) -> Result<TemporalDifferentials, CompactError> {
-        self.source.temporal_differentials_events(anf, lo, hi, false)
+        self.source
+            .temporal_differentials_events(anf, lo, hi, false)
     }
 
     /// Experimental streaming transition backend. Uses fixed-size local
