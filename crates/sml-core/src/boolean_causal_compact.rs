@@ -887,6 +887,141 @@ impl TemporalCircuit {
     }
 }
 
+/// Explicit research admission limits, not calibrated performance optima.
+pub const MAX_ANF_ATOMS: usize = 64;
+pub const MAX_ANF_MONOMIALS: usize = 4096;
+pub const MAX_ANF_COMPILE_WORK: usize = 1_000_000;
+
+type Polynomial = std::collections::BTreeSet<u64>;
+
+// Toggle one coefficient in GF(2). A conservative intermediate bound
+// may reject a circuit whose final polynomial would have been smaller.
+fn anf_toggle(
+    polynomial: &mut Polynomial,
+    monomial: u64,
+    remaining: &mut usize,
+) -> Result<(), CompactError> {
+    *remaining = remaining.checked_sub(1).ok_or(CompactError::Budget)?;
+    if !polynomial.remove(&monomial) {
+        if polynomial.len() == MAX_ANF_MONOMIALS {
+            return Err(CompactError::Budget);
+        }
+        polynomial.insert(monomial);
+    }
+    Ok(())
+}
+
+fn anf_add(
+    polynomial: &mut Polynomial,
+    other: &Polynomial,
+    remaining: &mut usize,
+) -> Result<(), CompactError> {
+    for &monomial in other {
+        anf_toggle(polynomial, monomial, remaining)?;
+    }
+    Ok(())
+}
+
+fn anf_product(
+    a: &Polynomial,
+    b: &Polynomial,
+    remaining: &mut usize,
+) -> Result<Polynomial, CompactError> {
+    let mut product = Polynomial::new();
+    for &left in a {
+        for &right in b {
+            // Boolean variables are idempotent: x*x = x.
+            anf_toggle(&mut product, left | right, remaining)?;
+        }
+    }
+    Ok(product)
+}
+
+/// Canonical square-free polynomial over temporal presence predicates.
+/// Absence is represented by 1 XOR presence. All original atoms are
+/// retained for validation, including ones canceled from the output.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TemporalAnf {
+    atoms: Vec<ElasticEffect>,
+    monomials: Vec<u64>,
+}
+
+impl TemporalAnf {
+    pub fn compile(circuit: &TemporalCircuit) -> Result<Self, CompactError> {
+        let mut atoms = Vec::new();
+        let mut values: Vec<Polynomial> = Vec::with_capacity(circuit.gate_count());
+        let mut remaining = MAX_ANF_COMPILE_WORK;
+        for &gate in &circuit.gates {
+            let polynomial = match gate {
+                TemporalGate::Constant(false) => Polynomial::new(),
+                TemporalGate::Constant(true) => Polynomial::from([0]),
+                TemporalGate::Literal(signed) => {
+                    let atom = signed.effect();
+                    let id = if let Some(id) = atoms.iter().position(|a| *a == atom) {
+                        id
+                    } else {
+                        if atoms.len() == MAX_ANF_ATOMS {
+                            return Err(CompactError::Budget);
+                        }
+                        let id = atoms.len();
+                        atoms.push(atom);
+                        id
+                    };
+                    let mut polynomial = Polynomial::from([1_u64 << id]);
+                    if matches!(signed, SignedEffect::Absent(_)) {
+                        polynomial.insert(0);
+                    }
+                    polynomial
+                }
+                TemporalGate::Not(a) => {
+                    let mut polynomial = values[a].clone();
+                    anf_toggle(&mut polynomial, 0, &mut remaining)?;
+                    polynomial
+                }
+                TemporalGate::And(a, b) => anf_product(&values[a], &values[b], &mut remaining)?,
+                TemporalGate::Xor(a, b) => {
+                    let mut polynomial = values[a].clone();
+                    anf_add(&mut polynomial, &values[b], &mut remaining)?;
+                    polynomial
+                }
+                TemporalGate::Or(a, b) => {
+                    let mut polynomial = anf_product(&values[a], &values[b], &mut remaining)?;
+                    anf_add(&mut polynomial, &values[a], &mut remaining)?;
+                    anf_add(&mut polynomial, &values[b], &mut remaining)?;
+                    polynomial
+                }
+            };
+            values.push(polynomial);
+        }
+        Ok(Self {
+            atoms,
+            monomials: values[circuit.output].iter().copied().collect(),
+        })
+    }
+
+    /// Atom ordering for the monomial bit positions, not state coordinates.
+    pub fn atoms(&self) -> &[ElasticEffect] {
+        &self.atoms
+    }
+
+    /// Sorted square-free monomials; zero is the constant monomial.
+    pub fn monomials(&self) -> &[u64] {
+        &self.monomials
+    }
+
+    pub fn support(&self) -> u64 {
+        self.monomials.iter().fold(0, |mask, term| mask | term)
+    }
+
+    fn validate(&self, header: ReportHeader, lo: usize, hi: usize) -> Result<(), CompactError> {
+        validate_query(header, EffectTarget::Readout, lo, hi)?;
+        if !self.atoms.is_empty() {
+            validate_elastic_motif(header, &self.atoms, lo, hi)?;
+        }
+        Ok(())
+    }
+}
+
 /// A strictly later effect, with delay measured from the preceding event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChainLink {
@@ -1187,6 +1322,43 @@ impl SourceIndex<'_> {
             }
         }
         Ok(summarize_depths(source, &anchors))
+    }
+
+    fn anf_hit(
+        &self,
+        source: usize,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+        scratch: &mut [[u64; DEPTH_WORDS]],
+    ) -> Result<Option<SourceHit>, CompactError> {
+        let mut window = [0_u64; DEPTH_WORDS];
+        mark_depths(&mut window, lo, hi);
+        let mut support = anf.support();
+        while support != 0 {
+            let i = support.trailing_zeros() as usize;
+            support &= support - 1;
+            scratch[i] = self.literal_mask(source, SignedEffect::Present(anf.atoms[i]), lo, hi)?;
+        }
+        let mut result = [0_u64; DEPTH_WORDS];
+        for &monomial in &anf.monomials {
+            let mut product = window;
+            let mut variables = monomial;
+            while variables != 0 {
+                let i = variables.trailing_zeros() as usize;
+                variables &= variables - 1;
+                for (word, mask) in product.iter_mut().zip(scratch[i]) {
+                    *word &= mask;
+                }
+                if product.iter().all(|&word| word == 0) {
+                    break;
+                }
+            }
+            for (word, mask) in result.iter_mut().zip(product) {
+                *word ^= mask;
+            }
+        }
+        Ok(summarize_depths(source, &result))
     }
 
     fn circuit_hit(
@@ -1550,6 +1722,38 @@ impl CompactReport {
         for source in 0..index.width() {
             if index.source_bytes(source).is_some() {
                 if let Some(hit) = index.circuit_hit(source, circuit, lo, hi, &mut scratch)? {
+                    hits.push(hit);
+                }
+            }
+        }
+        Ok(hits)
+    }
+}
+
+impl CompactReport {
+    /// Evaluate the exact algebraic form over observed sources only.
+    pub fn sources_for_anf(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<SourceHit>, CompactError> {
+        Self::sources_for_anf_bytes(&self.bytes, anf, lo, hi)
+    }
+
+    pub fn sources_for_anf_bytes(
+        bytes: &[u8],
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<SourceHit>, CompactError> {
+        let index = SourceIndex::new(bytes)?;
+        anf.validate(index.header, lo, hi)?;
+        let mut scratch = vec![[0_u64; DEPTH_WORDS]; anf.atoms.len()];
+        let mut hits = Vec::new();
+        for source in 0..index.width() {
+            if index.source_bytes(source).is_some() {
+                if let Some(hit) = index.anf_hit(source, anf, lo, hi, &mut scratch)? {
                     hits.push(hit);
                 }
             }
@@ -1937,6 +2141,56 @@ impl InverseIndex<'_> {
                     .source
                     .circuit_hit(source, circuit, lo, hi, &mut scratch)?
                 {
+                    hits.push(hit);
+                }
+            }
+        }
+        Ok(hits)
+    }
+}
+
+impl InverseIndex<'_> {
+    /// Union of possible monomial memberships is a safe upper bound.
+    /// XOR cancellation is performed only on exact temporal masks.
+    pub fn sources_for_anf(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<SourceHit>, CompactError> {
+        anf.validate(self.source.header, lo, hi)?;
+        let mut observed = [0_u64; SOURCE_WORDS];
+        for source in 0..self.source.width() {
+            if self.source.source_bytes(source).is_some() {
+                observed[source / 64] |= 1_u64 << (source % 64);
+            }
+        }
+        let mut candidates = [0_u64; SOURCE_WORDS];
+        for &monomial in &anf.monomials {
+            let mut product = observed;
+            let mut variables = monomial;
+            while variables != 0 {
+                let i = variables.trailing_zeros() as usize;
+                variables &= variables - 1;
+                for (word, mask) in product.iter_mut().zip(self.membership(anf.atoms[i].target)) {
+                    *word &= *mask;
+                }
+            }
+            for (word, mask) in candidates.iter_mut().zip(product) {
+                *word |= mask;
+            }
+            if candidates == observed {
+                break;
+            }
+        }
+        let mut scratch = vec![[0_u64; DEPTH_WORDS]; anf.atoms.len()];
+        let mut hits = Vec::new();
+        for (word, membership) in candidates.into_iter().enumerate() {
+            let mut bits = membership;
+            while bits != 0 {
+                let source = word * 64 + bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                if let Some(hit) = self.source.anf_hit(source, anf, lo, hi, &mut scratch)? {
                     hits.push(hit);
                 }
             }
@@ -3626,6 +3880,149 @@ mod tests {
         );
         let admitted = vec![Constant(true); MAX_TEMPORAL_GATES];
         assert_eq!(TemporalCircuit::compile(&admitted).unwrap().gate_count(), 1);
+    }
+
+    #[test]
+    fn temporal_anf_cancels_and_matches_scalar_oracle() {
+        use EffectTarget::{Coordinate, Readout};
+        use SignedEffect::{Absent, Present};
+        use TemporalGate::{And, Constant, Literal, Not, Or, Xor};
+        let horizon = 70;
+        let mut original = report(65, horizon, vec![]);
+        original.effects.clear();
+        for source in [64, 63, 0] {
+            original.effects.push(SourceEffect {
+                source,
+                steps: (1..=horizon)
+                    .map(|depth| StepEffect {
+                        depth,
+                        changed: (0..65)
+                            .filter(|&i| (depth + source) & (1 << (i % 4)) != 0)
+                            .collect(),
+                        readout_changed: (depth + source) % 3 == 0,
+                    })
+                    .collect(),
+            });
+        }
+        original.gate_evaluations = 4 * horizon as u64 * 66;
+        let a = ElasticEffect {
+            target: Coordinate(1),
+            min_lag: 0,
+            max_lag: 0,
+        };
+        let b = ElasticEffect {
+            target: Coordinate(2),
+            min_lag: 1,
+            max_lag: 2,
+        };
+        let r = ElasticEffect {
+            target: Readout,
+            min_lag: 0,
+            max_lag: 1,
+        };
+        let x = Literal(Present(a));
+        let y = Literal(Present(b));
+        let z = Literal(Absent(r));
+        let inputs: &[&[TemporalGate]] = &[
+            &[x, y, Or(0, 1)],
+            &[x, y, And(0, 1), And(1, 0), Xor(2, 3)],
+            &[x, Literal(Absent(a)), Xor(0, 1)],
+            &[x, y, z, Or(0, 1), Not(2), And(3, 4)],
+            &[x, y, z, Or(0, 1), And(3, 2), Xor(4, 0)],
+            &[x, And(0, 0)],
+            &[x, Not(0), And(0, 1)],
+            &[Constant(false), Not(0)],
+            &[Constant(true), Constant(false), Xor(0, 1)],
+            &[x, y, And(0, 1), x],
+        ];
+        let compile = |gates: &[TemporalGate]| {
+            TemporalAnf::compile(&TemporalCircuit::compile(gates).unwrap()).unwrap()
+        };
+        assert_eq!(compile(inputs[0]).monomials(), &[1, 2, 3]);
+        assert!(compile(inputs[1]).monomials().is_empty());
+        assert_eq!(compile(inputs[2]).monomials(), &[0]);
+        assert_eq!(compile(inputs[2]).support(), 0);
+        assert_eq!(compile(inputs[2]).atoms(), &[a]);
+        assert_eq!(compile(inputs[5]).monomials(), &[1]);
+        assert!(compile(inputs[6]).monomials().is_empty());
+        for encoded in [
+            CompactReport::encode(&original).unwrap(),
+            CompactReport::encode_adaptive(&original).unwrap(),
+        ] {
+            let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+            for &input in inputs {
+                let circuit = TemporalCircuit::compile(input).unwrap();
+                let anf = TemporalAnf::compile(&circuit).unwrap();
+                for (lo, hi) in [(1, 1), (1, 16), (1, 68), (63, 65), (65, 68)] {
+                    let mut expected = Vec::new();
+                    for effect in &original.effects {
+                        let anchors: Vec<_> = (lo..=hi)
+                            .filter(|&depth| oracle_circuit(input, &effect.steps, depth))
+                            .collect();
+                        if let Some(&first) = anchors.first() {
+                            expected.push(SourceHit {
+                                source: effect.source,
+                                changed_steps: anchors.len(),
+                                first_depth: first,
+                                last_depth: *anchors.last().unwrap(),
+                            });
+                        }
+                    }
+                    expected.sort_by_key(|hit| hit.source);
+                    assert_eq!(encoded.sources_for_anf(&anf, lo, hi).unwrap(), expected);
+                    assert_eq!(index.sources_for_anf(&anf, lo, hi).unwrap(), expected);
+                    assert_eq!(
+                        index.sources_for_circuit(&circuit, lo, hi).unwrap(),
+                        expected
+                    );
+                }
+            }
+            let canceled = compile(&[y, Xor(0, 0)]);
+            assert_eq!(canceled.support(), 0);
+            assert_eq!(
+                index.sources_for_anf(&canceled, 1, horizon),
+                Err(CompactError::Step)
+            );
+            let tautology = compile(&[x, Not(0), Or(0, 1)]);
+            let mut invalid = encoded.as_bytes().to_vec();
+            invalid.push(0);
+            assert!(CompactReport::sources_for_anf_bytes(&invalid, &tautology, 1, 1).is_err());
+        }
+    }
+
+    #[test]
+    fn temporal_anf_rejects_expansion_and_atom_budgets() {
+        use TemporalGate::{Literal, Or};
+        let atom = |i| {
+            Literal(SignedEffect::Present(ElasticEffect {
+                target: EffectTarget::Coordinate(i),
+                min_lag: 0,
+                max_lag: 0,
+            }))
+        };
+        let excessive: Vec<_> = (0..=MAX_ANF_ATOMS).map(atom).collect();
+        let circuit = TemporalCircuit::compile(&excessive).unwrap();
+        assert_eq!(TemporalAnf::compile(&circuit), Err(CompactError::Budget));
+        let mut gates = vec![atom(0)];
+        let mut output = 0;
+        for i in 1..13 {
+            let next = gates.len();
+            gates.push(atom(i));
+            gates.push(Or(output, next));
+            output = gates.len() - 1;
+            let circuit = TemporalCircuit::compile(&gates).unwrap();
+            if i < 12 {
+                let anf = TemporalAnf::compile(&circuit).unwrap();
+                assert_eq!(anf.monomials().len(), (1 << (i + 1)) - 1);
+            } else {
+                assert_eq!(TemporalAnf::compile(&circuit), Err(CompactError::Budget));
+            }
+        }
+        let mut remaining = 0;
+        assert_eq!(
+            anf_toggle(&mut Polynomial::new(), 0, &mut remaining),
+            Err(CompactError::Budget)
+        );
     }
 
     #[test]
