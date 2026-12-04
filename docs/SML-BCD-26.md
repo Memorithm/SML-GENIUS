@@ -43,3 +43,12 @@ Run:
 
 No dependency or production routing change; no target-host dispatch.
 Compact lossless intervention reports remain a separate future phase.
+
+## Observed result
+
+Hosted run 47234137864, job 144708639549: 32 cases, 224 paired trials,
+complete parity; all 32 cases faster with frozen reference. Paired
+median ratios 1.1290–5.4323. Ratio of summed case medians: Full 1.88025,
+Local 1.92922. Combined process RSS 3600 KiB, elapsed 0.65 s.
+57 focused tests passed in job 144708639189; rustfmt corrections applied.
+These are same-context hosted synthetic timings, not model throughput.
