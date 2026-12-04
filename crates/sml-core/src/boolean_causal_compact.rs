@@ -1288,6 +1288,85 @@ pub struct TemporalDifferentials {
     pub hessians: Vec<TemporalHessian>,
 }
 
+/// A maximal consecutive run of equal gradient signatures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TemporalGradientRun {
+    pub len: usize,
+    pub signature: u64,
+}
+
+/// Lossless run-length representation of the gradient on an anchor window.
+/// Runs include zero signatures and never cross source boundaries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TemporalSensitivityRuns {
+    pub source: usize,
+    pub lo: usize,
+    pub runs: Vec<TemporalGradientRun>,
+}
+
+/// Joint differential output with compressed gradient signatures.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TemporalDifferentialRuns {
+    pub sensitivities: Vec<TemporalSensitivityRuns>,
+    pub hessians: Vec<TemporalHessian>,
+}
+
+trait GradientOutput {
+    type Profile;
+
+    fn for_anchors(anchors: usize) -> Self;
+    fn append_interval(&mut self, offset: usize, end: usize, signature: u64);
+    fn finish(self, source: usize, lo: usize) -> Self::Profile;
+}
+
+impl GradientOutput for Vec<u64> {
+    type Profile = TemporalSensitivity;
+
+    fn for_anchors(anchors: usize) -> Self {
+        Self::with_capacity(anchors)
+    }
+
+    fn append_interval(&mut self, offset: usize, end: usize, signature: u64) {
+        debug_assert_eq!(self.len(), offset);
+        self.resize(end, signature);
+    }
+
+    fn finish(self, source: usize, lo: usize) -> Self::Profile {
+        TemporalSensitivity {
+            source,
+            lo,
+            signatures: self,
+        }
+    }
+}
+
+impl GradientOutput for Vec<TemporalGradientRun> {
+    type Profile = TemporalSensitivityRuns;
+
+    fn for_anchors(_anchors: usize) -> Self {
+        Self::new()
+    }
+
+    fn append_interval(&mut self, offset: usize, end: usize, signature: u64) {
+        let len = end - offset;
+        if let Some(last) = self.last_mut() {
+            if last.signature == signature {
+                last.len += len;
+                return;
+            }
+        }
+        self.push(TemporalGradientRun { len, signature });
+    }
+
+    fn finish(self, source: usize, lo: usize) -> Self::Profile {
+        TemporalSensitivityRuns {
+            source,
+            lo,
+            runs: self,
+        }
+    }
+}
+
 /// Separate conservative work limit for scalar anchor-by-anchor updates.
 /// Unlike the bitset budget, this admission includes the anchor count.
 pub const MAX_INCREMENTAL_TEMPORAL_WORK: usize = 8_000_000;
@@ -1799,13 +1878,13 @@ fn visit_assignment_changes(
 
 fn accumulate_differential_interval(
     engine: &IncrementalDifferential<'_>,
-    signatures: &mut Vec<u64>,
+    signatures: &mut impl GradientOutput,
     interactions: &mut [Option<TemporalInteraction>],
     lo: usize,
     offset: usize,
     end: usize,
 ) {
-    signatures.resize(end, engine.gradient());
+    signatures.append_interval(offset, end, engine.gradient());
     let depth = lo + offset;
     let last_depth = lo + end - 1;
     for (first, &row) in engine.hessian_rows().iter().enumerate() {
@@ -2366,6 +2445,23 @@ impl SourceIndex<'_> {
         streamed: bool,
         changed_pairs_only: bool,
     ) -> Result<TemporalDifferentials, CompactError> {
+        let (sensitivities, hessians) = self.temporal_differentials_events_with::<Vec<u64>>(
+            anf, lo, hi, streamed, changed_pairs_only,
+        )?;
+        Ok(TemporalDifferentials {
+            sensitivities,
+            hessians,
+        })
+    }
+
+    fn temporal_differentials_events_with<G: GradientOutput>(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+        streamed: bool,
+        changed_pairs_only: bool,
+    ) -> Result<(Vec<G::Profile>, Vec<TemporalHessian>), CompactError> {
         anf.validate(self.header, lo, hi)?;
         let sources = (0..self.width())
             .filter(|&source| self.source_bytes(source).is_some())
@@ -2376,10 +2472,8 @@ impl SourceIndex<'_> {
         let support = anf.support();
         let targets = AtomTargetIndex::new(anf, support);
         let mut masks = vec![[0; DEPTH_WORDS]; n];
-        let mut result = TemporalDifferentials {
-            sensitivities: Vec::with_capacity(sources),
-            hessians: Vec::with_capacity(sources),
-        };
+        let mut sensitivities = Vec::with_capacity(sources);
+        let mut hessians = Vec::with_capacity(sources);
         let anchors = hi - lo + 1;
         for source in 0..self.width() {
             if self.source_bytes(source).is_none() {
@@ -2393,7 +2487,7 @@ impl SourceIndex<'_> {
                 |events| events.initial,
             );
             let mut engine = IncrementalDifferential::new(anf, initial)?;
-            let mut signatures = Vec::with_capacity(anchors);
+            let mut signatures = G::for_anchors(anchors);
             let mut interactions = vec![None; pair_count(n)];
             let mut offset = 0;
             let mut pair_tracker = changed_pairs_only.then(|| HessianTransitionAccumulator::new(n));
@@ -2403,7 +2497,7 @@ impl SourceIndex<'_> {
                     return;
                 }
                 if let Some(tracker) = &mut pair_tracker {
-                    signatures.resize(end, engine.gradient());
+                    signatures.append_interval(offset, end, engine.gradient());
                     tracker.observe(engine.hessian_rows(), lo + offset, &mut interactions);
                 } else {
                     accumulate_differential_interval(
@@ -2434,17 +2528,13 @@ impl SourceIndex<'_> {
             if let Some(tracker) = &mut pair_tracker {
                 tracker.observe(&[0; MAX_ANF_ATOMS][..n], hi + 1, &mut interactions);
             }
-            result.sensitivities.push(TemporalSensitivity {
-                source,
-                lo,
-                signatures,
-            });
-            result.hessians.push(TemporalHessian {
+            sensitivities.push(signatures.finish(source, lo));
+            hessians.push(TemporalHessian {
                 source,
                 interactions: interactions.into_iter().flatten().collect(),
             });
         }
-        Ok(result)
+        Ok((sensitivities, hessians))
     }
 
     fn anf_hit(
@@ -3474,6 +3564,23 @@ impl InverseIndex<'_> {
     ) -> Result<TemporalDifferentials, CompactError> {
         self.source
             .temporal_differentials_events(anf, lo, hi, true, true)
+    }
+
+    /// Stream exact differential results with run-length encoded gradients.
+    /// No dense gradient buffer is constructed; zero runs are retained.
+    pub fn temporal_differential_runs(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<TemporalDifferentialRuns, CompactError> {
+        let (sensitivities, hessians) = self
+            .source
+            .temporal_differentials_events_with::<Vec<TemporalGradientRun>>(anf, lo, hi, true, true)?;
+        Ok(TemporalDifferentialRuns {
+            sensitivities,
+            hessians,
+        })
     }
 
     /// A zero first derivative does not imply zero mixed derivatives.
@@ -7051,6 +7158,18 @@ mod tests {
                             .unwrap(),
                         result
                     );
+                    let compressed = index.temporal_differential_runs(&anf, lo, hi).unwrap();
+                    assert_eq!(compressed.hessians, result.hessians);
+                    assert_eq!(compressed.sensitivities.len(), result.sensitivities.len());
+                    for (runs, dense) in compressed.sensitivities.iter().zip(&result.sensitivities) {
+                        assert_eq!((runs.source, runs.lo), (dense.source, dense.lo));
+                        assert!(runs.runs.iter().all(|r| r.len > 0));
+                        assert!(runs.runs.windows(2).all(|p| p[0].signature != p[1].signature));
+                        let expanded: Vec<_> = runs.runs.iter()
+                            .flat_map(|r| std::iter::repeat_n(r.signature, r.len))
+                            .collect();
+                        assert_eq!(expanded, dense.signatures);
+                    }
                     assert_eq!(
                         result.sensitivities,
                         index.temporal_sensitivities(&anf, lo, hi).unwrap()
@@ -7208,6 +7327,28 @@ mod tests {
                     last_depth: 100,
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn compressed_gradient_merges_equal_signatures_even_when_assignments_change() {
+        let mut runs = Vec::<TemporalGradientRun>::for_anchors(1024);
+        runs.append_interval(0, 1, 0);
+        runs.append_interval(1, 64, 0);
+        runs.append_interval(64, 65, 1_u64 << 63);
+        runs.append_interval(65, 1023, 1_u64 << 63);
+        runs.append_interval(1023, 1024, 0);
+        assert_eq!(
+            runs.finish(7, 1),
+            TemporalSensitivityRuns {
+                source: 7,
+                lo: 1,
+                runs: vec![
+                    TemporalGradientRun { len: 64, signature: 0 },
+                    TemporalGradientRun { len: 959, signature: 1_u64 << 63 },
+                    TemporalGradientRun { len: 1, signature: 0 },
+                ],
+            }
         );
     }
 
