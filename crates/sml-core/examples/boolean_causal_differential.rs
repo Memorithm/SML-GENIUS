@@ -1,0 +1,279 @@
+//! BCD-45: matched warm-index differential queries versus shared kernels.
+use sml_core::boolean_causal_compact::{
+    CompactReport, EffectTarget, ElasticEffect, InverseIndex, SignedEffect, SourceHit,
+    TemporalAnf, TemporalCircuit, TemporalGate,
+};
+use sml_core::boolean_causal_intervention::{InterventionReport, SourceEffect, StepEffect};
+use std::hint::black_box;
+use std::time::Instant;
+
+type Results = Vec<Vec<SourceHit>>;
+
+fn fixture(horizon: usize, sources: usize, pattern: usize) -> InterventionReport {
+    let width = 32;
+    InterventionReport {
+        width,
+        horizon,
+        gate_evaluations: (sources as u64 + 1) * horizon as u64 * (width as u64 + 1),
+        effects: (0..sources)
+            .rev()
+            .map(|source| SourceEffect {
+                source,
+                steps: (1..=horizon)
+                    .map(|depth| StepEffect {
+                        depth,
+                        changed: (0..width)
+                            .filter(|&i| match pattern {
+                                0 => (i + depth + source) % 17 == 0,
+                                1 => (i + depth + source) % 3 != 0,
+                                _ => (i + source) % 3 != 0,
+                            })
+                            .collect(),
+                        readout_changed: (depth + source) % 2 == 0,
+                    })
+                    .collect(),
+            })
+            .collect(),
+    }
+}
+
+fn formula(n: usize, family: usize) -> (TemporalAnf, Vec<u64>) {
+    use TemporalGate::{And, Literal, Xor};
+    let mut gates: Vec<_> = (0..n)
+        .map(|i| {
+            Literal(SignedEffect::Present(ElasticEffect {
+                target: EffectTarget::Coordinate(i),
+                min_lag: i % 2,
+                max_lag: i % 2 + i % 3,
+            }))
+        })
+        .collect();
+    let terms: Vec<u64> = if family == 0 {
+        (0..n - 1).map(|i| 3_u64 << i).collect()
+    } else {
+        vec![(1_u64 << n) - 1, (1_u64 << (n / 2)) - 1]
+    };
+    let mut outputs = Vec::new();
+    for &term in &terms {
+        let mut bits = term;
+        let mut out = bits.trailing_zeros() as usize;
+        bits &= bits - 1;
+        while bits != 0 {
+            let i = bits.trailing_zeros() as usize;
+            bits &= bits - 1;
+            gates.push(And(out, i));
+            out = gates.len() - 1;
+        }
+        outputs.push(out);
+    }
+    let mut out = outputs[0];
+    for &next in &outputs[1..] {
+        gates.push(Xor(out, next));
+        out = gates.len() - 1;
+    }
+    let anf = TemporalAnf::compile(&TemporalCircuit::compile(&gates).unwrap()).unwrap();
+    (anf, terms)
+}
+
+fn pairs(n: usize) -> Vec<Vec<usize>> {
+    (1..n)
+        .flat_map(|j| (0..j).map(move |i| vec![i, j]))
+        .collect()
+}
+
+fn independent(
+    index: &InverseIndex<'_>,
+    derivatives: &[TemporalAnf],
+    lo: usize,
+    hi: usize,
+) -> Results {
+    derivatives
+        .iter()
+        .map(|d| index.sources_for_anf(d, lo, hi).unwrap())
+        .collect()
+}
+
+fn shared_first(index: &InverseIndex<'_>, anf: &TemporalAnf, lo: usize, hi: usize) -> Results {
+    let mut results = vec![Vec::new(); anf.atoms().len()];
+    for profile in index.temporal_sensitivities(anf, lo, hi).unwrap() {
+        for (i, hits) in results.iter_mut().enumerate() {
+            let mut active = profile
+                .signatures
+                .iter()
+                .enumerate()
+                .filter(|&(_, &bits)| bits & (1_u64 << i) != 0)
+                .map(|(offset, _)| profile.lo + offset);
+            if let Some(first) = active.next() {
+                let mut hit = SourceHit {
+                    source: profile.source,
+                    changed_steps: 1,
+                    first_depth: first,
+                    last_depth: first,
+                };
+                for depth in active {
+                    hit.changed_steps += 1;
+                    hit.last_depth = depth;
+                }
+                hits.push(hit);
+            }
+        }
+    }
+    results
+}
+
+fn shared_second(index: &InverseIndex<'_>, anf: &TemporalAnf, lo: usize, hi: usize) -> Results {
+    let n = anf.atoms().len();
+    let mut results = vec![Vec::new(); n * (n - 1) / 2];
+    for profile in index.temporal_hessians(anf, lo, hi).unwrap() {
+        for pair in profile.interactions {
+            let offset = pair.second_atom * (pair.second_atom - 1) / 2 + pair.first_atom;
+            results[offset].push(SourceHit {
+                source: profile.source,
+                changed_steps: pair.changed_steps,
+                first_depth: pair.first_depth,
+                last_depth: pair.last_depth,
+            });
+        }
+    }
+    results
+}
+
+// Independent finite-difference oracle over the fixture polynomial.
+// It does not derive or evaluate the compiled ANF.
+fn value(terms: &[u64], assignment: u64) -> bool {
+    terms
+        .iter()
+        .fold(false, |v, &term| v ^ (assignment & term == term))
+}
+
+fn oracle(
+    report: &InterventionReport,
+    anf: &TemporalAnf,
+    terms: &[u64],
+    queries: &[Vec<usize>],
+    lo: usize,
+    hi: usize,
+) -> Results {
+    let mut results = vec![Vec::new(); queries.len()];
+    for effect in &report.effects {
+        let assignments: Vec<_> = (lo..=hi)
+            .map(|depth| {
+                anf.atoms().iter().enumerate().fold(0_u64, |bits, (i, atom)| {
+                    let present = (atom.min_lag..=atom.max_lag).any(|lag| {
+                        let step = &effect.steps[depth + lag - 1];
+                        match atom.target {
+                            EffectTarget::Coordinate(j) => step.changed.contains(&j),
+                            EffectTarget::Readout => step.readout_changed,
+                        }
+                    });
+                    bits | (u64::from(present) << i)
+                })
+            })
+            .collect();
+        for (query, hits) in queries.iter().zip(&mut results) {
+            let mask = query.iter().fold(0_u64, |bits, &i| bits | (1_u64 << i));
+            let mut hit: Option<SourceHit> = None;
+            for (offset, &assignment) in assignments.iter().enumerate() {
+                let mut subset = mask;
+                let mut derivative = false;
+                loop {
+                    derivative ^= value(terms, assignment ^ subset);
+                    if subset == 0 {
+                        break;
+                    }
+                    subset = (subset - 1) & mask;
+                }
+                if derivative {
+                    let depth = lo + offset;
+                    let entry = hit.get_or_insert(SourceHit {
+                        source: effect.source,
+                        changed_steps: 0,
+                        first_depth: depth,
+                        last_depth: depth,
+                    });
+                    entry.changed_steps += 1;
+                    entry.last_depth = depth;
+                }
+            }
+            if let Some(hit) = hit {
+                hits.push(hit);
+            }
+        }
+    }
+    for hits in &mut results {
+        hits.sort_by_key(|hit| hit.source);
+    }
+    results
+}
+
+fn timed(f: impl FnOnce() -> Results) -> (u128, Results) {
+    let start = Instant::now();
+    let output = black_box(f());
+    (start.elapsed().as_nanos(), output)
+}
+
+fn main() {
+    println!("atoms,horizon,sources,pattern,family,codec,window,order,repeat,first,independent_ns,shared_ns,queries,hits,report_bytes");
+    for n in [4, 8, 16] {
+        for family in 0..2 {
+            let (anf, terms) = formula(n, family);
+            for horizon in [16, 128] {
+                for sources in [1, 8] {
+                    for pattern in 0..3 {
+                        let report = fixture(horizon, sources, pattern);
+                        for (codec, compact) in [
+                            (1, CompactReport::encode(&report).unwrap()),
+                            (2, CompactReport::encode_adaptive(&report).unwrap()),
+                        ] {
+                            let index = InverseIndex::new(compact.as_bytes()).unwrap();
+                            for (window, lo, hi) in [
+                                (0, 1, horizon - 3),
+                                (1, horizon - 6, horizon - 3),
+                            ] {
+                                for order in [1, 2] {
+                                    let queries = if order == 1 {
+                                        (0..n).map(|i| vec![i]).collect()
+                                    } else {
+                                        pairs(n)
+                                    };
+                                    let derivatives: Vec<_> = queries
+                                        .iter()
+                                        .map(|q| anf.derivative(q).unwrap())
+                                        .collect();
+                                    let expected = oracle(&report, &anf, &terms, &queries, lo, hi);
+                                    let shared = || {
+                                        if order == 1 {
+                                            shared_first(&index, &anf, lo, hi)
+                                        } else {
+                                            shared_second(&index, &anf, lo, hi)
+                                        }
+                                    };
+                                    let separate = || independent(&index, &derivatives, lo, hi);
+                                    assert_eq!(shared(), expected);
+                                    assert_eq!(separate(), expected);
+                                    let hits: usize = expected.iter().map(Vec::len).sum();
+                                    for repeat in 0..3 {
+                                        let (a, ar, b, br) = if repeat % 2 == 0 {
+                                            let (a, ar) = timed(separate);
+                                            let (b, br) = timed(shared);
+                                            (a, ar, b, br)
+                                        } else {
+                                            let (b, br) = timed(shared);
+                                            let (a, ar) = timed(separate);
+                                            (a, ar, b, br)
+                                        };
+                                        assert_eq!(ar, expected);
+                                        assert_eq!(br, expected);
+                                        let first = if repeat % 2 == 0 { "independent" } else { "shared" };
+                                        println!("{n},{horizon},{sources},{pattern},{family},{codec},{window},{order},{repeat},{first},{a},{b},{},{hits},{}",
+                                            queries.len(), compact.as_bytes().len());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
