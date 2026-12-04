@@ -6191,8 +6191,8 @@ mod tests {
                             }))
                         })
                         .collect();
-                    let anf = TemporalAnf::compile(&TemporalCircuit::compile(&gates).unwrap())
-                        .unwrap();
+                    let anf =
+                        TemporalAnf::compile(&TemporalCircuit::compile(&gates).unwrap()).unwrap();
                     let support = u64::MAX >> (64 - anf.atoms().len());
                     for pattern in 0..3 {
                         for horizon in [24, 96] {
@@ -6206,11 +6206,19 @@ mod tests {
                                                 depth,
                                                 changed: (0..width)
                                                     .filter(|&i| {
-                                                        let phase = (i * 43 + depth * 17 + source * 29) % 101;
+                                                        let phase =
+                                                            (i * 43 + depth * 17 + source * 29)
+                                                                % 101;
                                                         match pattern {
                                                             0 => phase < 5,
                                                             1 => phase < 80,
-                                                            _ => (i * 43 + (depth / 8) * 17 + source * 29) % 101 < 40,
+                                                            _ => {
+                                                                (i * 43
+                                                                    + (depth / 8) * 17
+                                                                    + source * 29)
+                                                                    % 101
+                                                                    < 40
+                                                            }
                                                         }
                                                     })
                                                     .collect(),
@@ -6226,10 +6234,9 @@ mod tests {
                                     (2, CompactReport::encode_adaptive(&original).unwrap()),
                                 ] {
                                     let index = SourceIndex::new(encoded.as_bytes()).unwrap();
-                                    for (window, lo, hi) in [
-                                        (0, 1, horizon - 5),
-                                        (1, horizon - 8, horizon - 5),
-                                    ] {
+                                    for (window, lo, hi) in
+                                        [(0, 1, horizon - 5), (1, horizon - 8, horizon - 5)]
+                                    {
                                         anf.validate(index.header, lo, hi).unwrap();
                                         let expected: Vec<Vec<_>> = (0..sources)
                                             .map(|source| {
@@ -6237,7 +6244,12 @@ mod tests {
                                                     .iter()
                                                     .map(|&atom| {
                                                         index
-                                                            .literal_mask(source, SignedEffect::Present(atom), lo, hi)
+                                                            .literal_mask(
+                                                                source,
+                                                                SignedEffect::Present(atom),
+                                                                lo,
+                                                                hi,
+                                                            )
                                                             .unwrap()
                                                     })
                                                     .collect()
@@ -6247,36 +6259,58 @@ mod tests {
                                             let targets = AtomTargetIndex::new(&anf, support);
                                             (0..sources)
                                                 .map(|source| {
-                                                    let mut masks = vec![[0; DEPTH_WORDS]; anf.atoms().len()];
-                                                    index.positive_atom_masks(source, &anf, &targets, (lo, hi), &mut masks).unwrap();
+                                                    let mut masks =
+                                                        vec![[0; DEPTH_WORDS]; anf.atoms().len()];
+                                                    index
+                                                        .positive_atom_masks(
+                                                            source,
+                                                            &anf,
+                                                            &targets,
+                                                            (lo, hi),
+                                                            &mut masks,
+                                                        )
+                                                        .unwrap();
                                                     masks
                                                 })
                                                 .collect::<Vec<_>>()
                                         };
                                         let candidate = || {
                                             let targets = AtomTargetIndex::new(&anf, support);
-                                            let distinct: Vec<_> = if selected.iter().any(|&id| id == 1 || id >= 3) {
-                                                (0..width).filter(|&i| targets.coordinates[i] != 0).collect()
-                                            } else {
-                                                Vec::new()
-                                            };
+                                            let distinct: Vec<_> =
+                                                if selected.iter().any(|&id| id == 1 || id >= 3) {
+                                                    (0..width)
+                                                        .filter(|&i| targets.coordinates[i] != 0)
+                                                        .collect()
+                                                } else {
+                                                    Vec::new()
+                                                };
                                             (0..sources)
                                                 .map(|source| {
-                                                    let mut masks = vec![[0; DEPTH_WORDS]; anf.atoms().len()];
-                                                    index.positive_atom_masks_routed(
-                                                        source,
-                                                        &anf,
-                                                        support,
-                                                        (lo, hi),
-                                                        &mut masks,
-                                                        |run| {
-                                                            let id = match run.payload {
-                                                                RunPayload::Sparse(_) => selected[0],
-                                                                RunPayload::Bitmap(_) => selected[1],
-                                                            };
-                                                            bcd54_route(id, &targets, run, &anf, &distinct)
-                                                        },
-                                                    ).unwrap();
+                                                    let mut masks =
+                                                        vec![[0; DEPTH_WORDS]; anf.atoms().len()];
+                                                    index
+                                                        .positive_atom_masks_routed(
+                                                            source,
+                                                            &anf,
+                                                            support,
+                                                            (lo, hi),
+                                                            &mut masks,
+                                                            |run| {
+                                                                let id = match run.payload {
+                                                                    RunPayload::Sparse(_) => {
+                                                                        selected[0]
+                                                                    }
+                                                                    RunPayload::Bitmap(_) => {
+                                                                        selected[1]
+                                                                    }
+                                                                };
+                                                                bcd54_route(
+                                                                    id, &targets, run, &anf,
+                                                                    &distinct,
+                                                                )
+                                                            },
+                                                        )
+                                                        .unwrap();
                                                     masks
                                                 })
                                                 .collect::<Vec<_>>()
@@ -6284,13 +6318,14 @@ mod tests {
                                         assert_eq!(baseline(), expected);
                                         assert_eq!(candidate(), expected);
                                         for repeat in 0..5 {
-                                            let timed = |f: &dyn Fn() -> Vec<Vec<[u64; DEPTH_WORDS]>>| {
-                                                let start = Instant::now();
-                                                let result = black_box(f());
-                                                let elapsed = start.elapsed().as_nanos();
-                                                assert_eq!(result, expected);
-                                                elapsed
-                                            };
+                                            let timed =
+                                                |f: &dyn Fn() -> Vec<Vec<[u64; DEPTH_WORDS]>>| {
+                                                    let start = Instant::now();
+                                                    let result = black_box(f());
+                                                    let elapsed = start.elapsed().as_nanos();
+                                                    assert_eq!(result, expected);
+                                                    elapsed
+                                                };
                                             let (a, b) = if repeat % 2 == 0 {
                                                 (timed(&baseline), timed(&candidate))
                                             } else {
