@@ -1,7 +1,7 @@
 //! BCD-45: matched warm-index differential queries versus shared kernels.
 use sml_core::boolean_causal_compact::{
     CompactReport, EffectTarget, ElasticEffect, InverseIndex, SignedEffect, SourceHit, TemporalAnf,
-    TemporalCircuit, TemporalGate,
+    TemporalCircuit, TemporalGate, TemporalHessian, TemporalHessianPlan,
 };
 use sml_core::boolean_causal_intervention::{InterventionReport, SourceEffect, StepEffect};
 use std::hint::black_box;
@@ -50,8 +50,12 @@ fn formula(n: usize, family: usize) -> (TemporalAnf, Vec<u64>) {
         .collect();
     let terms: Vec<u64> = if family == 0 {
         (0..n - 1).map(|i| 3_u64 << i).collect()
-    } else {
+    } else if family == 1 {
         vec![(1_u64 << n) - 1, (1_u64 << (n / 2)) - 1]
+    } else {
+        let mut terms: Vec<_> = (0..n - 2).step_by(3).map(|i| 7_u64 << i).collect();
+        terms.push(3_u64 << (n - 2));
+        terms
     };
     let mut outputs = Vec::new();
     for &term in &terms {
@@ -122,9 +126,15 @@ fn shared_first(index: &InverseIndex<'_>, anf: &TemporalAnf, lo: usize, hi: usiz
 }
 
 fn shared_second(index: &InverseIndex<'_>, anf: &TemporalAnf, lo: usize, hi: usize) -> Results {
-    let n = anf.atoms().len();
+    summaries(
+        anf.atoms().len(),
+        index.temporal_hessians(anf, lo, hi).unwrap(),
+    )
+}
+
+fn summaries(n: usize, profiles: Vec<TemporalHessian>) -> Results {
     let mut results = vec![Vec::new(); n * (n - 1) / 2];
-    for profile in index.temporal_hessians(anf, lo, hi).unwrap() {
+    for profile in profiles {
         for pair in profile.interactions {
             let offset = pair.second_atom * (pair.second_atom - 1) / 2 + pair.first_atom;
             results[offset].push(SourceHit {
@@ -209,13 +219,98 @@ fn oracle(
     results
 }
 
-fn timed(f: impl FnOnce() -> Results) -> (u128, Results) {
+fn timed<T>(f: impl FnOnce() -> T) -> (u128, T) {
     let start = Instant::now();
     let output = black_box(f());
     (start.elapsed().as_nanos(), output)
 }
 
+fn prepared_panel() {
+    println!("atoms,horizon,sources,pattern,family,codec,queries,repeat,first,build_ns,one_shot_ns,prepared_ns,pair_masks");
+    for n in [4, 16, 32] {
+        for family in 0..3 {
+            let (anf, terms) = formula(n, family);
+            let atom_pairs = pairs(n);
+            for horizon in [16, 128] {
+                for sources in [1, 8] {
+                    for pattern in 0..3 {
+                        let report = fixture(horizon, sources, pattern);
+                        for (codec, compact) in [
+                            (1, CompactReport::encode(&report).unwrap()),
+                            (2, CompactReport::encode_adaptive(&report).unwrap()),
+                        ] {
+                            let index = InverseIndex::new(compact.as_bytes()).unwrap();
+                            let windows: Vec<_> = (0..32)
+                                .map(|q| {
+                                    if q % 2 == 0 {
+                                        (1, horizon - 3)
+                                    } else {
+                                        let lo = 1 + (q * 11) % (horizon - 6);
+                                        (lo, lo + 3)
+                                    }
+                                })
+                                .collect();
+                            let expected: Vec<_> = windows
+                                .iter()
+                                .map(|&(lo, hi)| oracle(&report, &anf, &terms, &atom_pairs, lo, hi))
+                                .collect();
+                            for count in [1, 8, 32] {
+                                let one_shot = || {
+                                    windows[..count]
+                                        .iter()
+                                        .map(|&(lo, hi)| {
+                                            index.temporal_hessians(&anf, lo, hi).unwrap()
+                                        })
+                                        .collect::<Vec<_>>()
+                                };
+                                for repeat in 0..5 {
+                                    let start = Instant::now();
+                                    let plan = black_box(TemporalHessianPlan::new(&anf));
+                                    let build = start.elapsed().as_nanos();
+                                    let prepared = || {
+                                        windows[..count]
+                                            .iter()
+                                            .map(|&(lo, hi)| {
+                                                index
+                                                    .temporal_hessians_prepared(&plan, lo, hi)
+                                                    .unwrap()
+                                            })
+                                            .collect::<Vec<_>>()
+                                    };
+                                    let (a, ar, b, br) = if repeat % 2 == 0 {
+                                        let (a, ar) = timed(one_shot);
+                                        let (b, br) = timed(prepared);
+                                        (a, ar, b, br)
+                                    } else {
+                                        let (b, br) = timed(prepared);
+                                        let (a, ar) = timed(one_shot);
+                                        (a, ar, b, br)
+                                    };
+                                    assert_eq!(ar, br);
+                                    for (profiles, want) in ar.into_iter().zip(&expected[..count]) {
+                                        assert_eq!(&summaries(n, profiles), want);
+                                    }
+                                    let first = if repeat % 2 == 0 {
+                                        "one_shot"
+                                    } else {
+                                        "prepared"
+                                    };
+                                    println!("{n},{horizon},{sources},{pattern},{family},{codec},{count},{repeat},{first},{build},{a},{b},{}", plan.pair_mask_count());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--prepared") {
+        prepared_panel();
+        return;
+    }
     println!("atoms,horizon,sources,pattern,family,codec,window,order,repeat,first,independent_ns,shared_ns,queries,hits,report_bytes");
     for n in [4, 8, 16] {
         for family in 0..2 {

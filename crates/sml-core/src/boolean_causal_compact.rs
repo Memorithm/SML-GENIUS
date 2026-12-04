@@ -1223,17 +1223,70 @@ impl HessianLayout {
     }
 }
 
-struct HessianScratch {
-    layout: HessianLayout,
+/// Reusable immutable structural plan for a canonical temporal ANF.
+/// The borrowed polynomial cannot change while the plan exists.
+/// Each execution still validates its report, window and work admission.
+pub struct TemporalHessianPlan<'a> {
+    anf: &'a TemporalAnf,
+    constant_pairs: Vec<(usize, usize)>,
+    higher_terms: Vec<u64>,
+    higher_support: u64,
+    layout: Option<HessianLayout>,
+}
+
+impl<'a> TemporalHessianPlan<'a> {
+    pub fn new(anf: &'a TemporalAnf) -> Self {
+        let mut constant_pairs = Vec::new();
+        let mut higher_terms = Vec::new();
+        let mut higher_support = 0_u64;
+        for &term in &anf.monomials {
+            match term.count_ones() {
+                0 | 1 => {}
+                2 => {
+                    let first = term.trailing_zeros() as usize;
+                    let second = (u64::BITS - 1 - term.leading_zeros()) as usize;
+                    constant_pairs.push((first, second));
+                }
+                _ => {
+                    higher_terms.push(term);
+                    higher_support |= term;
+                }
+            }
+        }
+        constant_pairs.sort_unstable_by_key(|&(first, second)| (second, first));
+        let layout = if higher_terms.is_empty() {
+            None
+        } else {
+            Some(HessianLayout::new(anf.atoms.len(), &anf.monomials))
+        };
+        Self {
+            anf,
+            constant_pairs,
+            higher_terms,
+            higher_support,
+            layout,
+        }
+    }
+
+    /// Number of temporal pair masks required by each execution.
+    /// Constant-only plans need no pair masks.
+    pub fn pair_mask_count(&self) -> usize {
+        self.layout
+            .as_ref()
+            .map_or(0, |layout| layout.coordinates.len())
+    }
+}
+
+struct HessianScratch<'a> {
+    layout: &'a HessianLayout,
     atoms: Vec<[u64; DEPTH_WORDS]>,
     prefix: Vec<[u64; DEPTH_WORDS]>,
     suffix: Vec<[u64; DEPTH_WORDS]>,
     pairs: Vec<[u64; DEPTH_WORDS]>,
 }
 
-impl HessianScratch {
-    fn new(atom_count: usize, monomials: &[u64]) -> Self {
-        let layout = HessianLayout::new(atom_count, monomials);
+impl<'a> HessianScratch<'a> {
+    fn new(atom_count: usize, layout: &'a HessianLayout) -> Self {
         let pairs = vec![[0; DEPTH_WORDS]; layout.coordinates.len()];
         Self {
             layout,
@@ -1246,13 +1299,13 @@ impl HessianScratch {
 
     fn accumulate(
         &mut self,
-        constant_pairs: &[usize],
+        constant_pairs: &[(usize, usize)],
         higher_terms: &[u64],
         window: [u64; DEPTH_WORDS],
     ) {
         self.pairs.fill([0; DEPTH_WORDS]);
-        for &pair in constant_pairs {
-            self.pairs[self.layout.slot(pair)] = window;
+        for &(first, second) in constant_pairs {
+            self.pairs[self.layout.slot(pair_offset(first, second))] = window;
         }
         for &monomial in higher_terms {
             debug_assert!(monomial.count_ones() >= 3);
@@ -1665,25 +1718,43 @@ impl SourceIndex<'_> {
             .filter(|&source| self.source_bytes(source).is_some())
             .count();
         admit_hessian(&anf.monomials, sources)?;
-        // For degree <= 2 the strict upper triangle is exactly the
-        // quadratic coefficients. Validation and the observed source
-        // universe still apply, but no temporal predicate masks are read.
-        if anf.degree().unwrap_or(0) <= 2 {
-            let mut interactions: Vec<_> = anf
-                .monomials
+        let plan = TemporalHessianPlan::new(anf);
+        self.execute_hessian(&plan, lo, hi, sources)
+    }
+
+    pub fn temporal_hessians_prepared(
+        &self,
+        plan: &TemporalHessianPlan<'_>,
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<TemporalHessian>, CompactError> {
+        plan.anf.validate(self.header, lo, hi)?;
+        let sources = (0..self.width())
+            .filter(|&source| self.source_bytes(source).is_some())
+            .count();
+        admit_hessian(&plan.anf.monomials, sources)?;
+        self.execute_hessian(plan, lo, hi, sources)
+    }
+
+    fn execute_hessian(
+        &self,
+        plan: &TemporalHessianPlan<'_>,
+        lo: usize,
+        hi: usize,
+        sources: usize,
+    ) -> Result<Vec<TemporalHessian>, CompactError> {
+        let Some(layout) = &plan.layout else {
+            let interactions: Vec<_> = plan
+                .constant_pairs
                 .iter()
-                .copied()
-                .filter(|term| term.count_ones() == 2)
-                .map(|term| TemporalInteraction {
-                    first_atom: term.trailing_zeros() as usize,
-                    second_atom: (u64::BITS - 1 - term.leading_zeros()) as usize,
+                .map(|&(first_atom, second_atom)| TemporalInteraction {
+                    first_atom,
+                    second_atom,
                     changed_steps: hi - lo + 1,
                     first_depth: lo,
                     last_depth: hi,
                 })
                 .collect();
-            // The general kernel emits in strict triangular order.
-            interactions.sort_unstable_by_key(|pair| (pair.second_atom, pair.first_atom));
             return Ok((0..self.width())
                 .filter(|&source| self.source_bytes(source).is_some())
                 .map(|source| TemporalHessian {
@@ -1691,29 +1762,8 @@ impl SourceIndex<'_> {
                     interactions: interactions.clone(),
                 })
                 .collect());
-        }
-        // Quadratic terms contribute a constant bit to the Hessian.
-        // Seed their window masks directly; only higher terms need
-        // temporal atom masks. XOR before summarization is essential:
-        // higher terms can cancel a constant contribution at some anchors.
-        let mut constant_pairs = Vec::new();
-        let mut higher_terms = Vec::new();
-        let mut higher_support = 0_u64;
-        for &term in &anf.monomials {
-            match term.count_ones() {
-                0 | 1 => {}
-                2 => {
-                    let first = term.trailing_zeros() as usize;
-                    let second = (u64::BITS - 1 - term.leading_zeros()) as usize;
-                    constant_pairs.push(pair_offset(first, second));
-                }
-                _ => {
-                    higher_terms.push(term);
-                    higher_support |= term;
-                }
-            }
-        }
-        let mut scratch = HessianScratch::new(anf.atoms.len(), &anf.monomials);
+        };
+        let mut scratch = HessianScratch::new(plan.anf.atoms.len(), layout);
         let mut window = [0_u64; DEPTH_WORDS];
         mark_depths(&mut window, lo, hi);
         let mut profiles = Vec::with_capacity(sources);
@@ -1721,14 +1771,14 @@ impl SourceIndex<'_> {
             if self.source_bytes(source).is_none() {
                 continue;
             }
-            let mut support = higher_support;
+            let mut support = plan.higher_support;
             while support != 0 {
                 let i = support.trailing_zeros() as usize;
                 support &= support - 1;
                 scratch.atoms[i] =
-                    self.literal_mask(source, SignedEffect::Present(anf.atoms[i]), lo, hi)?;
+                    self.literal_mask(source, SignedEffect::Present(plan.anf.atoms[i]), lo, hi)?;
             }
-            scratch.accumulate(&constant_pairs, &higher_terms, window);
+            scratch.accumulate(&plan.constant_pairs, &plan.higher_terms, window);
             profiles.push(scratch.summarize(source));
         }
         Ok(profiles)
@@ -2212,6 +2262,25 @@ impl CompactReport {
     ) -> Result<Vec<TemporalHessian>, CompactError> {
         SourceIndex::new(bytes)?.temporal_hessians(anf, lo, hi)
     }
+
+    /// Validate the complete encoded report before executing a reused plan.
+    pub fn temporal_hessians_prepared(
+        &self,
+        plan: &TemporalHessianPlan<'_>,
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<TemporalHessian>, CompactError> {
+        Self::temporal_hessians_prepared_bytes(&self.bytes, plan, lo, hi)
+    }
+
+    pub fn temporal_hessians_prepared_bytes(
+        bytes: &[u8],
+        plan: &TemporalHessianPlan<'_>,
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<TemporalHessian>, CompactError> {
+        SourceIndex::new(bytes)?.temporal_hessians_prepared(plan, lo, hi)
+    }
 }
 
 const SOURCE_WORDS: usize = MAX_STATE_BITS.div_ceil(64);
@@ -2673,6 +2742,15 @@ impl InverseIndex<'_> {
         hi: usize,
     ) -> Result<Vec<TemporalHessian>, CompactError> {
         self.source.temporal_hessians(anf, lo, hi)
+    }
+
+    pub fn temporal_hessians_prepared(
+        &self,
+        plan: &TemporalHessianPlan<'_>,
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<TemporalHessian>, CompactError> {
+        self.source.temporal_hessians_prepared(plan, lo, hi)
     }
 }
 
@@ -5218,7 +5296,8 @@ mod tests {
             (1_u64 << 0) | (1_u64 << 31) | (1_u64 << 63),
             (1_u64 << 1) | (1_u64 << 62),
         ];
-        let scratch = HessianScratch::new(64, &monomials);
+        let layout = HessianLayout::new(64, &monomials);
+        let scratch = HessianScratch::new(64, &layout);
         assert_eq!(scratch.pairs.len(), 4);
         assert_eq!(
             scratch.layout.coordinates,
@@ -5239,10 +5318,12 @@ mod tests {
                 }
             }
         }
-        let dense = HessianScratch::new(64, &[u64::MAX]);
+        let dense_layout = HessianLayout::new(64, &[u64::MAX]);
+        let dense = HessianScratch::new(64, &dense_layout);
         assert_eq!(dense.pairs.len(), 2016);
         assert_eq!(dense.layout.slot(2015), 2015);
-        let empty = HessianScratch::new(0, &[0]);
+        let empty_layout = HessianLayout::new(0, &[0]);
+        let empty = HessianScratch::new(0, &empty_layout);
         assert!(empty.pairs.is_empty());
     }
 
@@ -5312,6 +5393,65 @@ mod tests {
             ];
             assert_eq!(profiles[0].interactions, expected);
             assert_eq!(encoded.temporal_hessians(&anf, 63, 66).unwrap(), profiles);
+        }
+    }
+
+    #[test]
+    fn prepared_hessian_reuses_structure_across_reports_and_validates_every_call() {
+        use TemporalGate::{And, Literal, Xor};
+        let literal = |i| {
+            Literal(SignedEffect::Present(ElasticEffect {
+                target: EffectTarget::Coordinate(i),
+                min_lag: 0,
+                max_lag: 1,
+            }))
+        };
+        let gates = [
+            literal(0),
+            literal(1),
+            literal(63),
+            And(0, 1),
+            And(3, 2),
+            Xor(3, 4),
+        ];
+        for input in [&gates[..4], &gates[..]] {
+            let anf = TemporalAnf::compile(&TemporalCircuit::compile(input).unwrap()).unwrap();
+            let plan = TemporalHessianPlan::new(&anf);
+            let want_masks = if input.len() == 4 { 0 } else { 3 };
+            assert_eq!(plan.pair_mask_count(), want_masks);
+            for changed in [vec![], vec![0, 1], vec![0, 1, 63]] {
+                let original = report(64, 70, changed);
+                for encoded in [
+                    CompactReport::encode(&original).unwrap(),
+                    CompactReport::encode_adaptive(&original).unwrap(),
+                ] {
+                    let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+                    for (lo, hi) in [(1, 1), (63, 66), (1, 69)] {
+                        let expected = index.temporal_hessians(&anf, lo, hi).unwrap();
+                        let prepared = index.temporal_hessians_prepared(&plan, lo, hi).unwrap();
+                        assert_eq!(prepared, expected);
+                        assert_eq!(
+                            encoded.temporal_hessians_prepared(&plan, lo, hi).unwrap(),
+                            expected
+                        );
+                    }
+                    assert_eq!(
+                        index.temporal_hessians_prepared(&plan, 1, 70),
+                        Err(CompactError::Step)
+                    );
+                    let mut malformed = encoded.as_bytes().to_vec();
+                    malformed.push(0);
+                    assert!(CompactReport::temporal_hessians_prepared_bytes(
+                        &malformed, &plan, 1, 1
+                    )
+                    .is_err());
+                }
+            }
+            let narrow = CompactReport::encode(&report(32, 70, vec![])).unwrap();
+            assert_eq!(
+                narrow.temporal_hessians_prepared(&plan, 1, 69),
+                Err(CompactError::Step)
+            );
         }
     }
 
