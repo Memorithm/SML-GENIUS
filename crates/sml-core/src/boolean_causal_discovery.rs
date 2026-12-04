@@ -6,10 +6,14 @@
 //! physical interventions require independent replay from identical state.
 //! This reference is offline and never changes the inference topology.
 
+use crate::boolean_fourier::{mobius_gf2_in_place, uniform_walsh_spectrum, MAX_EXACT_VARIABLES};
 use core::fmt;
 
 /// Hard bound on the exponential reference table (4096 addresses).
 pub const MAX_INPUTS: usize = 12;
+
+// Every fitted table is a valid input of the exact spectral reference.
+const _: () = assert!(MAX_INPUTS <= MAX_EXACT_VARIABLES as usize);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BcdError {
@@ -137,20 +141,38 @@ impl BooleanTransition {
         Ok(value)
     }
 
+    /// Exact uniform Fourier–Walsh spectrum of (-1)^f, indexed by parity mask
+    /// (see [`crate::boolean_fourier::uniform_walsh_spectrum`]).
+    #[must_use]
+    pub fn walsh_spectrum(&self) -> Vec<f64> {
+        uniform_walsh_spectrum(&self.outputs)
+            .expect("fitted BCD table is a bounded power-of-two truth table")
+    }
+
+    /// Spectral form of [`Self::influence`]: the sum of squared Fourier
+    /// coefficients over every parity mask that contains `variable`. On the
+    /// uniform cube it equals `changed_pairs / total_pairs` exactly (up to
+    /// floating-point rounding), and is an independent check of it.
+    pub fn spectral_influence(&self, variable: usize) -> Result<f64, BcdError> {
+        let bit = self.variable_bit(variable)?;
+        Ok(self
+            .walsh_spectrum()
+            .iter()
+            .enumerate()
+            .filter(|(mask, _)| mask & bit != 0)
+            .map(|(_, c)| c * c)
+            .sum())
+    }
+
     /// Canonical ANF monomial masks in ascending numeric order, including
     /// mask zero iff the constant coefficient is one. Exact GF(2) transform.
     #[must_use]
     pub fn anf_masks(&self) -> Vec<usize> {
         let mut coefficients = self.outputs.clone();
-        for variable in 0..self.width {
-            let bit = 1 << variable;
-            for address in 0..coefficients.len() {
-                if address & bit != 0 {
-                    let lower = coefficients[address ^ bit];
-                    coefficients[address] ^= lower;
-                }
-            }
-        }
+        // Shared exact GF(2) Möbius reference; a fitted table always has
+        // 2^width entries with 1 <= width <= MAX_INPUTS <= MAX_EXACT_VARIABLES.
+        mobius_gf2_in_place(&mut coefficients)
+            .expect("fitted BCD table is a bounded power-of-two truth table");
         coefficients
             .into_iter()
             .enumerate()
@@ -224,6 +246,28 @@ mod tests {
         );
         assert_eq!(table.influence(1), Err(BcdError::Variable { variable: 1 }));
         assert_eq!(table.evaluate(2), Err(BcdError::Address { address: 2 }));
+    }
+
+    #[test]
+    fn exhaustive_three_input_influence_matches_fourier_spectrum() {
+        for truth in 0_u16..256 {
+            let rows = (0_usize..8).map(|a| (a, truth >> a & 1 != 0));
+            let table = BooleanTransition::fit(3, rows).unwrap();
+            let spectrum = table.walsh_spectrum();
+            let energy: f64 = spectrum.iter().map(|c| c * c).sum();
+            assert!((energy - 1.0).abs() < 1e-12, "Parseval, truth {truth}");
+            for variable in 0..3 {
+                let combinatorial = table.influence(variable).unwrap();
+                let exact = combinatorial.changed_pairs as f64 / combinatorial.total_pairs as f64;
+                let spectral = table.spectral_influence(variable).unwrap();
+                assert!(
+                    (exact - spectral).abs() < 1e-12,
+                    "truth {truth} var {variable}"
+                );
+                assert_eq!(combinatorial.changed_pairs == 0, spectral < 1e-12);
+            }
+            assert!(table.spectral_influence(3).is_err());
+        }
     }
 
     #[test]

@@ -5,7 +5,10 @@ use sml_core::{
     rtlr_elastic::{RtlrElastic, RtlrElasticConfig, RtlrV2Policy},
     rtrl3_elastic::{ElasticRtrl3, Rtrl3Config},
     sparse_gradient_atlas::SparseConfig,
-    sparse_mor_anf_recurrent::{HybridWindowCounts, MorAnfRecurrent, RtrlClipStats},
+    sparse_mor_anf_recurrent::{
+        BpttLossReduction, BpttUpdatePolicy, BpttUpdateStats, HybridWindowCounts, MorAnfRecurrent,
+        RtrlClipStats,
+    },
 };
 use std::{
     collections::HashSet,
@@ -63,6 +66,19 @@ impl PilotMode {
         matches!(self, Self::LegacyBptt | Self::MatchedBptt)
     }
 
+    /// Arms whose updates go through windowed BPTT and therefore accept an
+    /// explicit loss-reduction / clip policy (issue #593).
+    fn accepts_bptt_policy(self) -> bool {
+        matches!(
+            self,
+            Self::LegacyBptt
+                | Self::MatchedBptt
+                | Self::BoundaryBptt
+                | Self::MatchedHybrid
+                | Self::BoundaryHybrid1
+        )
+    }
+
     fn is_matched(self) -> bool {
         !matches!(self, Self::LegacyRtrl | Self::LegacyBptt)
     }
@@ -107,15 +123,64 @@ fn sha(path: &Path) -> Result<String> {
     Ok(hex(&state.finish()))
 }
 
+/// Parse `--bptt-policy` (issue #593): `mean` or `sum`, optionally followed
+/// by comma-separated `router=X`, `recurrent=X`, `expert=X` L2 clip bounds.
+/// Example: `sum,router=1,recurrent=0.5,expert=4`.
+fn parse_bptt_policy(spec: &str) -> Result<BpttUpdatePolicy> {
+    let mut parts = spec.split(',');
+    let reduction = match parts.next() {
+        Some("mean") => BpttLossReduction::Mean,
+        Some("sum") => BpttLossReduction::Sum,
+        _ => return Err("BPTT policy must start with mean or sum".into()),
+    };
+    let mut policy = BpttUpdatePolicy {
+        reduction,
+        ..BpttUpdatePolicy::MEAN_UNCLIPPED
+    };
+    for part in parts {
+        let (key, value) = part.split_once('=').ok_or("BPTT clip must be key=value")?;
+        let value: f64 = value.parse()?;
+        let slot = match key {
+            "router" => &mut policy.router_clip_norm,
+            "recurrent" => &mut policy.recurrent_clip_norm,
+            "expert" => &mut policy.expert_clip_norm,
+            _ => return Err("unknown BPTT clip group".into()),
+        };
+        if slot.replace(value).is_some() {
+            return Err("duplicate BPTT clip group".into());
+        }
+    }
+    policy.validate()
+}
+
+/// Stable identifier of a BPTT policy for manifests and architecture names.
+fn bptt_policy_label(policy: BpttUpdatePolicy) -> String {
+    let clip = |c: Option<f64>| c.map_or_else(|| "none".to_owned(), |v| format!("{v}"));
+    format!(
+        "{}_router-{}_recurrent-{}_expert-{}",
+        match policy.reduction {
+            BpttLossReduction::Mean => "mean",
+            BpttLossReduction::Sum => "sum",
+        },
+        clip(policy.router_clip_norm),
+        clip(policy.recurrent_clip_norm),
+        clip(policy.expert_clip_norm)
+    )
+}
+
 fn execute(
     corpus: &Path,
     provenance: &Path,
     expected_sha: &str,
     output: &Path,
+    bptt_policy: Option<BpttUpdatePolicy>,
     mode: PilotMode,
 ) -> Result<()> {
     if parse_hex(expected_sha).is_none() || corpus == provenance || output.exists() {
         return Err("overlapping paths, existing output or invalid source SHA".into());
+    }
+    if bptt_policy.is_some() && !mode.accepts_bptt_policy() {
+        return Err("--bptt-policy applies only to BPTT and hybrid arms".into());
     }
     for path in [corpus, provenance] {
         let meta = fs::symlink_metadata(path)?;
@@ -255,6 +320,7 @@ fn execute(
     let mut dev_fingerprint = Sha256::default();
     let mut hybrid_counts = HybridWindowCounts::default();
     let mut clip_stats = RtrlClipStats::default();
+    let mut bptt_stats = BpttUpdateStats::default();
     for line in lines.take(1000) {
         if train_bytes >= train_target && dev_bytes >= dev_target {
             break;
@@ -323,6 +389,26 @@ fn execute(
                 (loss, events)
             } else if mode == PilotMode::BoundaryHyb2 {
                 model.train_document_hyb2_boundary(sample, causal_window)?
+            } else if let (Some(policy), true) = (bptt_policy, mode.accepts_bptt_policy()) {
+                // Issue #593: explicit reduction/clip policy on every BPTT
+                // window of the BPTT and hybrid arms.
+                let window = if mode.is_boundary() {
+                    causal_window
+                } else {
+                    MATCHED_WINDOW
+                };
+                if matches!(mode, PilotMode::MatchedHybrid | PilotMode::BoundaryHybrid1) {
+                    let (loss, events, counts, stats) =
+                        model.train_document_hybrid_windowed_with_policy(sample, window, policy)?;
+                    accumulate_hybrid(&mut hybrid_counts, counts)?;
+                    bptt_stats.accumulate(stats)?;
+                    (loss, events)
+                } else {
+                    let (loss, events, stats) =
+                        model.train_document_bptt_with_policy(sample, window, policy)?;
+                    bptt_stats.accumulate(stats)?;
+                    (loss, events)
+                }
             } else if mode == PilotMode::BoundaryHybrid1 {
                 let (loss, events, counts) =
                     model.train_document_hybrid_windowed(sample, causal_window)?;
@@ -561,6 +647,42 @@ fn execute(
         PilotMode::RtlrV3_8 => "sml_mor_anf_rtlr_v3_multiscale_max8",
         PilotMode::RtlrV3_16 => "sml_mor_anf_rtlr_v3_multiscale_max16",
     };
+    // An explicit BPTT policy is a different arm: never report it under the
+    // historical architecture name (issue #593).
+    let architecture = match bptt_policy {
+        Some(policy) => format!("{architecture}+bptt_{}", bptt_policy_label(policy)),
+        None => architecture.to_owned(),
+    };
+    if let Some(policy) = bptt_policy {
+        if bptt_stats.windows == 0
+            || !bptt_stats.max_router_norm.is_finite()
+            || !bptt_stats.max_recurrent_norm.is_finite()
+            || !bptt_stats.max_expert_norm.is_finite()
+        {
+            return Err("BPTT policy executed no finite window".into());
+        }
+        let mut manifest = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(output.join("bptt_policy.tsv"))?;
+        writeln!(
+            manifest,
+            "version\tpolicy\twindows\trouter_clipped_windows\trecurrent_clipped_windows\texpert_clipped_windows\tmax_router_norm\tmax_recurrent_norm\tmax_expert_norm"
+        )?;
+        writeln!(
+            manifest,
+            "BPTT_POLICY_V1\t{}\t{}\t{}\t{}\t{}\t{:.12}\t{:.12}\t{:.12}",
+            bptt_policy_label(policy),
+            bptt_stats.windows,
+            bptt_stats.router_clipped_windows,
+            bptt_stats.recurrent_clipped_windows,
+            bptt_stats.expert_clipped_windows,
+            bptt_stats.max_router_norm,
+            bptt_stats.max_recurrent_norm,
+            bptt_stats.max_expert_norm
+        )?;
+        manifest.sync_all()?;
+    }
     let recurrent_capacity = rtlr.as_ref().map_or_else(
         || {
             rtrl3
@@ -666,13 +788,30 @@ fn accumulate_hybrid(total: &mut HybridWindowCounts, add: HybridWindowCounts) ->
 }
 
 fn main() {
-    let args: Vec<_> = env::args().collect();
+    let mut args: Vec<_> = env::args().collect();
+    // Optional `--bptt-policy SPEC`, anywhere after the program name.
+    let mut bptt_policy = None;
+    if let Some(at) = args.iter().position(|a| a == "--bptt-policy") {
+        let parsed = args
+            .get(at + 1)
+            .ok_or_else(|| "--bptt-policy needs a value".into())
+            .and_then(|spec| parse_bptt_policy(spec));
+        match parsed {
+            Ok(policy) => bptt_policy = Some(policy),
+            Err(error) => {
+                eprintln!("SML_MOR_ANF_RTRL_FAIL {error}");
+                std::process::exit(1);
+            }
+        }
+        args.drain(at..at + 2);
+    }
     let result = match args.as_slice() {
         [_, flag, corpus, ledger, digest, output] if flag == "--pilot" => execute(
             Path::new(corpus),
             Path::new(ledger),
             digest,
             Path::new(output),
+            bptt_policy,
             PilotMode::LegacyRtrl,
         ),
         [_, flag, corpus, ledger, digest, output] if flag == "--pilot-bptt" => execute(
@@ -680,6 +819,7 @@ fn main() {
             Path::new(ledger),
             digest,
             Path::new(output),
+            bptt_policy,
             PilotMode::LegacyBptt,
         ),
         [_, flag, corpus, ledger, digest, output] if flag == "--pilot-paired-rtrl" => execute(
@@ -687,6 +827,7 @@ fn main() {
             Path::new(ledger),
             digest,
             Path::new(output),
+            bptt_policy,
             PilotMode::MatchedRtrl,
         ),
         [_, flag, corpus, ledger, digest, output] if flag == "--pilot-paired-bptt" => execute(
@@ -694,6 +835,7 @@ fn main() {
             Path::new(ledger),
             digest,
             Path::new(output),
+            bptt_policy,
             PilotMode::MatchedBptt,
         ),
         [_, flag, corpus, ledger, digest, output] if flag == "--pilot-paired-hybrid" => execute(
@@ -701,86 +843,87 @@ fn main() {
             Path::new(ledger),
             digest,
             Path::new(output),
+            bptt_policy,
             PilotMode::MatchedHybrid,
         ),
         [_, flag, corpus, ledger, digest, output] if flag == "--pilot-boundary-rtrl" => execute(
-            Path::new(corpus), Path::new(ledger), digest, Path::new(output),
+            Path::new(corpus), Path::new(ledger), digest, Path::new(output), bptt_policy,
             PilotMode::BoundaryRtrl,
         ),
         [_, flag, corpus, ledger, digest, output] if flag == "--pilot-boundary-bptt" => execute(
-            Path::new(corpus), Path::new(ledger), digest, Path::new(output),
+            Path::new(corpus), Path::new(ledger), digest, Path::new(output), bptt_policy,
             PilotMode::BoundaryBptt,
         ),
         [_, flag, corpus, ledger, digest, output] if flag == "--pilot-boundary-hyb1" => execute(
-            Path::new(corpus), Path::new(ledger), digest, Path::new(output),
+            Path::new(corpus), Path::new(ledger), digest, Path::new(output), bptt_policy,
             PilotMode::BoundaryHybrid1,
         ),
         [_, flag, corpus, ledger, digest, output] if flag == "--pilot-boundary-hyb2" => execute(
-            Path::new(corpus), Path::new(ledger), digest, Path::new(output),
+            Path::new(corpus), Path::new(ledger), digest, Path::new(output), bptt_policy,
             PilotMode::BoundaryHyb2,
         ),
         [_, flag, corpus, ledger, digest, output] if flag == "--pilot-rtrl2-reset16" => execute(
-            Path::new(corpus), Path::new(ledger), digest, Path::new(output),
+            Path::new(corpus), Path::new(ledger), digest, Path::new(output), bptt_policy,
             PilotMode::Rtrl2Window16,
         ),
         [_, flag, corpus, ledger, digest, output] if flag == "--pilot-rtrl2-continuous" => execute(
-            Path::new(corpus), Path::new(ledger), digest, Path::new(output),
+            Path::new(corpus), Path::new(ledger), digest, Path::new(output), bptt_policy,
             PilotMode::Rtrl2Continuous,
         ),
         [_, flag, corpus, ledger, digest, output] if flag == "--pilot-rtrl2-clip0125" => execute(
-            Path::new(corpus), Path::new(ledger), digest, Path::new(output),
+            Path::new(corpus), Path::new(ledger), digest, Path::new(output), bptt_policy,
             PilotMode::Rtrl2ClipSmall,
         ),
         [_, flag, corpus, ledger, digest, output] if flag == "--pilot-rtrl2-clip1" => execute(
-            Path::new(corpus), Path::new(ledger), digest, Path::new(output),
+            Path::new(corpus), Path::new(ledger), digest, Path::new(output), bptt_policy,
             PilotMode::Rtrl2ClipLarge,
         ),
         [_, flag, corpus, ledger, digest, output] if flag == "--pilot-rtrl3-paged1" => execute(
-            Path::new(corpus), Path::new(ledger), digest, Path::new(output),
+            Path::new(corpus), Path::new(ledger), digest, Path::new(output), bptt_policy,
             PilotMode::Rtrl3Paged1,
         ),
         [_, flag, corpus, ledger, digest, output] if flag == "--pilot-rtrl3-paged8" => execute(
-            Path::new(corpus), Path::new(ledger), digest, Path::new(output),
+            Path::new(corpus), Path::new(ledger), digest, Path::new(output), bptt_policy,
             PilotMode::Rtrl3Paged8,
         ),
         [_, flag, corpus, ledger, digest, output] if flag == "--pilot-rtrl3-paged16" => execute(
-            Path::new(corpus), Path::new(ledger), digest, Path::new(output),
+            Path::new(corpus), Path::new(ledger), digest, Path::new(output), bptt_policy,
             PilotMode::Rtrl3Paged16,
         ),
         [_, flag, corpus, ledger, digest, output] if flag == "--pilot-rtlr-elastic1" => execute(
-            Path::new(corpus), Path::new(ledger), digest, Path::new(output),
+            Path::new(corpus), Path::new(ledger), digest, Path::new(output), bptt_policy,
             PilotMode::RtlrElastic1,
         ),
         [_, flag, corpus, ledger, digest, output] if flag == "--pilot-rtlr-elastic8" => execute(
-            Path::new(corpus), Path::new(ledger), digest, Path::new(output),
+            Path::new(corpus), Path::new(ledger), digest, Path::new(output), bptt_policy,
             PilotMode::RtlrElastic8,
         ),
         [_, flag, corpus, ledger, digest, output] if flag == "--pilot-rtlr-elastic16" => execute(
-            Path::new(corpus), Path::new(ledger), digest, Path::new(output),
+            Path::new(corpus), Path::new(ledger), digest, Path::new(output), bptt_policy,
             PilotMode::RtlrElastic16,
         ),
         [_, flag, corpus, ledger, digest, output] if flag == "--pilot-rtlr-v2-1" => execute(
-            Path::new(corpus), Path::new(ledger), digest, Path::new(output),
+            Path::new(corpus), Path::new(ledger), digest, Path::new(output), bptt_policy,
             PilotMode::RtlrV2_1,
         ),
         [_, flag, corpus, ledger, digest, output] if flag == "--pilot-rtlr-v2-8" => execute(
-            Path::new(corpus), Path::new(ledger), digest, Path::new(output),
+            Path::new(corpus), Path::new(ledger), digest, Path::new(output), bptt_policy,
             PilotMode::RtlrV2_8,
         ),
         [_, flag, corpus, ledger, digest, output] if flag == "--pilot-rtlr-v2-16" => execute(
-            Path::new(corpus), Path::new(ledger), digest, Path::new(output),
+            Path::new(corpus), Path::new(ledger), digest, Path::new(output), bptt_policy,
             PilotMode::RtlrV2_16,
         ),
         [_, flag, corpus, ledger, digest, output] if flag == "--pilot-rtlr-v3-8" => execute(
-            Path::new(corpus), Path::new(ledger), digest, Path::new(output),
+            Path::new(corpus), Path::new(ledger), digest, Path::new(output), bptt_policy,
             PilotMode::RtlrV3_8,
         ),
         [_, flag, corpus, ledger, digest, output] if flag == "--pilot-rtlr-v3-16" => execute(
-            Path::new(corpus), Path::new(ledger), digest, Path::new(output),
+            Path::new(corpus), Path::new(ledger), digest, Path::new(output), bptt_policy,
             PilotMode::RtlrV3_16,
         ),
         _ => Err(
-            "usage: sml-mor-anf-rtrl-fit (--pilot|--pilot-bptt|--pilot-paired-rtrl|--pilot-paired-bptt|--pilot-paired-hybrid|--pilot-boundary-rtrl|--pilot-boundary-bptt|--pilot-boundary-hyb1|--pilot-boundary-hyb2|--pilot-rtrl2-reset16|--pilot-rtrl2-continuous|--pilot-rtrl2-clip0125|--pilot-rtrl2-clip1|--pilot-rtrl3-paged1|--pilot-rtrl3-paged8|--pilot-rtrl3-paged16|--pilot-rtlr-elastic1|--pilot-rtlr-elastic8|--pilot-rtlr-elastic16|--pilot-rtlr-v2-1|--pilot-rtlr-v2-8|--pilot-rtlr-v2-16|--pilot-rtlr-v3-8|--pilot-rtlr-v3-16) CORPUS provenance SOURCE_SHA256 NEW_OUTPUT_DIR"
+            "usage: sml-mor-anf-rtrl-fit (--pilot|--pilot-bptt|--pilot-paired-rtrl|--pilot-paired-bptt|--pilot-paired-hybrid|--pilot-boundary-rtrl|--pilot-boundary-bptt|--pilot-boundary-hyb1|--pilot-boundary-hyb2|--pilot-rtrl2-reset16|--pilot-rtrl2-continuous|--pilot-rtrl2-clip0125|--pilot-rtrl2-clip1|--pilot-rtrl3-paged1|--pilot-rtrl3-paged8|--pilot-rtrl3-paged16|--pilot-rtlr-elastic1|--pilot-rtlr-elastic8|--pilot-rtlr-elastic16|--pilot-rtlr-v2-1|--pilot-rtlr-v2-8|--pilot-rtlr-v2-16|--pilot-rtlr-v3-8|--pilot-rtlr-v3-16) CORPUS provenance SOURCE_SHA256 NEW_OUTPUT_DIR [--bptt-policy mean|sum[,router=X][,recurrent=X][,expert=X]]"
                 .into(),
         ),
     };

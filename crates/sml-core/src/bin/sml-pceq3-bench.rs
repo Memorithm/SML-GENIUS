@@ -4,9 +4,18 @@
 //! envelopes and weight vector. Measures end-to-end production + quantization +
 //! signed weighted-sum, including producer metadata callback. Does not measure
 //! physical DDR bytes. See docs/research/PCEQ3_SPARSE_PAYLOAD.md.
+//!
+//! `--with-pceq4` adds a third arm, `versioned_pceq4`: the same sparse
+//! encoding through `pceq4::quantize_sparse_versioned`, measuring the cost of
+//! its producer identity/revision checks (docs/research/
+//! PCEQ4_EPOCH_CERTIFICATE_CONTRACT.md). Its preflight also proves that a
+//! revision change during quantization discards the snapshot. Without the
+//! flag the protocol and output are unchanged.
 
 use sml_core::pceq0::{quantize_streaming_bounded, ProducerBound};
 use sml_core::pceq3::quantize_sparse_bounded;
+use sml_core::pceq4::{quantize_sparse_versioned, Pceq4Error, VersionedBlockProducer};
+use std::cell::Cell;
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -14,10 +23,13 @@ const SEED: u64 = 0x3ce0_2026_1106_0019;
 const WARMUPS: usize = 3;
 const ROUNDS: usize = 9;
 
+const PRODUCER_ID: u128 = 0x5ce4_2026_1203;
+
 #[derive(Clone, Copy)]
 enum Variant {
     Dense,
     Sparse,
+    Versioned,
 }
 
 impl Variant {
@@ -25,7 +37,54 @@ impl Variant {
         match self {
             Self::Dense => "dense_pceq2",
             Self::Sparse => "sparse_pceq3",
+            Self::Versioned => "versioned_pceq4",
         }
+    }
+}
+
+/// The benchmark's trusted block recipe published as one immutable PCEQ-4
+/// revision. `bump_after_reads` simulates a producer that publishes a new
+/// revision after that many sample reads (preflight only).
+struct RecipeProducer {
+    block_size: usize,
+    zero_pct: usize,
+    revision: Cell<u64>,
+    reads: Cell<usize>,
+    bump_after_reads: Option<usize>,
+}
+
+impl RecipeProducer {
+    fn new(block_size: usize, zero_pct: usize) -> Self {
+        Self {
+            block_size,
+            zero_pct,
+            revision: Cell::new(1),
+            reads: Cell::new(0),
+            bump_after_reads: None,
+        }
+    }
+}
+
+impl VersionedBlockProducer for RecipeProducer {
+    fn producer_id(&self) -> u128 {
+        PRODUCER_ID
+    }
+
+    fn revision(&self) -> u64 {
+        self.revision.get()
+    }
+
+    fn block_bound(&self, block: usize) -> ProducerBound {
+        block_bound(block, self.zero_pct)
+    }
+
+    fn sample(&self, index: usize) -> i16 {
+        let reads = self.reads.get() + 1;
+        self.reads.set(reads);
+        if self.bump_after_reads == Some(reads) {
+            self.revision.set(self.revision.get() + 1);
+        }
+        value(index, self.block_size)
     }
 }
 
@@ -90,6 +149,49 @@ fn execute(
             );
             black_box(result)
         }
+        Variant::Versioned => {
+            let producer = RecipeProducer::new(block, zero_pct);
+            let v = quantize_sparse_versioned(len, block, &producer).expect("stable revision");
+            let e = v.snapshot();
+            let result = (
+                e.weighted_sum(weights).expect("weight shape"),
+                e.logical_bytes(),
+                e.active_blocks(),
+            );
+            black_box(result)
+        }
+    }
+}
+
+/// PCEQ-4 preflight: the versioned snapshot is the PCEQ-3 snapshot bound to
+/// the producer identity and revision, and a revision change during the
+/// source reads discards the whole result.
+fn preflight_pceq4(len: usize, block: usize, zero_pct: usize) {
+    let sparse = quantize_sparse_bounded(
+        len,
+        block,
+        |i| value(i, block),
+        |b| block_bound(b, zero_pct),
+    )
+    .unwrap();
+    let producer = RecipeProducer::new(block, zero_pct);
+    let versioned = quantize_sparse_versioned(len, block, &producer).unwrap();
+    assert_eq!(versioned.snapshot(), &sparse);
+    assert_eq!(versioned.producer_id(), PRODUCER_ID);
+    assert_eq!(versioned.revision(), 1);
+    let expected_calls = (0..len)
+        .filter(|&i| active_block(i / block, zero_pct))
+        .count();
+    assert_eq!(producer.reads.get(), expected_calls);
+    if expected_calls > 0 {
+        let racing = RecipeProducer {
+            bump_after_reads: Some(expected_calls.div_ceil(2)),
+            ..RecipeProducer::new(block, zero_pct)
+        };
+        assert!(matches!(
+            quantize_sparse_versioned(len, block, &racing),
+            Err(Pceq4Error::RevisionChanged { .. })
+        ));
     }
 }
 
@@ -132,18 +234,24 @@ fn preflight(len: usize, block: usize, zero_pct: usize, weights: &[i16]) {
     assert!(s.codes().len() <= d.codes().len());
 }
 
-fn benchmark(len: usize, block: usize, zero_pct: usize) {
+fn benchmark(len: usize, block: usize, zero_pct: usize, with_pceq4: bool) {
     let weights = (0..len)
         .map(|i| ((i as u32).wrapping_mul(17) % 41) as i16 - 20)
         .collect::<Vec<_>>();
     preflight(len, block, zero_pct, &weights);
 
-    let variants = [Variant::Dense, Variant::Sparse];
-    let mut samples = [Vec::with_capacity(ROUNDS), Vec::with_capacity(ROUNDS)];
-    let mut results = [(0_i128, 0_u128, 0_usize); 2];
+    let variants: &[Variant] = if with_pceq4 {
+        preflight_pceq4(len, block, zero_pct);
+        &[Variant::Dense, Variant::Sparse, Variant::Versioned]
+    } else {
+        &[Variant::Dense, Variant::Sparse]
+    };
+    let arms = variants.len();
+    let mut samples = vec![Vec::with_capacity(ROUNDS); arms];
+    let mut results = vec![(0_i128, 0_u128, 0_usize); arms];
     for trial in 0..WARMUPS + ROUNDS {
-        for offset in 0..2 {
-            let slot = (trial + offset) % 2;
+        for offset in 0..arms {
+            let slot = (trial + offset) % arms;
             let started = Instant::now();
             let result = execute(variants[slot], len, block, zero_pct, &weights);
             let duration = started.elapsed();
@@ -153,9 +261,11 @@ fn benchmark(len: usize, block: usize, zero_pct: usize) {
             }
         }
     }
-    assert_eq!(results[0].0, results[1].0);
-    assert_eq!(results[0].2, results[1].2);
-    for i in 0..2 {
+    for result in &results[1..] {
+        assert_eq!(results[0].0, result.0);
+        assert_eq!(results[0].2, result.2);
+    }
+    for i in 0..arms {
         let v = variants[i];
         samples[i].sort_unstable();
         let median_ns = samples[i][ROUNDS / 2];
@@ -169,13 +279,21 @@ fn benchmark(len: usize, block: usize, zero_pct: usize) {
 }
 
 fn main() {
+    let with_pceq4 = match std::env::args().nth(1).as_deref() {
+        None => false,
+        Some("--with-pceq4") => true,
+        Some(_) => {
+            eprintln!("usage: sml-pceq3-bench [--with-pceq4]");
+            std::process::exit(2);
+        }
+    };
     println!(
         "PCEQ3_PROTOCOL_V1,source=trusted_block_recipe,measured=producer_bound_quantization_consumer,drambytes=UNMEASURED,model_quality=NOT_EVALUATED"
     );
     for len in [4_096, 65_536, 262_144] {
         for block in [32, 64, 128] {
             for zero_pct in [0, 50, 90, 100] {
-                benchmark(len, block, zero_pct);
+                benchmark(len, block, zero_pct, with_pceq4);
             }
         }
     }
@@ -196,6 +314,9 @@ mod tests {
                     let sparse = execute(Variant::Sparse, len, block, zero_pct, &weights);
                     assert_eq!(dense.0, sparse.0);
                     assert!(sparse.1 <= dense.1 + len.div_ceil(block).div_ceil(64) as u128 * 8);
+                    preflight_pceq4(len, block, zero_pct);
+                    let versioned = execute(Variant::Versioned, len, block, zero_pct, &weights);
+                    assert_eq!(versioned, sparse);
                 }
             }
         }
