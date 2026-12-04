@@ -1,5 +1,7 @@
 //! BCD-31: amortization of a validated immutable source index.
-use sml_core::boolean_causal_compact::{CompactReport, CoordinateSummary, SourceIndex, SourceSummary};
+use sml_core::boolean_causal_compact::{
+    CompactReport, CoordinateSummary, SourceIndex, SourceSummary,
+};
 use sml_core::boolean_causal_intervention::{InterventionReport, SourceEffect, StepEffect};
 use std::hint::black_box;
 use std::time::Instant;
@@ -136,7 +138,8 @@ fn main() {
                                     }
                                 })
                                 .collect();
-                            let oracle: Vec<_> = queries.iter()
+                            let oracle: Vec<_> = queries
+                                .iter()
                                 .map(|&(source, lo, hi)| summarize_full(&report, source, lo, hi))
                                 .collect();
                             let (_, a) = linear(&compact, &queries);
@@ -145,9 +148,8 @@ fn main() {
                             assert_eq!(b, oracle);
                             let index = SourceIndex::new(compact.as_bytes()).unwrap();
                             assert_eq!(index.offset_bytes(), 2048);
-                            let source_bytes: usize = (0..sources)
-                                .map(|s| index.source_bytes(s).unwrap())
-                                .sum();
+                            let source_bytes: usize =
+                                (0..sources).map(|s| index.source_bytes(s).unwrap()).sum();
                             assert_eq!(source_bytes + 10 + sources, compact.as_bytes().len());
                             for repeat in 0..7 {
                                 let (scan, build, query, a, b) = if repeat % 2 == 0 {
