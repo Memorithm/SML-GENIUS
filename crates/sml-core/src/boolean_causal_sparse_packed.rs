@@ -2,7 +2,7 @@
 //! A separate scalar reference frees all 64 word lanes for perturbations.
 //! Evaluate only gates touched by an actual difference in at least one lane.
 
-use crate::anf_local::LocalAnfNetwork;
+use crate::anf_local::{LocalAnfGate, LocalAnfNetwork, LOCAL_ANF_MAX_FAN_IN};
 use crate::boolean_causal_intervention::{
     validate, InterventionError, InterventionReport, SourceEffect, StepEffect,
 };
@@ -55,6 +55,7 @@ pub struct HybridWork {
     pub dense_steps: u64,
     pub mode_switches: u64,
     pub gathered_words: u64,
+    pub local_gather_calls: u64,
     pub changed_lane_coordinates: u64,
     pub extinct_batch_steps: u64,
     pub batches: usize,
@@ -75,6 +76,34 @@ fn gather(words: &mut [u64], reference: &[bool], delta: &[u64], input: bool) {
         *word = broadcast(bit) ^ difference;
     }
     words[reference.len()] = broadcast(input);
+}
+
+/// Explicit collection strategy, with no change to the default backend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GatherMode {
+    Full,
+    Local,
+}
+
+fn evaluate_local(
+    gate: &LocalAnfGate,
+    reference: &[bool],
+    delta: &[u64],
+    input: bool,
+    products: &mut [u64],
+    work: &mut HybridWork,
+) -> u64 {
+    let mut values = [0_u64; LOCAL_ANF_MAX_FAN_IN];
+    for (value, &source) in values.iter_mut().zip(gate.inputs()) {
+        *value = if source == reference.len() {
+            broadcast(input)
+        } else {
+            broadcast(reference[source]) ^ delta[source]
+        };
+    }
+    work.gathered_words += gate.fan_in() as u64;
+    work.local_gather_calls += 1;
+    gate.evaluate_gathered(&values[..gate.fan_in()], products)
 }
 
 /// Preserve the scalar logical budget and complete report, including empty
@@ -148,6 +177,7 @@ struct WeightedCosts {
 pub struct PreparedHybrid<'a> {
     network: &'a LocalAnfNetwork,
     policy: Option<FrontierPolicy>,
+    gather_mode: GatherMode,
     reverse: Vec<Vec<usize>>,
     readout_support: Vec<usize>,
     weighted_costs: Option<WeightedCosts>,
@@ -157,6 +187,14 @@ impl<'a> PreparedHybrid<'a> {
     pub fn new(
         network: &'a LocalAnfNetwork,
         policy: Option<FrontierPolicy>,
+    ) -> Result<Self, InterventionError> {
+        Self::with_gather_mode(network, policy, GatherMode::Full)
+    }
+
+    pub fn with_gather_mode(
+        network: &'a LocalAnfNetwork,
+        policy: Option<FrontierPolicy>,
+        gather_mode: GatherMode,
     ) -> Result<Self, InterventionError> {
         if network.state_bits() == 0
             || network.state_bits() > crate::boolean_causal_intervention::MAX_STATE_BITS
@@ -208,6 +246,7 @@ impl<'a> PreparedHybrid<'a> {
         Ok(Self {
             network,
             policy,
+            gather_mode,
             reverse,
             readout_support,
             weighted_costs,
@@ -251,7 +290,20 @@ impl<'a> PreparedHybrid<'a> {
             ..HybridWork::default()
         };
         let mut effects = Vec::with_capacity(sources.len());
-        let mut words = vec![0_u64; width + 1];
+        let local = self.gather_mode == GatherMode::Local;
+        let mut words = if local {
+            Vec::new()
+        } else {
+            vec![0_u64; width + 1]
+        };
+        // Local gathering must retain the previous differences intact
+        // until every affected gate has been evaluated.
+        let mut next_delta = if local {
+            vec![0_u64; width]
+        } else {
+            Vec::new()
+        };
+        let mut next_active = Vec::with_capacity(if local { width } else { 0 });
         let mut products = vec![0_u64; network.scratch_len()];
         let mut delta = vec![0_u64; width];
         let mut active = Vec::with_capacity(width);
@@ -356,13 +408,16 @@ impl<'a> PreparedHybrid<'a> {
                     }
                     affected.sort_unstable();
                 }
-                if !affected.is_empty() {
+                if !local && !affected.is_empty() {
                     gather(&mut words, &baseline[t], &delta, input);
                     work.gathered_words += width as u64 + 1;
                 }
-                // The input words are frozen before any next-state delta is set.
-                for coordinate in active.drain(..) {
-                    delta[coordinate] = 0;
+                // The full gather freezes the entire old state. Local
+                // gathering instead uses separate old and new differences.
+                if !local {
+                    for coordinate in active.drain(..) {
+                        delta[coordinate] = 0;
+                    }
                 }
                 for effect in &mut batch_effects {
                     effect.steps.push(StepEffect {
@@ -374,11 +429,23 @@ impl<'a> PreparedHybrid<'a> {
                 for &target in &affected {
                     marked[target] = false;
                     work.word_state_gate_calls += 1;
-                    let output = network.gates()[target].evaluate_lanes(&words, &mut products);
+                    let gate = &network.gates()[target];
+                    let output = if local {
+                        evaluate_local(gate, &baseline[t], &delta, input, &mut products, &mut work)
+                    } else {
+                        gate.evaluate_lanes(&words, &mut products)
+                    };
                     let mut changed = (output ^ broadcast(baseline[t + 1][target])) & mask;
-                    delta[target] = changed;
-                    if changed != 0 {
-                        active.push(target);
+                    if local {
+                        next_delta[target] = changed;
+                        if changed != 0 {
+                            next_active.push(target);
+                        }
+                    } else {
+                        delta[target] = changed;
+                        if changed != 0 {
+                            active.push(target);
+                        }
                     }
                     while changed != 0 {
                         let lane = changed.trailing_zeros() as usize;
@@ -387,11 +454,29 @@ impl<'a> PreparedHybrid<'a> {
                         changed &= changed - 1;
                     }
                 }
+                if local {
+                    for coordinate in active.drain(..) {
+                        delta[coordinate] = 0;
+                    }
+                    core::mem::swap(&mut delta, &mut next_delta);
+                    core::mem::swap(&mut active, &mut next_active);
+                }
                 if self.readout_support.iter().any(|&i| delta[i] != 0) {
-                    gather(&mut words, &baseline[t + 1], &delta, input);
-                    work.gathered_words += width as u64 + 1;
                     work.word_readout_calls += 1;
-                    let output = network.readout().evaluate_lanes(&words, &mut products);
+                    let output = if local {
+                        evaluate_local(
+                            network.readout(),
+                            &baseline[t + 1],
+                            &delta,
+                            input,
+                            &mut products,
+                            &mut work,
+                        )
+                    } else {
+                        gather(&mut words, &baseline[t + 1], &delta, input);
+                        work.gathered_words += width as u64 + 1;
+                        network.readout().evaluate_lanes(&words, &mut products)
+                    };
                     let mut changed = (output ^ broadcast(outputs[t])) & mask;
                     while changed != 0 {
                         let lane = changed.trailing_zeros() as usize;
@@ -527,6 +612,24 @@ mod tests {
                     )
                     .unwrap();
                     assert_eq!(unique.logical, scalar);
+                    for policy in [
+                        None,
+                        FrontierPolicy::new(threshold),
+                        FrontierPolicy::weighted(threshold),
+                        FrontierPolicy::unique_weighted(threshold),
+                    ] {
+                        let plan =
+                            PreparedHybrid::with_gather_mode(&network, policy, GatherMode::Local)
+                                .unwrap();
+                        let result = plan
+                            .execute(&initial, &inputs, &sources, MAX_GATE_EVALUATIONS)
+                            .unwrap();
+                        assert_eq!(result.logical, scalar);
+                        assert_eq!(
+                            result.work.local_gather_calls,
+                            result.work.word_state_gate_calls + result.work.word_readout_calls,
+                        );
+                    }
                 }
                 assert_eq!(hybrid.work.batches, width.div_ceil(LANES));
                 let changed: usize = scalar
@@ -759,6 +862,43 @@ mod tests {
                 .logical,
             intervene(&network, &[false; 2], &[true], &[0], 6).unwrap()
         );
+    }
+
+    #[test]
+    fn local_gather_preserves_synchronous_state_and_readout() {
+        // Swap two state bits, then read the new state and current input.
+        let network = LocalAnfNetwork::new(
+            4,
+            vec![
+                gate(vec![1], &[false, true], 5),
+                gate(vec![0], &[false, true], 5),
+                gate(vec![2], &[false, false], 5),
+                gate(vec![3], &[false, false], 5),
+            ],
+            gate(vec![0, 4], &[false, true, true, false], 5),
+        )
+        .unwrap();
+        let initial = [false; 4];
+        let inputs = [true, false, true];
+        let sources = [0];
+        let full = PreparedHybrid::new(&network, None)
+            .unwrap()
+            .execute(&initial, &inputs, &sources, 30)
+            .unwrap();
+        let local = PreparedHybrid::with_gather_mode(&network, None, GatherMode::Local)
+            .unwrap()
+            .execute(&initial, &inputs, &sources, 30)
+            .unwrap();
+        assert_eq!(local.logical, full.logical);
+        assert_eq!(
+            local.logical,
+            intervene(&network, &initial, &inputs, &sources, 30).unwrap()
+        );
+        assert_eq!(full.work.gathered_words, 20);
+        assert_eq!(local.work.gathered_words, 5);
+        assert_eq!(local.work.local_gather_calls, 4);
+        assert_eq!(local.logical.effects[0].steps[0].changed, vec![1]);
+        assert_eq!(local.logical.effects[0].steps[1].changed, vec![0]);
     }
 
     #[test]
