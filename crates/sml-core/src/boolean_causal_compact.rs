@@ -2446,7 +2446,11 @@ impl SourceIndex<'_> {
         changed_pairs_only: bool,
     ) -> Result<TemporalDifferentials, CompactError> {
         let (sensitivities, hessians) = self.temporal_differentials_events_with::<Vec<u64>>(
-            anf, lo, hi, streamed, changed_pairs_only,
+            anf,
+            lo,
+            hi,
+            streamed,
+            changed_pairs_only,
         )?;
         Ok(TemporalDifferentials {
             sensitivities,
@@ -3576,7 +3580,9 @@ impl InverseIndex<'_> {
     ) -> Result<TemporalDifferentialRuns, CompactError> {
         let (sensitivities, hessians) = self
             .source
-            .temporal_differentials_events_with::<Vec<TemporalGradientRun>>(anf, lo, hi, true, true)?;
+            .temporal_differentials_events_with::<Vec<TemporalGradientRun>>(
+                anf, lo, hi, true, true,
+            )?;
         Ok(TemporalDifferentialRuns {
             sensitivities,
             hessians,
@@ -7161,11 +7167,17 @@ mod tests {
                     let compressed = index.temporal_differential_runs(&anf, lo, hi).unwrap();
                     assert_eq!(compressed.hessians, result.hessians);
                     assert_eq!(compressed.sensitivities.len(), result.sensitivities.len());
-                    for (runs, dense) in compressed.sensitivities.iter().zip(&result.sensitivities) {
+                    for (runs, dense) in compressed.sensitivities.iter().zip(&result.sensitivities)
+                    {
                         assert_eq!((runs.source, runs.lo), (dense.source, dense.lo));
                         assert!(runs.runs.iter().all(|r| r.len > 0));
-                        assert!(runs.runs.windows(2).all(|p| p[0].signature != p[1].signature));
-                        let expanded: Vec<_> = runs.runs.iter()
+                        assert!(runs
+                            .runs
+                            .windows(2)
+                            .all(|p| p[0].signature != p[1].signature));
+                        let expanded: Vec<_> = runs
+                            .runs
+                            .iter()
                             .flat_map(|r| std::iter::repeat_n(r.signature, r.len))
                             .collect();
                         assert_eq!(expanded, dense.signatures);
@@ -7344,9 +7356,18 @@ mod tests {
                 source: 7,
                 lo: 1,
                 runs: vec![
-                    TemporalGradientRun { len: 64, signature: 0 },
-                    TemporalGradientRun { len: 959, signature: 1_u64 << 63 },
-                    TemporalGradientRun { len: 1, signature: 0 },
+                    TemporalGradientRun {
+                        len: 64,
+                        signature: 0
+                    },
+                    TemporalGradientRun {
+                        len: 959,
+                        signature: 1_u64 << 63
+                    },
+                    TemporalGradientRun {
+                        len: 1,
+                        signature: 0
+                    },
                 ],
             }
         );
