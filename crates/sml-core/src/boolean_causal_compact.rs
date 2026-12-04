@@ -796,6 +796,97 @@ impl From<ElasticEffect> for SignedEffect {
     }
 }
 
+/// Maximum input gates, before deduplication. Bounds compilation and scratch.
+pub const MAX_TEMPORAL_GATES: usize = 256;
+
+/// Gate references are indices into strictly earlier input gates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TemporalGate {
+    Constant(bool),
+    Literal(SignedEffect),
+    Not(usize),
+    And(usize, usize),
+    Or(usize, usize),
+    Xor(usize, usize),
+}
+
+/// Immutable, topologically ordered, structurally interned temporal circuit.
+/// The last input gate is the output. Repeated commutative expressions
+/// share a node. No report-specific assumptions are made at compilation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TemporalCircuit {
+    gates: Vec<TemporalGate>,
+    output: usize,
+}
+
+impl TemporalCircuit {
+    pub fn compile(input: &[TemporalGate]) -> Result<Self, CompactError> {
+        if input.is_empty() {
+            return Err(CompactError::Step);
+        }
+        if input.len() > MAX_TEMPORAL_GATES {
+            return Err(CompactError::Budget);
+        }
+        let mut gates = Vec::with_capacity(input.len());
+        let mut mapped = Vec::with_capacity(input.len());
+        for &gate in input {
+            let resolve = |i: usize| mapped.get(i).copied().ok_or(CompactError::Step);
+            let pair = |a, b| {
+                let a = resolve(a)?;
+                let b = resolve(b)?;
+                Ok::<_, CompactError>((a.min(b), a.max(b)))
+            };
+            let canonical = match gate {
+                TemporalGate::Constant(_) | TemporalGate::Literal(_) => gate,
+                TemporalGate::Not(a) => TemporalGate::Not(resolve(a)?),
+                TemporalGate::And(a, b) => {
+                    let (a, b) = pair(a, b)?;
+                    TemporalGate::And(a, b)
+                }
+                TemporalGate::Or(a, b) => {
+                    let (a, b) = pair(a, b)?;
+                    TemporalGate::Or(a, b)
+                }
+                TemporalGate::Xor(a, b) => {
+                    let (a, b) = pair(a, b)?;
+                    TemporalGate::Xor(a, b)
+                }
+            };
+            let id = if let Some(id) = gates.iter().position(|g| *g == canonical) {
+                id
+            } else {
+                let id = gates.len();
+                gates.push(canonical);
+                id
+            };
+            mapped.push(id);
+        }
+        Ok(Self {
+            gates,
+            output: *mapped.last().ok_or(CompactError::Step)?,
+        })
+    }
+
+    pub fn gate_count(&self) -> usize {
+        self.gates.len()
+    }
+
+    /// Per-query reusable depth mask storage, excluding Vec metadata.
+    pub fn scratch_bytes(&self) -> usize {
+        self.gates.len() * core::mem::size_of::<[u64; DEPTH_WORDS]>()
+    }
+
+    fn validate(&self, header: ReportHeader, lo: usize, hi: usize) -> Result<(), CompactError> {
+        validate_query(header, EffectTarget::Readout, lo, hi)?;
+        for &gate in &self.gates {
+            if let TemporalGate::Literal(term) = gate {
+                validate_signed_motif(header, &[term], lo, hi)?;
+            }
+        }
+        Ok(())
+    }
+}
+
 /// A strictly later effect, with delay measured from the preceding event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChainLink {
@@ -1096,6 +1187,31 @@ impl SourceIndex<'_> {
             }
         }
         Ok(summarize_depths(source, &anchors))
+    }
+
+    fn circuit_hit(
+        &self,
+        source: usize,
+        circuit: &TemporalCircuit,
+        lo: usize,
+        hi: usize,
+        scratch: &mut [[u64; DEPTH_WORDS]],
+    ) -> Result<Option<SourceHit>, CompactError> {
+        let mut window = [0_u64; DEPTH_WORDS];
+        mark_depths(&mut window, lo, hi);
+        for (i, &gate) in circuit.gates.iter().enumerate() {
+            let mask = match gate {
+                TemporalGate::Constant(true) => window,
+                TemporalGate::Constant(false) => [0; DEPTH_WORDS],
+                TemporalGate::Literal(term) => self.literal_mask(source, term, lo, hi)?,
+                TemporalGate::Not(a) => core::array::from_fn(|w| !scratch[a][w] & window[w]),
+                TemporalGate::And(a, b) => core::array::from_fn(|w| scratch[a][w] & scratch[b][w]),
+                TemporalGate::Or(a, b) => core::array::from_fn(|w| scratch[a][w] | scratch[b][w]),
+                TemporalGate::Xor(a, b) => core::array::from_fn(|w| scratch[a][w] ^ scratch[b][w]),
+            };
+            scratch[i] = mask;
+        }
+        Ok(summarize_depths(source, &scratch[circuit.output]))
     }
 
     fn clause_hit(
@@ -1402,6 +1518,38 @@ impl CompactReport {
         for source in 0..index.width() {
             if index.source_bytes(source).is_some() {
                 if let Some(hit) = index.clause_hit(source, clauses, lo, hi)? {
+                    hits.push(hit);
+                }
+            }
+        }
+        Ok(hits)
+    }
+}
+
+impl CompactReport {
+    /// Evaluate a reusable compiled circuit against all observed sources.
+    pub fn sources_for_circuit(
+        &self,
+        circuit: &TemporalCircuit,
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<SourceHit>, CompactError> {
+        Self::sources_for_circuit_bytes(&self.bytes, circuit, lo, hi)
+    }
+
+    pub fn sources_for_circuit_bytes(
+        bytes: &[u8],
+        circuit: &TemporalCircuit,
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<SourceHit>, CompactError> {
+        let index = SourceIndex::new(bytes)?;
+        circuit.validate(index.header, lo, hi)?;
+        let mut scratch = vec![[0_u64; DEPTH_WORDS]; circuit.gate_count()];
+        let mut hits = Vec::new();
+        for source in 0..index.width() {
+            if index.source_bytes(source).is_some() {
+                if let Some(hit) = index.circuit_hit(source, circuit, lo, hi, &mut scratch)? {
                     hits.push(hit);
                 }
             }
@@ -1735,6 +1883,59 @@ impl InverseIndex<'_> {
                 let source = word * 64 + bits.trailing_zeros() as usize;
                 bits &= bits - 1;
                 if let Some(hit) = self.source.clause_hit(source, clauses, lo, hi)? {
+                    hits.push(hit);
+                }
+            }
+        }
+        Ok(hits)
+    }
+}
+
+impl InverseIndex<'_> {
+    /// Conservative circuit-wide source prefilter. NOT and negative
+    /// literals cannot exclude observed sources using global membership;
+    /// XOR uses union, never symmetric difference, at this stage.
+    pub fn sources_for_circuit(
+        &self,
+        circuit: &TemporalCircuit,
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<SourceHit>, CompactError> {
+        circuit.validate(self.source.header, lo, hi)?;
+        let mut observed = [0_u64; SOURCE_WORDS];
+        for source in 0..self.source.width() {
+            if self.source.source_bytes(source).is_some() {
+                observed[source / 64] |= 1_u64 << (source % 64);
+            }
+        }
+        let mut possible = vec![[0_u64; SOURCE_WORDS]; circuit.gate_count()];
+        for (i, &gate) in circuit.gates.iter().enumerate() {
+            let mask = match gate {
+                TemporalGate::Constant(false) => [0; SOURCE_WORDS],
+                TemporalGate::Constant(true)
+                | TemporalGate::Not(_)
+                | TemporalGate::Literal(SignedEffect::Absent(_)) => observed,
+                TemporalGate::Literal(SignedEffect::Present(term)) => {
+                    *self.membership(term.target)
+                }
+                TemporalGate::And(a, b) => {
+                    core::array::from_fn(|w| possible[a][w] & possible[b][w])
+                }
+                TemporalGate::Or(a, b) | TemporalGate::Xor(a, b) => {
+                    core::array::from_fn(|w| possible[a][w] | possible[b][w])
+                }
+            };
+            possible[i] = mask;
+        }
+        let candidates = possible[circuit.output];
+        let mut scratch = vec![[0_u64; DEPTH_WORDS]; circuit.gate_count()];
+        let mut hits = Vec::new();
+        for (word, membership) in candidates.into_iter().enumerate() {
+            let mut bits = membership;
+            while bits != 0 {
+                let source = word * 64 + bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                if let Some(hit) = self.source.circuit_hit(source, circuit, lo, hi, &mut scratch)? {
                     hits.push(hit);
                 }
             }
@@ -3283,6 +3484,149 @@ mod tests {
                 last_depth: 129,
             }]
         );
+    }
+
+    fn oracle_circuit(input: &[TemporalGate], steps: &[StepEffect], depth: usize) -> bool {
+        let mut values: Vec<bool> = Vec::with_capacity(input.len());
+        for &gate in input {
+            let value = match gate {
+                TemporalGate::Constant(value) => value,
+                TemporalGate::Literal(term) => oracle_signed(steps, depth, term),
+                TemporalGate::Not(a) => !values[a],
+                TemporalGate::And(a, b) => values[a] && values[b],
+                TemporalGate::Or(a, b) => values[a] || values[b],
+                TemporalGate::Xor(a, b) => values[a] ^ values[b],
+            };
+            values.push(value);
+        }
+        *values.last().unwrap()
+    }
+
+    #[test]
+    fn temporal_circuit_deduplicates_and_matches_independent_scalar_oracle() {
+        use EffectTarget::{Coordinate, Readout};
+        use SignedEffect::{Absent, Present};
+        use TemporalGate::{And, Constant, Literal, Not, Or, Xor};
+        let horizon = 70;
+        let mut original = report(65, horizon, vec![]);
+        original.effects.clear();
+        for source in [64, 63, 0] {
+            original.effects.push(SourceEffect {
+                source,
+                steps: (1..=horizon)
+                    .map(|depth| StepEffect {
+                        depth,
+                        changed: (0..65)
+                            .filter(|&i| (depth + source) & (1 << (i % 4)) != 0)
+                            .collect(),
+                        readout_changed: (depth + source) % 3 == 0,
+                    })
+                    .collect(),
+            });
+        }
+        original.gate_evaluations = 4 * horizon as u64 * 66;
+        let a = Literal(Present(ElasticEffect {
+            target: Coordinate(1),
+            min_lag: 0,
+            max_lag: 0,
+        }));
+        let b = Literal(Present(ElasticEffect {
+            target: Coordinate(2),
+            min_lag: 1,
+            max_lag: 2,
+        }));
+        let r = Literal(Absent(ElasticEffect {
+            target: Readout,
+            min_lag: 0,
+            max_lag: 1,
+        }));
+        let inputs: &[&[TemporalGate]] = &[
+            &[a, b, And(0, 1), And(1, 0), Xor(2, 3)],
+            &[a, b, Xor(0, 1)],
+            &[a, b, r, Or(0, 1), Not(2), And(3, 4)],
+            &[a, b, r, Or(0, 1), And(3, 2), Xor(4, 0)],
+            &[a, a, Not(1), Or(0, 2)],
+            &[Constant(false), Not(0)],
+            &[Constant(true), Constant(false), Xor(0, 1)],
+            &[a, b, And(0, 1), a],
+        ];
+        let dedup = TemporalCircuit::compile(inputs[0]).unwrap();
+        assert_eq!(dedup.gate_count(), 4);
+        assert_eq!(dedup.scratch_bytes(), 4 * DEPTH_WORDS * 8);
+        for encoded in [
+            CompactReport::encode(&original).unwrap(),
+            CompactReport::encode_adaptive(&original).unwrap(),
+        ] {
+            let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+            assert_eq!(index.index_bytes(), 10272);
+            for &input in inputs {
+                let circuit = TemporalCircuit::compile(input).unwrap();
+                for (lo, hi) in [(1, 1), (1, 16), (1, 68), (63, 65), (65, 68)] {
+                    let mut expected = Vec::new();
+                    for effect in &original.effects {
+                        let anchors: Vec<_> = (lo..=hi)
+                            .filter(|&depth| oracle_circuit(input, &effect.steps, depth))
+                            .collect();
+                        if let Some(&first) = anchors.first() {
+                            expected.push(SourceHit {
+                                source: effect.source,
+                                changed_steps: anchors.len(),
+                                first_depth: first,
+                                last_depth: *anchors.last().unwrap(),
+                            });
+                        }
+                    }
+                    expected.sort_by_key(|hit| hit.source);
+                    assert_eq!(
+                        encoded.sources_for_circuit(&circuit, lo, hi).unwrap(),
+                        expected
+                    );
+                    assert_eq!(
+                        index.sources_for_circuit(&circuit, lo, hi).unwrap(),
+                        expected
+                    );
+                }
+            }
+            let tautology = TemporalCircuit::compile(&[a, Not(0), Or(0, 1)]).unwrap();
+            let hits = index.sources_for_circuit(&tautology, 1, horizon).unwrap();
+            assert_eq!(
+                hits.iter().map(|hit| hit.source).collect::<Vec<_>>(),
+                vec![0, 63, 64]
+            );
+            assert!(hits.iter().all(|hit| hit.changed_steps == horizon));
+            let bad = TemporalCircuit::compile(&[b, Constant(true)]).unwrap();
+            assert_eq!(
+                index.sources_for_circuit(&bad, 1, horizon),
+                Err(CompactError::Step)
+            );
+            let mut invalid = encoded.as_bytes().to_vec();
+            invalid.push(0);
+            assert!(
+                CompactReport::sources_for_circuit_bytes(&invalid, &tautology, 1, 1).is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn temporal_circuit_rejects_invalid_graphs_before_execution() {
+        use TemporalGate::{And, Constant, Not};
+        assert_eq!(TemporalCircuit::compile(&[]), Err(CompactError::Step));
+        assert_eq!(
+            TemporalCircuit::compile(&[Not(0)]),
+            Err(CompactError::Step)
+        );
+        assert_eq!(
+            TemporalCircuit::compile(&[Constant(true), And(0, 2)]),
+            Err(CompactError::Step)
+        );
+        assert_eq!(
+            TemporalCircuit::compile(&[Constant(true), Not(usize::MAX)]),
+            Err(CompactError::Step)
+        );
+        let excessive = vec![Constant(true); MAX_TEMPORAL_GATES + 1];
+        assert_eq!(TemporalCircuit::compile(&excessive), Err(CompactError::Budget));
+        let admitted = vec![Constant(true); MAX_TEMPORAL_GATES];
+        assert_eq!(TemporalCircuit::compile(&admitted).unwrap().gate_count(), 1);
     }
 
     #[test]
