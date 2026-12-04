@@ -41,13 +41,21 @@ fn fixture(width: usize, horizon: usize, sources: usize, pattern: usize) -> Inte
 
 type Query = (EffectTarget, usize, usize);
 
-fn oracle(report: &InterventionReport, target: EffectTarget, lo: usize, hi: usize) -> Vec<SourceHit> {
+fn oracle(
+    report: &InterventionReport,
+    target: EffectTarget,
+    lo: usize,
+    hi: usize,
+) -> Vec<SourceHit> {
     let mut hits = Vec::new();
     for effect in &report.effects {
-        let mut depths = effect.steps[lo - 1..hi].iter().filter(|s| match target {
-            EffectTarget::Coordinate(i) => s.changed.contains(&i),
-            EffectTarget::Readout => s.readout_changed,
-        }).map(|s| s.depth);
+        let mut depths = effect.steps[lo - 1..hi]
+            .iter()
+            .filter(|s| match target {
+                EffectTarget::Coordinate(i) => s.changed.contains(&i),
+                EffectTarget::Readout => s.readout_changed,
+            })
+            .map(|s| s.depth);
         if let Some(first) = depths.next() {
             let mut last = first;
             let mut count = 1;
@@ -115,7 +123,8 @@ fn main() {
                                     }
                                 })
                                 .collect();
-                            let expected: Vec<_> = queries.iter()
+                            let expected: Vec<_> = queries
+                                .iter()
                                 .map(|&(target, lo, hi)| oracle(&report, target, lo, hi))
                                 .collect();
                             let (_, a) = linear(&compact, &queries);
@@ -124,11 +133,14 @@ fn main() {
                             assert_eq!(b, expected);
                             let index = InverseIndex::new(compact.as_bytes()).unwrap();
                             assert_eq!(index.index_bytes(), 10272);
-                            let candidates: usize = queries.iter().map(|&(target, _, _)| {
-                                let count = index.candidate_count(target).unwrap();
-                                assert_eq!(count, oracle(&report, target, 1, horizon).len());
-                                count
-                            }).sum();
+                            let candidates: usize = queries
+                                .iter()
+                                .map(|&(target, _, _)| {
+                                    let count = index.candidate_count(target).unwrap();
+                                    assert_eq!(count, oracle(&report, target, 1, horizon).len());
+                                    count
+                                })
+                                .sum();
                             let hits: usize = expected.iter().map(Vec::len).sum();
                             assert!(hits <= candidates);
                             for repeat in 0..7 {
