@@ -1,0 +1,85 @@
+name: SML-BCD local gathering qualification
+on:
+  pull_request:
+    branches:
+      - main
+      - 'research/sml-bcd-*'
+    paths:
+      - 'crates/sml-core/examples/boolean_causal_local_gather.rs'
+      - 'crates/sml-core/src/boolean_causal_sparse_packed.rs'
+      - '.github/workflows/sml-bcd-local-gather.yml'
+permissions:
+  contents: read
+concurrency:
+  group: bcd-local-gather-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  bcd-local-gather:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CARGO_INCREMENTAL: 0
+      RUSTFLAGS: "-D warnings"
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88
+        with:
+          toolchain: 1.89.0
+      - name: Compile separately from timing
+        run: cargo build --locked --release -p sml-core --example boolean_causal_local_gather
+      - name: Execute and validate matched local gathering
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/bcd-local-gather"
+          mkdir -p "$out"
+          { git rev-parse HEAD; rustc --version; uname -smr; lscpu; } > "$out/provenance.txt"
+          /usr/bin/time -v -o "$out/resources.txt" timeout 480s target/release/examples/boolean_causal_local_gather > "$out/panel.csv"
+          python3 - "$out" <<'PY' | tee "$out/audit.txt"
+          import collections, csv, itertools, statistics, sys
+          from pathlib import Path
+          out=Path(sys.argv[1])
+          cases=collections.defaultdict(list)
+          fields=("modular","width","fan_in","horizon","sources")
+          expected={key for key in itertools.product((0,1),(32,128,256),(3,8),(4,24),(1,16,64)) if key[4]<=key[1]}
+          with (out/"panel.csv").open(newline="") as stream:
+              for r in csv.DictReader(stream):
+                  cases[tuple(int(r[k]) for k in fields)].append(r)
+          assert set(cases)==expected
+          print("modular,width,fan_in,horizon,sources,full_median_ns,local_median_ns,paired_speedup,full_words,local_words")
+          wins=0
+          for key,rows in sorted(cases.items()):
+              _,w,k,h,n=key
+              assert len(rows)==7
+              assert {int(r["repeat"]) for r in rows}==set(range(7))
+              for r in rows:
+                  assert r["first"]==("full" if int(r["repeat"])%2==0 else "local")
+                  assert int(r["full_ns"])>0 and int(r["local_ns"])>0
+                  s=int(r["state_calls"])
+                  y=int(r["readout_calls"])
+                  assert 0<=s<=w*h and 0<=y<=h
+                  assert int(r["local_calls"])==s+y
+                  assert int(r["local_words"])==k*s+2*y
+                  assert int(r["full_words"])%(w+1)==0
+                  assert 0<=int(r["full_words"])<=2*h*(w+1)
+              assert len({tuple(r[k] for k in ("full_words","local_words","state_calls","readout_calls","local_calls")) for r in rows})==1
+              full=[int(r["full_ns"]) for r in rows]
+              local=[int(r["local_ns"]) for r in rows]
+              ratio=statistics.median(a/b for a,b in zip(full,local))
+              wins+=ratio>1
+              print(*key,statistics.median(full),statistics.median(local),ratio,
+                    rows[0]["full_words"],rows[0]["local_words"],sep=",")
+          print("BCD24_CASES",len(cases),"PAIRED_TRIALS",sum(map(len,cases.values())),"LOCAL_WINS",wins)
+          PY
+          cat "$out/resources.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: success()
+        with:
+          name: bcd-local-gather-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/bcd-local-gather/
+          if-no-files-found: error
+          retention-days: 7

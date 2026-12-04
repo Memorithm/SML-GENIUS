@@ -12,6 +12,14 @@ on:
       - 'crates/sml-core/examples/boolean_causal_physical.rs'
       - 'crates/sml-core/examples/boolean_causal_four_backends.rs'
       - 'crates/sml-core/examples/boolean_causal_thresholds.rs'
+      - 'crates/sml-core/examples/boolean_causal_prepared.rs'
+      - 'crates/sml-core/examples/boolean_causal_local_gather.rs'
+      - 'crates/sml-core/examples/boolean_causal_workspace.rs'
+      - 'crates/sml-core/examples/boolean_causal_frozen.rs'
+      - 'crates/sml-core/examples/boolean_causal_compact.rs'
+      - 'crates/sml-core/examples/boolean_causal_streaming.rs'
+      - 'crates/sml-core/examples/boolean_causal_adaptive.rs'
+      - 'crates/sml-core/examples/boolean_causal_selective.rs'
       - '.github/workflows/sml-bcd-qualification.yml'
 
 permissions:
