@@ -150,7 +150,16 @@ fn read_header(bytes: &[u8]) -> Result<(Reader<'_>, ReportHeader), CompactError>
     let horizon = r.u16()?;
     let count = r.u16()?;
     let gate_evaluations = logical_cost(width, horizon, count)?;
-    Ok((r, ReportHeader { width, horizon, count, gate_evaluations, adaptive }))
+    Ok((
+        r,
+        ReportHeader {
+            width,
+            horizon,
+            count,
+            gate_evaluations,
+            adaptive,
+        },
+    ))
 }
 
 // One parser for full reconstruction and selective analysis. No run
@@ -203,9 +212,7 @@ fn walk_runs(
                 }
                 2 | 3 => {
                     let bitmap = r.take(bitmap_len)?;
-                    if header.width % 8 != 0
-                        && bitmap[bitmap_len - 1] >> (header.width % 8) != 0
-                    {
+                    if header.width % 8 != 0 && bitmap[bitmap_len - 1] >> (header.width % 8) != 0 {
                         return Err(CompactError::Encoding);
                     }
                     RunPayload::Bitmap(bitmap)
@@ -477,7 +484,6 @@ impl CompactReport {
             .collect();
         Ok(summary)
     }
-
 }
 
 // Internal streaming assembly: a single current and previous bitmap per
@@ -769,24 +775,43 @@ mod tests {
                     for hi in lo..=12 {
                         let s = encoded.summarize_source(width - 1, lo, hi).unwrap();
                         let selected = &original.effects[0].steps[lo - 1..hi];
-                        assert_eq!(s.state_changed_steps, selected.iter().filter(|x| !x.changed.is_empty()).count());
-                        assert_eq!(s.readout_changed_steps, selected.iter().filter(|x| x.readout_changed).count());
-                        assert_eq!(s.max_changed_coordinates, selected.iter().map(|x| x.changed.len()).max().unwrap());
+                        assert_eq!(
+                            s.state_changed_steps,
+                            selected.iter().filter(|x| !x.changed.is_empty()).count()
+                        );
+                        assert_eq!(
+                            s.readout_changed_steps,
+                            selected.iter().filter(|x| x.readout_changed).count()
+                        );
+                        assert_eq!(
+                            s.max_changed_coordinates,
+                            selected.iter().map(|x| x.changed.len()).max().unwrap()
+                        );
                         let effect = |x: &&StepEffect| !x.changed.is_empty() || x.readout_changed;
-                        assert_eq!(s.first_effect_depth, selected.iter().find(effect).map(|x| x.depth));
-                        assert_eq!(s.last_effect_depth, selected.iter().rev().find(effect).map(|x| x.depth));
+                        assert_eq!(
+                            s.first_effect_depth,
+                            selected.iter().find(effect).map(|x| x.depth)
+                        );
+                        assert_eq!(
+                            s.last_effect_depth,
+                            selected.iter().rev().find(effect).map(|x| x.depth)
+                        );
                         for i in 0..width {
-                            let hits: Vec<_> = selected.iter().filter(|x| x.changed.contains(&i)).collect();
+                            let hits: Vec<_> =
+                                selected.iter().filter(|x| x.changed.contains(&i)).collect();
                             let actual = s.coordinates.iter().find(|x| x.coordinate == i);
                             if hits.is_empty() {
                                 assert!(actual.is_none());
                             } else {
-                                assert_eq!(actual, Some(&CoordinateSummary {
-                                    coordinate: i,
-                                    changed_steps: hits.len(),
-                                    first_depth: hits[0].depth,
-                                    last_depth: hits.last().unwrap().depth,
-                                }));
+                                assert_eq!(
+                                    actual,
+                                    Some(&CoordinateSummary {
+                                        coordinate: i,
+                                        changed_steps: hits.len(),
+                                        first_depth: hits[0].depth,
+                                        last_depth: hits.last().unwrap().depth,
+                                    })
+                                );
                             }
                         }
                     }
@@ -815,7 +840,10 @@ mod tests {
             assert!(CompactReport::summarize_bytes(&bytes, 8, 1, 2).is_err());
             let mut bytes = encoded.as_bytes().to_vec();
             bytes.push(0);
-            assert_eq!(CompactReport::summarize_bytes(&bytes, 8, 1, 2), Err(CompactError::Encoding));
+            assert_eq!(
+                CompactReport::summarize_bytes(&bytes, 8, 1, 2),
+                Err(CompactError::Encoding)
+            );
         }
     }
 
