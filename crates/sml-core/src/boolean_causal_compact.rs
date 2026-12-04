@@ -212,6 +212,132 @@ impl CompactReport {
     }
 }
 
+// Internal streaming assembly: a single current and previous bitmap per
+// lane, plus that lane's encoded bytes. The kernel admits the entire
+// panel before construction. This is not a public unvalidated writer.
+const BITMAP_BYTES: usize = MAX_STATE_BITS / 8;
+
+struct LaneWriter {
+    bytes: Vec<u8>,
+    current: [u8; BITMAP_BYTES],
+    previous: [u8; BITMAP_BYTES],
+    readout: bool,
+    previous_readout: bool,
+    run_offset: Option<usize>,
+}
+
+impl LaneWriter {
+    fn new(source: usize) -> Self {
+        Self {
+            bytes: vec![source as u8],
+            current: [0; BITMAP_BYTES],
+            previous: [0; BITMAP_BYTES],
+            readout: false,
+            previous_readout: false,
+            run_offset: None,
+        }
+    }
+
+    fn reset_step(&mut self) {
+        self.current.fill(0);
+        self.readout = false;
+    }
+
+    fn append(&mut self, width: usize, run: usize) {
+        if let Some(at) = self.run_offset {
+            if self.current == self.previous && self.readout == self.previous_readout {
+                let previous = u16::from_le_bytes([self.bytes[at], self.bytes[at + 1]]);
+                let total = usize::from(previous) + run;
+                debug_assert!(total <= MAX_HORIZON);
+                self.bytes[at..at + 2].copy_from_slice(&(total as u16).to_le_bytes());
+                return;
+            }
+        }
+        self.run_offset = Some(self.bytes.len());
+        put_u16(&mut self.bytes, run);
+        let bitmap_len = width.div_ceil(8);
+        let count = self.current.iter().map(|b| b.count_ones() as usize).sum::<usize>();
+        let tag = u8::from(self.readout);
+        if count < bitmap_len {
+            self.bytes.push(tag);
+            self.bytes.push(count as u8);
+            for (byte_index, &word) in self.current[..bitmap_len].iter().enumerate() {
+                let mut bits = word;
+                while bits != 0 {
+                    let bit = bits.trailing_zeros() as usize;
+                    self.bytes.push((8 * byte_index + bit) as u8);
+                    bits &= bits - 1;
+                }
+            }
+        } else {
+            self.bytes.push(2 | tag);
+            self.bytes.extend_from_slice(&self.current[..bitmap_len]);
+        }
+        self.previous = self.current;
+        self.previous_readout = self.readout;
+    }
+}
+
+pub(super) struct StreamingBuilder {
+    width: usize,
+    bytes: Vec<u8>,
+    lanes: Vec<LaneWriter>,
+}
+
+impl StreamingBuilder {
+    pub(super) fn new(width: usize, horizon: usize, count: usize) -> Self {
+        debug_assert!(logical_cost(width, horizon, count).is_ok());
+        let mut bytes = MAGIC.to_vec();
+        put_u16(&mut bytes, width);
+        put_u16(&mut bytes, horizon);
+        put_u16(&mut bytes, count);
+        Self { width, bytes, lanes: Vec::new() }
+    }
+
+    pub(super) fn begin_batch(&mut self, sources: &[usize]) {
+        debug_assert!(self.lanes.is_empty());
+        self.lanes.extend(sources.iter().map(|&s| LaneWriter::new(s)));
+    }
+
+    pub(super) fn begin_step(&mut self) {
+        for lane in &mut self.lanes {
+            lane.reset_step();
+        }
+    }
+
+    pub(super) fn changed(&mut self, lane: usize, coordinate: usize) {
+        self.lanes[lane].current[coordinate / 8] |= 1 << (coordinate % 8);
+    }
+
+    pub(super) fn readout(&mut self, lane: usize) {
+        self.lanes[lane].readout = true;
+    }
+
+    pub(super) fn finish_step(&mut self) {
+        for lane in &mut self.lanes {
+            lane.append(self.width, 1);
+        }
+    }
+
+    pub(super) fn extinct(&mut self, remaining: usize) {
+        for lane in &mut self.lanes {
+            lane.reset_step();
+            lane.append(self.width, remaining);
+        }
+    }
+
+    pub(super) fn end_batch(&mut self) {
+        for lane in self.lanes.drain(..) {
+            self.bytes.extend_from_slice(&lane.bytes);
+        }
+    }
+
+    pub(super) fn finish(self) -> CompactReport {
+        debug_assert!(self.lanes.is_empty());
+        CompactReport { bytes: self.bytes }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
