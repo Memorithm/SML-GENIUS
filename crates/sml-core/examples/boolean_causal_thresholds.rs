@@ -59,6 +59,7 @@ fn run(
     inputs: &[bool],
     sources: &[usize],
     threshold: u8,
+    unique_comparison: bool,
 ) -> (u128, HybridReport) {
     let start = Instant::now();
     let result = if threshold == 0 {
@@ -70,7 +71,11 @@ fn run(
             inputs,
             sources,
             MAX_GATE_EVALUATIONS,
-            if threshold > 100 {
+            if unique_comparison && threshold > 100 {
+                FrontierPolicy::unique_weighted(threshold - 100).unwrap()
+            } else if unique_comparison {
+                FrontierPolicy::weighted(threshold).unwrap()
+            } else if threshold > 100 {
                 FrontierPolicy::weighted(threshold - 100).unwrap()
             } else {
                 FrontierPolicy::new(threshold).unwrap()
@@ -82,14 +87,15 @@ fn run(
 }
 
 fn main() {
-    let weighted = match std::env::args().nth(1).as_deref() {
-        None => false,
-        Some("--weighted-comparison") => true,
-        Some(_) => panic!("expected --weighted-comparison or no argument"),
+    let mode = std::env::args().nth(1);
+    let unique = mode.as_deref() == Some("--unique-comparison");
+    let (policies, seeds): (&[u8], [usize; 2]) = match mode.as_deref() {
+        None => (&THRESHOLDS, [3, 11]),
+        Some("--weighted-comparison") => (&WEIGHTED, [5, 13]),
+        Some("--unique-comparison") => (&WEIGHTED, [7, 17]),
+        Some(_) => panic!("expected --weighted-comparison, --unique-comparison or no argument"),
     };
-    let policies: &[u8] = if weighted { &WEIGHTED } else { &THRESHOLDS };
-    let seeds = if weighted { [5, 13] } else { [3, 11] };
-    println!("family,seed,width,horizon,sources,repeat,position,threshold,elapsed_ns,sparse_steps,dense_steps,mode_switches,degree_lookups,edge_visits,baseline_calls,word_calls,gathered_words,extinct_steps,changed_coordinates");
+    println!("family,seed,width,horizon,sources,repeat,position,threshold,elapsed_ns,sparse_steps,dense_steps,mode_switches,degree_lookups,edge_visits,baseline_calls,word_calls,gathered_words,extinct_steps,changed_coordinates,unique_weight_lookups,duplicate_targets");
     for family in 0..4 {
         for seed in seeds {
             for width in [32, 128] {
@@ -106,7 +112,8 @@ fn main() {
                             intervene(&network, &initial, &inputs, &sources, MAX_GATE_EVALUATIONS)
                                 .unwrap();
                         for &threshold in policies {
-                            let (_, report) = run(&network, &initial, &inputs, &sources, threshold);
+                            let (_, report) =
+                                run(&network, &initial, &inputs, &sources, threshold, unique);
                             assert_eq!(report.logical, oracle);
                         }
                         // Each policy occupies every ordinal position once.
@@ -114,11 +121,11 @@ fn main() {
                             for position in 0..policies.len() {
                                 let threshold = policies[(repeat + position) % policies.len()];
                                 let (elapsed, report) =
-                                    run(&network, &initial, &inputs, &sources, threshold);
+                                    run(&network, &initial, &inputs, &sources, threshold, unique);
                                 assert_eq!(report.logical, oracle);
                                 let w = report.work;
                                 println!(
-                                    "{family},{seed},{width},{horizon},{count},{repeat},{position},{threshold},{elapsed},{},{},{},{},{},{},{},{},{},{}",
+                                    "{family},{seed},{width},{horizon},{count},{repeat},{position},{threshold},{elapsed},{},{},{},{},{},{},{},{},{},{},{},{}",
                                     w.sparse_steps,
                                     w.dense_steps,
                                     w.mode_switches,
@@ -129,6 +136,8 @@ fn main() {
                                     w.gathered_words,
                                     w.extinct_batch_steps,
                                     w.changed_lane_coordinates,
+                                    w.unique_weight_lookups,
+                                    w.duplicate_targets,
                                 );
                             }
                         }
