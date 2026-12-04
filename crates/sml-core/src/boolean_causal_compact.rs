@@ -946,7 +946,80 @@ pub struct TemporalAnf {
     monomials: Vec<u64>,
 }
 
+/// Exact structural descriptors of a canonical Boolean polynomial.
+/// Pair counts describe potential interactions, not contextual activity.
+/// Incidence and pair rows use original atom indices.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TemporalAlgebraicProfile {
+    pub atom_count: usize,
+    pub support: u64,
+    pub higher_support: u64,
+    pub degree_histogram: [usize; MAX_ANF_ATOMS + 1],
+    pub atom_incidence: [usize; MAX_ANF_ATOMS],
+    pub higher_atom_incidence: [usize; MAX_ANF_ATOMS],
+    pub monomial_count: usize,
+    pub factor_occurrences: usize,
+    pub pair_occurrences: usize,
+    pub higher_pair_occurrences: usize,
+    pub structural_pairs: usize,
+    pub contextual_pairs: usize,
+    pub constant_only_pairs: usize,
+    pub pair_rows: [u64; MAX_ANF_ATOMS],
+    pub contextual_pair_rows: [u64; MAX_ANF_ATOMS],
+}
+
 impl TemporalAnf {
+    /// Profile the actual canonical ANF, including cancellations already
+    /// resolved by compilation. No report access or empirical tuning.
+    pub fn algebraic_profile(&self) -> TemporalAlgebraicProfile {
+        let mut profile = TemporalAlgebraicProfile {
+            atom_count: self.atoms.len(),
+            support: 0,
+            higher_support: 0,
+            degree_histogram: [0; MAX_ANF_ATOMS + 1],
+            atom_incidence: [0; MAX_ANF_ATOMS],
+            higher_atom_incidence: [0; MAX_ANF_ATOMS],
+            monomial_count: self.monomials.len(),
+            factor_occurrences: 0,
+            pair_occurrences: 0,
+            higher_pair_occurrences: 0,
+            structural_pairs: 0,
+            contextual_pairs: 0,
+            constant_only_pairs: 0,
+            pair_rows: [0; MAX_ANF_ATOMS],
+            contextual_pair_rows: [0; MAX_ANF_ATOMS],
+        };
+        for &term in &self.monomials {
+            let degree = term.count_ones() as usize;
+            profile.degree_histogram[degree] += 1;
+            profile.support |= term;
+            profile.factor_occurrences += degree;
+            profile.pair_occurrences += pair_count(degree);
+            if degree >= 3 {
+                profile.higher_support |= term;
+                profile.higher_pair_occurrences += pair_count(degree);
+            }
+            let mut active = term;
+            while active != 0 {
+                let i = active.trailing_zeros() as usize;
+                let bit = 1_u64 << i;
+                active &= active - 1;
+                profile.atom_incidence[i] += 1;
+                profile.pair_rows[i] |= term & !bit;
+                if degree >= 3 {
+                    profile.higher_atom_incidence[i] += 1;
+                    profile.contextual_pair_rows[i] |= term & !bit;
+                }
+            }
+        }
+        profile.structural_pairs = profile.pair_rows.iter()
+            .map(|row| row.count_ones() as usize).sum::<usize>() / 2;
+        profile.contextual_pairs = profile.contextual_pair_rows.iter()
+            .map(|row| row.count_ones() as usize).sum::<usize>() / 2;
+        profile.constant_only_pairs = profile.structural_pairs - profile.contextual_pairs;
+        profile
+    }
+
     pub fn compile(circuit: &TemporalCircuit) -> Result<Self, CompactError> {
         let mut atoms = Vec::new();
         let mut values: Vec<Polynomial> = Vec::with_capacity(circuit.gate_count());
@@ -7729,6 +7802,105 @@ mod tests {
         };
         assert_eq!(profile.atom_hits(0).unwrap(), vec![]);
         assert_eq!(profile.atom_hits(65), Err(CompactError::Step));
+    }
+
+    #[test]
+    fn algebraic_profile_matches_canonical_derivative_support() {
+        use TemporalGate::{And, Constant, Literal, Not, Or, Xor};
+        let literal = |i| {
+            Literal(SignedEffect::Present(ElasticEffect {
+                target: EffectTarget::Coordinate(i),
+                min_lag: 0,
+                max_lag: 0,
+            }))
+        };
+        let a = literal(0);
+        let b = literal(1);
+        let c = literal(2);
+        let d = literal(3);
+        let inputs: &[&[TemporalGate]] = &[
+            &[Constant(false)],
+            &[Constant(true)],
+            &[a, b, c, d, Xor(0, 0)],
+            &[a, b, c, d, And(0, 1), And(2, 3), Xor(4, 5)],
+            &[a, b, c, d, Or(0, 1), Not(2), And(4, 5), Xor(6, 3)],
+            &[a, b, c, d, And(0, 1), And(4, 2), Xor(4, 5)],
+            &[a, b, c, d, And(0, 1), And(4, 2), And(5, 3)],
+        ];
+        for &input in inputs {
+            let anf = TemporalAnf::compile(&TemporalCircuit::compile(input).unwrap()).unwrap();
+            let profile = anf.algebraic_profile();
+            assert_eq!(profile.atom_count, anf.atoms().len());
+            assert_eq!(profile.support, anf.support());
+            assert_eq!(profile.monomial_count, anf.monomials().len());
+            assert_eq!(profile.degree_histogram.iter().sum::<usize>(), profile.monomial_count);
+            assert_eq!(
+                profile.degree_histogram.iter().rposition(|&n| n != 0),
+                anf.degree().map(|d| d as usize)
+            );
+            assert_eq!(profile.factor_occurrences, profile.atom_incidence.iter().sum::<usize>());
+            let mut structural = 0;
+            let mut contextual = 0;
+            let mut occurrences = 0;
+            let mut higher_occurrences = 0;
+            for i in 0..profile.atom_count {
+                let derivative = anf.derivative(&[i]).unwrap();
+                assert_eq!(profile.atom_incidence[i], derivative.monomials().len());
+                let higher = derivative.monomials().iter().filter(|m| m.count_ones() >= 2).count();
+                assert_eq!(profile.higher_atom_incidence[i], higher);
+                assert_eq!(profile.higher_support & (1_u64 << i) != 0, higher != 0);
+                assert_eq!(profile.pair_rows[i] & (1_u64 << i), 0);
+                assert_eq!(profile.contextual_pair_rows[i] & (1_u64 << i), 0);
+                for j in i + 1..profile.atom_count {
+                    let mixed = anf.derivative(&[i, j]).unwrap();
+                    let present = !mixed.monomials().is_empty();
+                    let varies = mixed.support() != 0;
+                    structural += usize::from(present);
+                    contextual += usize::from(varies);
+                    occurrences += mixed.monomials().len();
+                    higher_occurrences += mixed.monomials().iter().filter(|&&m| m != 0).count();
+                    for (left, right) in [(i, j), (j, i)] {
+                        assert_eq!(profile.pair_rows[left] & (1_u64 << right) != 0, present);
+                        assert_eq!(profile.contextual_pair_rows[left] & (1_u64 << right) != 0, varies);
+                    }
+                }
+            }
+            assert_eq!(profile.structural_pairs, structural);
+            assert_eq!(profile.contextual_pairs, contextual);
+            assert_eq!(profile.constant_only_pairs, structural - contextual);
+            assert_eq!(profile.pair_occurrences, occurrences);
+            assert_eq!(profile.higher_pair_occurrences, higher_occurrences);
+        }
+    }
+
+    #[test]
+    fn algebraic_profile_preserves_atom_63_and_overlapping_pair_classes() {
+        use TemporalGate::{And, Literal, Xor};
+        let mut gates: Vec<_> = (0..64)
+            .map(|i| {
+                Literal(SignedEffect::Present(ElasticEffect {
+                    target: EffectTarget::Coordinate(i),
+                    min_lag: 0,
+                    max_lag: 0,
+                }))
+            })
+            .collect();
+        gates.extend([And(0, 63), And(64, 31), Xor(64, 65)]);
+        let anf = TemporalAnf::compile(&TemporalCircuit::compile(&gates).unwrap()).unwrap();
+        let profile = anf.algebraic_profile();
+        assert_eq!(profile.atom_count, 64);
+        assert_eq!(profile.support, 1 | (1_u64 << 31) | (1_u64 << 63));
+        assert_eq!(profile.higher_support, profile.support);
+        assert_eq!(profile.degree_histogram[2], 1);
+        assert_eq!(profile.degree_histogram[3], 1);
+        assert_eq!(profile.factor_occurrences, 5);
+        assert_eq!(profile.pair_occurrences, 4);
+        assert_eq!(profile.higher_pair_occurrences, 3);
+        assert_eq!(profile.structural_pairs, 3);
+        assert_eq!(profile.contextual_pairs, 3);
+        assert_eq!(profile.constant_only_pairs, 0);
+        assert_eq!(profile.atom_incidence[63], 2);
+        assert_eq!(profile.pair_rows[63], 1 | (1_u64 << 31));
     }
 
     #[test]
