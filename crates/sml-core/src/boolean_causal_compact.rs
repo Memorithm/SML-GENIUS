@@ -686,7 +686,12 @@ impl<'a> TemporalIndex<'a> {
             return Err(CompactError::Encoding);
         }
         Ok(Self {
-            source: SourceIndex { bytes, header, starts, ends },
+            source: SourceIndex {
+                bytes,
+                header,
+                starts,
+                ends,
+            },
             groups,
             checkpoints,
         })
@@ -719,7 +724,8 @@ impl<'a> TemporalIndex<'a> {
         let block = (first_depth - 1) / TEMPORAL_STRIDE;
         let checkpoint = self.checkpoints[self.groups[source] as usize + block];
         let mut reader = Reader {
-            bytes: &self.source.bytes[checkpoint.offset as usize..self.source.ends[source] as usize],
+            bytes: &self.source.bytes
+                [checkpoint.offset as usize..self.source.ends[source] as usize],
             at: 0,
         };
         let mut accumulator = SummaryAccumulator::new(source, first_depth, last_depth);
@@ -1187,10 +1193,18 @@ mod tests {
                     }
                 }
             }
-            assert_eq!(temporal.summarize_source(1, 1, 70), Err(CompactError::Source));
+            assert_eq!(
+                temporal.summarize_source(1, 1, 70),
+                Err(CompactError::Source)
+            );
             assert_eq!(temporal.summarize_source(0, 0, 70), Err(CompactError::Step));
-            assert_eq!(temporal.summarize_source(0, 70, 71), Err(CompactError::Step));
-            assert!(TemporalIndex::new(&encoded.as_bytes()[..encoded.as_bytes().len() - 1]).is_err());
+            assert_eq!(
+                temporal.summarize_source(0, 70, 71),
+                Err(CompactError::Step)
+            );
+            assert!(
+                TemporalIndex::new(&encoded.as_bytes()[..encoded.as_bytes().len() - 1]).is_err()
+            );
             let mut invalid = encoded.as_bytes().to_vec();
             invalid.push(0);
             assert!(TemporalIndex::new(&invalid).is_err());
@@ -1203,7 +1217,10 @@ mod tests {
             let original = report(256, horizon, vec![255]);
             let encoded = CompactReport::encode_adaptive(&original).unwrap();
             let temporal = TemporalIndex::new(encoded.as_bytes()).unwrap();
-            assert_eq!(temporal.checkpoint_count(), horizon.div_ceil(TEMPORAL_STRIDE));
+            assert_eq!(
+                temporal.checkpoint_count(),
+                horizon.div_ceil(TEMPORAL_STRIDE)
+            );
             assert_eq!(
                 temporal.summarize_source(255, horizon, horizon),
                 encoded.summarize_source(255, horizon, horizon)
