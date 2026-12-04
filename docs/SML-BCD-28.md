@@ -50,3 +50,13 @@ trace reuse requires separate qualification. Next: if direct capture
 shows a useful memory advantage, study an adaptive raw-step escape
 for alternating sparse data and a bounded streaming reader, without
 changing the existing BCD1 decoding contract.
+
+## Observed result
+
+Hosted run 47241669067, job 144734115114: 64 cases, 448 paired trials,
+complete canonical byte and scalar parity. Direct won 57 cases and
+lost 7; paired median ratios 0.9527–3.2289. Ratio of summed case
+medians 1.03978. Isolated full RSS 11736,11876,11692 KiB; direct
+3424,3460,3292 KiB. Median reduction 70.82% on the declared fixture;
+all six output files equal (318602 bytes). 61 focused tests passed
+in job 144734115655; rustfmt corrections applied. Not model RSS.
