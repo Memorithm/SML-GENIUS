@@ -773,7 +773,43 @@ fn gradient_consumption_panel() {
     }
 }
 
+fn algebraic_profile_panel() {
+    println!("atoms,family,active,degree,monomials,factors,pair_occurrences,higher_pair_occurrences,structural_pairs,contextual_pairs,constant_only_pairs");
+    for n in [4, 8, 16, 32] {
+        for family in 0..3 {
+            let (anf, terms) = formula(n, family);
+            let profile = anf.algebraic_profile();
+            let support = terms.iter().fold(0_u64, |bits, &term| bits | term);
+            assert_eq!(profile.support, support);
+            assert_eq!(profile.monomial_count, terms.len());
+            assert_eq!(
+                profile.factor_occurrences,
+                terms
+                    .iter()
+                    .map(|term| term.count_ones() as usize)
+                    .sum::<usize>()
+            );
+            println!(
+                "{n},{family},{},{},{},{},{},{},{},{},{}",
+                profile.support.count_ones(),
+                anf.degree().unwrap_or(0),
+                profile.monomial_count,
+                profile.factor_occurrences,
+                profile.pair_occurrences,
+                profile.higher_pair_occurrences,
+                profile.structural_pairs,
+                profile.contextual_pairs,
+                profile.constant_only_pairs
+            );
+        }
+    }
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--algebraic-profile") {
+        algebraic_profile_panel();
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("--gradient-consumption") {
         gradient_consumption_panel();
         return;
