@@ -397,8 +397,8 @@ fn workspace_panel() {
     }
 }
 
-fn incremental_panel(stable: bool) {
-    if stable {
+fn incremental_panel(count: usize) {
+    if count >= 4 {
         println!("atoms,horizon,sources,pattern,family,codec,window,repeat,backend,ns,flips,opportunities,intervals,anchors");
     } else {
         println!(
@@ -479,9 +479,15 @@ fn incremental_panel(stable: bool) {
                                     output.extend(summaries(n, result.hessians));
                                     output
                                 };
-                                let all_backends: [&dyn Fn() -> Results; 4] =
-                                    [&separate, &shared, &incremental, &stable_intervals];
-                                let count = if stable { 4 } else { 3 };
+                                let events = || {
+                                    let result =
+                                        index.temporal_differentials_events(&anf, lo, hi).unwrap();
+                                    let mut output = sensitivity_summaries(n, result.sensitivities);
+                                    output.extend(summaries(n, result.hessians));
+                                    output
+                                };
+                                let all_backends: [&dyn Fn() -> Results; 5] =
+                                    [&separate, &shared, &incremental, &stable_intervals, &events];
                                 let backends = &all_backends[..count];
                                 for backend in backends {
                                     assert_eq!(backend(), expected);
@@ -491,7 +497,7 @@ fn incremental_panel(stable: bool) {
                                         let backend = (repeat + offset) % count;
                                         let (ns, result) = timed(backends[backend]);
                                         assert_eq!(result, expected);
-                                        if stable {
+                                        if count >= 4 {
                                             let anchors = sources * (hi - lo + 1);
                                             println!("{n},{horizon},{sources},{pattern},{family},{codec},{window},{repeat},{backend},{ns},{flips},{opportunities},{intervals},{anchors}");
                                         } else {
@@ -509,12 +515,16 @@ fn incremental_panel(stable: bool) {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--events") {
+        incremental_panel(5);
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("--stable-intervals") {
-        incremental_panel(true);
+        incremental_panel(4);
         return;
     }
     if std::env::args().nth(1).as_deref() == Some("--incremental") {
-        incremental_panel(false);
+        incremental_panel(3);
         return;
     }
     if std::env::args().nth(1).as_deref() == Some("--workspace") {

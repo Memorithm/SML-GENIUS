@@ -1724,6 +1724,90 @@ fn depth_present(words: &[u64; DEPTH_WORDS], depth: usize) -> bool {
     words[(depth - 1) / 64] & (1_u64 << ((depth - 1) % 64)) != 0
 }
 
+// Exact transition stream, relative to the first requested anchor.
+struct AssignmentTransitions {
+    initial: u64,
+    changes: Vec<(usize, u64)>,
+}
+
+impl AssignmentTransitions {
+    fn from_masks(masks: &[[u64; DEPTH_WORDS]], support: u64, lo: usize, hi: usize) -> Self {
+        let mut initial = 0;
+        let mut active = support;
+        while active != 0 {
+            let i = active.trailing_zeros() as usize;
+            active &= active - 1;
+            if depth_present(&masks[i], lo) {
+                initial |= 1_u64 << i;
+            }
+        }
+        let mut changes = Vec::new();
+        if lo < hi {
+            let mut window = [0; DEPTH_WORDS];
+            mark_depths(&mut window, lo + 1, hi);
+            for (w, &allowed) in window.iter().enumerate() {
+                if allowed == 0 {
+                    continue;
+                }
+                let mut deltas = [0_u64; 64];
+                let mut occupied = 0;
+                let mut active = support;
+                while active != 0 {
+                    let i = active.trailing_zeros() as usize;
+                    active &= active - 1;
+                    let current = masks[i][w];
+                    let carry = if w == 0 { 0 } else { masks[i][w - 1] >> 63 };
+                    let previous = (current << 1) | carry;
+                    let mut flips = (current ^ previous) & allowed;
+                    occupied |= flips;
+                    while flips != 0 {
+                        let bit = flips.trailing_zeros() as usize;
+                        flips &= flips - 1;
+                        deltas[bit] |= 1_u64 << i;
+                    }
+                }
+                while occupied != 0 {
+                    let bit = occupied.trailing_zeros() as usize;
+                    occupied &= occupied - 1;
+                    changes.push((w * 64 + bit + 1 - lo, deltas[bit]));
+                }
+            }
+        }
+        Self { initial, changes }
+    }
+}
+
+fn accumulate_differential_interval(
+    engine: &IncrementalDifferential<'_>,
+    signatures: &mut Vec<u64>,
+    interactions: &mut [Option<TemporalInteraction>],
+    lo: usize,
+    offset: usize,
+    end: usize,
+) {
+    signatures.resize(end, engine.gradient());
+    let depth = lo + offset;
+    let last_depth = lo + end - 1;
+    for (first, &row) in engine.hessian_rows().iter().enumerate() {
+        let bit = 1_u64 << first;
+        let mut right = row & !(bit | (bit - 1));
+        while right != 0 {
+            let second = right.trailing_zeros() as usize;
+            right &= right - 1;
+            let entry =
+                interactions[pair_offset(first, second)].get_or_insert(TemporalInteraction {
+                    first_atom: first,
+                    second_atom: second,
+                    changed_steps: 0,
+                    first_depth: depth,
+                    last_depth: depth,
+                });
+            entry.changed_steps += end - offset;
+            entry.last_depth = last_depth;
+        }
+    }
+}
+
 // Propagate valid suffix dates backwards. The nearest feasible successor
 // at or after depth + min_gap is sufficient to decide the bounded edge.
 fn retain_predecessors(
@@ -2180,27 +2264,71 @@ impl SourceIndex<'_> {
                     }
                 }
                 engine.update(assignment)?;
-                signatures.resize(end, engine.gradient());
-                let depth = lo + offset;
-                let last_depth = lo + end - 1;
-                for (first, &row) in engine.hessian_rows().iter().enumerate() {
-                    let bit = 1_u64 << first;
-                    let mut right = row & !(bit | (bit - 1));
-                    while right != 0 {
-                        let second = right.trailing_zeros() as usize;
-                        right &= right - 1;
-                        let entry = interactions[pair_offset(first, second)].get_or_insert(
-                            TemporalInteraction {
-                                first_atom: first,
-                                second_atom: second,
-                                changed_steps: 0,
-                                first_depth: depth,
-                                last_depth: depth,
-                            },
-                        );
-                        entry.changed_steps += end - offset;
-                        entry.last_depth = last_depth;
-                    }
+                accumulate_differential_interval(
+                    &engine,
+                    &mut signatures,
+                    &mut interactions,
+                    lo,
+                    offset,
+                    end,
+                );
+                offset = end;
+            }
+            result.sensitivities.push(TemporalSensitivity {
+                source,
+                lo,
+                signatures,
+            });
+            result.hessians.push(TemporalHessian {
+                source,
+                interactions: interactions.into_iter().flatten().collect(),
+            });
+        }
+        Ok(result)
+    }
+
+    fn temporal_differentials_events(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<TemporalDifferentials, CompactError> {
+        anf.validate(self.header, lo, hi)?;
+        let sources = (0..self.width())
+            .filter(|&source| self.source_bytes(source).is_some())
+            .count();
+        admit_hessian(&anf.monomials, sources)?;
+        admit_incremental_temporal(anf, sources, hi - lo + 1)?;
+        let n = anf.atoms.len();
+        let support = anf.support();
+        let targets = AtomTargetIndex::new(anf, support);
+        let mut masks = vec![[0; DEPTH_WORDS]; n];
+        let mut result = TemporalDifferentials {
+            sensitivities: Vec::with_capacity(sources),
+            hessians: Vec::with_capacity(sources),
+        };
+        let anchors = hi - lo + 1;
+        for source in 0..self.width() {
+            if self.source_bytes(source).is_none() {
+                continue;
+            }
+            self.positive_atom_masks(source, anf, &targets, (lo, hi), &mut masks)?;
+            let events = AssignmentTransitions::from_masks(&masks, support, lo, hi);
+            let mut engine = IncrementalDifferential::new(anf, events.initial)?;
+            let mut signatures = Vec::with_capacity(anchors);
+            let mut interactions = vec![None; pair_count(n)];
+            let mut offset = 0;
+            for (end, delta) in events.changes.into_iter().chain([(anchors, 0)]) {
+                accumulate_differential_interval(
+                    &engine,
+                    &mut signatures,
+                    &mut interactions,
+                    lo,
+                    offset,
+                    end,
+                );
+                if end < anchors {
+                    engine.update(engine.assignment() ^ delta)?;
                 }
                 offset = end;
             }
@@ -3208,6 +3336,17 @@ impl InverseIndex<'_> {
     ) -> Result<TemporalDifferentials, CompactError> {
         self.source
             .temporal_differentials_incremental(anf, lo, hi, true)
+    }
+
+    /// Experimental event-driven backend: derive transitions directly
+    /// from temporal masks, with exact cross-word carry and window clipping.
+    pub fn temporal_differentials_events(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<TemporalDifferentials, CompactError> {
+        self.source.temporal_differentials_events(anf, lo, hi)
     }
 
     /// A zero first derivative does not imply zero mixed derivatives.
@@ -6770,6 +6909,10 @@ mod tests {
                         result
                     );
                     assert_eq!(
+                        index.temporal_differentials_events(&anf, lo, hi).unwrap(),
+                        result
+                    );
+                    assert_eq!(
                         result.sensitivities,
                         index.temporal_sensitivities(&anf, lo, hi).unwrap()
                     );
@@ -6841,6 +6984,48 @@ mod tests {
                 .unwrap();
             assert!(stationary.hessians[0].interactions.is_empty());
             assert_eq!(stationary.sensitivities[0].signatures, vec![0; 31]);
+        }
+    }
+
+    #[test]
+    fn transition_events_match_scalar_assignments_at_every_word_boundary() {
+        let mut masks = vec![[0; DEPTH_WORDS]; 64];
+        for depth in 1..=1024 {
+            for (i, words) in masks.iter_mut().enumerate() {
+                if (depth / (i + 1) + i) % 3 == 0 {
+                    mark_depths(words, depth, depth);
+                }
+            }
+        }
+        for support in [0, 1, 1_u64 << 63, 0x5555_5555_5555_5555, u64::MAX] {
+            for (lo, hi) in [
+                (1, 1),
+                (1, 1024),
+                (63, 66),
+                (64, 65),
+                (65, 65),
+                (127, 129),
+                (1023, 1024),
+            ] {
+                let expected: Vec<_> = (lo..=hi)
+                    .map(|depth| {
+                        masks.iter().enumerate().fold(0_u64, |bits, (i, words)| {
+                            bits | (u64::from(depth_present(words, depth)) << i)
+                        }) & support
+                    })
+                    .collect();
+                let events = AssignmentTransitions::from_masks(&masks, support, lo, hi);
+                assert_eq!(events.initial, expected[0]);
+                let changes: Vec<_> = expected
+                    .windows(2)
+                    .enumerate()
+                    .filter_map(|(i, pair)| {
+                        let delta = pair[0] ^ pair[1];
+                        (delta != 0).then_some((i + 1, delta))
+                    })
+                    .collect();
+                assert_eq!(events.changes, changes);
+            }
         }
     }
 
