@@ -1896,6 +1896,72 @@ impl<'a> HessianScratch<'a> {
         }
     }
 
+    // Accumulate both orders using the same products. The gradient
+    // owns the atom masks and prefix buffer; this scratch supplies
+    // suffix and pair storage. No atom-mask copy is needed.
+    fn accumulate_fused(
+        &mut self,
+        gradient: &mut SensitivityScratch,
+        monomials: &[u64],
+        window: [u64; DEPTH_WORDS],
+    ) {
+        self.pairs.fill([0; DEPTH_WORDS]);
+        gradient.derivatives.fill([0; DEPTH_WORDS]);
+        for &term in monomials {
+            let degree = term.count_ones() as usize;
+            if degree == 0 {
+                continue;
+            }
+            let first = term.trailing_zeros() as usize;
+            if degree == 1 {
+                for (d, w) in gradient.derivatives[first].iter_mut().zip(window) {
+                    *d ^= w;
+                }
+                continue;
+            }
+            if degree == 2 {
+                let second = (u64::BITS - 1 - term.leading_zeros()) as usize;
+                let pair = &mut self.pairs[self.layout.slot(pair_offset(first, second))];
+                for (w, &active) in window.iter().enumerate() {
+                    gradient.derivatives[first][w] ^= gradient.atoms[second][w];
+                    gradient.derivatives[second][w] ^= gradient.atoms[first][w];
+                    pair[w] ^= active;
+                }
+                continue;
+            }
+            let mut ids = [0_usize; MAX_ANF_ATOMS];
+            let mut count = 0;
+            let mut bits = term;
+            gradient.prefix[0] = window;
+            while bits != 0 {
+                let i = bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                ids[count] = i;
+                gradient.prefix[count + 1] =
+                    core::array::from_fn(|w| gradient.prefix[count][w] & gradient.atoms[i][w]);
+                count += 1;
+            }
+            self.suffix[count] = window;
+            for (k, &i) in ids[..count].iter().enumerate().rev() {
+                for w in 0..DEPTH_WORDS {
+                    let right = self.suffix[k + 1][w];
+                    gradient.derivatives[i][w] ^= gradient.prefix[k][w] & right;
+                    self.suffix[k][w] = gradient.atoms[i][w] & right;
+                }
+            }
+            for (k, &first) in ids[..count].iter().enumerate() {
+                let mut middle = gradient.prefix[k];
+                for (l, &second) in ids[..count].iter().enumerate().skip(k + 1) {
+                    let pair = &mut self.pairs[self.layout.slot(pair_offset(first, second))];
+                    for (w, word) in middle.iter_mut().enumerate() {
+                        pair[w] ^= *word & self.suffix[l + 1][w];
+                        *word &= gradient.atoms[second][w];
+                    }
+                }
+            }
+        }
+    }
+
     fn summarize(&self, source: usize) -> TemporalHessian {
         let mut interactions = Vec::new();
         for (&(first, second), mask) in self.layout.coordinates.iter().zip(&self.pairs) {
@@ -3045,6 +3111,7 @@ impl SourceIndex<'_> {
         anf: &TemporalAnf,
         lo: usize,
         hi: usize,
+        fused: bool,
     ) -> Result<TemporalDifferentials, CompactError> {
         anf.validate(self.header, lo, hi)?;
         let sources = self.header.count;
@@ -3078,22 +3145,27 @@ impl SourceIndex<'_> {
                 continue;
             }
             self.positive_atom_masks(source, anf, &targets, (lo, hi), &mut gradient.atoms)?;
-            gradient.accumulate(&anf.monomials, window);
-            result.sensitivities.push(TemporalSensitivity {
-                source,
-                lo,
-                signatures: gradient.signatures(lo, hi),
-            });
             let hessian = if let Some(scratch) = &mut workspace.scratch {
-                scratch.atoms.copy_from_slice(&gradient.atoms);
-                scratch.accumulate(&plan.constant_pairs, &plan.higher_terms, window);
+                if fused {
+                    scratch.accumulate_fused(&mut gradient, &anf.monomials, window);
+                } else {
+                    gradient.accumulate(&anf.monomials, window);
+                    scratch.atoms.copy_from_slice(&gradient.atoms);
+                    scratch.accumulate(&plan.constant_pairs, &plan.higher_terms, window);
+                }
                 scratch.summarize(source)
             } else {
+                gradient.accumulate(&anf.monomials, window);
                 TemporalHessian {
                     source,
                     interactions: constant.clone(),
                 }
             };
+            result.sensitivities.push(TemporalSensitivity {
+                source,
+                lo,
+                signatures: gradient.signatures(lo, hi),
+            });
             result.hessians.push(hessian);
         }
         Ok(result)
@@ -4564,7 +4636,20 @@ impl InverseIndex<'_> {
         lo: usize,
         hi: usize,
     ) -> Result<TemporalDifferentials, CompactError> {
-        self.source.temporal_differentials_joint_bitset(anf, lo, hi)
+        self.source
+            .temporal_differentials_joint_bitset(anf, lo, hi, false)
+    }
+
+    /// Exact joint kernel sharing higher-order monomial products.
+    /// No new admission limit or change to the default dispatch.
+    pub fn temporal_differentials_fused_bitset(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<TemporalDifferentials, CompactError> {
+        self.source
+            .temporal_differentials_joint_bitset(anf, lo, hi, true)
     }
 
     /// A zero first derivative does not imply zero mixed derivatives.
@@ -8214,6 +8299,12 @@ mod tests {
                     assert_eq!(
                         index
                             .temporal_differentials_joint_bitset(&anf, lo, hi)
+                            .unwrap(),
+                        result
+                    );
+                    assert_eq!(
+                        index
+                            .temporal_differentials_fused_bitset(&anf, lo, hi)
                             .unwrap(),
                         result
                     );
