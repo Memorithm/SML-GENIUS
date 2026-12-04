@@ -441,6 +441,42 @@ jobs:
           print("BCD61_CASES",len(cases),"MATCHED_TRIALS",sum(len(v)//7 for v in cases.values()))
           PY
           cat "$out/pair-transitions-resources.txt"
+      - name: Lossless gradient run output comparison
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/bcd-differential"
+          /usr/bin/time -v -o "$out/gradient-runs-resources.txt" timeout 480s target/release/examples/boolean_causal_differential --gradient-runs > "$out/gradient-runs.csv"
+          python3 - "$out" <<'PY' | tee "$out/gradient-runs-audit.txt"
+          import collections, csv, itertools, statistics, sys
+          from pathlib import Path
+          out=Path(sys.argv[1])
+          fields=("atoms","horizon","sources","pattern","family","codec","window")
+          cases=collections.defaultdict(list)
+          with (out/"gradient-runs.csv").open(newline="") as stream:
+              for row in csv.DictReader(stream):
+                  cases[tuple(int(row[k]) for k in fields)].append(row)
+          assert set(cases)==set(itertools.product((4,8,16),(16,128),(1,8),range(3),range(3),(1,2),range(2)))
+          groups=collections.defaultdict(list)
+          print(",".join(fields)+",anchors,runs,dense_bytes,compressed_bytes,dense_ns,compressed_ns")
+          for key,rows in sorted(cases.items()):
+              assert len(rows)==6
+              assert [(int(r["repeat"]),int(r["first"])) for r in rows]==[(i,i%2) for i in range(6)]
+              assert len({tuple(r[k] for k in ("anchors","runs","dense_bytes","compressed_bytes")) for r in rows})==1
+              anchors,runs,dense,compressed=(int(rows[0][k]) for k in ("anchors","runs","dense_bytes","compressed_bytes"))
+              assert anchors==key[2]*(key[1]-3 if key[-1]==0 else 4)
+              assert key[2]<=runs<=anchors
+              assert dense==anchors*8 and compressed==runs*16
+              assert all(int(r[k])>0 for r in rows for k in ("dense_ns","compressed_ns"))
+              med=[statistics.median(int(r[k]) for r in rows) for k in ("dense_ns","compressed_ns")]
+              groups[(key[0],key[4],key[3])].append((dense,compressed,*med,runs,anchors))
+              print(*key,anchors,runs,dense,compressed,*med,sep=",")
+          for key,rows in sorted(groups.items()):
+              totals=[sum(r[i] for r in rows) for i in range(6)]
+              print("BCD62_GROUP",*key,"CASES",len(rows),"PAYLOAD_WINS",sum(r[1]<r[0] for r in rows),"CPU_WINS",sum(r[3]<r[2] for r in rows),"PAYLOAD_RATIO",totals[0]/totals[1],"TIME_RATIO",totals[2]/totals[3],"ANCHORS_PER_RUN",totals[5]/totals[4])
+          print("BCD62_CASES",len(cases),"PAIRED_TRIALS",sum(len(v) for v in cases.values()))
+          PY
+          cat "$out/gradient-runs-resources.txt"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: success()
         with:
