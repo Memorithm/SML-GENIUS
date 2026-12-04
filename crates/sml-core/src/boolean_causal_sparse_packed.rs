@@ -3,6 +3,7 @@
 //! Evaluate only gates touched by an actual difference in at least one lane.
 
 use crate::anf_local::{LocalAnfGate, LocalAnfNetwork, LOCAL_ANF_MAX_FAN_IN};
+use crate::boolean_causal_compact::{CompactReport, StreamingBuilder};
 use crate::boolean_causal_intervention::{
     validate, InterventionError, InterventionReport, SourceEffect, StepEffect,
 };
@@ -65,6 +66,99 @@ pub struct HybridWork {
 pub struct HybridReport {
     pub logical: InterventionReport,
     pub work: HybridWork,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompactHybridReport {
+    pub logical: CompactReport,
+    pub work: HybridWork,
+}
+
+trait Capture {
+    fn begin_batch(&mut self, sources: &[usize], horizon: usize);
+    fn begin_step(&mut self, depth: usize);
+    fn changed(&mut self, lane: usize, target: usize);
+    fn readout(&mut self, lane: usize);
+    fn finish_step(&mut self);
+    fn extinct(&mut self, start: usize, horizon: usize);
+    fn end_batch(&mut self);
+}
+
+struct FullCapture {
+    effects: Vec<SourceEffect>,
+    batch_start: usize,
+}
+
+impl Capture for FullCapture {
+    fn begin_batch(&mut self, sources: &[usize], horizon: usize) {
+        self.batch_start = self.effects.len();
+        self.effects.extend(sources.iter().map(|&source| SourceEffect {
+            source,
+            steps: Vec::with_capacity(horizon),
+        }));
+    }
+
+    fn begin_step(&mut self, depth: usize) {
+        for effect in &mut self.effects[self.batch_start..] {
+            effect.steps.push(StepEffect {
+                depth,
+                changed: Vec::new(),
+                readout_changed: false,
+            });
+        }
+    }
+
+    fn changed(&mut self, lane: usize, target: usize) {
+        self.effects[self.batch_start + lane].steps.last_mut().expect("active step").changed.push(target);
+    }
+
+    fn readout(&mut self, lane: usize) {
+        self.effects[self.batch_start + lane].steps.last_mut().expect("active step").readout_changed = true;
+    }
+
+    fn finish_step(&mut self) {}
+
+    fn extinct(&mut self, start: usize, horizon: usize) {
+        for effect in &mut self.effects[self.batch_start..] {
+            effect.steps.extend((start..horizon).map(|i| StepEffect {
+                depth: i + 1,
+                changed: Vec::new(),
+                readout_changed: false,
+            }));
+        }
+    }
+
+    fn end_batch(&mut self) {}
+}
+
+impl Capture for StreamingBuilder {
+    fn begin_batch(&mut self, sources: &[usize], _horizon: usize) {
+        self.begin_batch(sources);
+    }
+
+    fn begin_step(&mut self, _depth: usize) {
+        self.begin_step();
+    }
+
+    fn changed(&mut self, lane: usize, target: usize) {
+        self.changed(lane, target);
+    }
+
+    fn readout(&mut self, lane: usize) {
+        self.readout(lane);
+    }
+
+    fn finish_step(&mut self) {
+        self.finish_step();
+    }
+
+    fn extinct(&mut self, start: usize, horizon: usize) {
+        self.extinct(horizon - start);
+    }
+
+    fn end_batch(&mut self) {
+        self.end_batch();
+    }
 }
 
 fn broadcast(bit: bool) -> u64 {
@@ -198,6 +292,21 @@ impl FrozenReference<'_, '_> {
     /// Actual scalar gate calls paid once when preparing this reference.
     pub fn preparation_gate_calls(&self) -> u64 {
         self.inputs.len() as u64 * (self.plan.network.state_bits() as u64 + 1)
+    }
+
+    /// Stream a compact report without materializing the full report.
+    pub fn execute_compact(
+        &self,
+        sources: &[usize],
+        logical_budget: u64,
+        workspace: &mut HybridWorkspace,
+    ) -> Result<CompactHybridReport, InterventionError> {
+        validate(self.plan.network, &self.states[0], &self.inputs, sources, logical_budget)?;
+        let mut report = self.plan.compact_against_reference(
+            &self.inputs, sources, &self.states, &self.outputs, workspace,
+        );
+        report.work.baseline_gate_calls = 0;
+        Ok(report)
     }
 
     /// Retained logical Boolean entries, excluding allocation overhead.
@@ -452,6 +561,33 @@ impl<'a> PreparedHybrid<'a> {
         )
     }
 
+    /// Direct compact assembly, with fresh baseline and reused scratch.
+    pub fn execute_compact(
+        &self,
+        initial: &[bool],
+        inputs: &[bool],
+        sources: &[usize],
+        logical_budget: u64,
+        workspace: &mut HybridWorkspace,
+    ) -> Result<CompactHybridReport, InterventionError> {
+        validate(self.network, initial, inputs, sources, logical_budget)?;
+        let (baseline, outputs) = reference_trajectory(self.network, initial, inputs);
+        Ok(self.compact_against_reference(inputs, sources, &baseline, &outputs, workspace))
+    }
+
+    fn compact_against_reference(
+        &self,
+        inputs: &[bool],
+        sources: &[usize],
+        baseline: &[Vec<bool>],
+        outputs: &[bool],
+        workspace: &mut HybridWorkspace,
+    ) -> CompactHybridReport {
+        let mut capture = StreamingBuilder::new(self.network.state_bits(), inputs.len(), sources.len());
+        let work = self.propagate(inputs, sources, baseline, outputs, workspace, &mut capture);
+        CompactHybridReport { logical: capture.finish(), work }
+    }
+
     fn execute_against_reference(
         &self,
         inputs: &[bool],
@@ -461,6 +597,31 @@ impl<'a> PreparedHybrid<'a> {
         outputs: &[bool],
         workspace: &mut HybridWorkspace,
     ) -> HybridReport {
+        let mut capture = FullCapture {
+            effects: Vec::with_capacity(sources.len()),
+            batch_start: 0,
+        };
+        let work = self.propagate(inputs, sources, baseline, outputs, workspace, &mut capture);
+        HybridReport {
+            logical: InterventionReport {
+                width: self.network.state_bits(),
+                horizon: inputs.len(),
+                gate_evaluations,
+                effects: capture.effects,
+            },
+            work,
+        }
+    }
+
+    fn propagate<C: Capture>(
+        &self,
+        inputs: &[bool],
+        sources: &[usize],
+        baseline: &[Vec<bool>],
+        outputs: &[bool],
+        workspace: &mut HybridWorkspace,
+        capture: &mut C,
+    ) -> HybridWork {
         let network = self.network;
         let width = network.state_bits();
         let policy = self.policy;
@@ -471,7 +632,6 @@ impl<'a> PreparedHybrid<'a> {
             batches: sources.len().div_ceil(LANES),
             ..HybridWork::default()
         };
-        let mut effects = Vec::with_capacity(sources.len());
         let local = self.gather_mode == GatherMode::Local;
         workspace.reset(width, network.scratch_len(), local);
         let HybridWorkspace {
@@ -489,26 +649,16 @@ impl<'a> PreparedHybrid<'a> {
             let mask = u64::MAX >> (LANES - batch.len());
             delta.fill(0);
             active.clear();
-            let mut batch_effects = Vec::with_capacity(batch.len());
+            capture.begin_batch(batch, inputs.len());
             for (lane, &source) in batch.iter().enumerate() {
                 delta[source] = 1_u64 << lane;
                 active.push(source);
-                batch_effects.push(SourceEffect {
-                    source,
-                    steps: Vec::with_capacity(inputs.len()),
-                });
             }
             let mut previous_dense = None;
             for (t, &input) in inputs.iter().enumerate() {
                 if active.is_empty() {
                     work.extinct_batch_steps += (inputs.len() - t) as u64;
-                    for effect in &mut batch_effects {
-                        effect.steps.extend((t..inputs.len()).map(|i| StepEffect {
-                            depth: i + 1,
-                            changed: Vec::new(),
-                            readout_changed: false,
-                        }));
-                    }
+                    capture.extinct(t, inputs.len());
                     break;
                 }
                 affected.clear();
@@ -594,13 +744,7 @@ impl<'a> PreparedHybrid<'a> {
                         delta[coordinate] = 0;
                     }
                 }
-                for effect in &mut batch_effects {
-                    effect.steps.push(StepEffect {
-                        depth: t + 1,
-                        changed: Vec::new(),
-                        readout_changed: false,
-                    });
-                }
+                capture.begin_step(t + 1);
                 for &target in affected.iter() {
                     marked[target] = false;
                     work.word_state_gate_calls += 1;
@@ -624,7 +768,7 @@ impl<'a> PreparedHybrid<'a> {
                     }
                     while changed != 0 {
                         let lane = changed.trailing_zeros() as usize;
-                        batch_effects[lane].steps[t].changed.push(target);
+                        capture.changed(lane, target);
                         work.changed_lane_coordinates += 1;
                         changed &= changed - 1;
                     }
@@ -655,22 +799,15 @@ impl<'a> PreparedHybrid<'a> {
                     let mut changed = (output ^ broadcast(outputs[t])) & mask;
                     while changed != 0 {
                         let lane = changed.trailing_zeros() as usize;
-                        batch_effects[lane].steps[t].readout_changed = true;
+                        capture.readout(lane);
                         changed &= changed - 1;
                     }
                 }
+                capture.finish_step();
             }
-            effects.extend(batch_effects);
+            capture.end_batch();
         }
-        HybridReport {
-            logical: InterventionReport {
-                width,
-                horizon: inputs.len(),
-                gate_evaluations,
-                effects,
-            },
-            work,
-        }
+        work
     }
 }
 
@@ -1201,6 +1338,42 @@ mod tests {
             ));
             initial.clone_from(&saved_initial);
             inputs.clone_from(&saved_inputs);
+        }
+    }
+
+    #[test]
+    fn direct_compact_matches_canonical_full_encoding_across_batches() {
+        for width in [1, 8, 63, 64, 65, 128, 256] {
+            let gates = (0..width)
+                .map(|i| gate(vec![i, width], &[false, false, false, true], width + 1))
+                .collect();
+            let network = LocalAnfNetwork::new(
+                width, gates, gate(vec![width - 1], &[false, true], width + 1),
+            ).unwrap();
+            let initial = vec![true; width];
+            let inputs = [true, true, false, true, false];
+            let sources: Vec<_> = (0..width).rev().collect();
+            for mode in [GatherMode::Full, GatherMode::Local] {
+                for policy in [None, FrontierPolicy::unique_weighted(50)] {
+                    let plan = PreparedHybrid::with_gather_mode(&network, policy, mode).unwrap();
+                    let mut workspace = HybridWorkspace::default();
+                    let full = plan.execute(&initial, &inputs, &sources, MAX_GATE_EVALUATIONS).unwrap();
+                    let direct = plan.execute_compact(
+                        &initial, &inputs, &sources, MAX_GATE_EVALUATIONS, &mut workspace,
+                    ).unwrap();
+                    assert_eq!(direct.logical, CompactReport::encode(&full.logical).unwrap());
+                    assert_eq!(direct.logical.decode().unwrap(), full.logical);
+                    assert_eq!(direct.work, full.work);
+                    assert_eq!(full.logical, intervene(&network, &initial, &inputs, &sources, MAX_GATE_EVALUATIONS).unwrap());
+                    let frozen = plan.freeze_reference(&initial, &inputs).unwrap();
+                    let cached = frozen.execute_compact(&sources, MAX_GATE_EVALUATIONS, &mut workspace).unwrap();
+                    assert_eq!(cached.logical, direct.logical);
+                    let mut expected = direct.work;
+                    expected.baseline_gate_calls = 0;
+                    assert_eq!(cached.work, expected);
+                    assert_eq!(frozen.execute_compact(&sources, 0, &mut workspace), Err(InterventionError::Budget));
+                }
+            }
         }
     }
 
