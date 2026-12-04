@@ -932,10 +932,7 @@ fn temporal_profile_panel() {
 // Time profiling independently: it is not free at dispatch time.
 fn work_calibration_panel() {
     println!("split,atoms,family,horizon,sources,pattern,codec,window,repeat,first,profile_ns,bitset_ns,event_ns,report_bytes,anchors,gradient_words,hessian_factor_words,hessian_pair_words,hessian_summary_words,initial_terms,initial_factors,incidence_visits,affected_terms,affected_factors,pair_bound,row_observations");
-    for (split, widths, horizons) in [
-        (0, [4, 8, 16], [16, 128]),
-        (1, [6, 12, 24], [32, 96]),
-    ] {
+    for (split, widths, horizons) in [(0, [4, 8, 16], [16, 128]), (1, [6, 12, 24], [32, 96])] {
         for n in widths {
             for family in 0..3 {
                 let (anf, terms) = formula(n, family);
@@ -953,9 +950,8 @@ fn work_calibration_panel() {
                                 for (window, lo, hi) in
                                     [(0, 1, horizon - 3), (1, horizon - 6, horizon - 3)]
                                 {
-                                    let profile = || {
-                                        index.temporal_work_model(&anf, lo, hi).unwrap()
-                                    };
+                                    let profile =
+                                        || index.temporal_work_model(&anf, lo, hi).unwrap();
                                     let bitset = || {
                                         (
                                             index.temporal_sensitivities(&anf, lo, hi).unwrap(),
