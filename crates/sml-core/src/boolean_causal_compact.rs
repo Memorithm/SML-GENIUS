@@ -1,7 +1,6 @@
 //! BCD-27: lossless compact intervention reports, not causal inference.
 use crate::boolean_causal_intervention::{
-    InterventionReport, SourceEffect, StepEffect, MAX_GATE_EVALUATIONS, MAX_HORIZON,
-    MAX_STATE_BITS,
+    InterventionReport, SourceEffect, StepEffect, MAX_GATE_EVALUATIONS, MAX_HORIZON, MAX_STATE_BITS,
 };
 
 const MAGIC: &[u8; 4] = b"BCD1";
@@ -23,8 +22,12 @@ pub struct CompactReport {
 }
 
 fn logical_cost(width: usize, horizon: usize, sources: usize) -> Result<u64, CompactError> {
-    if width == 0 || width > MAX_STATE_BITS || horizon == 0 || horizon > MAX_HORIZON
-        || sources == 0 || sources > width
+    if width == 0
+        || width > MAX_STATE_BITS
+        || horizon == 0
+        || horizon > MAX_HORIZON
+        || sources == 0
+        || sources > width
     {
         return Err(CompactError::Shape);
     }
@@ -200,7 +203,12 @@ impl CompactReport {
         if r.at != bytes.len() {
             return Err(CompactError::Encoding);
         }
-        Ok(InterventionReport { width, horizon, gate_evaluations, effects })
+        Ok(InterventionReport {
+            width,
+            horizon,
+            gate_evaluations,
+            effects,
+        })
     }
 }
 
@@ -233,7 +241,10 @@ mod tests {
                 let original = report(width, 17, changed);
                 let encoded = CompactReport::encode(&original).unwrap();
                 assert_eq!(encoded.decode().unwrap(), original);
-                assert_eq!(CompactReport::encode(&encoded.decode().unwrap()).unwrap(), encoded);
+                assert_eq!(
+                    CompactReport::encode(&encoded.decode().unwrap()).unwrap(),
+                    encoded
+                );
             }
         }
         let mut original = report(256, 1024, vec![255]);
@@ -255,13 +266,22 @@ mod tests {
         }
         let mut bytes = encoded.as_bytes().to_vec();
         bytes.push(0);
-        assert_eq!(CompactReport::decode_bytes(&bytes), Err(CompactError::Encoding));
+        assert_eq!(
+            CompactReport::decode_bytes(&bytes),
+            Err(CompactError::Encoding)
+        );
         let mut bytes = encoded.as_bytes().to_vec();
         bytes[11] = 0;
-        assert_eq!(CompactReport::decode_bytes(&bytes), Err(CompactError::Encoding));
+        assert_eq!(
+            CompactReport::decode_bytes(&bytes),
+            Err(CompactError::Encoding)
+        );
         let mut bytes = encoded.as_bytes().to_vec();
         *bytes.last_mut().unwrap() |= 128;
-        assert_eq!(CompactReport::decode_bytes(&bytes), Err(CompactError::Encoding));
+        assert_eq!(
+            CompactReport::decode_bytes(&bytes),
+            Err(CompactError::Encoding)
+        );
         let mut invalid = original.clone();
         invalid.effects[0].steps[0].changed = vec![1, 1];
         assert_eq!(CompactReport::encode(&invalid), Err(CompactError::Step));
