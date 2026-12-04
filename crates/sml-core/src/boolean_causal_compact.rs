@@ -5122,10 +5122,7 @@ mod tests {
             let index = InverseIndex::new(encoded.as_bytes()).unwrap();
             for (lo, hi) in [(1, 1), (2, 2), (63, 66), (1, 130)] {
                 let profiles = index.temporal_hessians(&anf, lo, hi).unwrap();
-                assert_eq!(
-                    encoded.temporal_hessians(&anf, lo, hi).unwrap(),
-                    profiles
-                );
+                assert_eq!(encoded.temporal_hessians(&anf, lo, hi).unwrap(), profiles);
                 for second in 1..6 {
                     for first in 0..second {
                         let derivative = anf.derivative(&[first, second]).unwrap();
