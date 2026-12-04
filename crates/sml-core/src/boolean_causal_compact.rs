@@ -1137,6 +1137,126 @@ impl SensitivityScratch {
     }
 }
 
+/// Conservative admission limit on monomial/pair/source contributions.
+/// Each contribution operates on a bounded temporal bitset.
+pub const MAX_HESSIAN_PAIR_UPDATES: usize = 8_000_000;
+
+/// Exact nonzero mixed derivative summary over the requested anchor window.
+/// Atom indices refer to the original ANF atom ordering (not state bits).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TemporalInteraction {
+    pub first_atom: usize,
+    pub second_atom: usize,
+    pub changed_steps: usize,
+    pub first_depth: usize,
+    pub last_depth: usize,
+}
+
+/// Strict upper triangle only. Omitted pairs are zero throughout the window.
+/// Every observed source is retained, even if its triangle is empty.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TemporalHessian {
+    pub source: usize,
+    pub interactions: Vec<TemporalInteraction>,
+}
+
+fn pair_count(n: usize) -> usize {
+    n * n.saturating_sub(1) / 2
+}
+
+fn pair_offset(first: usize, second: usize) -> usize {
+    pair_count(second) + first
+}
+
+fn admit_hessian(monomials: &[u64], sources: usize) -> Result<(), CompactError> {
+    let per_source: usize = monomials
+        .iter()
+        .map(|term| pair_count(term.count_ones() as usize))
+        .sum();
+    if per_source.saturating_mul(sources) > MAX_HESSIAN_PAIR_UPDATES {
+        return Err(CompactError::Budget);
+    }
+    Ok(())
+}
+
+struct HessianScratch {
+    atoms: Vec<[u64; DEPTH_WORDS]>,
+    prefix: Vec<[u64; DEPTH_WORDS]>,
+    suffix: Vec<[u64; DEPTH_WORDS]>,
+    pairs: Vec<[u64; DEPTH_WORDS]>,
+}
+
+impl HessianScratch {
+    fn new(atom_count: usize) -> Self {
+        Self {
+            atoms: vec![[0; DEPTH_WORDS]; atom_count],
+            prefix: vec![[0; DEPTH_WORDS]; atom_count + 1],
+            suffix: vec![[0; DEPTH_WORDS]; atom_count + 1],
+            pairs: vec![[0; DEPTH_WORDS]; pair_count(atom_count)],
+        }
+    }
+
+    fn accumulate(&mut self, monomials: &[u64], window: [u64; DEPTH_WORDS]) {
+        self.pairs.fill([0; DEPTH_WORDS]);
+        for &monomial in monomials {
+            if monomial.count_ones() < 2 {
+                continue;
+            }
+            let mut ids = [0_usize; MAX_ANF_ATOMS];
+            let mut count = 0;
+            let mut bits = monomial;
+            self.prefix[0] = window;
+            while bits != 0 {
+                let i = bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                ids[count] = i;
+                self.prefix[count + 1] =
+                    core::array::from_fn(|w| self.prefix[count][w] & self.atoms[i][w]);
+                count += 1;
+            }
+            self.suffix[count] = window;
+            for (k, &i) in ids[..count].iter().enumerate().rev() {
+                self.suffix[k] =
+                    core::array::from_fn(|w| self.atoms[i][w] & self.suffix[k + 1][w]);
+            }
+            // The product for D_i D_j excludes both chosen factors.
+            // Prefix and suffix are shared; extend the middle incrementally.
+            for (k, &first) in ids[..count].iter().enumerate() {
+                let mut middle = self.prefix[k];
+                for (l, &second) in ids[..count].iter().enumerate().skip(k + 1) {
+                    let pair = &mut self.pairs[pair_offset(first, second)];
+                    for (w, word) in middle.iter_mut().enumerate() {
+                        pair[w] ^= *word & self.suffix[l + 1][w];
+                        *word &= self.atoms[second][w];
+                    }
+                }
+            }
+        }
+    }
+
+    fn summarize(&self, source: usize) -> TemporalHessian {
+        let mut interactions = Vec::new();
+        for second in 1..self.atoms.len() {
+            for first in 0..second {
+                if let Some(hit) = summarize_depths(source, &self.pairs[pair_offset(first, second)])
+                {
+                    interactions.push(TemporalInteraction {
+                        first_atom: first,
+                        second_atom: second,
+                        changed_steps: hit.changed_steps,
+                        first_depth: hit.first_depth,
+                        last_depth: hit.last_depth,
+                    });
+                }
+            }
+        }
+        TemporalHessian {
+            source,
+            interactions,
+        }
+    }
+}
+
 /// A strictly later effect, with delay measured from the preceding event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChainLink {
@@ -1478,6 +1598,40 @@ impl SourceIndex<'_> {
             if self.source_bytes(source).is_some() {
                 profiles.push(self.sensitivity(source, anf, lo, hi, &mut scratch)?);
             }
+        }
+        Ok(profiles)
+    }
+
+    /// Exact mixed second derivatives; no output-truth prefilter.
+    /// For individual anchor matrices, query a singleton depth window.
+    pub fn temporal_hessians(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<TemporalHessian>, CompactError> {
+        anf.validate(self.header, lo, hi)?;
+        let sources = (0..self.width())
+            .filter(|&source| self.source_bytes(source).is_some())
+            .count();
+        admit_hessian(&anf.monomials, sources)?;
+        let mut scratch = HessianScratch::new(anf.atoms.len());
+        let mut window = [0_u64; DEPTH_WORDS];
+        mark_depths(&mut window, lo, hi);
+        let mut profiles = Vec::with_capacity(sources);
+        for source in 0..self.width() {
+            if self.source_bytes(source).is_none() {
+                continue;
+            }
+            let mut support = anf.support();
+            while support != 0 {
+                let i = support.trailing_zeros() as usize;
+                support &= support - 1;
+                scratch.atoms[i] =
+                    self.literal_mask(source, SignedEffect::Present(anf.atoms[i]), lo, hi)?;
+            }
+            scratch.accumulate(&anf.monomials, window);
+            profiles.push(scratch.summarize(source));
         }
         Ok(profiles)
     }
@@ -1941,6 +2095,27 @@ impl CompactReport {
     }
 }
 
+impl CompactReport {
+    /// Sparse upper-triangular mixed derivative summaries.
+    pub fn temporal_hessians(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<TemporalHessian>, CompactError> {
+        Self::temporal_hessians_bytes(&self.bytes, anf, lo, hi)
+    }
+
+    pub fn temporal_hessians_bytes(
+        bytes: &[u8],
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<TemporalHessian>, CompactError> {
+        SourceIndex::new(bytes)?.temporal_hessians(anf, lo, hi)
+    }
+}
+
 const SOURCE_WORDS: usize = MAX_STATE_BITS.div_ceil(64);
 
 /// Exact whole-horizon inverse membership, followed by window-specific
@@ -2388,6 +2563,18 @@ impl InverseIndex<'_> {
         hi: usize,
     ) -> Result<Vec<TemporalSensitivity>, CompactError> {
         self.source.temporal_sensitivities(anf, lo, hi)
+    }
+}
+
+impl InverseIndex<'_> {
+    /// A zero first derivative does not imply zero mixed derivatives.
+    pub fn temporal_hessians(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<TemporalHessian>, CompactError> {
+        self.source.temporal_hessians(anf, lo, hi)
     }
 }
 
@@ -4582,6 +4769,160 @@ mod tests {
                 signatures: vec![0, 1_u64 << 63, 1, 1 | (1_u64 << 63), 0],
             }]
         );
+    }
+
+    #[test]
+    fn temporal_hessian_matches_scalar_mixed_differences() {
+        use EffectTarget::{Coordinate, Readout};
+        use SignedEffect::{Absent, Present};
+        use TemporalGate::{And, Constant, Literal, Or, Xor};
+        let horizon = 70;
+        let mut original = report(65, horizon, vec![]);
+        original.effects.clear();
+        for source in [64, 63, 0] {
+            original.effects.push(SourceEffect {
+                source,
+                steps: (1..=horizon)
+                    .map(|depth| StepEffect {
+                        depth,
+                        changed: (0..65)
+                            .filter(|&i| (depth + source) & (1 << (i % 4)) != 0)
+                            .collect(),
+                        readout_changed: (depth + source) % 3 == 0,
+                    })
+                    .collect(),
+            });
+        }
+        original.gate_evaluations = 4 * horizon as u64 * 66;
+        let a = Literal(Present(ElasticEffect {
+            target: Coordinate(1),
+            min_lag: 0,
+            max_lag: 0,
+        }));
+        let b = Literal(Present(ElasticEffect {
+            target: Coordinate(2),
+            min_lag: 1,
+            max_lag: 2,
+        }));
+        let r = Literal(Absent(ElasticEffect {
+            target: Readout,
+            min_lag: 0,
+            max_lag: 1,
+        }));
+        let inputs: &[&[TemporalGate]] = &[
+            &[a, b, And(0, 1)],
+            &[a, b, r, And(0, 1), And(3, 2), Xor(4, 3)],
+            &[a, b, r, Or(0, 1), And(3, 2)],
+            &[a, b, Xor(0, 1)],
+            &[a, b, And(0, 1), Xor(2, 2)],
+            &[Constant(true)],
+        ];
+        for encoded in [
+            CompactReport::encode(&original).unwrap(),
+            CompactReport::encode_adaptive(&original).unwrap(),
+        ] {
+            let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+            for &input in inputs {
+                let anf = TemporalAnf::compile(&TemporalCircuit::compile(input).unwrap()).unwrap();
+                for (lo, hi) in [(1, 1), (1, 16), (1, 68), (63, 65), (65, 68)] {
+                    let mut expected = Vec::new();
+                    for effect in &original.effects {
+                        let mut interactions = Vec::new();
+                        for second in 1..anf.atoms().len() {
+                            for first in 0..second {
+                                let mask = (1_u64 << first) | (1_u64 << second);
+                                let anchors: Vec<_> = (lo..=hi)
+                                    .filter(|&depth| {
+                                        let mut assignment = 0;
+                                        for (i, &atom) in anf.atoms().iter().enumerate() {
+                                            if oracle_signed(&effect.steps, depth, Present(atom)) {
+                                                assignment |= 1_u64 << i;
+                                            }
+                                        }
+                                        oracle_mixed_derivative(
+                                            input,
+                                            anf.atoms(),
+                                            assignment,
+                                            mask,
+                                        )
+                                    })
+                                    .collect();
+                                if let Some(&depth) = anchors.first() {
+                                    interactions.push(TemporalInteraction {
+                                        first_atom: first,
+                                        second_atom: second,
+                                        changed_steps: anchors.len(),
+                                        first_depth: depth,
+                                        last_depth: *anchors.last().unwrap(),
+                                    });
+                                }
+                            }
+                        }
+                        expected.push(TemporalHessian {
+                            source: effect.source,
+                            interactions,
+                        });
+                    }
+                    expected.sort_by_key(|profile| profile.source);
+                    assert_eq!(encoded.temporal_hessians(&anf, lo, hi).unwrap(), expected);
+                    assert_eq!(index.temporal_hessians(&anf, lo, hi).unwrap(), expected);
+                }
+            }
+            let anf =
+                TemporalAnf::compile(&TemporalCircuit::compile(&[b, Xor(0, 0)]).unwrap()).unwrap();
+            assert_eq!(
+                index.temporal_hessians(&anf, 1, horizon),
+                Err(CompactError::Step)
+            );
+            let mut invalid = encoded.as_bytes().to_vec();
+            invalid.push(0);
+            assert!(CompactReport::temporal_hessians_bytes(&invalid, &anf, 1, 1).is_err());
+        }
+    }
+
+    #[test]
+    fn temporal_hessian_recovers_interactions_at_zero_first_derivatives() {
+        use TemporalGate::{And, Literal};
+        let mut gates: Vec<_> = (0..64)
+            .map(|i| {
+                Literal(SignedEffect::Present(ElasticEffect {
+                    target: EffectTarget::Coordinate(i),
+                    min_lag: 0,
+                    max_lag: 0,
+                }))
+            })
+            .collect();
+        gates.push(And(0, 63));
+        let anf = TemporalAnf::compile(&TemporalCircuit::compile(&gates).unwrap()).unwrap();
+        let original = report(64, 70, vec![]);
+        let encoded = CompactReport::encode_adaptive(&original).unwrap();
+        let first = encoded.temporal_sensitivities(&anf, 63, 66).unwrap();
+        assert_eq!(first[0].signatures, vec![0; 4]);
+        assert_eq!(
+            encoded.temporal_hessians(&anf, 63, 66).unwrap(),
+            vec![TemporalHessian {
+                source: 63,
+                interactions: vec![TemporalInteraction {
+                    first_atom: 0,
+                    second_atom: 63,
+                    changed_steps: 4,
+                    first_depth: 63,
+                    last_depth: 66,
+                }],
+            }]
+        );
+    }
+
+    #[test]
+    fn temporal_hessian_pair_storage_and_work_are_bounded() {
+        assert_eq!(pair_count(64), 2016);
+        assert_eq!(pair_offset(62, 63), 2015);
+        let monomials: Vec<_> = (0..MAX_ANF_MONOMIALS as u64)
+            .map(|mask| (u64::MAX << 12) | mask)
+            .collect();
+        assert!(admit_hessian(&monomials, 1).is_ok());
+        assert_eq!(admit_hessian(&monomials, 256), Err(CompactError::Budget));
+        assert!(admit_hessian(&[0, 1], 256).is_ok());
     }
 
     #[test]
