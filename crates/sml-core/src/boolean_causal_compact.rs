@@ -1384,8 +1384,7 @@ impl SourceIndex<'_> {
         while support != 0 {
             let i = support.trailing_zeros() as usize;
             support &= support - 1;
-            scratch[i] =
-                self.literal_mask(source, SignedEffect::Present(anf.atoms[i]), lo, hi)?;
+            scratch[i] = self.literal_mask(source, SignedEffect::Present(anf.atoms[i]), lo, hi)?;
         }
         let mut result = [0_u64; DEPTH_WORDS];
         for &monomial in &anf.monomials {
@@ -4073,11 +4072,7 @@ mod tests {
     }
 
     // Independent scalar truth-table oracle: do not use ANF evaluation.
-    fn oracle_assignment(
-        input: &[TemporalGate],
-        atoms: &[ElasticEffect],
-        assignment: u64,
-    ) -> bool {
+    fn oracle_assignment(input: &[TemporalGate], atoms: &[ElasticEffect], assignment: u64) -> bool {
         let mut values: Vec<bool> = Vec::with_capacity(input.len());
         for &gate in input {
             let value = match gate {
