@@ -52,3 +52,6 @@ median ratios 1.1290–5.4323. Ratio of summed case medians: Full 1.88025,
 Local 1.92922. Combined process RSS 3600 KiB, elapsed 0.65 s.
 57 focused tests passed in job 144708639189; rustfmt corrections applied.
 These are same-context hosted synthetic timings, not model throughput.
+
+Integration note: BCD-24–26 are consolidated in #1154. Required
+protected-main checks must pass before automatic squash merge.
