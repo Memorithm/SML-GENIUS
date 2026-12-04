@@ -1,7 +1,7 @@
 //! BCD-45: matched warm-index differential queries versus shared kernels.
 use sml_core::boolean_causal_compact::{
     CompactReport, EffectTarget, ElasticEffect, InverseIndex, SignedEffect, SourceHit, TemporalAnf,
-    TemporalCircuit, TemporalGate, TemporalHessian, TemporalHessianPlan,
+    TemporalCircuit, TemporalGate, TemporalHessian, TemporalHessianPlan, TemporalHessianWorkspace,
 };
 use sml_core::boolean_causal_intervention::{InterventionReport, SourceEffect, StepEffect};
 use std::hint::black_box;
@@ -306,7 +306,94 @@ fn prepared_panel() {
     }
 }
 
+fn workspace_panel() {
+    println!("atoms,horizon,sources,pattern,family,codec,queries,repeat,first,workspace_build_ns,fresh_ns,reused_ns,scratch_bytes");
+    for n in [4, 16, 32] {
+        for family in 0..3 {
+            let (anf, terms) = formula(n, family);
+            let atom_pairs = pairs(n);
+            for horizon in [16, 128] {
+                for sources in [1, 8] {
+                    for pattern in 0..3 {
+                        let report = fixture(horizon, sources, pattern);
+                        for (codec, compact) in [
+                            (1, CompactReport::encode(&report).unwrap()),
+                            (2, CompactReport::encode_adaptive(&report).unwrap()),
+                        ] {
+                            let index = InverseIndex::new(compact.as_bytes()).unwrap();
+                            let windows: Vec<_> = (0..32)
+                                .map(|q| {
+                                    if q % 2 == 0 {
+                                        (1, horizon - 3)
+                                    } else {
+                                        let lo = 1 + (q * 11) % (horizon - 6);
+                                        (lo, lo + 3)
+                                    }
+                                })
+                                .collect();
+                            let expected: Vec<_> = windows
+                                .iter()
+                                .map(|&(lo, hi)| oracle(&report, &anf, &terms, &atom_pairs, lo, hi))
+                                .collect();
+                            let plan = TemporalHessianPlan::new(&anf);
+                            for count in [1, 8, 32] {
+                                let fresh = || {
+                                    windows[..count]
+                                        .iter()
+                                        .map(|&(lo, hi)| {
+                                            index.temporal_hessians_prepared(&plan, lo, hi).unwrap()
+                                        })
+                                        .collect::<Vec<_>>()
+                                };
+                                for repeat in 0..5 {
+                                    let start = Instant::now();
+                                    let mut workspace =
+                                        black_box(TemporalHessianWorkspace::new(&plan));
+                                    let build = start.elapsed().as_nanos();
+                                    let reused = || {
+                                        windows[..count]
+                                            .iter()
+                                            .map(|&(lo, hi)| {
+                                                index
+                                                    .temporal_hessians_with_workspace(
+                                                        &mut workspace,
+                                                        lo,
+                                                        hi,
+                                                    )
+                                                    .unwrap()
+                                            })
+                                            .collect::<Vec<_>>()
+                                    };
+                                    let (a, ar, b, br) = if repeat % 2 == 0 {
+                                        let (a, ar) = timed(fresh);
+                                        let (b, br) = timed(reused);
+                                        (a, ar, b, br)
+                                    } else {
+                                        let (b, br) = timed(reused);
+                                        let (a, ar) = timed(fresh);
+                                        (a, ar, b, br)
+                                    };
+                                    assert_eq!(ar, br);
+                                    for (profiles, want) in ar.into_iter().zip(&expected[..count]) {
+                                        assert_eq!(&summaries(n, profiles), want);
+                                    }
+                                    let first = if repeat % 2 == 0 { "fresh" } else { "reused" };
+                                    println!("{n},{horizon},{sources},{pattern},{family},{codec},{count},{repeat},{first},{build},{a},{b},{}", workspace.scratch_bytes());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--workspace") {
+        workspace_panel();
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("--prepared") {
         prepared_panel();
         return;
