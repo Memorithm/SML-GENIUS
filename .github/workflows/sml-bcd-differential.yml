@@ -1,0 +1,86 @@
+name: SML-BCD differential benchmark
+on:
+  pull_request:
+    branches:
+      - main
+      - 'research/sml-bcd-*'
+    paths:
+      - 'crates/sml-core/examples/boolean_causal_differential.rs'
+      - '.github/workflows/sml-bcd-differential.yml'
+permissions:
+  contents: read
+concurrency:
+  group: bcd-differential-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  bcd-differential:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CARGO_INCREMENTAL: 0
+      RUSTFLAGS: "-D warnings"
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88
+        with:
+          toolchain: 1.89.0
+          components: rustfmt, clippy
+      - name: Validate formatting and lint
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --locked -p sml-core --example boolean_causal_differential -- -D warnings
+      - name: Compile separately from timing
+        run: cargo build --locked --release -p sml-core --example boolean_causal_differential
+      - name: Paired timing and exact parity audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/bcd-differential"
+          mkdir -p "$out"
+          { git rev-parse HEAD; rustc --version; uname -smr; lscpu; } > "$out/provenance.txt"
+          /usr/bin/time -v -o "$out/resources.txt" timeout 480s target/release/examples/boolean_causal_differential > "$out/panel.csv"
+          python3 - "$out" <<'PY' | tee "$out/audit.txt"
+          import collections, csv, itertools, statistics, sys
+          from pathlib import Path
+          out=Path(sys.argv[1])
+          fields=("atoms","horizon","sources","pattern","family","codec","window","order")
+          cases=collections.defaultdict(list)
+          with (out/"panel.csv").open(newline="") as stream:
+              for row in csv.DictReader(stream):
+                  cases[tuple(int(row[k]) for k in fields)].append(row)
+          assert set(cases)==set(itertools.product((4,8,16),(16,128),(1,8),range(3),range(2),(1,2),range(2),(1,2)))
+          groups=collections.defaultdict(list)
+          print(",".join(fields)+",independent_median_ns,shared_median_ns,paired_speedup,queries,hits")
+          for key,rows in sorted(cases.items()):
+              assert len(rows)==3
+              assert {int(r["repeat"]) for r in rows}==set(range(3))
+              n=key[0]
+              q=n if key[-1]==1 else n*(n-1)//2
+              for r in rows:
+                  assert r["first"]==("independent" if int(r["repeat"])%2==0 else "shared")
+                  assert int(r["queries"])==q
+                  assert 0<=int(r["hits"])<=q*key[2]
+                  assert all(int(r[k])>0 for k in ("independent_ns","shared_ns","report_bytes"))
+              assert len({tuple(r[k] for k in ("queries","hits","report_bytes")) for r in rows})==1
+              a=[int(r["independent_ns"]) for r in rows]
+              b=[int(r["shared_ns"]) for r in rows]
+              ma,mb=statistics.median(a),statistics.median(b)
+              ratio=statistics.median(x/y for x,y in zip(a,b))
+              groups[(key[0],key[-1])].append((ma,mb,ratio))
+              print(*key,ma,mb,ratio,q,rows[0]["hits"],sep=",")
+          for (n,order),rows in sorted(groups.items()):
+              print("BCD45_GROUP",n,order,"CASES",len(rows),"SHARED_WINS",sum(r[2]>1 for r in rows),"SUM_MEDIANS_RATIO",sum(r[0] for r in rows)/sum(r[1] for r in rows))
+          print("BCD45_CASES",len(cases),"PAIRED_TRIALS",sum(map(len,cases.values())))
+          PY
+          cat "$out/resources.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: success()
+        with:
+          name: bcd-differential-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/bcd-differential/
+          if-no-files-found: error
+          retention-days: 7
