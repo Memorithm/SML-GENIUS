@@ -42,13 +42,9 @@ fn run(
         .map(|sources| {
             let report = match &reference {
                 Some(r) => r.execute(sources, MAX_GATE_EVALUATIONS, workspace),
-                None => plan.execute_reusing(
-                    initial,
-                    inputs,
-                    sources,
-                    MAX_GATE_EVALUATIONS,
-                    workspace,
-                ),
+                None => {
+                    plan.execute_reusing(initial, inputs, sources, MAX_GATE_EVALUATIONS, workspace)
+                }
             };
             black_box(report.unwrap())
         })
@@ -86,12 +82,16 @@ fn main() {
                         drop((a, b));
                         for repeat in 0..REPEATS {
                             let (fresh, frozen, a, b) = if repeat % 2 == 0 {
-                                let (fresh, a) = run(&plan, &initial, &inputs, &panels, &mut a_scratch, false);
-                                let (frozen, b) = run(&plan, &initial, &inputs, &panels, &mut b_scratch, true);
+                                let (fresh, a) =
+                                    run(&plan, &initial, &inputs, &panels, &mut a_scratch, false);
+                                let (frozen, b) =
+                                    run(&plan, &initial, &inputs, &panels, &mut b_scratch, true);
                                 (fresh, frozen, a, b)
                             } else {
-                                let (frozen, b) = run(&plan, &initial, &inputs, &panels, &mut b_scratch, true);
-                                let (fresh, a) = run(&plan, &initial, &inputs, &panels, &mut a_scratch, false);
+                                let (frozen, b) =
+                                    run(&plan, &initial, &inputs, &panels, &mut b_scratch, true);
+                                let (fresh, a) =
+                                    run(&plan, &initial, &inputs, &panels, &mut a_scratch, false);
                                 (fresh, frozen, a, b)
                             };
                             let base = horizon as u64 * (width as u64 + 1);
