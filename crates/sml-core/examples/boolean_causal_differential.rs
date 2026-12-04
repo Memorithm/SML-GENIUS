@@ -398,7 +398,9 @@ fn workspace_panel() {
 }
 
 fn incremental_panel() {
-    println!("atoms,horizon,sources,pattern,family,codec,window,repeat,backend,ns,flips,opportunities");
+    println!(
+        "atoms,horizon,sources,pattern,family,codec,window,repeat,backend,ns,flips,opportunities"
+    );
     for n in [4, 8, 16] {
         for family in 0..3 {
             let (anf, terms) = formula(n, family);
@@ -415,10 +417,9 @@ fn incremental_panel() {
                             (2, CompactReport::encode_adaptive(&report).unwrap()),
                         ] {
                             let index = InverseIndex::new(encoded.as_bytes()).unwrap();
-                            for (window, lo, hi) in [
-                                (0, 1, horizon - 3),
-                                (1, horizon - 6, horizon - 3),
-                            ] {
+                            for (window, lo, hi) in
+                                [(0, 1, horizon - 3), (1, horizon - 6, horizon - 3)]
+                            {
                                 let expected = oracle(&report, &anf, &terms, &queries, lo, hi);
                                 let mut flips = 0;
                                 for effect in &report.effects {
@@ -427,13 +428,18 @@ fn incremental_panel() {
                                         let assignment = anf.atoms().iter().enumerate().fold(
                                             0_u64,
                                             |bits, (i, atom)| {
-                                                let present = (atom.min_lag..=atom.max_lag).any(|lag| {
-                                                    let step = &effect.steps[depth + lag - 1];
-                                                    match atom.target {
-                                                        EffectTarget::Coordinate(c) => step.changed.contains(&c),
-                                                        EffectTarget::Readout => step.readout_changed,
-                                                    }
-                                                });
+                                                let present =
+                                                    (atom.min_lag..=atom.max_lag).any(|lag| {
+                                                        let step = &effect.steps[depth + lag - 1];
+                                                        match atom.target {
+                                                            EffectTarget::Coordinate(c) => {
+                                                                step.changed.contains(&c)
+                                                            }
+                                                            EffectTarget::Readout => {
+                                                                step.readout_changed
+                                                            }
+                                                        }
+                                                    });
                                                 bits | (u64::from(present) << i)
                                             },
                                         ) & support;
@@ -443,7 +449,8 @@ fn incremental_panel() {
                                         previous = Some(assignment);
                                     }
                                 }
-                                let opportunities = sources * (hi - lo) * support.count_ones() as usize;
+                                let opportunities =
+                                    sources * (hi - lo) * support.count_ones() as usize;
                                 let separate = || independent(&index, &derivatives, lo, hi);
                                 let shared = || {
                                     let mut result = shared_first(&index, &anf, lo, hi);
@@ -451,12 +458,15 @@ fn incremental_panel() {
                                     result
                                 };
                                 let incremental = || {
-                                    let result = index.temporal_differentials_incremental(&anf, lo, hi).unwrap();
+                                    let result = index
+                                        .temporal_differentials_incremental(&anf, lo, hi)
+                                        .unwrap();
                                     let mut output = sensitivity_summaries(n, result.sensitivities);
                                     output.extend(summaries(n, result.hessians));
                                     output
                                 };
-                                let backends: [&dyn Fn() -> Results; 3] = [&separate, &shared, &incremental];
+                                let backends: [&dyn Fn() -> Results; 3] =
+                                    [&separate, &shared, &incremental];
                                 for backend in backends {
                                     assert_eq!(backend(), expected);
                                 }
