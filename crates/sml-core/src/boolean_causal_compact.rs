@@ -1179,7 +1179,52 @@ fn admit_hessian(monomials: &[u64], sources: usize) -> Result<(), CompactError> 
     Ok(())
 }
 
+// Compact structural pair layout, compiled once per admitted query.
+// A pair can occur in a mixed derivative iff some canonical monomial
+// contains both variables. Contextual cancellation is handled later.
+struct HessianLayout {
+    slots: Vec<u16>,
+    coordinates: Vec<(usize, usize)>,
+}
+
+impl HessianLayout {
+    fn new(atom_count: usize, monomials: &[u64]) -> Self {
+        let mut slots = vec![u16::MAX; pair_count(atom_count)];
+        for &term in monomials {
+            let mut first_bits = term;
+            while first_bits != 0 {
+                let first = first_bits.trailing_zeros() as usize;
+                first_bits &= first_bits - 1;
+                let mut second_bits = first_bits;
+                while second_bits != 0 {
+                    let second = second_bits.trailing_zeros() as usize;
+                    second_bits &= second_bits - 1;
+                    slots[pair_offset(first, second)] = 0;
+                }
+            }
+        }
+        let mut coordinates = Vec::new();
+        for second in 1..atom_count {
+            for first in 0..second {
+                let slot = &mut slots[pair_offset(first, second)];
+                if *slot != u16::MAX {
+                    *slot = u16::try_from(coordinates.len()).expect("bounded pair count");
+                    coordinates.push((first, second));
+                }
+            }
+        }
+        Self { slots, coordinates }
+    }
+
+    fn slot(&self, pair: usize) -> usize {
+        let slot = self.slots[pair];
+        debug_assert_ne!(slot, u16::MAX);
+        usize::from(slot)
+    }
+}
+
 struct HessianScratch {
+    layout: HessianLayout,
     atoms: Vec<[u64; DEPTH_WORDS]>,
     prefix: Vec<[u64; DEPTH_WORDS]>,
     suffix: Vec<[u64; DEPTH_WORDS]>,
@@ -1187,12 +1232,15 @@ struct HessianScratch {
 }
 
 impl HessianScratch {
-    fn new(atom_count: usize) -> Self {
+    fn new(atom_count: usize, monomials: &[u64]) -> Self {
+        let layout = HessianLayout::new(atom_count, monomials);
+        let pairs = vec![[0; DEPTH_WORDS]; layout.coordinates.len()];
         Self {
+            layout,
             atoms: vec![[0; DEPTH_WORDS]; atom_count],
             prefix: vec![[0; DEPTH_WORDS]; atom_count + 1],
             suffix: vec![[0; DEPTH_WORDS]; atom_count + 1],
-            pairs: vec![[0; DEPTH_WORDS]; pair_count(atom_count)],
+            pairs,
         }
     }
 
@@ -1204,7 +1252,7 @@ impl HessianScratch {
     ) {
         self.pairs.fill([0; DEPTH_WORDS]);
         for &pair in constant_pairs {
-            self.pairs[pair] = window;
+            self.pairs[self.layout.slot(pair)] = window;
         }
         for &monomial in higher_terms {
             debug_assert!(monomial.count_ones() >= 3);
@@ -1229,7 +1277,7 @@ impl HessianScratch {
             for (k, &first) in ids[..count].iter().enumerate() {
                 let mut middle = self.prefix[k];
                 for (l, &second) in ids[..count].iter().enumerate().skip(k + 1) {
-                    let pair = &mut self.pairs[pair_offset(first, second)];
+                    let pair = &mut self.pairs[self.layout.slot(pair_offset(first, second))];
                     for (w, word) in middle.iter_mut().enumerate() {
                         pair[w] ^= *word & self.suffix[l + 1][w];
                         *word &= self.atoms[second][w];
@@ -1241,18 +1289,15 @@ impl HessianScratch {
 
     fn summarize(&self, source: usize) -> TemporalHessian {
         let mut interactions = Vec::new();
-        for second in 1..self.atoms.len() {
-            for first in 0..second {
-                if let Some(hit) = summarize_depths(source, &self.pairs[pair_offset(first, second)])
-                {
-                    interactions.push(TemporalInteraction {
-                        first_atom: first,
-                        second_atom: second,
-                        changed_steps: hit.changed_steps,
-                        first_depth: hit.first_depth,
-                        last_depth: hit.last_depth,
-                    });
-                }
+        for (&(first, second), mask) in self.layout.coordinates.iter().zip(&self.pairs) {
+            if let Some(hit) = summarize_depths(source, mask) {
+                interactions.push(TemporalInteraction {
+                    first_atom: first,
+                    second_atom: second,
+                    changed_steps: hit.changed_steps,
+                    first_depth: hit.first_depth,
+                    last_depth: hit.last_depth,
+                });
             }
         }
         TemporalHessian {
@@ -1668,7 +1713,7 @@ impl SourceIndex<'_> {
                 }
             }
         }
-        let mut scratch = HessianScratch::new(anf.atoms.len());
+        let mut scratch = HessianScratch::new(anf.atoms.len(), &anf.monomials);
         let mut window = [0_u64; DEPTH_WORDS];
         mark_depths(&mut window, lo, hi);
         let mut profiles = Vec::with_capacity(sources);
@@ -5161,6 +5206,112 @@ mod tests {
                     last_depth: 65,
                 }
             );
+        }
+    }
+
+    #[test]
+    fn sparse_hessian_layout_matches_canonical_derivative_support() {
+        let monomials = [
+            0,
+            1,
+            (1_u64 << 0) | (1_u64 << 31),
+            (1_u64 << 0) | (1_u64 << 31) | (1_u64 << 63),
+            (1_u64 << 1) | (1_u64 << 62),
+        ];
+        let scratch = HessianScratch::new(64, &monomials);
+        assert_eq!(scratch.pairs.len(), 4);
+        assert_eq!(
+            scratch.layout.coordinates,
+            vec![(0, 31), (1, 62), (0, 63), (31, 63)]
+        );
+        assert_eq!(scratch.layout.slots.len(), 2016);
+        for second in 1..64 {
+            for first in 0..second {
+                let mask = (1_u64 << first) | (1_u64 << second);
+                let present = monomials.iter().any(|term| term & mask == mask);
+                let slot = scratch.layout.slots[pair_offset(first, second)];
+                assert_eq!(slot != u16::MAX, present);
+                if present {
+                    assert_eq!(
+                        scratch.layout.coordinates[usize::from(slot)],
+                        (first, second)
+                    );
+                }
+            }
+        }
+        let dense = HessianScratch::new(64, &[u64::MAX]);
+        assert_eq!(dense.pairs.len(), 2016);
+        assert_eq!(dense.layout.slot(2015), 2015);
+        let empty = HessianScratch::new(0, &[0]);
+        assert!(empty.pairs.is_empty());
+    }
+
+    #[test]
+    fn sparse_hessian_high_atoms_preserve_exact_cancellation() {
+        use TemporalGate::{And, Literal, Xor};
+        let mut gates: Vec<_> = (0..64)
+            .map(|i| {
+                Literal(SignedEffect::Present(ElasticEffect {
+                    target: EffectTarget::Coordinate(i),
+                    min_lag: 0,
+                    max_lag: 0,
+                }))
+            })
+            .collect();
+        gates.extend([
+            And(0, 31),
+            And(64, 63),
+            Xor(64, 65),
+            And(1, 62),
+            Xor(66, 67),
+        ]);
+        let anf = TemporalAnf::compile(&TemporalCircuit::compile(&gates).unwrap()).unwrap();
+        assert_eq!(anf.atoms().len(), 64);
+        let mut original = report(64, 70, vec![0, 31]);
+        for step in &mut original.effects[0].steps {
+            if step.depth % 2 == 0 {
+                step.changed.push(63);
+            }
+        }
+        for encoded in [
+            CompactReport::encode(&original).unwrap(),
+            CompactReport::encode_adaptive(&original).unwrap(),
+        ] {
+            let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+            let profiles = index.temporal_hessians(&anf, 63, 66).unwrap();
+            assert_eq!(profiles.len(), 1);
+            let expected = vec![
+                TemporalInteraction {
+                    first_atom: 0,
+                    second_atom: 31,
+                    changed_steps: 2,
+                    first_depth: 63,
+                    last_depth: 65,
+                },
+                TemporalInteraction {
+                    first_atom: 1,
+                    second_atom: 62,
+                    changed_steps: 4,
+                    first_depth: 63,
+                    last_depth: 66,
+                },
+                TemporalInteraction {
+                    first_atom: 0,
+                    second_atom: 63,
+                    changed_steps: 4,
+                    first_depth: 63,
+                    last_depth: 66,
+                },
+                TemporalInteraction {
+                    first_atom: 31,
+                    second_atom: 63,
+                    changed_steps: 4,
+                    first_depth: 63,
+                    last_depth: 66,
+                },
+            ];
+            assert_eq!(profiles[0].interactions, expected);
+            assert_eq!(encoded.temporal_hessians(&anf, 63, 66).unwrap(), profiles);
         }
     }
 
