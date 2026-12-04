@@ -928,7 +928,130 @@ fn temporal_profile_panel() {
     }
 }
 
+// BCD-68: native outputs, matched trials, fixed disjoint holdout grid.
+// Time profiling independently: it is not free at dispatch time.
+fn work_calibration_panel() {
+    println!("split,atoms,family,horizon,sources,pattern,codec,window,repeat,first,profile_ns,bitset_ns,event_ns,report_bytes,anchors,gradient_words,hessian_factor_words,hessian_pair_words,hessian_summary_words,initial_terms,initial_factors,incidence_visits,affected_terms,affected_factors,pair_bound,row_observations");
+    for (split, widths, horizons) in [(0, [4, 8, 16], [16, 128]), (1, [6, 12, 24], [32, 96])] {
+        for n in widths {
+            for family in 0..3 {
+                let (anf, terms) = formula(n, family);
+                let mut queries: Vec<_> = (0..n).map(|i| vec![i]).collect();
+                queries.extend(pairs(n));
+                for horizon in horizons {
+                    for sources in [1, 8] {
+                        for pattern in 0..3 {
+                            let report = fixture(horizon, sources, pattern);
+                            for (codec, encoded) in [
+                                (1, CompactReport::encode(&report).unwrap()),
+                                (2, CompactReport::encode_adaptive(&report).unwrap()),
+                            ] {
+                                let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+                                for (window, lo, hi) in
+                                    [(0, 1, horizon - 3), (1, horizon - 6, horizon - 3)]
+                                {
+                                    let profile =
+                                        || index.temporal_work_model(&anf, lo, hi).unwrap();
+                                    let bitset = || {
+                                        (
+                                            index.temporal_sensitivities(&anf, lo, hi).unwrap(),
+                                            index.temporal_hessians(&anf, lo, hi).unwrap(),
+                                        )
+                                    };
+                                    let event = || {
+                                        let result = index
+                                            .temporal_differentials_pair_transitions(&anf, lo, hi)
+                                            .unwrap();
+                                        (result.sensitivities, result.hessians)
+                                    };
+                                    let model = profile();
+                                    let expected = bitset();
+                                    assert_eq!(event(), expected);
+                                    let mut hits = sensitivity_summaries(n, expected.0.clone());
+                                    hits.extend(summaries(n, expected.1.clone()));
+                                    assert_eq!(
+                                        hits,
+                                        oracle(&report, &anf, &terms, &queries, lo, hi)
+                                    );
+                                    let mut features = [0_u64; 12];
+                                    for w in &model.sources {
+                                        for (total, value) in features.iter_mut().zip([
+                                            w.anchors as u64,
+                                            w.bitset_gradient_factor_words,
+                                            w.bitset_hessian_factor_words,
+                                            w.bitset_hessian_pair_words,
+                                            w.bitset_hessian_summary_words,
+                                            w.incremental_initial_terms,
+                                            w.incremental_initial_factors,
+                                            w.incremental_incidence_visits,
+                                            w.incremental_affected_terms,
+                                            w.incremental_affected_factors,
+                                            w.incremental_pair_toggle_bound,
+                                            w.incremental_row_observations,
+                                        ]) {
+                                            *total += value;
+                                        }
+                                    }
+                                    let feature_csv = features
+                                        .iter()
+                                        .map(u64::to_string)
+                                        .collect::<Vec<_>>()
+                                        .join(",");
+                                    for (repeat, order) in [
+                                        [0, 1, 2],
+                                        [1, 2, 0],
+                                        [2, 0, 1],
+                                        [0, 2, 1],
+                                        [1, 0, 2],
+                                        [2, 1, 0],
+                                    ]
+                                    .into_iter()
+                                    .enumerate()
+                                    {
+                                        let mut ns = [0; 3];
+                                        for arm in order {
+                                            match arm {
+                                                0 => {
+                                                    let (t, result) = timed(profile);
+                                                    ns[0] = t;
+                                                    assert_eq!(result, model);
+                                                }
+                                                1 => {
+                                                    let (t, result) = timed(bitset);
+                                                    ns[1] = t;
+                                                    assert_eq!(result, expected);
+                                                }
+                                                _ => {
+                                                    let (t, result) = timed(event);
+                                                    ns[2] = t;
+                                                    assert_eq!(result, expected);
+                                                }
+                                            }
+                                        }
+                                        println!(
+                                            "{split},{n},{family},{horizon},{sources},{pattern},{codec},{window},{repeat},{},{},{},{},{},{feature_csv}",
+                                            order[0],
+                                            ns[0],
+                                            ns[1],
+                                            ns[2],
+                                            encoded.as_bytes().len()
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--work-calibration") {
+        work_calibration_panel();
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("--temporal-profile") {
         temporal_profile_panel();
         return;
