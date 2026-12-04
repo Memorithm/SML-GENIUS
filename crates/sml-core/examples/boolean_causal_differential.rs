@@ -1,7 +1,7 @@
 //! BCD-45: matched warm-index differential queries versus shared kernels.
 use sml_core::boolean_causal_compact::{
-    CompactReport, EffectTarget, ElasticEffect, InverseIndex, SignedEffect, SourceHit,
-    TemporalAnf, TemporalCircuit, TemporalGate,
+    CompactReport, EffectTarget, ElasticEffect, InverseIndex, SignedEffect, SourceHit, TemporalAnf,
+    TemporalCircuit, TemporalGate,
 };
 use sml_core::boolean_causal_intervention::{InterventionReport, SourceEffect, StepEffect};
 use std::hint::black_box;
@@ -158,16 +158,19 @@ fn oracle(
     for effect in &report.effects {
         let assignments: Vec<_> = (lo..=hi)
             .map(|depth| {
-                anf.atoms().iter().enumerate().fold(0_u64, |bits, (i, atom)| {
-                    let present = (atom.min_lag..=atom.max_lag).any(|lag| {
-                        let step = &effect.steps[depth + lag - 1];
-                        match atom.target {
-                            EffectTarget::Coordinate(j) => step.changed.contains(&j),
-                            EffectTarget::Readout => step.readout_changed,
-                        }
-                    });
-                    bits | (u64::from(present) << i)
-                })
+                anf.atoms()
+                    .iter()
+                    .enumerate()
+                    .fold(0_u64, |bits, (i, atom)| {
+                        let present = (atom.min_lag..=atom.max_lag).any(|lag| {
+                            let step = &effect.steps[depth + lag - 1];
+                            match atom.target {
+                                EffectTarget::Coordinate(j) => step.changed.contains(&j),
+                                EffectTarget::Readout => step.readout_changed,
+                            }
+                        });
+                        bits | (u64::from(present) << i)
+                    })
             })
             .collect();
         for (query, hits) in queries.iter().zip(&mut results) {
@@ -226,10 +229,9 @@ fn main() {
                             (2, CompactReport::encode_adaptive(&report).unwrap()),
                         ] {
                             let index = InverseIndex::new(compact.as_bytes()).unwrap();
-                            for (window, lo, hi) in [
-                                (0, 1, horizon - 3),
-                                (1, horizon - 6, horizon - 3),
-                            ] {
+                            for (window, lo, hi) in
+                                [(0, 1, horizon - 3), (1, horizon - 6, horizon - 3)]
+                            {
                                 for order in [1, 2] {
                                     let queries = if order == 1 {
                                         (0..n).map(|i| vec![i]).collect()
@@ -264,7 +266,11 @@ fn main() {
                                         };
                                         assert_eq!(ar, expected);
                                         assert_eq!(br, expected);
-                                        let first = if repeat % 2 == 0 { "independent" } else { "shared" };
+                                        let first = if repeat % 2 == 0 {
+                                            "independent"
+                                        } else {
+                                            "shared"
+                                        };
                                         println!("{n},{horizon},{sources},{pattern},{family},{codec},{window},{order},{repeat},{first},{a},{b},{},{hits},{}",
                                             queries.len(), compact.as_bytes().len());
                                     }
