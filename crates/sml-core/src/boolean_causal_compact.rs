@@ -1216,8 +1216,7 @@ impl HessianScratch {
             }
             self.suffix[count] = window;
             for (k, &i) in ids[..count].iter().enumerate().rev() {
-                self.suffix[k] =
-                    core::array::from_fn(|w| self.atoms[i][w] & self.suffix[k + 1][w]);
+                self.suffix[k] = core::array::from_fn(|w| self.atoms[i][w] & self.suffix[k + 1][w]);
             }
             // The product for D_i D_j excludes both chosen factors.
             // Prefix and suffix are shared; extend the middle incrementally.
