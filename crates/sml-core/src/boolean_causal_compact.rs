@@ -1898,8 +1898,15 @@ mod tests {
             target: Coordinate(2),
             lag: 0,
         };
-        let queries: &[&[LaggedEffect]] =
-            &[&[a, b], &[b, a], &[a, b, r], &[a, c], &[a, a], &[a, sync], &[r]];
+        let queries: &[&[LaggedEffect]] = &[
+            &[a, b],
+            &[b, a],
+            &[a, b, r],
+            &[a, c],
+            &[a, a],
+            &[a, sync],
+            &[r],
+        ];
         for encoded in [
             CompactReport::encode(&original).unwrap(),
             CompactReport::encode_adaptive(&original).unwrap(),
@@ -1962,10 +1969,7 @@ mod tests {
                 index.sources_for_motif(&[a, b], 1, horizon),
                 Err(CompactError::Step)
             );
-            assert_eq!(
-                index.sources_for_motif(&[], 1, 1),
-                Err(CompactError::Step)
-            );
+            assert_eq!(index.sources_for_motif(&[], 1, 1), Err(CompactError::Step));
             let invalid_term = LaggedEffect {
                 target: Coordinate(1),
                 lag: usize::MAX,
@@ -1976,9 +1980,7 @@ mod tests {
             );
             let mut invalid = encoded.as_bytes().to_vec();
             invalid.push(0);
-            assert!(
-                CompactReport::sources_for_motif_bytes(&invalid, &[a, b], 1, 1).is_err()
-            );
+            assert!(CompactReport::sources_for_motif_bytes(&invalid, &[a, b], 1, 1).is_err());
         }
     }
 
