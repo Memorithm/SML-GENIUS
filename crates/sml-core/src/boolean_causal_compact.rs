@@ -1013,6 +1013,52 @@ impl TemporalAnf {
         self.monomials.iter().fold(0, |mask, term| mask | term)
     }
 
+    /// Exact mixed Boolean derivative with respect to distinct atom indices.
+    /// The empty set is the identity. Repeated indices are rejected:
+    /// applying the same derivative twice is not a mixed set derivative.
+    /// Original atoms are retained so report validation cannot be bypassed.
+    pub fn derivative(&self, indices: &[usize]) -> Result<Self, CompactError> {
+        let mut mask = 0_u64;
+        for &i in indices {
+            if i >= self.atoms.len() {
+                return Err(CompactError::Step);
+            }
+            let bit = 1_u64 << i;
+            if mask & bit != 0 {
+                return Err(CompactError::Step);
+            }
+            mask |= bit;
+        }
+        let monomials = self
+            .monomials
+            .iter()
+            .copied()
+            .filter(|&term| term & mask == mask)
+            .map(|term| term & !mask)
+            .collect();
+        Ok(Self {
+            atoms: self.atoms.clone(),
+            monomials,
+        })
+    }
+
+    /// Evaluate the polynomial on an abstract atom assignment.
+    /// This does not claim that every assignment is reachable in SML.
+    pub fn evaluate_assignment(&self, assignment: u64) -> Result<bool, CompactError> {
+        if self.atoms.len() < 64 && assignment >> self.atoms.len() != 0 {
+            return Err(CompactError::Step);
+        }
+        Ok(self
+            .monomials
+            .iter()
+            .fold(false, |value, &term| value ^ (assignment & term == term)))
+    }
+
+    /// Maximum degree of a nonzero monomial; the zero polynomial has no degree.
+    pub fn degree(&self) -> Option<u32> {
+        self.monomials.iter().map(|term| term.count_ones()).max()
+    }
+
     fn validate(&self, header: ReportHeader, lo: usize, hi: usize) -> Result<(), CompactError> {
         validate_query(header, EffectTarget::Readout, lo, hi)?;
         if !self.atoms.is_empty() {
@@ -4024,6 +4070,233 @@ mod tests {
             anf_toggle(&mut Polynomial::new(), 0, &mut remaining),
             Err(CompactError::Budget)
         );
+    }
+
+    // Independent scalar truth-table oracle: do not use ANF evaluation.
+    fn oracle_assignment(
+        input: &[TemporalGate],
+        atoms: &[ElasticEffect],
+        assignment: u64,
+    ) -> bool {
+        let mut values: Vec<bool> = Vec::with_capacity(input.len());
+        for &gate in input {
+            let value = match gate {
+                TemporalGate::Constant(value) => value,
+                TemporalGate::Literal(signed) => {
+                    let i = atoms.iter().position(|a| *a == signed.effect()).unwrap();
+                    let value = assignment & (1_u64 << i) != 0;
+                    match signed {
+                        SignedEffect::Present(_) => value,
+                        SignedEffect::Absent(_) => !value,
+                    }
+                }
+                TemporalGate::Not(a) => !values[a],
+                TemporalGate::And(a, b) => values[a] && values[b],
+                TemporalGate::Or(a, b) => values[a] || values[b],
+                TemporalGate::Xor(a, b) => values[a] ^ values[b],
+            };
+            values.push(value);
+        }
+        *values.last().unwrap()
+    }
+
+    fn oracle_mixed_derivative(
+        input: &[TemporalGate],
+        atoms: &[ElasticEffect],
+        assignment: u64,
+        mask: u64,
+    ) -> bool {
+        let mut value = false;
+        let mut subset = mask;
+        loop {
+            value ^= oracle_assignment(input, atoms, assignment ^ subset);
+            if subset == 0 {
+                return value;
+            }
+            subset = (subset - 1) & mask;
+        }
+    }
+
+    #[test]
+    fn temporal_derivatives_match_all_mixed_truth_table_differences() {
+        use TemporalGate::{And, Literal, Not, Or, Xor};
+        let literal = |i| {
+            Literal(SignedEffect::Present(ElasticEffect {
+                target: EffectTarget::Coordinate(i),
+                min_lag: 0,
+                max_lag: 0,
+            }))
+        };
+        let a = literal(0);
+        let b = literal(1);
+        let c = literal(2);
+        let d = literal(3);
+        let inputs: &[&[TemporalGate]] = &[
+            &[a, b, c, d, And(0, 1), And(2, 3), Xor(4, 5)],
+            &[a, b, c, d, Or(0, 1), Not(2), And(4, 5), Xor(6, 3)],
+            &[a, b, c, d, And(0, 1), And(4, 2), And(5, 3)],
+            &[a, b, c, d, Xor(0, 0), And(4, 1)],
+        ];
+        for &input in inputs {
+            let anf = TemporalAnf::compile(&TemporalCircuit::compile(input).unwrap()).unwrap();
+            assert_eq!(anf.atoms().len(), 4);
+            for mask in 0_u64..16 {
+                let indices: Vec<_> = (0..4).filter(|&i| mask & (1 << i) != 0).collect();
+                let derivative = anf.derivative(&indices).unwrap();
+                assert_eq!(derivative.atoms(), anf.atoms());
+                assert_eq!(derivative.support() & mask, 0);
+                for assignment in 0..16 {
+                    assert_eq!(
+                        derivative.evaluate_assignment(assignment).unwrap(),
+                        oracle_mixed_derivative(input, anf.atoms(), assignment, mask)
+                    );
+                }
+                let mut reversed = indices;
+                reversed.reverse();
+                assert_eq!(anf.derivative(&reversed).unwrap(), derivative);
+            }
+            for i in 0..4 {
+                let derivative = anf.derivative(&[i]).unwrap();
+                assert_eq!(
+                    derivative.monomials().is_empty(),
+                    anf.support() & (1 << i) == 0
+                );
+                assert!(derivative.derivative(&[i]).unwrap().monomials().is_empty());
+            }
+            assert_eq!(anf.derivative(&[0, 0]), Err(CompactError::Step));
+            assert_eq!(anf.derivative(&[4]), Err(CompactError::Step));
+            assert_eq!(anf.derivative(&[usize::MAX]), Err(CompactError::Step));
+            assert_eq!(anf.evaluate_assignment(16), Err(CompactError::Step));
+        }
+        let anf = TemporalAnf::compile(&TemporalCircuit::compile(inputs[2]).unwrap()).unwrap();
+        assert_eq!(anf.degree(), Some(4));
+        assert_eq!(anf.derivative(&[0, 1]).unwrap().degree(), Some(2));
+        let full = anf.derivative(&[0, 1, 2, 3]).unwrap();
+        assert_eq!(full.monomials(), &[0]);
+        assert_eq!(full.degree(), Some(0));
+        assert_eq!(full.derivative(&[0]).unwrap().degree(), None);
+    }
+
+    #[test]
+    fn temporal_derivative_queries_match_scalar_differences_on_observed_windows() {
+        use EffectTarget::{Coordinate, Readout};
+        use SignedEffect::{Absent, Present};
+        use TemporalGate::{And, Literal, Not, Or, Xor};
+        let horizon = 70;
+        let mut original = report(65, horizon, vec![]);
+        original.effects.clear();
+        for source in [64, 63, 0] {
+            original.effects.push(SourceEffect {
+                source,
+                steps: (1..=horizon)
+                    .map(|depth| StepEffect {
+                        depth,
+                        changed: (0..65)
+                            .filter(|&i| (depth + source) & (1 << (i % 4)) != 0)
+                            .collect(),
+                        readout_changed: (depth + source) % 3 == 0,
+                    })
+                    .collect(),
+            });
+        }
+        original.gate_evaluations = 4 * horizon as u64 * 66;
+        let a = ElasticEffect {
+            target: Coordinate(1),
+            min_lag: 0,
+            max_lag: 0,
+        };
+        let b = ElasticEffect {
+            target: Coordinate(2),
+            min_lag: 1,
+            max_lag: 2,
+        };
+        let r = ElasticEffect {
+            target: Readout,
+            min_lag: 0,
+            max_lag: 1,
+        };
+        let input = [
+            Literal(Present(a)),
+            Literal(Present(b)),
+            Literal(Absent(r)),
+            Or(0, 1),
+            And(3, 2),
+            Not(0),
+            Xor(4, 5),
+        ];
+        let anf = TemporalAnf::compile(&TemporalCircuit::compile(&input).unwrap()).unwrap();
+        for encoded in [
+            CompactReport::encode(&original).unwrap(),
+            CompactReport::encode_adaptive(&original).unwrap(),
+        ] {
+            let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+            for mask in 0_u64..8 {
+                let indices: Vec<_> = (0..3).filter(|&i| mask & (1 << i) != 0).collect();
+                let derivative = anf.derivative(&indices).unwrap();
+                for (lo, hi) in [(1, 1), (1, 16), (1, 68), (63, 65), (65, 68)] {
+                    let mut expected = Vec::new();
+                    for effect in &original.effects {
+                        let anchors: Vec<_> = (lo..=hi)
+                            .filter(|&depth| {
+                                let mut assignment = 0;
+                                for (i, &atom) in anf.atoms().iter().enumerate() {
+                                    if oracle_signed(&effect.steps, depth, Present(atom)) {
+                                        assignment |= 1_u64 << i;
+                                    }
+                                }
+                                oracle_mixed_derivative(&input, anf.atoms(), assignment, mask)
+                            })
+                            .collect();
+                        if let Some(&first) = anchors.first() {
+                            expected.push(SourceHit {
+                                source: effect.source,
+                                changed_steps: anchors.len(),
+                                first_depth: first,
+                                last_depth: *anchors.last().unwrap(),
+                            });
+                        }
+                    }
+                    expected.sort_by_key(|hit| hit.source);
+                    assert_eq!(
+                        encoded.sources_for_anf(&derivative, lo, hi).unwrap(),
+                        expected
+                    );
+                    assert_eq!(
+                        index.sources_for_anf(&derivative, lo, hi).unwrap(),
+                        expected
+                    );
+                }
+            }
+            let canceled = anf.derivative(&[0, 1, 2]).unwrap();
+            assert_eq!(
+                index.sources_for_anf(&canceled, 1, horizon),
+                Err(CompactError::Step)
+            );
+            let mut invalid = encoded.as_bytes().to_vec();
+            invalid.push(0);
+            assert!(CompactReport::sources_for_anf_bytes(&invalid, &canceled, 1, 1).is_err());
+        }
+    }
+
+    #[test]
+    fn temporal_derivative_supports_atom_bit_63() {
+        use TemporalGate::{And, Literal};
+        let mut gates: Vec<_> = (0..64)
+            .map(|i| {
+                Literal(SignedEffect::Present(ElasticEffect {
+                    target: EffectTarget::Coordinate(i),
+                    min_lag: 0,
+                    max_lag: 0,
+                }))
+            })
+            .collect();
+        gates.push(And(0, 63));
+        let anf = TemporalAnf::compile(&TemporalCircuit::compile(&gates).unwrap()).unwrap();
+        assert_eq!(anf.support(), 1 | (1_u64 << 63));
+        assert_eq!(anf.derivative(&[63]).unwrap().monomials(), &[1]);
+        assert_eq!(anf.derivative(&[0, 63]).unwrap().monomials(), &[0]);
+        assert!(anf.evaluate_assignment(u64::MAX).unwrap());
+        assert_eq!(anf.derivative(&[64]), Err(CompactError::Step));
     }
 
     #[test]
