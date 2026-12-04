@@ -20,6 +20,7 @@ on:
       - 'crates/sml-core/examples/boolean_causal_streaming.rs'
       - 'crates/sml-core/examples/boolean_causal_adaptive.rs'
       - 'crates/sml-core/examples/boolean_causal_selective.rs'
+      - 'crates/sml-core/examples/boolean_causal_indexed.rs'
       - '.github/workflows/sml-bcd-qualification.yml'
 
 permissions:
