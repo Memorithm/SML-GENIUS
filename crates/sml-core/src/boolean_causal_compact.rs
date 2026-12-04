@@ -748,6 +748,13 @@ pub enum EffectTarget {
     Readout,
 }
 
+/// An effect observed at anchor depth plus a nonnegative cycle offset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LaggedEffect {
+    pub target: EffectTarget,
+    pub lag: usize,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SourceHit {
     pub source: usize,
@@ -784,6 +791,94 @@ fn validate_joint_query(
         validate_query(header, target, lo, hi)?;
     }
     Ok(())
+}
+
+const DEPTH_WORDS: usize = MAX_HORIZON.div_ceil(64);
+
+fn validate_motif(
+    header: ReportHeader,
+    terms: &[LaggedEffect],
+    lo: usize,
+    hi: usize,
+) -> Result<(), CompactError> {
+    if terms.is_empty() {
+        return Err(CompactError::Step);
+    }
+    for term in terms {
+        validate_query(header, term.target, lo, hi)?;
+        if term.lag > header.horizon - hi {
+            return Err(CompactError::Step);
+        }
+    }
+    Ok(())
+}
+
+// Set inclusive one-based anchor depths. All callers clip to a
+// validated horizon; neither shift can reach 64.
+fn mark_depths(words: &mut [u64; DEPTH_WORDS], start: usize, end: usize) {
+    let first = (start - 1) / 64;
+    let last = (end - 1) / 64;
+    let left = u64::MAX << ((start - 1) % 64);
+    let right = u64::MAX >> (63 - (end - 1) % 64);
+    if first == last {
+        words[first] |= left & right;
+    } else {
+        words[first] |= left;
+        words[first + 1..last].fill(u64::MAX);
+        words[last] |= right;
+    }
+}
+
+impl SourceIndex<'_> {
+    // Requires a present source and validated motif. Reuse two fixed
+    // horizon bitsets; no expanded report or per-term table is retained.
+    fn motif_hit(
+        &self,
+        source: usize,
+        terms: &[LaggedEffect],
+        lo: usize,
+        hi: usize,
+    ) -> Result<Option<SourceHit>, CompactError> {
+        let bytes = &self.bytes[self.starts[source] as usize..self.ends[source] as usize];
+        let mut anchors = [0_u64; DEPTH_WORDS];
+        mark_depths(&mut anchors, lo, hi);
+        for term in terms {
+            let mut matching = [0_u64; DEPTH_WORDS];
+            let mut reader = Reader { bytes, at: 0 };
+            let first = lo + term.lag;
+            let last = hi + term.lag;
+            walk_window(&mut reader, self.header, source, 1, last, |run| {
+                let start = first.max(run.depth);
+                let end = last.min(run.depth + run.len - 1);
+                if start <= end && run.has_effect(term.target) {
+                    mark_depths(&mut matching, start - term.lag, end - term.lag);
+                }
+            })?;
+            for (word, mask) in anchors.iter_mut().zip(matching) {
+                *word &= mask;
+            }
+            if anchors.iter().all(|&word| word == 0) {
+                return Ok(None);
+            }
+        }
+        let mut hit = None;
+        for (i, &word) in anchors.iter().enumerate() {
+            if word == 0 {
+                continue;
+            }
+            let first = i * 64 + word.trailing_zeros() as usize + 1;
+            let last = i * 64 + 64 - word.leading_zeros() as usize;
+            let entry = hit.get_or_insert(SourceHit {
+                source,
+                changed_steps: 0,
+                first_depth: first,
+                last_depth: first,
+            });
+            entry.changed_steps += word.count_ones() as usize;
+            entry.last_depth = last;
+        }
+        Ok(hit)
+    }
 }
 
 impl RunView<'_> {
@@ -882,6 +977,40 @@ impl CompactReport {
             run.accumulate_joint_hit(targets, lo, hi, &mut hits[run.source]);
         })?;
         Ok(hits.into_iter().flatten().collect())
+    }
+}
+
+impl CompactReport {
+    /// Exact lagged motif search over every present source.
+    /// Returned depths/counts refer to anchors, not shifted observations.
+    /// The entire shifted window must fit in the report.
+    pub fn sources_for_motif(
+        &self,
+        terms: &[LaggedEffect],
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<SourceHit>, CompactError> {
+        Self::sources_for_motif_bytes(&self.bytes, terms, lo, hi)
+    }
+
+    /// Validate the complete report before searching without inverse membership.
+    pub fn sources_for_motif_bytes(
+        bytes: &[u8],
+        terms: &[LaggedEffect],
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<SourceHit>, CompactError> {
+        let index = SourceIndex::new(bytes)?;
+        validate_motif(index.header, terms, lo, hi)?;
+        let mut hits = Vec::new();
+        for source in 0..index.width() {
+            if index.source_bytes(source).is_some() {
+                if let Some(hit) = index.motif_hit(source, terms, lo, hi)? {
+                    hits.push(hit);
+                }
+            }
+        }
+        Ok(hits)
     }
 }
 
@@ -1013,6 +1142,38 @@ impl<'a> InverseIndex<'a> {
                     run.accumulate_joint_hit(targets, lo, hi, &mut hit);
                 })?;
                 if let Some(hit) = hit {
+                    hits.push(hit);
+                }
+            }
+        }
+        Ok(hits)
+    }
+}
+
+impl InverseIndex<'_> {
+    /// Whole-horizon membership is only a prefilter. Shift each term to
+    /// the common anchor axis and intersect exact matching depth bitsets.
+    /// No new persistent tables are required.
+    pub fn sources_for_motif(
+        &self,
+        terms: &[LaggedEffect],
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<SourceHit>, CompactError> {
+        validate_motif(self.source.header, terms, lo, hi)?;
+        let mut candidates = *self.membership(terms[0].target);
+        for term in &terms[1..] {
+            for (word, mask) in candidates.iter_mut().zip(self.membership(term.target)) {
+                *word &= *mask;
+            }
+        }
+        let mut hits = Vec::new();
+        for (word, membership) in candidates.into_iter().enumerate() {
+            let mut bits = membership;
+            while bits != 0 {
+                let source = word * 64 + bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                if let Some(hit) = self.source.motif_hit(source, terms, lo, hi)? {
                     hits.push(hit);
                 }
             }
@@ -1688,6 +1849,161 @@ mod tests {
                 CompactReport::sources_for_all_bytes(&invalid, queries[0], 1, horizon).is_err()
             );
         }
+    }
+
+    #[test]
+    fn lagged_motif_matches_full_oracle_at_depth_and_lane_boundaries() {
+        use EffectTarget::{Coordinate, Readout};
+        let horizon = 130;
+        let mut original = report(256, horizon, vec![]);
+        original.effects.clear();
+        for source in [255, 64, 63, 0] {
+            original.effects.push(SourceEffect {
+                source,
+                steps: (1..=horizon)
+                    .map(|depth| StepEffect {
+                        depth,
+                        changed: match (source, depth) {
+                            (0, 1..=64) => vec![1],
+                            (0, _) => vec![2],
+                            (63, 1..=64) => vec![2],
+                            (63, _) => vec![1],
+                            (64, 60..=68) => (0..256).collect(),
+                            (255, _) => vec![1, 2],
+                            _ => vec![],
+                        },
+                        readout_changed: depth % 3 == 0 && source != 255,
+                    })
+                    .collect(),
+            });
+        }
+        original.gate_evaluations = 5 * horizon as u64 * 257;
+        let a = LaggedEffect {
+            target: Coordinate(1),
+            lag: 0,
+        };
+        let b = LaggedEffect {
+            target: Coordinate(2),
+            lag: 1,
+        };
+        let r = LaggedEffect {
+            target: Readout,
+            lag: 2,
+        };
+        let c = LaggedEffect {
+            target: Coordinate(255),
+            lag: 64,
+        };
+        let sync = LaggedEffect {
+            target: Coordinate(2),
+            lag: 0,
+        };
+        let queries: &[&[LaggedEffect]] =
+            &[&[a, b], &[b, a], &[a, b, r], &[a, c], &[a, a], &[a, sync], &[r]];
+        for encoded in [
+            CompactReport::encode(&original).unwrap(),
+            CompactReport::encode_adaptive(&original).unwrap(),
+        ] {
+            let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+            assert_eq!(index.index_bytes(), 10272);
+            let hits = index.sources_for_motif(&[a, b], 64, 64).unwrap();
+            assert_eq!(
+                hits.iter().map(|hit| hit.source).collect::<Vec<_>>(),
+                vec![0, 64, 255]
+            );
+            for &terms in queries {
+                let max_lag = terms.iter().map(|term| term.lag).max().unwrap();
+                for (lo, hi) in [
+                    (1, 1),
+                    (1, 63),
+                    (1, horizon - max_lag),
+                    (63, 64),
+                    (64, 65),
+                    (65, 66),
+                    (66, 66),
+                    (127, 128),
+                    (129, 130),
+                ] {
+                    if hi > horizon - max_lag {
+                        continue;
+                    }
+                    let mut expected = Vec::new();
+                    for effect in &original.effects {
+                        let anchors: Vec<_> = (lo..=hi)
+                            .filter(|&depth| {
+                                terms.iter().all(|term| {
+                                    let step = &effect.steps[depth + term.lag - 1];
+                                    match term.target {
+                                        Coordinate(i) => step.changed.contains(&i),
+                                        Readout => step.readout_changed,
+                                    }
+                                })
+                            })
+                            .collect();
+                        if let Some(&first) = anchors.first() {
+                            expected.push(SourceHit {
+                                source: effect.source,
+                                changed_steps: anchors.len(),
+                                first_depth: first,
+                                last_depth: *anchors.last().unwrap(),
+                            });
+                        }
+                    }
+                    expected.sort_by_key(|hit| hit.source);
+                    assert_eq!(encoded.sources_for_motif(terms, lo, hi).unwrap(), expected);
+                    assert_eq!(index.sources_for_motif(terms, lo, hi).unwrap(), expected);
+                }
+            }
+            assert_eq!(
+                index.sources_for_motif(&[a, sync], 1, horizon),
+                index.sources_for_all(&[Coordinate(1), Coordinate(2)], 1, horizon)
+            );
+            assert_eq!(
+                index.sources_for_motif(&[a, b], 1, horizon),
+                Err(CompactError::Step)
+            );
+            assert_eq!(
+                index.sources_for_motif(&[], 1, 1),
+                Err(CompactError::Step)
+            );
+            let invalid_term = LaggedEffect {
+                target: Coordinate(1),
+                lag: usize::MAX,
+            };
+            assert_eq!(
+                index.sources_for_motif(&[invalid_term], 1, 1),
+                Err(CompactError::Step)
+            );
+            let mut invalid = encoded.as_bytes().to_vec();
+            invalid.push(0);
+            assert!(
+                CompactReport::sources_for_motif_bytes(&invalid, &[a, b], 1, 1).is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn lagged_motif_maximum_horizon_has_no_wraparound() {
+        let original = report(64, MAX_HORIZON, vec![63]);
+        let encoded = CompactReport::encode_adaptive(&original).unwrap();
+        let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+        let term = LaggedEffect {
+            target: EffectTarget::Coordinate(63),
+            lag: MAX_HORIZON - 1,
+        };
+        assert_eq!(
+            index.sources_for_motif(&[term], 1, 1).unwrap(),
+            vec![SourceHit {
+                source: 63,
+                changed_steps: 1,
+                first_depth: 1,
+                last_depth: 1,
+            }]
+        );
+        assert_eq!(
+            index.sources_for_motif(&[term], 1, 2),
+            Err(CompactError::Step)
+        );
     }
 
     #[test]
