@@ -50,3 +50,12 @@ The next step should be driven by measured allocation and timing
 evidence: reusable baseline storage or compact report assembly only
 with independent exactness qualification. Reuse in other synchronous
 Boolean engines requires separate tests.
+
+## Observed result
+
+Hosted run 47233366864, job 144705953216: 32 cases, 224 paired trials,
+complete parity and stable scratch capacity. Reuse won 20 and lost 12;
+paired median speedups 0.9757–1.2225. Ratio of summed case medians:
+Full 1.00328, Local 1.00165. Combined process RSS 3388 KiB. No strong
+aggregate timing benefit. 56 focused tests passed in job 144705953245;
+rustfmt corrections applied. Retain the opt-in workspace API.
