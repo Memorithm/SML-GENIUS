@@ -1311,6 +1311,96 @@ pub struct TemporalDifferentialRuns {
     pub hessians: Vec<TemporalHessian>,
 }
 
+/// Adaptive lossless gradient payload. Selection minimizes logical
+/// element bytes, excluding vector capacity and enum metadata.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TemporalGradientPayload {
+    Dense(Vec<u64>),
+    Runs(Vec<TemporalGradientRun>),
+}
+
+impl TemporalGradientPayload {
+    pub fn payload_bytes(&self) -> usize {
+        match self {
+            Self::Dense(values) => values.len() * core::mem::size_of::<u64>(),
+            Self::Runs(runs) => runs.len() * core::mem::size_of::<TemporalGradientRun>(),
+        }
+    }
+}
+
+/// One observed source, with an explicit anchor window and adaptive payload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TemporalSensitivityAdaptive {
+    pub source: usize,
+    pub lo: usize,
+    pub payload: TemporalGradientPayload,
+}
+
+/// Joint differential output with bounded logical gradient payload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TemporalDifferentialAdaptive {
+    pub sensitivities: Vec<TemporalSensitivityAdaptive>,
+    pub hessians: Vec<TemporalHessian>,
+}
+
+struct AdaptiveGradientOutput {
+    anchors: usize,
+    payload: TemporalGradientPayload,
+}
+
+impl GradientOutput for AdaptiveGradientOutput {
+    type Profile = TemporalSensitivityAdaptive;
+
+    fn for_anchors(anchors: usize) -> Self {
+        Self {
+            anchors,
+            payload: TemporalGradientPayload::Runs(Vec::new()),
+        }
+    }
+
+    fn append_interval(&mut self, offset: usize, end: usize, signature: u64) {
+        let TemporalGradientPayload::Runs(runs) = &mut self.payload else {
+            if let TemporalGradientPayload::Dense(values) = &mut self.payload {
+                values.append_interval(offset, end, signature);
+            }
+            return;
+        };
+        if let Some(last) = runs.last_mut() {
+            if last.signature == signature {
+                last.len += end - offset;
+                return;
+            }
+        }
+        let next_bytes = (runs.len() + 1) * core::mem::size_of::<TemporalGradientRun>();
+        let dense_bytes = self.anchors * core::mem::size_of::<u64>();
+        // Run count is monotone. Once the threshold is crossed, no future
+        // interval can make runs strictly smaller than the dense payload.
+        // Ties prefer dense. Convert the prefix once, never oscillate.
+        if next_bytes >= dense_bytes {
+            let mut dense = Vec::with_capacity(self.anchors);
+            for run in runs.iter() {
+                dense.resize(dense.len() + run.len, run.signature);
+            }
+            debug_assert_eq!(dense.len(), offset);
+            dense.resize(end, signature);
+            self.payload = TemporalGradientPayload::Dense(dense);
+        } else {
+            runs.push(TemporalGradientRun {
+                len: end - offset,
+                signature,
+            });
+        }
+    }
+
+    fn finish(self, source: usize, lo: usize) -> Self::Profile {
+        TemporalSensitivityAdaptive {
+            source,
+            lo,
+            payload: self.payload,
+        }
+    }
+}
+
 trait GradientOutput {
     type Profile;
 
@@ -3584,6 +3674,25 @@ impl InverseIndex<'_> {
                 anf, lo, hi, true, true,
             )?;
         Ok(TemporalDifferentialRuns {
+            sensitivities,
+            hessians,
+        })
+    }
+
+    /// Stream joint differential results, choosing the smaller gradient
+    /// payload per source. Dense wins ties; no second differential pass.
+    pub fn temporal_differentials_adaptive(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<TemporalDifferentialAdaptive, CompactError> {
+        let (sensitivities, hessians) = self
+            .source
+            .temporal_differentials_events_with::<AdaptiveGradientOutput>(
+                anf, lo, hi, true, true,
+            )?;
+        Ok(TemporalDifferentialAdaptive {
             sensitivities,
             hessians,
         })
@@ -7165,6 +7274,25 @@ mod tests {
                         result
                     );
                     let compressed = index.temporal_differential_runs(&anf, lo, hi).unwrap();
+                    let adaptive = index.temporal_differentials_adaptive(&anf, lo, hi).unwrap();
+                    assert_eq!(adaptive.hessians, result.hessians);
+                    assert_eq!(adaptive.sensitivities.len(), result.sensitivities.len());
+                    for ((a, d), r) in adaptive.sensitivities.iter().zip(&result.sensitivities).zip(&compressed.sensitivities) {
+                        assert_eq!((a.source, a.lo), (d.source, d.lo));
+                        let dense_bytes = d.signatures.len() * core::mem::size_of::<u64>();
+                        let run_bytes = r.runs.len() * core::mem::size_of::<TemporalGradientRun>();
+                        assert_eq!(a.payload.payload_bytes(), dense_bytes.min(run_bytes));
+                        match &a.payload {
+                            TemporalGradientPayload::Dense(values) => {
+                                assert_eq!(values, &d.signatures);
+                                assert!(dense_bytes <= run_bytes);
+                            }
+                            TemporalGradientPayload::Runs(runs) => {
+                                assert_eq!(runs, &r.runs);
+                                assert!(run_bytes < dense_bytes);
+                            }
+                        }
+                    }
                     assert_eq!(compressed.hessians, result.hessians);
                     assert_eq!(compressed.sensitivities.len(), result.sensitivities.len());
                     for (runs, dense) in compressed.sensitivities.iter().zip(&result.sensitivities)
@@ -7370,6 +7498,45 @@ mod tests {
                     },
                 ],
             }
+        );
+    }
+
+    #[test]
+    fn adaptive_gradient_selects_minimum_payload_exhaustively() {
+        for anchors in 1..=12 {
+            for bits in 0..(1_u64 << anchors) {
+                let mut output = AdaptiveGradientOutput::for_anchors(anchors);
+                let mut reference = Vec::<TemporalGradientRun>::for_anchors(anchors);
+                let dense: Vec<_> = (0..anchors).map(|i| (bits >> i) & 1).collect();
+                for (offset, &signature) in dense.iter().enumerate() {
+                    output.append_interval(offset, offset + 1, signature);
+                    reference.append_interval(offset, offset + 1, signature);
+                }
+                let selected = output.finish(3, 63);
+                let dense_bytes = anchors * core::mem::size_of::<u64>();
+                let run_bytes = reference.len() * core::mem::size_of::<TemporalGradientRun>();
+                assert_eq!(selected.payload.payload_bytes(), dense_bytes.min(run_bytes));
+                assert_eq!((selected.source, selected.lo), (3, 63));
+                if run_bytes < dense_bytes {
+                    assert_eq!(selected.payload, TemporalGradientPayload::Runs(reference));
+                } else {
+                    assert_eq!(selected.payload, TemporalGradientPayload::Dense(dense));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn adaptive_gradient_preserves_long_prefix_during_single_conversion() {
+        let mut output = AdaptiveGradientOutput::for_anchors(8);
+        output.append_interval(0, 3, 0);
+        output.append_interval(3, 5, 1_u64 << 63);
+        output.append_interval(5, 6, 0);
+        output.append_interval(6, 7, 1);
+        output.append_interval(7, 8, 1);
+        assert_eq!(
+            output.finish(0, 1).payload,
+            TemporalGradientPayload::Dense(vec![0, 0, 0, 1_u64 << 63, 1_u64 << 63, 0, 1, 1])
         );
     }
 
