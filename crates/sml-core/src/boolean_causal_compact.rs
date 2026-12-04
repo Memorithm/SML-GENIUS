@@ -5018,14 +5018,15 @@ mod tests {
                 }
             }
             // Even canceled predicates must retain their horizon validation.
-            let zero = TemporalAnf::compile(&TemporalCircuit::compile(&[a, Xor(0, 0)]).unwrap())
-                .unwrap();
+            let zero =
+                TemporalAnf::compile(&TemporalCircuit::compile(&[a, Xor(0, 0)]).unwrap()).unwrap();
             assert_eq!(
                 index.temporal_hessians(&zero, 1, 130),
                 Err(CompactError::Step)
             );
-            let constant = TemporalAnf::compile(&TemporalCircuit::compile(&[Constant(true)]).unwrap())
-                .unwrap();
+            let constant =
+                TemporalAnf::compile(&TemporalCircuit::compile(&[Constant(true)]).unwrap())
+                    .unwrap();
             assert_eq!(
                 index.temporal_hessians(&constant, 1, 130).unwrap(),
                 vec![
