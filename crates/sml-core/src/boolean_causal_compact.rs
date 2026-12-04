@@ -5949,12 +5949,12 @@ mod tests {
 
     // Research-only routing candidates. Do not select a production path
     // using the timings from this panel until the holdout has been audited.
-    fn bcd54_distinct(
-        targets: &AtomTargetIndex,
-        run: &RunView<'_>,
-        distinct: &[usize],
-    ) -> u64 {
-        let mut matching = if run.readout_changed { targets.readout } else { 0 };
+    fn bcd54_distinct(targets: &AtomTargetIndex, run: &RunView<'_>, distinct: &[usize]) -> u64 {
+        let mut matching = if run.readout_changed {
+            targets.readout
+        } else {
+            0
+        };
         for &coordinate in distinct {
             if run.has_effect(EffectTarget::Coordinate(coordinate)) {
                 matching |= targets.coordinates[coordinate];
@@ -5964,7 +5964,11 @@ mod tests {
     }
 
     fn bcd54_direct(targets: &AtomTargetIndex, run: &RunView<'_>) -> u64 {
-        let mut matching = if run.readout_changed { targets.readout } else { 0 };
+        let mut matching = if run.readout_changed {
+            targets.readout
+        } else {
+            0
+        };
         match run.payload {
             RunPayload::Sparse(indices) => {
                 for &coordinate in indices {
@@ -5972,7 +5976,9 @@ mod tests {
                 }
             }
             RunPayload::Bitmap(bitmap) => {
-                for (j, (&observed, &requested)) in bitmap.iter().zip(&targets.requested).enumerate() {
+                for (j, (&observed, &requested)) in
+                    bitmap.iter().zip(&targets.requested).enumerate()
+                {
                     let mut bits = observed & requested;
                     while bits != 0 {
                         let coordinate = j * 8 + bits.trailing_zeros() as usize;
@@ -6027,8 +6033,16 @@ mod tests {
         const CALLS: usize = 128;
         println!("BCD54_HEADER split,width,atoms,sharing,density,codec,repeat,candidate,ns,distinct,observed");
         for split in 0..2 {
-            let widths = if split == 0 { [32, 64, 128, 256] } else { [17, 65, 129, 255] };
-            let counts = if split == 0 { [8, 16, 32, 64] } else { [5, 13, 29, 61] };
+            let widths = if split == 0 {
+                [32, 64, 128, 256]
+            } else {
+                [17, 65, 129, 255]
+            };
+            let counts = if split == 0 {
+                [8, 16, 32, 64]
+            } else {
+                [5, 13, 29, 61]
+            };
             for width in widths {
                 for n in counts {
                     for sharing in [1, 2, 4] {
@@ -6038,7 +6052,9 @@ mod tests {
                                 let target = if i == n - 1 {
                                     EffectTarget::Readout
                                 } else {
-                                    EffectTarget::Coordinate((i % target_count * 17 + split * 3) % width)
+                                    EffectTarget::Coordinate(
+                                        (i % target_count * 17 + split * 3) % width,
+                                    )
                                 };
                                 TemporalGate::Literal(SignedEffect::Present(ElasticEffect {
                                     target,
@@ -6047,8 +6063,8 @@ mod tests {
                                 }))
                             })
                             .collect();
-                        let anf =
-                            TemporalAnf::compile(&TemporalCircuit::compile(&gates).unwrap()).unwrap();
+                        let anf = TemporalAnf::compile(&TemporalCircuit::compile(&gates).unwrap())
+                            .unwrap();
                         let support = u64::MAX >> (64 - n);
                         let targets = AtomTargetIndex::new(&anf, support);
                         let distinct: Vec<_> = (0..width)
