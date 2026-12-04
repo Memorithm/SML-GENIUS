@@ -126,7 +126,10 @@ fn shared_first(index: &InverseIndex<'_>, anf: &TemporalAnf, lo: usize, hi: usiz
 }
 
 fn shared_second(index: &InverseIndex<'_>, anf: &TemporalAnf, lo: usize, hi: usize) -> Results {
-    summaries(anf.atoms().len(), index.temporal_hessians(anf, lo, hi).unwrap())
+    summaries(
+        anf.atoms().len(),
+        index.temporal_hessians(anf, lo, hi).unwrap(),
+    )
 }
 
 fn summaries(n: usize, profiles: Vec<TemporalHessian>) -> Results {
@@ -249,15 +252,15 @@ fn prepared_panel() {
                                 .collect();
                             let expected: Vec<_> = windows
                                 .iter()
-                                .map(|&(lo, hi)| {
-                                    oracle(&report, &anf, &terms, &atom_pairs, lo, hi)
-                                })
+                                .map(|&(lo, hi)| oracle(&report, &anf, &terms, &atom_pairs, lo, hi))
                                 .collect();
                             for count in [1, 8, 32] {
                                 let one_shot = || {
                                     windows[..count]
                                         .iter()
-                                        .map(|&(lo, hi)| index.temporal_hessians(&anf, lo, hi).unwrap())
+                                        .map(|&(lo, hi)| {
+                                            index.temporal_hessians(&anf, lo, hi).unwrap()
+                                        })
                                         .collect::<Vec<_>>()
                                 };
                                 for repeat in 0..5 {
@@ -268,7 +271,9 @@ fn prepared_panel() {
                                         windows[..count]
                                             .iter()
                                             .map(|&(lo, hi)| {
-                                                index.temporal_hessians_prepared(&plan, lo, hi).unwrap()
+                                                index
+                                                    .temporal_hessians_prepared(&plan, lo, hi)
+                                                    .unwrap()
                                             })
                                             .collect::<Vec<_>>()
                                     };
@@ -285,7 +290,11 @@ fn prepared_panel() {
                                     for (profiles, want) in ar.into_iter().zip(&expected[..count]) {
                                         assert_eq!(&summaries(n, profiles), want);
                                     }
-                                    let first = if repeat % 2 == 0 { "one_shot" } else { "prepared" };
+                                    let first = if repeat % 2 == 0 {
+                                        "one_shot"
+                                    } else {
+                                        "prepared"
+                                    };
                                     println!("{n},{horizon},{sources},{pattern},{family},{codec},{count},{repeat},{first},{build},{a},{b},{}", plan.pair_mask_count());
                                 }
                             }
