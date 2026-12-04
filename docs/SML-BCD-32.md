@@ -53,3 +53,12 @@ Run:
 No production default or physical target-host change. Associative
 coordinate-to-source lookup remains a separate next phase. Any SBG/MOR
 integration requires its own parity and physical resource qualification.
+
+## Observed result
+
+Hosted run 47304957172, job 144945493544: 432 cases, 3024 pairs,
+exact summary parity. At 1/8/32 queries cold wins 27/46/90 of 144;
+warm wins 112/132/128. Ratio of summed cold medians 0.68072/1.05920/
+1.15510. No universal crossover; retain smaller source-only index.
+Combined RSS 21372 KiB. 68 focused tests passed in job 144945494411;
+rustfmt corrected. Controlled synthetic query timings only.
