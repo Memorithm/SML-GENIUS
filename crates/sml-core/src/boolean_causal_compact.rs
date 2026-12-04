@@ -1936,13 +1936,7 @@ impl SourceIndex<'_> {
             if self.source_bytes(source).is_none() {
                 continue;
             }
-            self.positive_atom_masks(
-                source,
-                plan.anf,
-                &targets,
-                (lo, hi),
-                &mut scratch.atoms,
-            )?;
+            self.positive_atom_masks(source, plan.anf, &targets, (lo, hi), &mut scratch.atoms)?;
             scratch.accumulate(&plan.constant_pairs, &plan.higher_terms, window);
             profiles.push(scratch.summarize(source));
         }
