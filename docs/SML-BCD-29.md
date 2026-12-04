@@ -41,3 +41,12 @@ Run:
 
 Next: direct BCD2 streaming and a bounded reader for consumers that
 need only selected source/depth summaries. Qualify separately.
+
+## Observed result
+
+Hosted run 47292576483, job 144904260489: 48 cases, 336 exact
+roundtrips. No expansion against either comparator; 36 cases smaller
+than BCD1, 12 equal. Aggregate raw/BCD1/BCD2 bytes 782724/188364/158784.
+All 12 previously expanding alternating sparse cases now shrink
+(aggregate 29598 raw, 36942 BCD1, 22254 BCD2). 63 focused tests passed
+in job 144904259947; rustfmt corrections applied.
