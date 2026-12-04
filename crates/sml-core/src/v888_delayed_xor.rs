@@ -755,6 +755,88 @@ pub fn evaluate(graph: &XorGraph, source: Source) -> Result<(Vec<XorScore>, Acco
     Ok((scores, acc))
 }
 
+/// Exact GF(2) span diagnostic for the Boolean affine rail.
+///
+/// From the zero state, the affine rail makes every node bit an exact GF(2)
+/// linear form over the input history `a[0..T)`, `b[0..T)`. This propagates
+/// those forms symbolically for `EPISODE_TICKS` ticks and asks, at the last
+/// tick `t`, whether `a[t-d] XOR b[t]` (and `a[t-d]`, `b[t]` alone) lie in the
+/// span of the readout nodes' forms. It separates readout capacity / graph
+/// mixing from readout fitting; it is not a learned result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AffineSpanReport {
+    /// Rank of the readout forms.
+    pub rank: usize,
+    /// `b[t]` in span.
+    pub b_now: bool,
+    /// Per `DELAYS[k]`: (`a[t-d]` in span, `a[t-d] XOR b[t]` in span).
+    pub delays: Vec<(bool, bool)>,
+}
+
+#[must_use]
+pub fn affine_span(graph: &XorGraph) -> AffineSpanReport {
+    let horizon = EPISODE_TICKS;
+    let words = (2 * horizon).div_ceil(64);
+    let n = graph.nodes();
+    let [pa, pb, _] = graph.ports;
+    let mut forms = vec![0_u64; n * words];
+    let mut next = vec![0_u64; n * words];
+    let set = |v: &mut [u64], bit: usize| v[bit / 64] ^= 1 << (bit % 64);
+    for tick in 0..horizon {
+        for i in 0..n {
+            let row = &mut next[i * words..(i + 1) * words];
+            row.fill(0);
+            for &p in graph.predecessors(i) {
+                let src = &forms[p as usize * words..(p as usize + 1) * words];
+                for (x, y) in row.iter_mut().zip(src) {
+                    *x ^= y;
+                }
+            }
+            if i == pa {
+                set(row, tick);
+            }
+            if i == pb {
+                set(row, horizon + tick);
+            }
+        }
+        core::mem::swap(&mut forms, &mut next);
+    }
+    // Reduced basis of readout forms (pivot = lowest set bit).
+    let mut basis: Vec<(usize, Vec<u64>)> = Vec::new();
+    let reduce = |basis: &[(usize, Vec<u64>)], mut v: Vec<u64>| {
+        for (pivot, b) in basis {
+            if v[pivot / 64] >> (pivot % 64) & 1 == 1 {
+                for (x, y) in v.iter_mut().zip(b) {
+                    *x ^= y;
+                }
+            }
+        }
+        v
+    };
+    for node in graph.readout_nodes() {
+        let v = reduce(&basis, forms[node * words..(node + 1) * words].to_vec());
+        if let Some(pivot) = (0..2 * horizon).find(|&c| v[c / 64] >> (c % 64) & 1 == 1) {
+            basis.push((pivot, v));
+        }
+    }
+    let t = horizon - 1;
+    let in_span = |bits: &[usize]| {
+        let mut v = vec![0_u64; words];
+        for &b in bits {
+            set(&mut v, b);
+        }
+        reduce(&basis, v).iter().all(|&w| w == 0)
+    };
+    AffineSpanReport {
+        rank: basis.len(),
+        b_now: in_span(&[horizon + t]),
+        delays: DELAYS
+            .iter()
+            .map(|&d| (in_span(&[t - d]), in_span(&[t - d, horizon + t])))
+            .collect(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -923,5 +1005,25 @@ mod tests {
         assert!(parse_original_ports("input_b\t0\ninput_a\t1\nreadout\t2\n", 3).is_err());
         assert!(parse_original_ports("0\t1\t2\n", 3).is_err());
         assert!(XorGraph::new(vec![1, 2, 3], &[(0, 1), (0, 1)], [0, 1, 2]).is_err());
+    }
+
+    #[test]
+    fn affine_span_matches_the_chain_and_the_reversed_chain() {
+        let r = affine_span(&chain());
+        assert!(r.b_now);
+        assert!(r.delays.iter().all(|&(a, x)| a && x));
+        assert_eq!(r.rank, 10);
+        let ids: Vec<u64> = (1..=10).collect();
+        let edges: Vec<(u32, u32)> = (2..9).map(|k| (k + 1, k)).collect();
+        let dead = affine_span(&XorGraph::new(ids, &edges, [0, 1, 9]).unwrap());
+        assert!(dead.b_now);
+        assert!(dead.delays.iter().all(|&(a, x)| !a && !x));
+        // Short chain: only delays up to its length are representable.
+        let ids: Vec<u64> = (1..=10).collect();
+        let short = XorGraph::new(ids, &[(0, 2), (2, 3), (3, 4)], [0, 1, 9]).unwrap();
+        let s = affine_span(&short);
+        for (k, &d) in DELAYS.iter().enumerate() {
+            assert_eq!(s.delays[k].1, d <= 3, "delay {d}");
+        }
     }
 }

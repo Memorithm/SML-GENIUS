@@ -12,8 +12,9 @@
 
 use sml_core::elastic_ngram_paged_sha::sha256;
 use sml_core::v888_delayed_xor::{
-    evaluate, hex, parse_edges, parse_nodes, parse_original_ports, protocol_sha256_hex, Accounting,
-    Rail, Source, XorGraph, XorScore, PROTOCOL_ID, READOUT_BITS,
+    affine_span, evaluate, hex, parse_edges, parse_nodes, parse_original_ports,
+    protocol_sha256_hex, Accounting, Rail, Source, XorGraph, XorScore, DELAYS, PROTOCOL_ID,
+    READOUT_BITS,
 };
 use std::path::Path;
 
@@ -117,6 +118,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             controls_done = true;
+        }
+        // Exact GF(2) span diagnostic (affine rail): 1/1 = in span, 0/1 = not.
+        let span = affine_span(&graph);
+        let bit = |x: bool| usize::from(x);
+        for (k, &(a_in, target_in)) in span.delays.iter().enumerate() {
+            let d = DELAYS[k];
+            for (name, value) in [
+                ("span_target", target_in),
+                ("span_a_delayed", a_in),
+                ("span_b_now", span.b_now),
+            ] {
+                println!(
+                    "{case}\t{arm}\tspan_affine\t{name}\t{d}\t0\t0\t{}\t1\t{}.000000\t0\t{}\t0\t0\t0\t0\t0\t0",
+                    bit(value),
+                    bit(value),
+                    span.rank
+                );
+            }
         }
         for rail in Rail::ALL {
             let (scores, acc) = evaluate(&graph, Source::Reservoir(rail))?;
