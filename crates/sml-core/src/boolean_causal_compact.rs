@@ -1679,6 +1679,51 @@ impl SourceIndex<'_> {
         Ok(matching)
     }
 
+    // All terms and the anchor window have already been validated.
+    // Parse the source once up to the latest required observation.
+    // Unsupported slots are untouched and must not be read by the caller.
+    fn positive_atom_masks(
+        &self,
+        source: usize,
+        anf: &TemporalAnf,
+        support: u64,
+        window: (usize, usize),
+        masks: &mut [[u64; DEPTH_WORDS]],
+    ) -> Result<(), CompactError> {
+        if support == 0 {
+            return Ok(());
+        }
+        let (lo, hi) = window;
+        let mut active = support;
+        let mut last = 0;
+        while active != 0 {
+            let i = active.trailing_zeros() as usize;
+            active &= active - 1;
+            masks[i].fill(0);
+            last = last.max(hi + anf.atoms[i].max_lag);
+        }
+        let bytes = &self.bytes[self.starts[source] as usize..self.ends[source] as usize];
+        let mut reader = Reader { bytes, at: 0 };
+        walk_window(&mut reader, self.header, source, 1, last, |run| {
+            let run_end = run.depth + run.len - 1;
+            let mut active = support;
+            while active != 0 {
+                let i = active.trailing_zeros() as usize;
+                active &= active - 1;
+                let term = anf.atoms[i];
+                let start = (lo + term.min_lag).max(run.depth);
+                let end = (hi + term.max_lag).min(run_end);
+                if start <= end && run.has_effect(term.target) {
+                    let anchor_start = lo.max(start.saturating_sub(term.max_lag));
+                    let anchor_end = hi.min(end - term.min_lag);
+                    if anchor_start <= anchor_end {
+                        mark_depths(&mut masks[i], anchor_start, anchor_end);
+                    }
+                }
+            }
+        })
+    }
+
     fn motif_hit<T: Into<SignedEffect>>(
         &self,
         source: usize,
@@ -1710,13 +1755,7 @@ impl SourceIndex<'_> {
     ) -> Result<TemporalSensitivity, CompactError> {
         let mut window = [0_u64; DEPTH_WORDS];
         mark_depths(&mut window, lo, hi);
-        let mut support = anf.support();
-        while support != 0 {
-            let i = support.trailing_zeros() as usize;
-            support &= support - 1;
-            scratch.atoms[i] =
-                self.literal_mask(source, SignedEffect::Present(anf.atoms[i]), lo, hi)?;
-        }
+        self.positive_atom_masks(source, anf, anf.support(), (lo, hi), &mut scratch.atoms)?;
         scratch.accumulate(&anf.monomials, window);
         Ok(TemporalSensitivity {
             source,
@@ -1838,13 +1877,13 @@ impl SourceIndex<'_> {
             if self.source_bytes(source).is_none() {
                 continue;
             }
-            let mut support = plan.higher_support;
-            while support != 0 {
-                let i = support.trailing_zeros() as usize;
-                support &= support - 1;
-                scratch.atoms[i] =
-                    self.literal_mask(source, SignedEffect::Present(plan.anf.atoms[i]), lo, hi)?;
-            }
+            self.positive_atom_masks(
+                source,
+                plan.anf,
+                plan.higher_support,
+                (lo, hi),
+                &mut scratch.atoms,
+            )?;
             scratch.accumulate(&plan.constant_pairs, &plan.higher_terms, window);
             profiles.push(scratch.summarize(source));
         }
@@ -5623,6 +5662,95 @@ mod tests {
                 }
             }
             assert!(previous.iter().all(|(actual, expected)| actual == expected));
+        }
+    }
+
+    #[test]
+    fn batched_atom_masks_match_individual_reads_across_lags_and_codecs() {
+        use EffectTarget::{Coordinate, Readout};
+        use TemporalGate::Literal;
+        let atoms = [
+            ElasticEffect {
+                target: Coordinate(0),
+                min_lag: 0,
+                max_lag: 0,
+            },
+            ElasticEffect {
+                target: Coordinate(0),
+                min_lag: 1,
+                max_lag: 3,
+            },
+            ElasticEffect {
+                target: Coordinate(63),
+                min_lag: 0,
+                max_lag: 65,
+            },
+            ElasticEffect {
+                target: Coordinate(64),
+                min_lag: 2,
+                max_lag: 7,
+            },
+            ElasticEffect {
+                target: Readout,
+                min_lag: 0,
+                max_lag: 2,
+            },
+        ];
+        let gates: Vec<_> = atoms
+            .iter()
+            .map(|&atom| Literal(SignedEffect::Present(atom)))
+            .collect();
+        let anf = TemporalAnf::compile(&TemporalCircuit::compile(&gates).unwrap()).unwrap();
+        assert_eq!(anf.atoms(), &atoms);
+        let mut original = report(65, 130, vec![]);
+        for step in &mut original.effects[0].steps {
+            step.changed = match step.depth % 4 {
+                0 => (0..65).collect(),
+                1 => vec![0, 64],
+                2 => vec![63],
+                _ => vec![],
+            };
+            step.readout_changed = step.depth % 5 == 0;
+        }
+        for encoded in [
+            CompactReport::encode(&original).unwrap(),
+            CompactReport::encode_adaptive(&original).unwrap(),
+        ] {
+            let index = SourceIndex::new(encoded.as_bytes()).unwrap();
+            for (lo, hi) in [(1, 1), (1, 65), (63, 65), (64, 64), (65, 65)] {
+                anf.validate(index.header, lo, hi).unwrap();
+                for support in 0..(1_u64 << atoms.len()) {
+                    let sentinel = [u64::MAX; DEPTH_WORDS];
+                    let mut masks = vec![sentinel; atoms.len()];
+                    index
+                        .positive_atom_masks(64, &anf, support, (lo, hi), &mut masks)
+                        .unwrap();
+                    for (i, &atom) in atoms.iter().enumerate() {
+                        let expected = if support & (1_u64 << i) == 0 {
+                            sentinel
+                        } else {
+                            index
+                                .literal_mask(64, SignedEffect::Present(atom), lo, hi)
+                                .unwrap()
+                        };
+                        assert_eq!(masks[i], expected);
+                    }
+                    // Exercise a shorter window on the same buffers.
+                    index
+                        .positive_atom_masks(64, &anf, support, (lo, lo), &mut masks)
+                        .unwrap();
+                    for (i, &atom) in atoms.iter().enumerate() {
+                        if support & (1_u64 << i) != 0 {
+                            assert_eq!(
+                                masks[i],
+                                index
+                                    .literal_mask(64, SignedEffect::Present(atom), lo, lo)
+                                    .unwrap()
+                            );
+                        }
+                    }
+                }
+            }
         }
     }
 
