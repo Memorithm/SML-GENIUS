@@ -45,7 +45,12 @@ fn summarize_full(
     lo: usize,
     hi: usize,
 ) -> SourceSummary {
-    let steps = &report.effects.iter().find(|e| e.source == source).unwrap().steps[lo - 1..hi];
+    let steps = &report
+        .effects
+        .iter()
+        .find(|e| e.source == source)
+        .unwrap()
+        .steps[lo - 1..hi];
     let mut coordinates = vec![None; report.width];
     let mut summary = SourceSummary {
         source,
@@ -112,10 +117,8 @@ fn main() {
                         (1, CompactReport::encode(&report).unwrap()),
                         (2, CompactReport::encode_adaptive(&report).unwrap()),
                     ] {
-                        for (window, lo, hi) in [
-                            (0, 1, horizon),
-                            (1, horizon / 2, horizon / 2 + 3),
-                        ] {
+                        for (window, lo, hi) in [(0, 1, horizon), (1, horizon / 2, horizon / 2 + 3)]
+                        {
                             let source = sources / 2;
                             let oracle = summarize_full(&report, source, lo, hi);
                             let (_, a) = run(&compact, source, lo, hi, false);
