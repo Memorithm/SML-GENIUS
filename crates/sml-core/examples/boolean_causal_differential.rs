@@ -627,7 +627,12 @@ fn gradient_runs_panel(adaptive: bool) {
                                     assert_eq!(selected.sensitivities.len(), sources);
                                     let mut selected_bytes = 0;
                                     let mut dense_sources = 0;
-                                    for ((s, d), p) in selected.sensitivities.iter().zip(&reference.sensitivities).zip(&packed.sensitivities) {
+                                    for ((s, d), p) in selected
+                                        .sensitivities
+                                        .iter()
+                                        .zip(&reference.sensitivities)
+                                        .zip(&packed.sensitivities)
+                                    {
                                         assert_eq!((s.source, s.lo), (d.source, d.lo));
                                         let db = d.signatures.len() * 8;
                                         let rb = p.runs.len() * std::mem::size_of::<sml_core::boolean_causal_compact::TemporalGradientRun>();
