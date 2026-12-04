@@ -2844,7 +2844,8 @@ impl InverseIndex<'_> {
         lo: usize,
         hi: usize,
     ) -> Result<Vec<TemporalHessian>, CompactError> {
-        self.source.temporal_hessians_with_workspace(workspace, lo, hi)
+        self.source
+            .temporal_hessians_with_workspace(workspace, lo, hi)
     }
 }
 
