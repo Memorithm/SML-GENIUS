@@ -443,7 +443,12 @@ impl<'a> PreparedHybrid<'a> {
     ) -> HybridReport {
         let (baseline, outputs) = reference_trajectory(self.network, initial, inputs);
         self.execute_against_reference(
-            inputs, sources, gate_evaluations, &baseline, &outputs, workspace,
+            inputs,
+            sources,
+            gate_evaluations,
+            &baseline,
+            &outputs,
+            workspace,
         )
     }
 
@@ -1143,8 +1148,7 @@ mod tests {
             .map(|i| gate(vec![i, width], &[false, true, true, false], width + 1))
             .collect();
         let network =
-            LocalAnfNetwork::new(width, gates, gate(vec![0], &[false, true], width + 1))
-                .unwrap();
+            LocalAnfNetwork::new(width, gates, gate(vec![0], &[false, true], width + 1)).unwrap();
         let mut initial = vec![false; width];
         let mut inputs = vec![true, false, true];
         let saved_initial = initial.clone();
@@ -1152,31 +1156,49 @@ mod tests {
         let mut workspace = HybridWorkspace::default();
         for mode in [GatherMode::Full, GatherMode::Local] {
             let plan = PreparedHybrid::with_gather_mode(
-                &network, FrontierPolicy::unique_weighted(50), mode,
-            ).unwrap();
+                &network,
+                FrontierPolicy::unique_weighted(50),
+                mode,
+            )
+            .unwrap();
             let frozen = plan.freeze_reference(&initial, &inputs).unwrap();
             assert_eq!(frozen.preparation_gate_calls(), 198);
             assert_eq!(frozen.logical_entries(), 266);
             initial[0] = true;
             inputs[0] = false;
             for sources in [&[0][..], &[64, 0, 1][..]] {
-                let mut expected = plan.execute(
-                    &saved_initial, &saved_inputs, sources, MAX_GATE_EVALUATIONS,
-                ).unwrap();
+                let mut expected = plan
+                    .execute(&saved_initial, &saved_inputs, sources, MAX_GATE_EVALUATIONS)
+                    .unwrap();
                 assert_eq!(
                     expected.logical,
-                    intervene(&network, &saved_initial, &saved_inputs, sources, MAX_GATE_EVALUATIONS).unwrap()
+                    intervene(
+                        &network,
+                        &saved_initial,
+                        &saved_inputs,
+                        sources,
+                        MAX_GATE_EVALUATIONS
+                    )
+                    .unwrap()
                 );
                 expected.work.baseline_gate_calls = 0;
-                let actual = frozen.execute(sources, MAX_GATE_EVALUATIONS, &mut workspace).unwrap();
+                let actual = frozen
+                    .execute(sources, MAX_GATE_EVALUATIONS, &mut workspace)
+                    .unwrap();
                 assert_eq!(actual, expected);
                 assert_eq!(
                     frozen.execute(sources, actual.logical.gate_evaluations - 1, &mut workspace),
                     Err(InterventionError::Budget)
                 );
             }
-            assert!(matches!(plan.freeze_reference(&[], &inputs), Err(InterventionError::StateWidth)));
-            assert!(matches!(plan.freeze_reference(&initial, &[]), Err(InterventionError::Horizon)));
+            assert!(matches!(
+                plan.freeze_reference(&[], &inputs),
+                Err(InterventionError::StateWidth)
+            ));
+            assert!(matches!(
+                plan.freeze_reference(&initial, &[]),
+                Err(InterventionError::Horizon)
+            ));
             initial.clone_from(&saved_initial);
             inputs.clone_from(&saved_inputs);
         }
