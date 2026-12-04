@@ -1,6 +1,9 @@
 //! Delayed-XOR campaign on one V888-BOOL-0.2a source case (CSP / V888-BOOL).
 //!
-//! Usage: `sml-v888-delayed-xor CASE_DIR [ARM...]`
+//! Usage: `sml-v888-delayed-xor [--protocol v1|v2] CASE_DIR [ARM...]`
+//!
+//! `--protocol` defaults to `v1` (unchanged); `v2` is the declared
+//! short-trial protocol (`docs/V888_DELAYED_XOR_V2_PROTOCOL.md`).
 //!
 //! `CASE_DIR` holds `nodes.tsv`, `ports.tsv` and `<arm>.edges.tsv` as produced
 //! by the SciRust BOOL-0.2a subset/control qualification. The default arms are
@@ -12,9 +15,8 @@
 
 use sml_core::elastic_ngram_paged_sha::sha256;
 use sml_core::v888_delayed_xor::{
-    affine_span, evaluate, hex, parse_edges, parse_nodes, parse_original_ports,
-    protocol_sha256_hex, Accounting, Rail, Source, XorGraph, XorScore, DELAYS, PROTOCOL_ID,
-    READOUT_BITS,
+    affine_span_version, evaluate_version, hex, parse_edges, parse_nodes, parse_original_ports,
+    Accounting, Rail, Source, Version, XorGraph, XorScore, DELAYS, READOUT_BITS,
 };
 use std::path::Path;
 
@@ -60,9 +62,18 @@ fn row(case: &str, arm: &str, s: &XorScore, a: &Accounting) -> String {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let mut version = Version::V1;
+    if args.first().map(String::as_str) == Some("--protocol") {
+        version = match args.get(1).map(String::as_str) {
+            Some("v1") => Version::V1,
+            Some("v2") => Version::V2,
+            _ => return Err("--protocol takes v1 or v2".into()),
+        };
+        args.drain(..2);
+    }
     let Some(dir) = args.first() else {
-        return Err("usage: sml-v888-delayed-xor CASE_DIR [ARM...]".into());
+        return Err("usage: sml-v888-delayed-xor [--protocol v1|v2] CASE_DIR [ARM...]".into());
     };
     let dir = Path::new(dir);
     let case = dir
@@ -86,8 +97,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let ids = parse_nodes(&nodes_text)?;
     let ports = parse_original_ports(&ports_text, ids.len())?;
 
-    println!("# schema={PROTOCOL_ID}");
-    println!("# protocol_sha256={}", protocol_sha256_hex());
+    println!("# schema={}", version.params().id);
+    println!("# protocol_sha256={}", version.sha256_hex());
     println!(
         "# case={case} nodes={} ports={ports:?} readout_bits={READOUT_BITS}",
         ids.len()
@@ -112,7 +123,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
         if !controls_done {
             for source in [Source::ShiftRegister, Source::NoReservoir] {
-                let (scores, acc) = evaluate(&graph, source)?;
+                let (scores, acc) = evaluate_version(&graph, source, version)?;
                 for s in &scores {
                     println!("{}", row(case, "-", s, &acc));
                 }
@@ -120,7 +131,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             controls_done = true;
         }
         // Exact GF(2) span diagnostic (affine rail): 1/1 = in span, 0/1 = not.
-        let span = affine_span(&graph);
+        let span = affine_span_version(&graph, version);
         let bit = |x: bool| usize::from(x);
         for (k, &(a_in, target_in)) in span.delays.iter().enumerate() {
             let d = DELAYS[k];
@@ -138,7 +149,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         for rail in Rail::ALL {
-            let (scores, acc) = evaluate(&graph, Source::Reservoir(rail))?;
+            let (scores, acc) = evaluate_version(&graph, Source::Reservoir(rail), version)?;
             for s in &scores {
                 println!("{}", row(case, arm, s, &acc));
             }
