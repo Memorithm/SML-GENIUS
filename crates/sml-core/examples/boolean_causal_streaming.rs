@@ -86,8 +86,8 @@ fn main() {
         for width in [32, 128, 256] {
             for k in [3, 8] {
                 let network = fixture(width, k, modular);
-                let plan = PreparedHybrid::with_gather_mode(&network, None, GatherMode::Full)
-                    .unwrap();
+                let plan =
+                    PreparedHybrid::with_gather_mode(&network, None, GatherMode::Full).unwrap();
                 let initial: Vec<_> = (0..width).map(|i| i % 5 < 2).collect();
                 for horizon in [8, 32] {
                     let inputs: Vec<_> = (0..horizon).map(|t| t % 7 < 4).collect();
