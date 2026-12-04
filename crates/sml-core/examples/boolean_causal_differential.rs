@@ -1,8 +1,9 @@
 //! BCD-45: matched warm-index differential queries versus shared kernels.
 use sml_core::boolean_causal_compact::{
-    CompactReport, EffectTarget, ElasticEffect, InverseIndex, SignedEffect, SourceHit, TemporalAnf,
-    TemporalCircuit, TemporalEngine, TemporalGate, TemporalHessian, TemporalHessianPlan,
-    TemporalHessianWorkspace, TemporalLinearCost, TemporalSensitivity, TemporalStaticPolicy,
+    CompactReport, EffectTarget, ElasticEffect, IncrementalDifferential, InverseIndex,
+    SignedEffect, SourceHit, TemporalAnf, TemporalCircuit, TemporalEngine, TemporalGate,
+    TemporalHessian, TemporalHessianPlan, TemporalHessianWorkspace, TemporalLinearCost,
+    TemporalSensitivity, TemporalStaticPolicy,
 };
 use sml_core::boolean_causal_intervention::{InterventionReport, SourceEffect, StepEffect};
 use std::hint::black_box;
@@ -1158,7 +1159,66 @@ fn static_selection_panel(policy_path: &str) {
     }
 }
 
+// Exact same initial states; only incidence/buffer allocation differs.
+fn reset_panel() {
+    println!("atoms,family,sources,repeat,first,fresh_ns,reused_ns");
+    for n in [4, 8, 16, 32] {
+        for family in 0..3 {
+            let (anf, _) = formula(n, family);
+            let mask = (1_u64 << n) - 1;
+            for sources in [1, 8, 32, 64] {
+                let assignments: Vec<_> = (0..sources)
+                    .map(|i| match i % 4 {
+                        0 => 0,
+                        1 => mask,
+                        _ => (i as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) & mask,
+                    })
+                    .collect();
+                let mut check = IncrementalDifferential::new(&anf, assignments[0]).unwrap();
+                for &assignment in &assignments {
+                    check.reset(assignment).unwrap();
+                    let fresh = IncrementalDifferential::new(&anf, assignment).unwrap();
+                    assert_eq!(check.gradient(), fresh.gradient());
+                    assert_eq!(check.hessian_rows(), fresh.hessian_rows());
+                }
+                let fresh = || {
+                    for &assignment in black_box(&assignments) {
+                        let engine = IncrementalDifferential::new(&anf, assignment).unwrap();
+                        black_box((engine.gradient(), engine.hessian_rows()));
+                    }
+                };
+                let reused = || {
+                    let mut inputs = black_box(&assignments).iter().copied();
+                    let mut engine =
+                        IncrementalDifferential::new(&anf, inputs.next().unwrap()).unwrap();
+                    black_box((engine.gradient(), engine.hessian_rows()));
+                    for assignment in inputs {
+                        engine.reset(assignment).unwrap();
+                        black_box((engine.gradient(), engine.hessian_rows()));
+                    }
+                };
+                for repeat in 0..6 {
+                    let (fresh_ns, reused_ns) = if repeat % 2 == 0 {
+                        (timed(fresh).0, timed(reused).0)
+                    } else {
+                        let b = timed(reused).0;
+                        (timed(fresh).0, b)
+                    };
+                    println!(
+                        "{n},{family},{sources},{repeat},{},{fresh_ns},{reused_ns}",
+                        repeat % 2
+                    );
+                }
+            }
+        }
+    }
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--reset-panel") {
+        reset_panel();
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("--static-selection") {
         static_selection_panel(&std::env::args().nth(2).expect("policy path"));
         return;

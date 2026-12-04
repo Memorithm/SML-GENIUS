@@ -1234,17 +1234,10 @@ pub struct IncrementalDifferential<'a> {
 
 impl<'a> IncrementalDifferential<'a> {
     pub fn new(anf: &'a TemporalAnf, assignment: u64) -> Result<Self, CompactError> {
-        anf.evaluate_assignment(assignment)?;
+        if anf.atoms.len() < 64 && assignment >> anf.atoms.len() != 0 {
+            return Err(CompactError::Step);
+        }
         let mut incident = vec![Vec::new(); anf.atoms.len()];
-        let mut zeros = Vec::with_capacity(anf.monomials.len());
-        let mut result = Self {
-            anf,
-            incident: Vec::new(),
-            zeros: Vec::new(),
-            assignment,
-            gradient: 0,
-            hessian: vec![0; anf.atoms.len()],
-        };
         for (index, &term) in anf.monomials.iter().enumerate() {
             let mut bits = term;
             while bits != 0 {
@@ -1252,13 +1245,50 @@ impl<'a> IncrementalDifferential<'a> {
                 bits &= bits - 1;
                 incident[i].push(index);
             }
-            let count = (term & !assignment).count_ones() as u8;
-            zeros.push(count);
-            result.toggle_term(term, count, assignment);
         }
-        result.incident = incident;
-        result.zeros = zeros;
+        let mut result = Self {
+            anf,
+            incident,
+            zeros: vec![0; anf.monomials.len()],
+            assignment: 0,
+            gradient: 0,
+            hessian: vec![0; anf.atoms.len()],
+        };
+        result.reset(assignment)?;
         Ok(result)
+    }
+
+    /// Reinitialize derivatives for an independent assignment while
+    /// retaining the immutable incidence index and allocated state.
+    /// No transition from the preceding source is counted or assumed.
+    /// Invalid assignments leave all state unchanged.
+    pub fn reset(&mut self, assignment: u64) -> Result<(), CompactError> {
+        if self.anf.atoms.len() < 64 && assignment >> self.anf.atoms.len() != 0 {
+            return Err(CompactError::Step);
+        }
+        self.assignment = assignment;
+        self.gradient = 0;
+        self.hessian.fill(0);
+        for (index, &term) in self.anf.monomials.iter().enumerate() {
+            let count = (term & !assignment).count_ones() as u8;
+            self.zeros[index] = count;
+            self.toggle_term(term, count, assignment);
+        }
+        Ok(())
+    }
+
+    fn for_source<'s>(
+        slot: &'s mut Option<Self>,
+        anf: &'a TemporalAnf,
+        assignment: u64,
+    ) -> Result<&'s mut Self, CompactError> {
+        match slot {
+            Some(engine) => {
+                engine.reset(assignment)?;
+                Ok(engine)
+            }
+            slot @ None => Ok(slot.insert(Self::new(anf, assignment)?)),
+        }
     }
 
     fn toggle_term(&mut self, term: u64, zeros: u8, assignment: u64) {
@@ -3025,6 +3055,7 @@ impl SourceIndex<'_> {
         let targets = AtomTargetIndex::new(anf, support);
         let mut masks = vec![[0; DEPTH_WORDS]; n];
         let mut assignments = vec![0_u64; hi - lo + 1];
+        let mut reusable = None;
         let mut result = TemporalDifferentials {
             sensitivities: Vec::with_capacity(sources),
             hessians: Vec::with_capacity(sources),
@@ -3045,8 +3076,8 @@ impl SourceIndex<'_> {
                     }
                 }
             }
-            // Each source starts with a fresh engine. No cross-source state.
-            let mut engine = IncrementalDifferential::new(anf, assignments[0])?;
+            // Reset all derivative state; retain only reusable storage.
+            let engine = IncrementalDifferential::for_source(&mut reusable, anf, assignments[0])?;
             let mut signatures = Vec::with_capacity(assignments.len());
             let mut interactions = vec![None; pair_count(n)];
             let mut offset = 0;
@@ -3060,7 +3091,7 @@ impl SourceIndex<'_> {
                 }
                 engine.update(assignment)?;
                 accumulate_differential_interval(
-                    &engine,
+                    engine,
                     &mut signatures,
                     &mut interactions,
                     lo,
@@ -3154,6 +3185,7 @@ impl SourceIndex<'_> {
         let mut sensitivities = Vec::with_capacity(sources);
         let mut hessians = Vec::with_capacity(sources);
         let anchors = hi - lo + 1;
+        let mut reusable = None;
         for source in 0..self.width() {
             if self.source_bytes(source).is_none() {
                 continue;
@@ -3165,7 +3197,7 @@ impl SourceIndex<'_> {
                 || initial_assignment(&masks, support, lo),
                 |events| events.initial,
             );
-            let mut engine = IncrementalDifferential::new(anf, initial)?;
+            let engine = IncrementalDifferential::for_source(&mut reusable, anf, initial)?;
             let mut signatures = G::for_anchors(anchors);
             let mut interactions = vec![None; pair_count(n)];
             let mut offset = 0;
@@ -3180,7 +3212,7 @@ impl SourceIndex<'_> {
                     tracker.observe(engine.hessian_rows(), lo + offset, &mut interactions);
                 } else {
                     accumulate_differential_interval(
-                        &engine,
+                        engine,
                         &mut signatures,
                         &mut interactions,
                         lo,
@@ -7916,6 +7948,74 @@ mod tests {
                     assert_eq!(engine.gradient(), before.0);
                     assert_eq!(engine.hessian_rows(), before.1);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn incremental_reset_reuses_storage_and_restarts_exactly() {
+        use TemporalGate::{And, Literal, Xor};
+        let literal = |i| {
+            Literal(SignedEffect::Present(ElasticEffect {
+                target: EffectTarget::Coordinate(i),
+                min_lag: 0,
+                max_lag: 0,
+            }))
+        };
+        let input = [
+            literal(0),
+            literal(1),
+            literal(2),
+            And(0, 1),
+            And(3, 2),
+            Xor(3, 4),
+        ];
+        let anf = TemporalAnf::compile(&TemporalCircuit::compile(&input).unwrap()).unwrap();
+        let mut engine = IncrementalDifferential::new(&anf, 0).unwrap();
+        let incident = engine.incident.as_ptr();
+        let rows: Vec<_> = engine.incident.iter().map(|row| row.as_ptr()).collect();
+        let zeros = engine.zeros.as_ptr();
+        let hessian = engine.hessian.as_ptr();
+        for previous in 0..8 {
+            for next in 0..8 {
+                engine.update(previous).unwrap();
+                engine.reset(next).unwrap();
+                assert_eq!(engine.assignment(), next);
+                assert_eq!(engine.incident.as_ptr(), incident);
+                assert_eq!(
+                    engine
+                        .incident
+                        .iter()
+                        .map(|row| row.as_ptr())
+                        .collect::<Vec<_>>(),
+                    rows
+                );
+                assert_eq!(engine.zeros.as_ptr(), zeros);
+                assert_eq!(engine.hessian.as_ptr(), hessian);
+                let fresh = IncrementalDifferential::new(&anf, next).unwrap();
+                assert_eq!(engine.zeros, fresh.zeros);
+                assert_eq!(engine.gradient(), fresh.gradient());
+                assert_eq!(engine.hessian_rows(), fresh.hessian_rows());
+                for i in 0..3 {
+                    let bit = 1_u64 << i;
+                    assert_eq!(
+                        engine.gradient() & bit != 0,
+                        oracle_mixed_derivative(&input, anf.atoms(), next, bit)
+                    );
+                    for j in 0..3 {
+                        let other = 1_u64 << j;
+                        assert_eq!(
+                            engine.hessian_rows()[i] & other != 0,
+                            i != j
+                                && oracle_mixed_derivative(&input, anf.atoms(), next, bit | other)
+                        );
+                    }
+                }
+                assert_eq!(engine.reset(8), Err(CompactError::Step));
+                assert_eq!(engine.assignment(), next);
+                assert_eq!(engine.zeros, fresh.zeros);
+                assert_eq!(engine.gradient(), fresh.gradient());
+                assert_eq!(engine.hessian_rows(), fresh.hessian_rows());
             }
         }
     }
