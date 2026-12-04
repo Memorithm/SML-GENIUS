@@ -57,3 +57,6 @@ reader; paired median ratios 1.7641–252.7739. Ratio of summed case
 medians 29.2700. Combined process RSS 9656 KiB, elapsed 0.15 s.
 65 focused tests passed in job 144923600047; rustfmt corrected.
 These are controlled report-query timings, not model throughput.
+
+Integration note: BCD-29–30 are consolidated in #1158. Required
+protected-main checks must pass before automatic squash merge.
