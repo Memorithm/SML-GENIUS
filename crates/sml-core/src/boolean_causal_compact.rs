@@ -828,7 +828,7 @@ impl TemporalCircuit {
             return Err(CompactError::Budget);
         }
         let mut gates = Vec::with_capacity(input.len());
-        let mut mapped = Vec::with_capacity(input.len());
+        let mut mapped: Vec<usize> = Vec::with_capacity(input.len());
         for &gate in input {
             let resolve = |i: usize| mapped.get(i).copied().ok_or(CompactError::Step);
             let pair = |a, b| {
