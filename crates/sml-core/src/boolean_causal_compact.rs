@@ -741,6 +741,199 @@ impl<'a> TemporalIndex<'a> {
     }
 }
 
+/// Effect to retrieve. A coordinate is a state bit, not an input channel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EffectTarget {
+    Coordinate(usize),
+    Readout,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SourceHit {
+    pub source: usize,
+    pub changed_steps: usize,
+    pub first_depth: usize,
+    pub last_depth: usize,
+}
+
+fn validate_query(
+    header: ReportHeader,
+    target: EffectTarget,
+    lo: usize,
+    hi: usize,
+) -> Result<(), CompactError> {
+    if matches!(target, EffectTarget::Coordinate(i) if i >= header.width) {
+        return Err(CompactError::Step);
+    }
+    if lo == 0 || lo > hi || hi > header.horizon {
+        return Err(CompactError::Step);
+    }
+    Ok(())
+}
+
+impl RunView<'_> {
+    fn has_effect(&self, target: EffectTarget) -> bool {
+        match target {
+            EffectTarget::Readout => self.readout_changed,
+            EffectTarget::Coordinate(i) => match self.payload {
+                RunPayload::Sparse(indices) => indices.binary_search(&(i as u8)).is_ok(),
+                RunPayload::Bitmap(bitmap) => bitmap[i / 8] & (1 << (i % 8)) != 0,
+            },
+        }
+    }
+
+    fn accumulate_hit(
+        &self,
+        target: EffectTarget,
+        lo: usize,
+        hi: usize,
+        hit: &mut Option<SourceHit>,
+    ) {
+        let start = lo.max(self.depth);
+        let end = hi.min(self.depth + self.len - 1);
+        if start > end || !self.has_effect(target) {
+            return;
+        }
+        let entry = hit.get_or_insert(SourceHit {
+            source: self.source,
+            changed_steps: 0,
+            first_depth: start,
+            last_depth: start,
+        });
+        entry.changed_steps += end - start + 1;
+        entry.last_depth = end;
+    }
+}
+
+impl CompactReport {
+    /// Exact reverse lookup, validating the entire encoded report.
+    /// Results are ordered by source coordinate, not original source order.
+    pub fn sources_for(
+        &self,
+        target: EffectTarget,
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<SourceHit>, CompactError> {
+        Self::sources_for_bytes(&self.bytes, target, lo, hi)
+    }
+
+    pub fn sources_for_bytes(
+        bytes: &[u8],
+        target: EffectTarget,
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<SourceHit>, CompactError> {
+        let (reader, header) = read_header(bytes)?;
+        validate_query(header, target, lo, hi)?;
+        let mut hits = [None; MAX_STATE_BITS];
+        walk_runs(reader, header, |run| {
+            run.accumulate_hit(target, lo, hi, &mut hits[run.source]);
+        })?;
+        Ok(hits.into_iter().flatten().collect())
+    }
+}
+
+const SOURCE_WORDS: usize = MAX_STATE_BITS.div_ceil(64);
+
+/// Exact whole-horizon inverse membership, followed by window-specific
+/// verification. The backing BCD1/BCD2 bytes remain immutably borrowed.
+/// No unvalidated index or approximate causal candidates are returned.
+pub struct InverseIndex<'a> {
+    source: SourceIndex<'a>,
+    coordinates: Box<[[u64; SOURCE_WORDS]; MAX_STATE_BITS]>,
+    readout: [u64; SOURCE_WORDS],
+}
+
+impl<'a> InverseIndex<'a> {
+    pub fn new(bytes: &'a [u8]) -> Result<Self, CompactError> {
+        let (reader, header) = read_header(bytes)?;
+        let mut starts = [0; MAX_STATE_BITS];
+        let mut ends = [0; MAX_STATE_BITS];
+        let mut coordinates = Box::new([[0_u64; SOURCE_WORDS]; MAX_STATE_BITS]);
+        let mut readout = [0_u64; SOURCE_WORDS];
+        walk_sources(
+            reader,
+            header,
+            |run| {
+                let word = run.source / 64;
+                let bit = 1_u64 << (run.source % 64);
+                run.coordinates(|i| coordinates[i][word] |= bit);
+                if run.readout_changed {
+                    readout[word] |= bit;
+                }
+            },
+            |source, start, end| {
+                starts[source] = start as u32;
+                ends[source] = end as u32;
+            },
+        )?;
+        Ok(Self {
+            source: SourceIndex {
+                bytes,
+                header,
+                starts,
+                ends,
+            },
+            coordinates,
+            readout,
+        })
+    }
+
+    /// Retained table bytes, excluding metadata and borrowed input.
+    pub fn index_bytes(&self) -> usize {
+        self.source.offset_bytes()
+            + core::mem::size_of_val(self.coordinates.as_ref())
+            + core::mem::size_of_val(&self.readout)
+    }
+
+    fn membership(&self, target: EffectTarget) -> &[u64; SOURCE_WORDS] {
+        match target {
+            EffectTarget::Coordinate(i) => &self.coordinates[i],
+            EffectTarget::Readout => &self.readout,
+        }
+    }
+
+    /// Exact number of sources affecting the target anywhere in the
+    /// stored horizon. Does not imply effects in a narrower window.
+    pub fn candidate_count(&self, target: EffectTarget) -> Result<usize, CompactError> {
+        validate_query(self.source.header, target, 1, self.source.header.horizon)?;
+        Ok(self.membership(target).iter().map(|w| w.count_ones() as usize).sum())
+    }
+
+    /// Read only sources known to affect the target somewhere, then
+    /// confirm each hit in the requested interval using the shared parser.
+    pub fn sources_for(
+        &self,
+        target: EffectTarget,
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<SourceHit>, CompactError> {
+        let header = self.source.header;
+        validate_query(header, target, lo, hi)?;
+        let mut hits = Vec::new();
+        for (word, &membership) in self.membership(target).iter().enumerate() {
+            let mut bits = membership;
+            while bits != 0 {
+                let source = word * 64 + bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                let mut reader = Reader {
+                    bytes: &self.source.bytes[self.source.starts[source] as usize
+                        ..self.source.ends[source] as usize],
+                    at: 0,
+                };
+                let mut hit = None;
+                walk_window(&mut reader, header, source, 1, hi, |run| {
+                    run.accumulate_hit(target, lo, hi, &mut hit);
+                })?;
+                if let Some(hit) = hit {
+                    hits.push(hit);
+                }
+            }
+        }
+        Ok(hits)
+    }
+}
+
 // Internal streaming assembly: a single current and previous bitmap per
 // lane, plus that lane's encoded bytes. The kernel admits the entire
 // panel before construction. This is not a public unvalidated writer.
@@ -1225,6 +1418,81 @@ mod tests {
                 temporal.summarize_source(255, horizon, horizon),
                 encoded.summarize_source(255, horizon, horizon)
             );
+        }
+    }
+
+    #[test]
+    fn inverse_index_returns_exact_hits_and_rejects_bad_reports() {
+        let width = 256;
+        let horizon = 19;
+        let mut original = report(width, horizon, vec![255]);
+        for source in [0, 64, 63, 128, 191, 192, 254] {
+            let mut effect = original.effects[0].clone();
+            effect.source = source;
+            original.effects.push(effect);
+        }
+        original.gate_evaluations = 9 * horizon as u64 * 257;
+        for effect in &mut original.effects {
+            for step in &mut effect.steps {
+                step.changed = match step.depth {
+                    1..=4 => vec![effect.source],
+                    5..=9 => (0..width).filter(|i| i % 3 == effect.source % 3).collect(),
+                    10..=13 => vec![],
+                    _ => vec![1, 255],
+                };
+                step.readout_changed = effect.source % 2 == 0 && step.depth >= 12;
+            }
+        }
+        for encoded in [
+            CompactReport::encode(&original).unwrap(),
+            CompactReport::encode_adaptive(&original).unwrap(),
+        ] {
+            let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+            assert_eq!(index.index_bytes(), 10272);
+            for target in [
+                EffectTarget::Readout,
+                EffectTarget::Coordinate(0),
+                EffectTarget::Coordinate(1),
+                EffectTarget::Coordinate(2),
+                EffectTarget::Coordinate(64),
+                EffectTarget::Coordinate(255),
+            ] {
+                for lo in 1..=horizon {
+                    for hi in lo..=horizon {
+                        let mut expected = Vec::new();
+                        for effect in &original.effects {
+                            let steps: Vec<_> = effect.steps[lo - 1..hi]
+                                .iter()
+                                .filter(|s| match target {
+                                    EffectTarget::Readout => s.readout_changed,
+                                    EffectTarget::Coordinate(i) => s.changed.contains(&i),
+                                })
+                                .collect();
+                            if let Some(first) = steps.first() {
+                                expected.push(SourceHit {
+                                    source: effect.source,
+                                    changed_steps: steps.len(),
+                                    first_depth: first.depth,
+                                    last_depth: steps.last().unwrap().depth,
+                                });
+                            }
+                        }
+                        expected.sort_by_key(|hit| hit.source);
+                        assert_eq!(encoded.sources_for(target, lo, hi).unwrap(), expected);
+                        assert_eq!(index.sources_for(target, lo, hi).unwrap(), expected);
+                        if lo == 1 && hi == horizon {
+                            assert_eq!(index.candidate_count(target).unwrap(), expected.len());
+                        }
+                    }
+                }
+            }
+            assert_eq!(index.sources_for(EffectTarget::Coordinate(256), 1, horizon), Err(CompactError::Step));
+            assert_eq!(index.sources_for(EffectTarget::Readout, 0, horizon), Err(CompactError::Step));
+            let mut invalid = encoded.as_bytes().to_vec();
+            invalid.push(0);
+            assert!(InverseIndex::new(&invalid).is_err());
+            assert!(CompactReport::sources_for_bytes(&invalid, EffectTarget::Readout, 1, horizon).is_err());
+            assert!(InverseIndex::new(&invalid[..invalid.len() - 2]).is_err());
         }
     }
 
