@@ -1453,7 +1453,8 @@ impl SourceIndex<'_> {
         while support != 0 {
             let i = support.trailing_zeros() as usize;
             support &= support - 1;
-            scratch.atoms[i] = self.literal_mask(source, SignedEffect::Present(anf.atoms[i]), lo, hi)?;
+            scratch.atoms[i] =
+                self.literal_mask(source, SignedEffect::Present(anf.atoms[i]), lo, hi)?;
         }
         scratch.accumulate(&anf.monomials, window);
         Ok(TemporalSensitivity {
@@ -4535,10 +4536,8 @@ mod tests {
                     );
                 }
             }
-            let canceled = TemporalAnf::compile(
-                &TemporalCircuit::compile(&[b, Xor(0, 0)]).unwrap(),
-            )
-            .unwrap();
+            let canceled =
+                TemporalAnf::compile(&TemporalCircuit::compile(&[b, Xor(0, 0)]).unwrap()).unwrap();
             assert_eq!(
                 index.temporal_sensitivities(&canceled, 1, horizon),
                 Err(CompactError::Step)
