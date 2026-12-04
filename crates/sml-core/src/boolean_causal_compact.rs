@@ -1,0 +1,283 @@
+//! BCD-27: lossless compact intervention reports, not causal inference.
+use crate::boolean_causal_intervention::{
+    InterventionReport, SourceEffect, StepEffect, MAX_GATE_EVALUATIONS, MAX_HORIZON,
+    MAX_STATE_BITS,
+};
+
+const MAGIC: &[u8; 4] = b"BCD1";
+const HEADER: usize = 10;
+const MAX_BYTES: usize = HEADER + MAX_STATE_BITS * (1 + MAX_HORIZON * 35);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompactError {
+    Shape,
+    Budget,
+    Source,
+    Step,
+    Encoding,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompactReport {
+    bytes: Vec<u8>,
+}
+
+fn logical_cost(width: usize, horizon: usize, sources: usize) -> Result<u64, CompactError> {
+    if width == 0 || width > MAX_STATE_BITS || horizon == 0 || horizon > MAX_HORIZON
+        || sources == 0 || sources > width
+    {
+        return Err(CompactError::Shape);
+    }
+    let cost = (sources as u64 + 1) * horizon as u64 * (width as u64 + 1);
+    if cost > MAX_GATE_EVALUATIONS {
+        return Err(CompactError::Budget);
+    }
+    Ok(cost)
+}
+
+fn put_u16(out: &mut Vec<u8>, value: usize) {
+    out.extend_from_slice(&(value as u16).to_le_bytes());
+}
+
+struct Reader<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, n: usize) -> Result<&'a [u8], CompactError> {
+        let end = self.at.checked_add(n).ok_or(CompactError::Encoding)?;
+        let value = self.bytes.get(self.at..end).ok_or(CompactError::Encoding)?;
+        self.at = end;
+        Ok(value)
+    }
+
+    fn byte(&mut self) -> Result<u8, CompactError> {
+        Ok(self.take(1)?[0])
+    }
+
+    fn u16(&mut self) -> Result<usize, CompactError> {
+        let b = self.take(2)?;
+        Ok(u16::from_le_bytes([b[0], b[1]]) as usize)
+    }
+}
+
+fn valid_coordinates(changed: &[usize], width: usize) -> bool {
+    changed.iter().all(|&i| i < width) && changed.windows(2).all(|p| p[0] < p[1])
+}
+
+impl CompactReport {
+    /// Encode exact ordered reports, rejecting malformed or over-budget data.
+    pub fn encode(report: &InterventionReport) -> Result<Self, CompactError> {
+        let width = report.width;
+        let horizon = report.horizon;
+        let cost = logical_cost(width, horizon, report.effects.len())?;
+        if report.gate_evaluations != cost {
+            return Err(CompactError::Budget);
+        }
+        let mut bytes = MAGIC.to_vec();
+        put_u16(&mut bytes, width);
+        put_u16(&mut bytes, horizon);
+        put_u16(&mut bytes, report.effects.len());
+        let mut seen = [false; MAX_STATE_BITS];
+        let bitmap_len = width.div_ceil(8);
+        for effect in &report.effects {
+            if effect.source >= width || seen[effect.source] {
+                return Err(CompactError::Source);
+            }
+            seen[effect.source] = true;
+            if effect.steps.len() != horizon {
+                return Err(CompactError::Step);
+            }
+            for (i, step) in effect.steps.iter().enumerate() {
+                if step.depth != i + 1 || !valid_coordinates(&step.changed, width) {
+                    return Err(CompactError::Step);
+                }
+            }
+            bytes.push(effect.source as u8);
+            let mut start = 0;
+            while start < horizon {
+                let step = &effect.steps[start];
+                let mut end = start + 1;
+                while end < horizon
+                    && effect.steps[end].changed == step.changed
+                    && effect.steps[end].readout_changed == step.readout_changed
+                {
+                    end += 1;
+                }
+                put_u16(&mut bytes, end - start);
+                let readout = u8::from(step.readout_changed);
+                if step.changed.len() < bitmap_len {
+                    bytes.push(readout);
+                    bytes.push(step.changed.len() as u8);
+                    bytes.extend(step.changed.iter().map(|&i| i as u8));
+                } else {
+                    bytes.push(2 | readout);
+                    let mut bitmap = [0_u8; MAX_STATE_BITS / 8];
+                    for &i in &step.changed {
+                        bitmap[i / 8] |= 1 << (i % 8);
+                    }
+                    bytes.extend_from_slice(&bitmap[..bitmap_len]);
+                }
+                start = end;
+            }
+        }
+        Ok(Self { bytes })
+    }
+
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// Retained byte capacity, excluding the Vec header and allocator metadata.
+    pub fn capacity_bytes(&self) -> usize {
+        self.bytes.capacity()
+    }
+
+    pub fn decode(&self) -> Result<InterventionReport, CompactError> {
+        Self::decode_bytes(&self.bytes)
+    }
+
+    /// Bounded decoding of external data. This validates structure and
+    /// logical cost, not the truth of an intervention claim.
+    pub fn decode_bytes(bytes: &[u8]) -> Result<InterventionReport, CompactError> {
+        if bytes.len() > MAX_BYTES {
+            return Err(CompactError::Encoding);
+        }
+        let mut r = Reader { bytes, at: 0 };
+        if r.take(4)? != MAGIC {
+            return Err(CompactError::Encoding);
+        }
+        let width = r.u16()?;
+        let horizon = r.u16()?;
+        let count = r.u16()?;
+        let gate_evaluations = logical_cost(width, horizon, count)?;
+        let bitmap_len = width.div_ceil(8);
+        let mut seen = [false; MAX_STATE_BITS];
+        let mut effects = Vec::with_capacity(count);
+        for _ in 0..count {
+            let source = usize::from(r.byte()?);
+            if source >= width || seen[source] {
+                return Err(CompactError::Source);
+            }
+            seen[source] = true;
+            let mut steps = Vec::with_capacity(horizon);
+            while steps.len() < horizon {
+                let run = r.u16()?;
+                if run == 0 || run > horizon - steps.len() {
+                    return Err(CompactError::Encoding);
+                }
+                let tag = r.byte()?;
+                let changed: Vec<usize> = match tag {
+                    0 | 1 => {
+                        let n = usize::from(r.byte()?);
+                        r.take(n)?.iter().map(|&i| usize::from(i)).collect()
+                    }
+                    2 | 3 => {
+                        let bitmap = r.take(bitmap_len)?;
+                        if width % 8 != 0 && bitmap[bitmap_len - 1] >> (width % 8) != 0 {
+                            return Err(CompactError::Encoding);
+                        }
+                        (0..width)
+                            .filter(|&i| bitmap[i / 8] & (1 << (i % 8)) != 0)
+                            .collect()
+                    }
+                    _ => return Err(CompactError::Encoding),
+                };
+                if !valid_coordinates(&changed, width) {
+                    return Err(CompactError::Step);
+                }
+                for _ in 0..run {
+                    steps.push(StepEffect {
+                        depth: steps.len() + 1,
+                        changed: changed.clone(),
+                        readout_changed: tag & 1 != 0,
+                    });
+                }
+            }
+            effects.push(SourceEffect { source, steps });
+        }
+        if r.at != bytes.len() {
+            return Err(CompactError::Encoding);
+        }
+        Ok(InterventionReport { width, horizon, gate_evaluations, effects })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn report(width: usize, horizon: usize, changed: Vec<usize>) -> InterventionReport {
+        InterventionReport {
+            width,
+            horizon,
+            gate_evaluations: 2 * horizon as u64 * (width as u64 + 1),
+            effects: vec![SourceEffect {
+                source: width - 1,
+                steps: (1..=horizon)
+                    .map(|depth| StepEffect {
+                        depth,
+                        changed: changed.clone(),
+                        readout_changed: true,
+                    })
+                    .collect(),
+            }],
+        }
+    }
+
+    #[test]
+    fn exact_roundtrip_at_bitmap_boundaries_and_extinction() {
+        for width in [1, 7, 8, 9, 63, 64, 65, 255, 256] {
+            for changed in [vec![], vec![width - 1], (0..width).collect()] {
+                let original = report(width, 17, changed);
+                let encoded = CompactReport::encode(&original).unwrap();
+                assert_eq!(encoded.decode().unwrap(), original);
+                assert_eq!(CompactReport::encode(&encoded.decode().unwrap()).unwrap(), encoded);
+            }
+        }
+        let mut original = report(256, 1024, vec![255]);
+        for step in &mut original.effects[0].steps[1..] {
+            step.changed.clear();
+            step.readout_changed = false;
+        }
+        let encoded = CompactReport::encode(&original).unwrap();
+        assert_eq!(encoded.as_bytes().len(), 20);
+        assert_eq!(encoded.decode().unwrap(), original);
+    }
+
+    #[test]
+    fn malformed_streams_and_reports_are_rejected() {
+        let original = report(9, 2, (0..9).collect());
+        let encoded = CompactReport::encode(&original).unwrap();
+        for end in 0..encoded.as_bytes().len() {
+            assert!(CompactReport::decode_bytes(&encoded.as_bytes()[..end]).is_err());
+        }
+        let mut bytes = encoded.as_bytes().to_vec();
+        bytes.push(0);
+        assert_eq!(CompactReport::decode_bytes(&bytes), Err(CompactError::Encoding));
+        let mut bytes = encoded.as_bytes().to_vec();
+        bytes[11] = 0;
+        assert_eq!(CompactReport::decode_bytes(&bytes), Err(CompactError::Encoding));
+        let mut bytes = encoded.as_bytes().to_vec();
+        *bytes.last_mut().unwrap() |= 128;
+        assert_eq!(CompactReport::decode_bytes(&bytes), Err(CompactError::Encoding));
+        let mut invalid = original.clone();
+        invalid.effects[0].steps[0].changed = vec![1, 1];
+        assert_eq!(CompactReport::encode(&invalid), Err(CompactError::Step));
+        invalid = original;
+        invalid.gate_evaluations += 1;
+        assert_eq!(CompactReport::encode(&invalid), Err(CompactError::Budget));
+    }
+
+    #[test]
+    fn alternating_readout_is_not_merged() {
+        let mut original = report(64, 8, vec![0, 63]);
+        for step in &mut original.effects[0].steps {
+            step.readout_changed = step.depth % 2 == 0;
+        }
+        let encoded = CompactReport::encode(&original).unwrap();
+        assert_eq!(encoded.as_bytes().len(), 11 + 8 * 6);
+        assert_eq!(encoded.decode().unwrap(), original);
+    }
+}
