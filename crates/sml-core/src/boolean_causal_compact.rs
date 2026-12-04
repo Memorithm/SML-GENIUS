@@ -1164,6 +1164,7 @@ enum JointBitsetMode {
     Separate,
     Fused,
     ZeroMasks,
+    WordLocal,
 }
 
 struct SensitivityScratch {
@@ -2030,6 +2031,80 @@ impl<'a> HessianScratch<'a> {
                     for (w, word) in middle.iter_mut().enumerate() {
                         pair[w] ^= *word & self.suffix[l + 1][w];
                         *word &= gradient.atoms[second][w];
+                    }
+                }
+            }
+        }
+    }
+
+    // Word-local zero detection: absence on one word does not imply
+    // absence on another. Products and XOR accumulation are lane-local.
+    fn accumulate_word_local(
+        &mut self,
+        gradient: &mut SensitivityScratch,
+        monomials: &[u64],
+        window: [u64; DEPTH_WORDS],
+    ) {
+        self.pairs.fill([0; DEPTH_WORDS]);
+        gradient.derivatives.fill([0; DEPTH_WORDS]);
+        let mut ids = [0_usize; MAX_ANF_ATOMS];
+        let mut prefix = [0_u64; MAX_ANF_ATOMS + 1];
+        let mut suffix = [0_u64; MAX_ANF_ATOMS + 1];
+        for (w, active) in window.into_iter().enumerate() {
+            if active == 0 {
+                continue;
+            }
+            let mut absent = 0_u64;
+            for (i, mask) in gradient.atoms.iter().enumerate() {
+                if mask[w] & active == 0 {
+                    absent |= 1_u64 << i;
+                }
+            }
+            for &term in monomials {
+                if term == 0 {
+                    continue;
+                }
+                let missing = term & absent;
+                let zeros = missing.count_ones();
+                if zeros > 2 {
+                    continue;
+                }
+                let mut bits = term & !missing;
+                let mut count = 0;
+                prefix[0] = active;
+                while bits != 0 {
+                    let i = bits.trailing_zeros() as usize;
+                    bits &= bits - 1;
+                    ids[count] = i;
+                    prefix[count + 1] = prefix[count] & gradient.atoms[i][w];
+                    count += 1;
+                }
+                if zeros == 2 {
+                    let first = missing.trailing_zeros() as usize;
+                    let second = (u64::BITS - 1 - missing.leading_zeros()) as usize;
+                    self.pairs[self.layout.slot(pair_offset(first, second))][w] ^= prefix[count];
+                    continue;
+                }
+                suffix[count] = active;
+                for (k, &i) in ids[..count].iter().enumerate().rev() {
+                    suffix[k] = suffix[k + 1] & gradient.atoms[i][w];
+                }
+                if zeros == 1 {
+                    let first = missing.trailing_zeros() as usize;
+                    gradient.derivatives[first][w] ^= prefix[count];
+                    for (k, &i) in ids[..count].iter().enumerate() {
+                        let pair = pair_offset(first.min(i), first.max(i));
+                        self.pairs[self.layout.slot(pair)][w] ^= prefix[k] & suffix[k + 1];
+                    }
+                    continue;
+                }
+                for (k, &first) in ids[..count].iter().enumerate() {
+                    gradient.derivatives[first][w] ^= prefix[k] & suffix[k + 1];
+                    let mut middle = prefix[k];
+                    for (l, &second) in ids[..count].iter().enumerate().skip(k + 1) {
+                        let pair = pair_offset(first, second);
+                        self.pairs[self.layout.slot(pair)][w] ^= middle & suffix[l + 1];
+                        middle &= gradient.atoms[second][w];
                     }
                 }
             }
@@ -3220,7 +3295,9 @@ impl SourceIndex<'_> {
             }
             self.positive_atom_masks(source, anf, &targets, (lo, hi), &mut gradient.atoms)?;
             let hessian = if let Some(scratch) = &mut workspace.scratch {
-                if mode != JointBitsetMode::Separate {
+                if mode == JointBitsetMode::WordLocal {
+                    scratch.accumulate_word_local(&mut gradient, &anf.monomials, window);
+                } else if mode != JointBitsetMode::Separate {
                     scratch.accumulate_fused(
                         &mut gradient,
                         &anf.monomials,
@@ -4741,6 +4818,18 @@ impl InverseIndex<'_> {
     ) -> Result<TemporalDifferentials, CompactError> {
         self.source
             .temporal_differentials_joint_bitset(anf, lo, hi, JointBitsetMode::ZeroMasks)
+    }
+
+    /// Exact joint kernel with independent zero-factor pruning for
+    /// every active 64-bit temporal word. No change to dispatch defaults.
+    pub fn temporal_differentials_word_local_bitset(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<TemporalDifferentials, CompactError> {
+        self.source
+            .temporal_differentials_joint_bitset(anf, lo, hi, JointBitsetMode::WordLocal)
     }
 
     /// A zero first derivative does not imply zero mixed derivatives.
@@ -8405,6 +8494,12 @@ mod tests {
                             .unwrap(),
                         result
                     );
+                    assert_eq!(
+                        index
+                            .temporal_differentials_word_local_bitset(&anf, lo, hi)
+                            .unwrap(),
+                        result
+                    );
                     let compressed = index.temporal_differential_runs(&anf, lo, hi).unwrap();
                     let adaptive = index.temporal_differentials_adaptive(&anf, lo, hi).unwrap();
                     assert_eq!(adaptive.hessians, result.hessians);
@@ -9304,6 +9399,65 @@ mod tests {
             specialized.accumulate_fused(&mut h, &terms, window, true);
             assert_eq!(g.derivatives, h.derivatives);
             assert_eq!(generic.pairs, specialized.pairs);
+        }
+    }
+
+    #[test]
+    fn word_local_pruning_matches_independent_products_on_three_anchors() {
+        let terms: Vec<u64> = (0..16).collect();
+        let layout = HessianLayout::new(4, &terms);
+        let mut scratch = HessianScratch::new(4, &layout);
+        let mut gradient = SensitivityScratch::new(4);
+        let mut window = [0; DEPTH_WORDS];
+        // Nonadjacent bits, two in the same word and one in another.
+        window[0] = (1 << 60) | (1 << 63);
+        window[2] = 1 << 5;
+        let anchors = [(0, 60), (0, 63), (2, 5)];
+        for packed in 0..4096_u64 {
+            for i in 0..4 {
+                gradient.atoms[i].fill(0);
+                for (a, &(word, bit)) in anchors.iter().enumerate() {
+                    if packed & (1 << (3 * i + a)) != 0 {
+                        gradient.atoms[i][word] |= 1 << bit;
+                    }
+                }
+            }
+            for term in 1..=16 {
+                let single = [term];
+                let polynomial = if term == 16 {
+                    terms.as_slice()
+                } else {
+                    single.as_slice()
+                };
+                scratch.accumulate_word_local(&mut gradient, polynomial, window);
+                let mut expected_gradient = [[0; DEPTH_WORDS]; 4];
+                let mut expected_pairs = [[0; DEPTH_WORDS]; 6];
+                for (a, &(word, bit)) in anchors.iter().enumerate() {
+                    let mut assignment = 0;
+                    for i in 0..4 {
+                        assignment |= ((packed >> (3 * i + a)) & 1) << i;
+                    }
+                    let derivative = |removed: u64| {
+                        polynomial.iter().fold(false, |value, &m| {
+                            value
+                                ^ (m & removed == removed
+                                    && assignment & (m & !removed) == m & !removed)
+                        })
+                    };
+                    for (i, mask) in expected_gradient.iter_mut().enumerate() {
+                        if derivative(1 << i) {
+                            mask[word] |= 1 << bit;
+                        }
+                    }
+                    for (&(i, j), mask) in layout.coordinates.iter().zip(&mut expected_pairs) {
+                        if derivative((1 << i) | (1 << j)) {
+                            mask[word] |= 1 << bit;
+                        }
+                    }
+                }
+                assert_eq!(gradient.derivatives.as_slice(), &expected_gradient);
+                assert_eq!(scratch.pairs.as_slice(), &expected_pairs);
+            }
         }
     }
 
