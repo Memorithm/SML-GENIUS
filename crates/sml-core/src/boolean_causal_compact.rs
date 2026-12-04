@@ -2396,8 +2396,7 @@ impl SourceIndex<'_> {
             let mut signatures = Vec::with_capacity(anchors);
             let mut interactions = vec![None; pair_count(n)];
             let mut offset = 0;
-            let mut pair_tracker =
-                changed_pairs_only.then(|| HessianTransitionAccumulator::new(n));
+            let mut pair_tracker = changed_pairs_only.then(|| HessianTransitionAccumulator::new(n));
             let mut failure = None;
             let mut consume = |end, delta| {
                 if failure.is_some() {
