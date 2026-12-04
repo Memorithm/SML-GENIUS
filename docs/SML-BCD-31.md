@@ -47,3 +47,12 @@ Run:
 No production default or physical target-host change. Future work
 should use the observed cold/warm crossover before adding finer
 depth indexing, and qualify memory-associative integration separately.
+
+## Observed result
+
+Hosted run 47300118879, job 144929267276: 288 cases, 2016 paired
+trials, exact summary parity. For 1/8/32 queries, cold wins were
+14/57/88 of 96 cases, warm wins 91/91/91. Ratio of summed cold
+medians 0.98824/1.51783/1.51505 respectively. No universal crossover;
+linear remains useful for single queries. Combined RSS 8464 KiB.
+66 focused tests passed in job 144929266229; rustfmt corrected.
