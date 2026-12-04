@@ -58,3 +58,6 @@ sparse the ratio of summed case medians was 1.0902; unique50 1.0845.
 These are descriptive hosted synthetic results, not inference
 throughput. Combined RSS 3532 KiB. 54 focused tests passed in job
 144696511191; rustfmt corrections applied.
+
+Integration note: BCD-22 and BCD-23 are consolidated in #1151.
+Required protected-main checks must pass before automatic squash merge.
