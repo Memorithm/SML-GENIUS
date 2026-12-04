@@ -2,6 +2,7 @@
 use sml_core::boolean_causal_compact::{
     CompactReport, EffectTarget, ElasticEffect, InverseIndex, SignedEffect, SourceHit, TemporalAnf,
     TemporalCircuit, TemporalGate, TemporalHessian, TemporalHessianPlan, TemporalHessianWorkspace,
+    TemporalSensitivity,
 };
 use sml_core::boolean_causal_intervention::{InterventionReport, SourceEffect, StepEffect};
 use std::hint::black_box;
@@ -98,8 +99,15 @@ fn independent(
 }
 
 fn shared_first(index: &InverseIndex<'_>, anf: &TemporalAnf, lo: usize, hi: usize) -> Results {
-    let mut results = vec![Vec::new(); anf.atoms().len()];
-    for profile in index.temporal_sensitivities(anf, lo, hi).unwrap() {
+    sensitivity_summaries(
+        anf.atoms().len(),
+        index.temporal_sensitivities(anf, lo, hi).unwrap(),
+    )
+}
+
+fn sensitivity_summaries(n: usize, profiles: Vec<TemporalSensitivity>) -> Results {
+    let mut results = vec![Vec::new(); n];
+    for profile in profiles {
         for (i, hits) in results.iter_mut().enumerate() {
             let mut active = profile
                 .signatures
@@ -389,7 +397,91 @@ fn workspace_panel() {
     }
 }
 
+fn incremental_panel() {
+    println!("atoms,horizon,sources,pattern,family,codec,window,repeat,backend,ns,flips,opportunities");
+    for n in [4, 8, 16] {
+        for family in 0..3 {
+            let (anf, terms) = formula(n, family);
+            let mut queries: Vec<_> = (0..n).map(|i| vec![i]).collect();
+            queries.extend(pairs(n));
+            let derivatives: Vec<_> = queries.iter().map(|q| anf.derivative(q).unwrap()).collect();
+            let support = terms.iter().fold(0_u64, |bits, &term| bits | term);
+            for horizon in [16, 128] {
+                for sources in [1, 8] {
+                    for pattern in 0..3 {
+                        let report = fixture(horizon, sources, pattern);
+                        for (codec, encoded) in [
+                            (1, CompactReport::encode(&report).unwrap()),
+                            (2, CompactReport::encode_adaptive(&report).unwrap()),
+                        ] {
+                            let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+                            for (window, lo, hi) in [
+                                (0, 1, horizon - 3),
+                                (1, horizon - 6, horizon - 3),
+                            ] {
+                                let expected = oracle(&report, &anf, &terms, &queries, lo, hi);
+                                let mut flips = 0;
+                                for effect in &report.effects {
+                                    let mut previous = None;
+                                    for depth in lo..=hi {
+                                        let assignment = anf.atoms().iter().enumerate().fold(
+                                            0_u64,
+                                            |bits, (i, atom)| {
+                                                let present = (atom.min_lag..=atom.max_lag).any(|lag| {
+                                                    let step = &effect.steps[depth + lag - 1];
+                                                    match atom.target {
+                                                        EffectTarget::Coordinate(c) => step.changed.contains(&c),
+                                                        EffectTarget::Readout => step.readout_changed,
+                                                    }
+                                                });
+                                                bits | (u64::from(present) << i)
+                                            },
+                                        ) & support;
+                                        if let Some(old) = previous {
+                                            flips += (assignment ^ old).count_ones() as usize;
+                                        }
+                                        previous = Some(assignment);
+                                    }
+                                }
+                                let opportunities = sources * (hi - lo) * support.count_ones() as usize;
+                                let separate = || independent(&index, &derivatives, lo, hi);
+                                let shared = || {
+                                    let mut result = shared_first(&index, &anf, lo, hi);
+                                    result.extend(shared_second(&index, &anf, lo, hi));
+                                    result
+                                };
+                                let incremental = || {
+                                    let result = index.temporal_differentials_incremental(&anf, lo, hi).unwrap();
+                                    let mut output = sensitivity_summaries(n, result.sensitivities);
+                                    output.extend(summaries(n, result.hessians));
+                                    output
+                                };
+                                let backends: [&dyn Fn() -> Results; 3] = [&separate, &shared, &incremental];
+                                for backend in backends {
+                                    assert_eq!(backend(), expected);
+                                }
+                                for repeat in 0..3 {
+                                    for offset in 0..3 {
+                                        let backend = (repeat + offset) % 3;
+                                        let (ns, result) = timed(backends[backend]);
+                                        assert_eq!(result, expected);
+                                        println!("{n},{horizon},{sources},{pattern},{family},{codec},{window},{repeat},{backend},{ns},{flips},{opportunities}");
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--incremental") {
+        incremental_panel();
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("--workspace") {
         workspace_panel();
         return;
