@@ -1307,9 +1307,7 @@ fn admit_incremental_temporal(
         })
         .sum();
     let per_anchor = 1 + 2 * n + pair_count(n) + term_work;
-    if per_anchor.saturating_mul(sources).saturating_mul(anchors)
-        > MAX_INCREMENTAL_TEMPORAL_WORK
-    {
+    if per_anchor.saturating_mul(sources).saturating_mul(anchors) > MAX_INCREMENTAL_TEMPORAL_WORK {
         return Err(CompactError::Budget);
     }
     Ok(())
@@ -6749,7 +6747,9 @@ mod tests {
                         index.temporal_hessians(&anf, lo, hi).unwrap()
                     );
                 }
-                assert!(index.temporal_differentials_incremental(&anf, 0, 1).is_err());
+                assert!(index
+                    .temporal_differentials_incremental(&anf, 0, 1)
+                    .is_err());
             }
         }
         let anf = TemporalAnf::compile(&TemporalCircuit::compile(inputs[2]).unwrap()).unwrap();
