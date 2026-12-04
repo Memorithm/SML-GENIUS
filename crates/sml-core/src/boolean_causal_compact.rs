@@ -7277,7 +7277,12 @@ mod tests {
                     let adaptive = index.temporal_differentials_adaptive(&anf, lo, hi).unwrap();
                     assert_eq!(adaptive.hessians, result.hessians);
                     assert_eq!(adaptive.sensitivities.len(), result.sensitivities.len());
-                    for ((a, d), r) in adaptive.sensitivities.iter().zip(&result.sensitivities).zip(&compressed.sensitivities) {
+                    for ((a, d), r) in adaptive
+                        .sensitivities
+                        .iter()
+                        .zip(&result.sensitivities)
+                        .zip(&compressed.sensitivities)
+                    {
                         assert_eq!((a.source, a.lo), (d.source, d.lo));
                         let dense_bytes = d.signatures.len() * core::mem::size_of::<u64>();
                         let run_bytes = r.runs.len() * core::mem::size_of::<TemporalGradientRun>();
