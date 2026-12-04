@@ -796,6 +796,347 @@ impl From<ElasticEffect> for SignedEffect {
     }
 }
 
+/// Maximum input gates, before deduplication. Bounds compilation and scratch.
+pub const MAX_TEMPORAL_GATES: usize = 256;
+
+/// Gate references are indices into strictly earlier input gates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TemporalGate {
+    Constant(bool),
+    Literal(SignedEffect),
+    Not(usize),
+    And(usize, usize),
+    Or(usize, usize),
+    Xor(usize, usize),
+}
+
+/// Immutable, topologically ordered, structurally interned temporal circuit.
+/// The last input gate is the output. Repeated commutative expressions
+/// share a node. No report-specific assumptions are made at compilation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TemporalCircuit {
+    gates: Vec<TemporalGate>,
+    output: usize,
+}
+
+impl TemporalCircuit {
+    pub fn compile(input: &[TemporalGate]) -> Result<Self, CompactError> {
+        if input.is_empty() {
+            return Err(CompactError::Step);
+        }
+        if input.len() > MAX_TEMPORAL_GATES {
+            return Err(CompactError::Budget);
+        }
+        let mut gates = Vec::with_capacity(input.len());
+        let mut mapped: Vec<usize> = Vec::with_capacity(input.len());
+        for &gate in input {
+            let resolve = |i: usize| mapped.get(i).copied().ok_or(CompactError::Step);
+            let pair = |a, b| {
+                let a = resolve(a)?;
+                let b = resolve(b)?;
+                Ok::<_, CompactError>((a.min(b), a.max(b)))
+            };
+            let canonical = match gate {
+                TemporalGate::Constant(_) | TemporalGate::Literal(_) => gate,
+                TemporalGate::Not(a) => TemporalGate::Not(resolve(a)?),
+                TemporalGate::And(a, b) => {
+                    let (a, b) = pair(a, b)?;
+                    TemporalGate::And(a, b)
+                }
+                TemporalGate::Or(a, b) => {
+                    let (a, b) = pair(a, b)?;
+                    TemporalGate::Or(a, b)
+                }
+                TemporalGate::Xor(a, b) => {
+                    let (a, b) = pair(a, b)?;
+                    TemporalGate::Xor(a, b)
+                }
+            };
+            let id = if let Some(id) = gates.iter().position(|g| *g == canonical) {
+                id
+            } else {
+                let id = gates.len();
+                gates.push(canonical);
+                id
+            };
+            mapped.push(id);
+        }
+        Ok(Self {
+            gates,
+            output: *mapped.last().ok_or(CompactError::Step)?,
+        })
+    }
+
+    pub fn gate_count(&self) -> usize {
+        self.gates.len()
+    }
+
+    /// Per-query reusable depth mask storage, excluding Vec metadata.
+    pub fn scratch_bytes(&self) -> usize {
+        self.gates.len() * core::mem::size_of::<[u64; DEPTH_WORDS]>()
+    }
+
+    fn validate(&self, header: ReportHeader, lo: usize, hi: usize) -> Result<(), CompactError> {
+        validate_query(header, EffectTarget::Readout, lo, hi)?;
+        for &gate in &self.gates {
+            if let TemporalGate::Literal(term) = gate {
+                validate_signed_motif(header, &[term], lo, hi)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Explicit research admission limits, not calibrated performance optima.
+pub const MAX_ANF_ATOMS: usize = 64;
+pub const MAX_ANF_MONOMIALS: usize = 4096;
+pub const MAX_ANF_COMPILE_WORK: usize = 1_000_000;
+
+type Polynomial = std::collections::BTreeSet<u64>;
+
+// Toggle one coefficient in GF(2). A conservative intermediate bound
+// may reject a circuit whose final polynomial would have been smaller.
+fn anf_toggle(
+    polynomial: &mut Polynomial,
+    monomial: u64,
+    remaining: &mut usize,
+) -> Result<(), CompactError> {
+    *remaining = remaining.checked_sub(1).ok_or(CompactError::Budget)?;
+    if !polynomial.remove(&monomial) {
+        if polynomial.len() == MAX_ANF_MONOMIALS {
+            return Err(CompactError::Budget);
+        }
+        polynomial.insert(monomial);
+    }
+    Ok(())
+}
+
+fn anf_add(
+    polynomial: &mut Polynomial,
+    other: &Polynomial,
+    remaining: &mut usize,
+) -> Result<(), CompactError> {
+    for &monomial in other {
+        anf_toggle(polynomial, monomial, remaining)?;
+    }
+    Ok(())
+}
+
+fn anf_product(
+    a: &Polynomial,
+    b: &Polynomial,
+    remaining: &mut usize,
+) -> Result<Polynomial, CompactError> {
+    let mut product = Polynomial::new();
+    for &left in a {
+        for &right in b {
+            // Boolean variables are idempotent: x*x = x.
+            anf_toggle(&mut product, left | right, remaining)?;
+        }
+    }
+    Ok(product)
+}
+
+/// Canonical square-free polynomial over temporal presence predicates.
+/// Absence is represented by 1 XOR presence. All original atoms are
+/// retained for validation, including ones canceled from the output.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TemporalAnf {
+    atoms: Vec<ElasticEffect>,
+    monomials: Vec<u64>,
+}
+
+impl TemporalAnf {
+    pub fn compile(circuit: &TemporalCircuit) -> Result<Self, CompactError> {
+        let mut atoms = Vec::new();
+        let mut values: Vec<Polynomial> = Vec::with_capacity(circuit.gate_count());
+        let mut remaining = MAX_ANF_COMPILE_WORK;
+        for &gate in &circuit.gates {
+            let polynomial = match gate {
+                TemporalGate::Constant(false) => Polynomial::new(),
+                TemporalGate::Constant(true) => Polynomial::from([0]),
+                TemporalGate::Literal(signed) => {
+                    let atom = signed.effect();
+                    let id = if let Some(id) = atoms.iter().position(|a| *a == atom) {
+                        id
+                    } else {
+                        if atoms.len() == MAX_ANF_ATOMS {
+                            return Err(CompactError::Budget);
+                        }
+                        let id = atoms.len();
+                        atoms.push(atom);
+                        id
+                    };
+                    let mut polynomial = Polynomial::from([1_u64 << id]);
+                    if matches!(signed, SignedEffect::Absent(_)) {
+                        polynomial.insert(0);
+                    }
+                    polynomial
+                }
+                TemporalGate::Not(a) => {
+                    let mut polynomial = values[a].clone();
+                    anf_toggle(&mut polynomial, 0, &mut remaining)?;
+                    polynomial
+                }
+                TemporalGate::And(a, b) => anf_product(&values[a], &values[b], &mut remaining)?,
+                TemporalGate::Xor(a, b) => {
+                    let mut polynomial = values[a].clone();
+                    anf_add(&mut polynomial, &values[b], &mut remaining)?;
+                    polynomial
+                }
+                TemporalGate::Or(a, b) => {
+                    let mut polynomial = anf_product(&values[a], &values[b], &mut remaining)?;
+                    anf_add(&mut polynomial, &values[a], &mut remaining)?;
+                    anf_add(&mut polynomial, &values[b], &mut remaining)?;
+                    polynomial
+                }
+            };
+            values.push(polynomial);
+        }
+        Ok(Self {
+            atoms,
+            monomials: values[circuit.output].iter().copied().collect(),
+        })
+    }
+
+    /// Atom ordering for the monomial bit positions, not state coordinates.
+    pub fn atoms(&self) -> &[ElasticEffect] {
+        &self.atoms
+    }
+
+    /// Sorted square-free monomials; zero is the constant monomial.
+    pub fn monomials(&self) -> &[u64] {
+        &self.monomials
+    }
+
+    pub fn support(&self) -> u64 {
+        self.monomials.iter().fold(0, |mask, term| mask | term)
+    }
+
+    /// Exact mixed Boolean derivative with respect to distinct atom indices.
+    /// The empty set is the identity. Repeated indices are rejected:
+    /// applying the same derivative twice is not a mixed set derivative.
+    /// Original atoms are retained so report validation cannot be bypassed.
+    pub fn derivative(&self, indices: &[usize]) -> Result<Self, CompactError> {
+        let mut mask = 0_u64;
+        for &i in indices {
+            if i >= self.atoms.len() {
+                return Err(CompactError::Step);
+            }
+            let bit = 1_u64 << i;
+            if mask & bit != 0 {
+                return Err(CompactError::Step);
+            }
+            mask |= bit;
+        }
+        let monomials = self
+            .monomials
+            .iter()
+            .copied()
+            .filter(|&term| term & mask == mask)
+            .map(|term| term & !mask)
+            .collect();
+        Ok(Self {
+            atoms: self.atoms.clone(),
+            monomials,
+        })
+    }
+
+    /// Evaluate the polynomial on an abstract atom assignment.
+    /// This does not claim that every assignment is reachable in SML.
+    pub fn evaluate_assignment(&self, assignment: u64) -> Result<bool, CompactError> {
+        if self.atoms.len() < 64 && assignment >> self.atoms.len() != 0 {
+            return Err(CompactError::Step);
+        }
+        Ok(self
+            .monomials
+            .iter()
+            .fold(false, |value, &term| value ^ (assignment & term == term)))
+    }
+
+    /// Maximum degree of a nonzero monomial; the zero polynomial has no degree.
+    pub fn degree(&self) -> Option<u32> {
+        self.monomials.iter().map(|term| term.count_ones()).max()
+    }
+
+    fn validate(&self, header: ReportHeader, lo: usize, hi: usize) -> Result<(), CompactError> {
+        validate_query(header, EffectTarget::Readout, lo, hi)?;
+        if !self.atoms.is_empty() {
+            validate_elastic_motif(header, &self.atoms, lo, hi)?;
+        }
+        Ok(())
+    }
+}
+
+/// Exact first-order sensitivities on a fully observed anchor window.
+/// Bit i in signatures[t-lo] is the Boolean derivative for atom i.
+/// Zero signatures are retained; missing sources are never synthesized.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TemporalSensitivity {
+    pub source: usize,
+    pub lo: usize,
+    pub signatures: Vec<u64>,
+}
+
+struct SensitivityScratch {
+    atoms: Vec<[u64; DEPTH_WORDS]>,
+    derivatives: Vec<[u64; DEPTH_WORDS]>,
+    prefix: Vec<[u64; DEPTH_WORDS]>,
+}
+
+impl SensitivityScratch {
+    fn new(atom_count: usize) -> Self {
+        Self {
+            atoms: vec![[0; DEPTH_WORDS]; atom_count],
+            derivatives: vec![[0; DEPTH_WORDS]; atom_count],
+            prefix: vec![[0; DEPTH_WORDS]; atom_count + 1],
+        }
+    }
+
+    // Prefix/suffix products exclude the differentiated atom without
+    // dividing by its value. This remains exact even at zero-valued atoms.
+    fn accumulate(&mut self, monomials: &[u64], window: [u64; DEPTH_WORDS]) {
+        self.derivatives.fill([0; DEPTH_WORDS]);
+        for &monomial in monomials {
+            let mut ids = [0_usize; MAX_ANF_ATOMS];
+            let mut count = 0;
+            let mut bits = monomial;
+            self.prefix[0] = window;
+            while bits != 0 {
+                let i = bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                ids[count] = i;
+                self.prefix[count + 1] =
+                    core::array::from_fn(|w| self.prefix[count][w] & self.atoms[i][w]);
+                count += 1;
+            }
+            let mut suffix = window;
+            for k in (0..count).rev() {
+                let i = ids[k];
+                for (w, word) in suffix.iter_mut().enumerate() {
+                    self.derivatives[i][w] ^= self.prefix[k][w] & *word;
+                    *word &= self.atoms[i][w];
+                }
+            }
+        }
+    }
+
+    fn signatures(&self, lo: usize, hi: usize) -> Vec<u64> {
+        let mut signatures = vec![0_u64; hi - lo + 1];
+        for (atom, words) in self.derivatives.iter().enumerate() {
+            for (w, &word) in words.iter().enumerate() {
+                let mut bits = word;
+                while bits != 0 {
+                    let depth = w * 64 + bits.trailing_zeros() as usize + 1;
+                    bits &= bits - 1;
+                    signatures[depth - lo] |= 1_u64 << atom;
+                }
+            }
+        }
+        signatures
+    }
+}
+
 /// A strictly later effect, with delay measured from the preceding event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChainLink {
@@ -1096,6 +1437,111 @@ impl SourceIndex<'_> {
             }
         }
         Ok(summarize_depths(source, &anchors))
+    }
+
+    fn sensitivity(
+        &self,
+        source: usize,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+        scratch: &mut SensitivityScratch,
+    ) -> Result<TemporalSensitivity, CompactError> {
+        let mut window = [0_u64; DEPTH_WORDS];
+        mark_depths(&mut window, lo, hi);
+        let mut support = anf.support();
+        while support != 0 {
+            let i = support.trailing_zeros() as usize;
+            support &= support - 1;
+            scratch.atoms[i] =
+                self.literal_mask(source, SignedEffect::Present(anf.atoms[i]), lo, hi)?;
+        }
+        scratch.accumulate(&anf.monomials, window);
+        Ok(TemporalSensitivity {
+            source,
+            lo,
+            signatures: scratch.signatures(lo, hi),
+        })
+    }
+
+    /// Validate before producing any result. Reuse scratch across sources.
+    pub fn temporal_sensitivities(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<TemporalSensitivity>, CompactError> {
+        anf.validate(self.header, lo, hi)?;
+        let mut scratch = SensitivityScratch::new(anf.atoms.len());
+        let mut profiles = Vec::new();
+        for source in 0..self.width() {
+            if self.source_bytes(source).is_some() {
+                profiles.push(self.sensitivity(source, anf, lo, hi, &mut scratch)?);
+            }
+        }
+        Ok(profiles)
+    }
+
+    fn anf_hit(
+        &self,
+        source: usize,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+        scratch: &mut [[u64; DEPTH_WORDS]],
+    ) -> Result<Option<SourceHit>, CompactError> {
+        let mut window = [0_u64; DEPTH_WORDS];
+        mark_depths(&mut window, lo, hi);
+        let mut support = anf.support();
+        while support != 0 {
+            let i = support.trailing_zeros() as usize;
+            support &= support - 1;
+            scratch[i] = self.literal_mask(source, SignedEffect::Present(anf.atoms[i]), lo, hi)?;
+        }
+        let mut result = [0_u64; DEPTH_WORDS];
+        for &monomial in &anf.monomials {
+            let mut product = window;
+            let mut variables = monomial;
+            while variables != 0 {
+                let i = variables.trailing_zeros() as usize;
+                variables &= variables - 1;
+                for (word, mask) in product.iter_mut().zip(scratch[i]) {
+                    *word &= mask;
+                }
+                if product.iter().all(|&word| word == 0) {
+                    break;
+                }
+            }
+            for (word, mask) in result.iter_mut().zip(product) {
+                *word ^= mask;
+            }
+        }
+        Ok(summarize_depths(source, &result))
+    }
+
+    fn circuit_hit(
+        &self,
+        source: usize,
+        circuit: &TemporalCircuit,
+        lo: usize,
+        hi: usize,
+        scratch: &mut [[u64; DEPTH_WORDS]],
+    ) -> Result<Option<SourceHit>, CompactError> {
+        let mut window = [0_u64; DEPTH_WORDS];
+        mark_depths(&mut window, lo, hi);
+        for (i, &gate) in circuit.gates.iter().enumerate() {
+            let mask = match gate {
+                TemporalGate::Constant(true) => window,
+                TemporalGate::Constant(false) => [0; DEPTH_WORDS],
+                TemporalGate::Literal(term) => self.literal_mask(source, term, lo, hi)?,
+                TemporalGate::Not(a) => core::array::from_fn(|w| !scratch[a][w] & window[w]),
+                TemporalGate::And(a, b) => core::array::from_fn(|w| scratch[a][w] & scratch[b][w]),
+                TemporalGate::Or(a, b) => core::array::from_fn(|w| scratch[a][w] | scratch[b][w]),
+                TemporalGate::Xor(a, b) => core::array::from_fn(|w| scratch[a][w] ^ scratch[b][w]),
+            };
+            scratch[i] = mask;
+        }
+        Ok(summarize_depths(source, &scratch[circuit.output]))
     }
 
     fn clause_hit(
@@ -1407,6 +1853,91 @@ impl CompactReport {
             }
         }
         Ok(hits)
+    }
+}
+
+impl CompactReport {
+    /// Evaluate a reusable compiled circuit against all observed sources.
+    pub fn sources_for_circuit(
+        &self,
+        circuit: &TemporalCircuit,
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<SourceHit>, CompactError> {
+        Self::sources_for_circuit_bytes(&self.bytes, circuit, lo, hi)
+    }
+
+    pub fn sources_for_circuit_bytes(
+        bytes: &[u8],
+        circuit: &TemporalCircuit,
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<SourceHit>, CompactError> {
+        let index = SourceIndex::new(bytes)?;
+        circuit.validate(index.header, lo, hi)?;
+        let mut scratch = vec![[0_u64; DEPTH_WORDS]; circuit.gate_count()];
+        let mut hits = Vec::new();
+        for source in 0..index.width() {
+            if index.source_bytes(source).is_some() {
+                if let Some(hit) = index.circuit_hit(source, circuit, lo, hi, &mut scratch)? {
+                    hits.push(hit);
+                }
+            }
+        }
+        Ok(hits)
+    }
+}
+
+impl CompactReport {
+    /// Evaluate the exact algebraic form over observed sources only.
+    pub fn sources_for_anf(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<SourceHit>, CompactError> {
+        Self::sources_for_anf_bytes(&self.bytes, anf, lo, hi)
+    }
+
+    pub fn sources_for_anf_bytes(
+        bytes: &[u8],
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<SourceHit>, CompactError> {
+        let index = SourceIndex::new(bytes)?;
+        anf.validate(index.header, lo, hi)?;
+        let mut scratch = vec![[0_u64; DEPTH_WORDS]; anf.atoms.len()];
+        let mut hits = Vec::new();
+        for source in 0..index.width() {
+            if index.source_bytes(source).is_some() {
+                if let Some(hit) = index.anf_hit(source, anf, lo, hi, &mut scratch)? {
+                    hits.push(hit);
+                }
+            }
+        }
+        Ok(hits)
+    }
+}
+
+impl CompactReport {
+    /// Return every observed source, including insensitive sources.
+    pub fn temporal_sensitivities(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<TemporalSensitivity>, CompactError> {
+        Self::temporal_sensitivities_bytes(&self.bytes, anf, lo, hi)
+    }
+
+    pub fn temporal_sensitivities_bytes(
+        bytes: &[u8],
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<TemporalSensitivity>, CompactError> {
+        SourceIndex::new(bytes)?.temporal_sensitivities(anf, lo, hi)
     }
 }
 
@@ -1740,6 +2271,123 @@ impl InverseIndex<'_> {
             }
         }
         Ok(hits)
+    }
+}
+
+impl InverseIndex<'_> {
+    /// Conservative circuit-wide source prefilter. NOT and negative
+    /// literals cannot exclude observed sources using global membership;
+    /// XOR uses union, never symmetric difference, at this stage.
+    pub fn sources_for_circuit(
+        &self,
+        circuit: &TemporalCircuit,
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<SourceHit>, CompactError> {
+        circuit.validate(self.source.header, lo, hi)?;
+        let mut observed = [0_u64; SOURCE_WORDS];
+        for source in 0..self.source.width() {
+            if self.source.source_bytes(source).is_some() {
+                observed[source / 64] |= 1_u64 << (source % 64);
+            }
+        }
+        let mut possible = vec![[0_u64; SOURCE_WORDS]; circuit.gate_count()];
+        for (i, &gate) in circuit.gates.iter().enumerate() {
+            let mask = match gate {
+                TemporalGate::Constant(false) => [0; SOURCE_WORDS],
+                TemporalGate::Constant(true)
+                | TemporalGate::Not(_)
+                | TemporalGate::Literal(SignedEffect::Absent(_)) => observed,
+                TemporalGate::Literal(SignedEffect::Present(term)) => *self.membership(term.target),
+                TemporalGate::And(a, b) => {
+                    core::array::from_fn(|w| possible[a][w] & possible[b][w])
+                }
+                TemporalGate::Or(a, b) | TemporalGate::Xor(a, b) => {
+                    core::array::from_fn(|w| possible[a][w] | possible[b][w])
+                }
+            };
+            possible[i] = mask;
+        }
+        let candidates = possible[circuit.output];
+        let mut scratch = vec![[0_u64; DEPTH_WORDS]; circuit.gate_count()];
+        let mut hits = Vec::new();
+        for (word, membership) in candidates.into_iter().enumerate() {
+            let mut bits = membership;
+            while bits != 0 {
+                let source = word * 64 + bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                if let Some(hit) = self
+                    .source
+                    .circuit_hit(source, circuit, lo, hi, &mut scratch)?
+                {
+                    hits.push(hit);
+                }
+            }
+        }
+        Ok(hits)
+    }
+}
+
+impl InverseIndex<'_> {
+    /// Union of possible monomial memberships is a safe upper bound.
+    /// XOR cancellation is performed only on exact temporal masks.
+    pub fn sources_for_anf(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<SourceHit>, CompactError> {
+        anf.validate(self.source.header, lo, hi)?;
+        let mut observed = [0_u64; SOURCE_WORDS];
+        for source in 0..self.source.width() {
+            if self.source.source_bytes(source).is_some() {
+                observed[source / 64] |= 1_u64 << (source % 64);
+            }
+        }
+        let mut candidates = [0_u64; SOURCE_WORDS];
+        for &monomial in &anf.monomials {
+            let mut product = observed;
+            let mut variables = monomial;
+            while variables != 0 {
+                let i = variables.trailing_zeros() as usize;
+                variables &= variables - 1;
+                for (word, mask) in product.iter_mut().zip(self.membership(anf.atoms[i].target)) {
+                    *word &= *mask;
+                }
+            }
+            for (word, mask) in candidates.iter_mut().zip(product) {
+                *word |= mask;
+            }
+            if candidates == observed {
+                break;
+            }
+        }
+        let mut scratch = vec![[0_u64; DEPTH_WORDS]; anf.atoms.len()];
+        let mut hits = Vec::new();
+        for (word, membership) in candidates.into_iter().enumerate() {
+            let mut bits = membership;
+            while bits != 0 {
+                let source = word * 64 + bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                if let Some(hit) = self.source.anf_hit(source, anf, lo, hi, &mut scratch)? {
+                    hits.push(hit);
+                }
+            }
+        }
+        Ok(hits)
+    }
+}
+
+impl InverseIndex<'_> {
+    /// Do not filter by output truth: a false output can still be sensitive.
+    /// No extra persistent index tables are required.
+    pub fn temporal_sensitivities(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<TemporalSensitivity>, CompactError> {
+        self.source.temporal_sensitivities(anf, lo, hi)
     }
 }
 
@@ -3281,6 +3929,657 @@ mod tests {
                 changed_steps: 67,
                 first_depth: 63,
                 last_depth: 129,
+            }]
+        );
+    }
+
+    fn oracle_circuit(input: &[TemporalGate], steps: &[StepEffect], depth: usize) -> bool {
+        let mut values: Vec<bool> = Vec::with_capacity(input.len());
+        for &gate in input {
+            let value = match gate {
+                TemporalGate::Constant(value) => value,
+                TemporalGate::Literal(term) => oracle_signed(steps, depth, term),
+                TemporalGate::Not(a) => !values[a],
+                TemporalGate::And(a, b) => values[a] && values[b],
+                TemporalGate::Or(a, b) => values[a] || values[b],
+                TemporalGate::Xor(a, b) => values[a] ^ values[b],
+            };
+            values.push(value);
+        }
+        *values.last().unwrap()
+    }
+
+    #[test]
+    fn temporal_circuit_deduplicates_and_matches_independent_scalar_oracle() {
+        use EffectTarget::{Coordinate, Readout};
+        use SignedEffect::{Absent, Present};
+        use TemporalGate::{And, Constant, Literal, Not, Or, Xor};
+        let horizon = 70;
+        let mut original = report(65, horizon, vec![]);
+        original.effects.clear();
+        for source in [64, 63, 0] {
+            original.effects.push(SourceEffect {
+                source,
+                steps: (1..=horizon)
+                    .map(|depth| StepEffect {
+                        depth,
+                        changed: (0..65)
+                            .filter(|&i| (depth + source) & (1 << (i % 4)) != 0)
+                            .collect(),
+                        readout_changed: (depth + source) % 3 == 0,
+                    })
+                    .collect(),
+            });
+        }
+        original.gate_evaluations = 4 * horizon as u64 * 66;
+        let a = Literal(Present(ElasticEffect {
+            target: Coordinate(1),
+            min_lag: 0,
+            max_lag: 0,
+        }));
+        let b = Literal(Present(ElasticEffect {
+            target: Coordinate(2),
+            min_lag: 1,
+            max_lag: 2,
+        }));
+        let r = Literal(Absent(ElasticEffect {
+            target: Readout,
+            min_lag: 0,
+            max_lag: 1,
+        }));
+        let inputs: &[&[TemporalGate]] = &[
+            &[a, b, And(0, 1), And(1, 0), Xor(2, 3)],
+            &[a, b, Xor(0, 1)],
+            &[a, b, r, Or(0, 1), Not(2), And(3, 4)],
+            &[a, b, r, Or(0, 1), And(3, 2), Xor(4, 0)],
+            &[a, a, Not(1), Or(0, 2)],
+            &[Constant(false), Not(0)],
+            &[Constant(true), Constant(false), Xor(0, 1)],
+            &[a, b, And(0, 1), a],
+        ];
+        let dedup = TemporalCircuit::compile(inputs[0]).unwrap();
+        assert_eq!(dedup.gate_count(), 4);
+        assert_eq!(dedup.scratch_bytes(), 4 * DEPTH_WORDS * 8);
+        for encoded in [
+            CompactReport::encode(&original).unwrap(),
+            CompactReport::encode_adaptive(&original).unwrap(),
+        ] {
+            let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+            assert_eq!(index.index_bytes(), 10272);
+            for &input in inputs {
+                let circuit = TemporalCircuit::compile(input).unwrap();
+                for (lo, hi) in [(1, 1), (1, 16), (1, 68), (63, 65), (65, 68)] {
+                    let mut expected = Vec::new();
+                    for effect in &original.effects {
+                        let anchors: Vec<_> = (lo..=hi)
+                            .filter(|&depth| oracle_circuit(input, &effect.steps, depth))
+                            .collect();
+                        if let Some(&first) = anchors.first() {
+                            expected.push(SourceHit {
+                                source: effect.source,
+                                changed_steps: anchors.len(),
+                                first_depth: first,
+                                last_depth: *anchors.last().unwrap(),
+                            });
+                        }
+                    }
+                    expected.sort_by_key(|hit| hit.source);
+                    assert_eq!(
+                        encoded.sources_for_circuit(&circuit, lo, hi).unwrap(),
+                        expected
+                    );
+                    assert_eq!(
+                        index.sources_for_circuit(&circuit, lo, hi).unwrap(),
+                        expected
+                    );
+                }
+            }
+            let tautology = TemporalCircuit::compile(&[a, Not(0), Or(0, 1)]).unwrap();
+            let hits = index.sources_for_circuit(&tautology, 1, horizon).unwrap();
+            assert_eq!(
+                hits.iter().map(|hit| hit.source).collect::<Vec<_>>(),
+                vec![0, 63, 64]
+            );
+            assert!(hits.iter().all(|hit| hit.changed_steps == horizon));
+            let bad = TemporalCircuit::compile(&[b, Constant(true)]).unwrap();
+            assert_eq!(
+                index.sources_for_circuit(&bad, 1, horizon),
+                Err(CompactError::Step)
+            );
+            let mut invalid = encoded.as_bytes().to_vec();
+            invalid.push(0);
+            assert!(CompactReport::sources_for_circuit_bytes(&invalid, &tautology, 1, 1).is_err());
+        }
+    }
+
+    #[test]
+    fn temporal_circuit_rejects_invalid_graphs_before_execution() {
+        use TemporalGate::{And, Constant, Not};
+        assert_eq!(TemporalCircuit::compile(&[]), Err(CompactError::Step));
+        assert_eq!(TemporalCircuit::compile(&[Not(0)]), Err(CompactError::Step));
+        assert_eq!(
+            TemporalCircuit::compile(&[Constant(true), And(0, 2)]),
+            Err(CompactError::Step)
+        );
+        assert_eq!(
+            TemporalCircuit::compile(&[Constant(true), Not(usize::MAX)]),
+            Err(CompactError::Step)
+        );
+        let excessive = vec![Constant(true); MAX_TEMPORAL_GATES + 1];
+        assert_eq!(
+            TemporalCircuit::compile(&excessive),
+            Err(CompactError::Budget)
+        );
+        let admitted = vec![Constant(true); MAX_TEMPORAL_GATES];
+        assert_eq!(TemporalCircuit::compile(&admitted).unwrap().gate_count(), 1);
+    }
+
+    #[test]
+    fn temporal_anf_cancels_and_matches_scalar_oracle() {
+        use EffectTarget::{Coordinate, Readout};
+        use SignedEffect::{Absent, Present};
+        use TemporalGate::{And, Constant, Literal, Not, Or, Xor};
+        let horizon = 70;
+        let mut original = report(65, horizon, vec![]);
+        original.effects.clear();
+        for source in [64, 63, 0] {
+            original.effects.push(SourceEffect {
+                source,
+                steps: (1..=horizon)
+                    .map(|depth| StepEffect {
+                        depth,
+                        changed: (0..65)
+                            .filter(|&i| (depth + source) & (1 << (i % 4)) != 0)
+                            .collect(),
+                        readout_changed: (depth + source) % 3 == 0,
+                    })
+                    .collect(),
+            });
+        }
+        original.gate_evaluations = 4 * horizon as u64 * 66;
+        let a = ElasticEffect {
+            target: Coordinate(1),
+            min_lag: 0,
+            max_lag: 0,
+        };
+        let b = ElasticEffect {
+            target: Coordinate(2),
+            min_lag: 1,
+            max_lag: 2,
+        };
+        let r = ElasticEffect {
+            target: Readout,
+            min_lag: 0,
+            max_lag: 1,
+        };
+        let x = Literal(Present(a));
+        let y = Literal(Present(b));
+        let z = Literal(Absent(r));
+        let inputs: &[&[TemporalGate]] = &[
+            &[x, y, Or(0, 1)],
+            &[x, y, And(0, 1), And(1, 0), Xor(2, 3)],
+            &[x, Literal(Absent(a)), Xor(0, 1)],
+            &[x, y, z, Or(0, 1), Not(2), And(3, 4)],
+            &[x, y, z, Or(0, 1), And(3, 2), Xor(4, 0)],
+            &[x, And(0, 0)],
+            &[x, Not(0), And(0, 1)],
+            &[Constant(false), Not(0)],
+            &[Constant(true), Constant(false), Xor(0, 1)],
+            &[x, y, And(0, 1), x],
+        ];
+        let compile = |gates: &[TemporalGate]| {
+            TemporalAnf::compile(&TemporalCircuit::compile(gates).unwrap()).unwrap()
+        };
+        assert_eq!(compile(inputs[0]).monomials(), &[1, 2, 3]);
+        assert!(compile(inputs[1]).monomials().is_empty());
+        assert_eq!(compile(inputs[2]).monomials(), &[0]);
+        assert_eq!(compile(inputs[2]).support(), 0);
+        assert_eq!(compile(inputs[2]).atoms(), &[a]);
+        assert_eq!(compile(inputs[5]).monomials(), &[1]);
+        assert!(compile(inputs[6]).monomials().is_empty());
+        for encoded in [
+            CompactReport::encode(&original).unwrap(),
+            CompactReport::encode_adaptive(&original).unwrap(),
+        ] {
+            let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+            for &input in inputs {
+                let circuit = TemporalCircuit::compile(input).unwrap();
+                let anf = TemporalAnf::compile(&circuit).unwrap();
+                for (lo, hi) in [(1, 1), (1, 16), (1, 68), (63, 65), (65, 68)] {
+                    let mut expected = Vec::new();
+                    for effect in &original.effects {
+                        let anchors: Vec<_> = (lo..=hi)
+                            .filter(|&depth| oracle_circuit(input, &effect.steps, depth))
+                            .collect();
+                        if let Some(&first) = anchors.first() {
+                            expected.push(SourceHit {
+                                source: effect.source,
+                                changed_steps: anchors.len(),
+                                first_depth: first,
+                                last_depth: *anchors.last().unwrap(),
+                            });
+                        }
+                    }
+                    expected.sort_by_key(|hit| hit.source);
+                    assert_eq!(encoded.sources_for_anf(&anf, lo, hi).unwrap(), expected);
+                    assert_eq!(index.sources_for_anf(&anf, lo, hi).unwrap(), expected);
+                    assert_eq!(
+                        index.sources_for_circuit(&circuit, lo, hi).unwrap(),
+                        expected
+                    );
+                }
+            }
+            let canceled = compile(&[y, Xor(0, 0)]);
+            assert_eq!(canceled.support(), 0);
+            assert_eq!(
+                index.sources_for_anf(&canceled, 1, horizon),
+                Err(CompactError::Step)
+            );
+            let tautology = compile(&[x, Not(0), Or(0, 1)]);
+            let mut invalid = encoded.as_bytes().to_vec();
+            invalid.push(0);
+            assert!(CompactReport::sources_for_anf_bytes(&invalid, &tautology, 1, 1).is_err());
+        }
+    }
+
+    #[test]
+    fn temporal_anf_rejects_expansion_and_atom_budgets() {
+        use TemporalGate::{Literal, Or};
+        let atom = |i| {
+            Literal(SignedEffect::Present(ElasticEffect {
+                target: EffectTarget::Coordinate(i),
+                min_lag: 0,
+                max_lag: 0,
+            }))
+        };
+        let excessive: Vec<_> = (0..=MAX_ANF_ATOMS).map(atom).collect();
+        let circuit = TemporalCircuit::compile(&excessive).unwrap();
+        assert_eq!(TemporalAnf::compile(&circuit), Err(CompactError::Budget));
+        let mut gates = vec![atom(0)];
+        let mut output = 0;
+        for i in 1..13 {
+            let next = gates.len();
+            gates.push(atom(i));
+            gates.push(Or(output, next));
+            output = gates.len() - 1;
+            let circuit = TemporalCircuit::compile(&gates).unwrap();
+            if i < 12 {
+                let anf = TemporalAnf::compile(&circuit).unwrap();
+                assert_eq!(anf.monomials().len(), (1 << (i + 1)) - 1);
+            } else {
+                assert_eq!(TemporalAnf::compile(&circuit), Err(CompactError::Budget));
+            }
+        }
+        let mut remaining = 0;
+        assert_eq!(
+            anf_toggle(&mut Polynomial::new(), 0, &mut remaining),
+            Err(CompactError::Budget)
+        );
+    }
+
+    // Independent scalar truth-table oracle: do not use ANF evaluation.
+    fn oracle_assignment(input: &[TemporalGate], atoms: &[ElasticEffect], assignment: u64) -> bool {
+        let mut values: Vec<bool> = Vec::with_capacity(input.len());
+        for &gate in input {
+            let value = match gate {
+                TemporalGate::Constant(value) => value,
+                TemporalGate::Literal(signed) => {
+                    let i = atoms.iter().position(|a| *a == signed.effect()).unwrap();
+                    let value = assignment & (1_u64 << i) != 0;
+                    match signed {
+                        SignedEffect::Present(_) => value,
+                        SignedEffect::Absent(_) => !value,
+                    }
+                }
+                TemporalGate::Not(a) => !values[a],
+                TemporalGate::And(a, b) => values[a] && values[b],
+                TemporalGate::Or(a, b) => values[a] || values[b],
+                TemporalGate::Xor(a, b) => values[a] ^ values[b],
+            };
+            values.push(value);
+        }
+        *values.last().unwrap()
+    }
+
+    fn oracle_mixed_derivative(
+        input: &[TemporalGate],
+        atoms: &[ElasticEffect],
+        assignment: u64,
+        mask: u64,
+    ) -> bool {
+        let mut value = false;
+        let mut subset = mask;
+        loop {
+            value ^= oracle_assignment(input, atoms, assignment ^ subset);
+            if subset == 0 {
+                return value;
+            }
+            subset = (subset - 1) & mask;
+        }
+    }
+
+    #[test]
+    fn temporal_derivatives_match_all_mixed_truth_table_differences() {
+        use TemporalGate::{And, Literal, Not, Or, Xor};
+        let literal = |i| {
+            Literal(SignedEffect::Present(ElasticEffect {
+                target: EffectTarget::Coordinate(i),
+                min_lag: 0,
+                max_lag: 0,
+            }))
+        };
+        let a = literal(0);
+        let b = literal(1);
+        let c = literal(2);
+        let d = literal(3);
+        let inputs: &[&[TemporalGate]] = &[
+            &[a, b, c, d, And(0, 1), And(2, 3), Xor(4, 5)],
+            &[a, b, c, d, Or(0, 1), Not(2), And(4, 5), Xor(6, 3)],
+            &[a, b, c, d, And(0, 1), And(4, 2), And(5, 3)],
+            &[a, b, c, d, Xor(0, 0), And(4, 1)],
+        ];
+        for &input in inputs {
+            let anf = TemporalAnf::compile(&TemporalCircuit::compile(input).unwrap()).unwrap();
+            assert_eq!(anf.atoms().len(), 4);
+            for mask in 0_u64..16 {
+                let indices: Vec<_> = (0..4).filter(|&i| mask & (1 << i) != 0).collect();
+                let derivative = anf.derivative(&indices).unwrap();
+                assert_eq!(derivative.atoms(), anf.atoms());
+                assert_eq!(derivative.support() & mask, 0);
+                for assignment in 0..16 {
+                    assert_eq!(
+                        derivative.evaluate_assignment(assignment).unwrap(),
+                        oracle_mixed_derivative(input, anf.atoms(), assignment, mask)
+                    );
+                }
+                let mut reversed = indices;
+                reversed.reverse();
+                assert_eq!(anf.derivative(&reversed).unwrap(), derivative);
+            }
+            for i in 0..4 {
+                let derivative = anf.derivative(&[i]).unwrap();
+                assert_eq!(
+                    derivative.monomials().is_empty(),
+                    anf.support() & (1 << i) == 0
+                );
+                assert!(derivative.derivative(&[i]).unwrap().monomials().is_empty());
+            }
+            assert_eq!(anf.derivative(&[0, 0]), Err(CompactError::Step));
+            assert_eq!(anf.derivative(&[4]), Err(CompactError::Step));
+            assert_eq!(anf.derivative(&[usize::MAX]), Err(CompactError::Step));
+            assert_eq!(anf.evaluate_assignment(16), Err(CompactError::Step));
+        }
+        let anf = TemporalAnf::compile(&TemporalCircuit::compile(inputs[2]).unwrap()).unwrap();
+        assert_eq!(anf.degree(), Some(4));
+        assert_eq!(anf.derivative(&[0, 1]).unwrap().degree(), Some(2));
+        let full = anf.derivative(&[0, 1, 2, 3]).unwrap();
+        assert_eq!(full.monomials(), &[0]);
+        assert_eq!(full.degree(), Some(0));
+        assert_eq!(full.derivative(&[0]).unwrap().degree(), None);
+    }
+
+    #[test]
+    fn temporal_derivative_queries_match_scalar_differences_on_observed_windows() {
+        use EffectTarget::{Coordinate, Readout};
+        use SignedEffect::{Absent, Present};
+        use TemporalGate::{And, Literal, Not, Or, Xor};
+        let horizon = 70;
+        let mut original = report(65, horizon, vec![]);
+        original.effects.clear();
+        for source in [64, 63, 0] {
+            original.effects.push(SourceEffect {
+                source,
+                steps: (1..=horizon)
+                    .map(|depth| StepEffect {
+                        depth,
+                        changed: (0..65)
+                            .filter(|&i| (depth + source) & (1 << (i % 4)) != 0)
+                            .collect(),
+                        readout_changed: (depth + source) % 3 == 0,
+                    })
+                    .collect(),
+            });
+        }
+        original.gate_evaluations = 4 * horizon as u64 * 66;
+        let a = ElasticEffect {
+            target: Coordinate(1),
+            min_lag: 0,
+            max_lag: 0,
+        };
+        let b = ElasticEffect {
+            target: Coordinate(2),
+            min_lag: 1,
+            max_lag: 2,
+        };
+        let r = ElasticEffect {
+            target: Readout,
+            min_lag: 0,
+            max_lag: 1,
+        };
+        let input = [
+            Literal(Present(a)),
+            Literal(Present(b)),
+            Literal(Absent(r)),
+            Or(0, 1),
+            And(3, 2),
+            Not(0),
+            Xor(4, 5),
+        ];
+        let anf = TemporalAnf::compile(&TemporalCircuit::compile(&input).unwrap()).unwrap();
+        for encoded in [
+            CompactReport::encode(&original).unwrap(),
+            CompactReport::encode_adaptive(&original).unwrap(),
+        ] {
+            let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+            for mask in 0_u64..8 {
+                let indices: Vec<_> = (0..3).filter(|&i| mask & (1 << i) != 0).collect();
+                let derivative = anf.derivative(&indices).unwrap();
+                for (lo, hi) in [(1, 1), (1, 16), (1, 68), (63, 65), (65, 68)] {
+                    let mut expected = Vec::new();
+                    for effect in &original.effects {
+                        let anchors: Vec<_> = (lo..=hi)
+                            .filter(|&depth| {
+                                let mut assignment = 0;
+                                for (i, &atom) in anf.atoms().iter().enumerate() {
+                                    if oracle_signed(&effect.steps, depth, Present(atom)) {
+                                        assignment |= 1_u64 << i;
+                                    }
+                                }
+                                oracle_mixed_derivative(&input, anf.atoms(), assignment, mask)
+                            })
+                            .collect();
+                        if let Some(&first) = anchors.first() {
+                            expected.push(SourceHit {
+                                source: effect.source,
+                                changed_steps: anchors.len(),
+                                first_depth: first,
+                                last_depth: *anchors.last().unwrap(),
+                            });
+                        }
+                    }
+                    expected.sort_by_key(|hit| hit.source);
+                    assert_eq!(
+                        encoded.sources_for_anf(&derivative, lo, hi).unwrap(),
+                        expected
+                    );
+                    assert_eq!(
+                        index.sources_for_anf(&derivative, lo, hi).unwrap(),
+                        expected
+                    );
+                }
+            }
+            let canceled = anf.derivative(&[0, 1, 2]).unwrap();
+            assert_eq!(
+                index.sources_for_anf(&canceled, 1, horizon),
+                Err(CompactError::Step)
+            );
+            let mut invalid = encoded.as_bytes().to_vec();
+            invalid.push(0);
+            assert!(CompactReport::sources_for_anf_bytes(&invalid, &canceled, 1, 1).is_err());
+        }
+    }
+
+    #[test]
+    fn temporal_derivative_supports_atom_bit_63() {
+        use TemporalGate::{And, Literal};
+        let mut gates: Vec<_> = (0..64)
+            .map(|i| {
+                Literal(SignedEffect::Present(ElasticEffect {
+                    target: EffectTarget::Coordinate(i),
+                    min_lag: 0,
+                    max_lag: 0,
+                }))
+            })
+            .collect();
+        gates.push(And(0, 63));
+        let anf = TemporalAnf::compile(&TemporalCircuit::compile(&gates).unwrap()).unwrap();
+        assert_eq!(anf.support(), 1 | (1_u64 << 63));
+        assert_eq!(anf.derivative(&[63]).unwrap().monomials(), &[1]);
+        assert_eq!(anf.derivative(&[0, 63]).unwrap().monomials(), &[0]);
+        assert!(anf.evaluate_assignment(u64::MAX).unwrap());
+        assert_eq!(anf.derivative(&[64]), Err(CompactError::Step));
+    }
+
+    #[test]
+    fn temporal_sensitivity_matches_scalar_flips_on_both_codecs() {
+        use EffectTarget::{Coordinate, Readout};
+        use SignedEffect::{Absent, Present};
+        use TemporalGate::{And, Constant, Literal, Not, Or, Xor};
+        let horizon = 70;
+        let mut original = report(65, horizon, vec![]);
+        original.effects.clear();
+        for source in [64, 63, 0] {
+            original.effects.push(SourceEffect {
+                source,
+                steps: (1..=horizon)
+                    .map(|depth| StepEffect {
+                        depth,
+                        changed: (0..65)
+                            .filter(|&i| (depth + source) & (1 << (i % 4)) != 0)
+                            .collect(),
+                        readout_changed: (depth + source) % 3 == 0,
+                    })
+                    .collect(),
+            });
+        }
+        original.gate_evaluations = 4 * horizon as u64 * 66;
+        let a = Literal(Present(ElasticEffect {
+            target: Coordinate(1),
+            min_lag: 0,
+            max_lag: 0,
+        }));
+        let b = Literal(Present(ElasticEffect {
+            target: Coordinate(2),
+            min_lag: 1,
+            max_lag: 2,
+        }));
+        let r = Literal(Absent(ElasticEffect {
+            target: Readout,
+            min_lag: 0,
+            max_lag: 1,
+        }));
+        let inputs: &[&[TemporalGate]] = &[
+            &[a, b, r, And(0, 1), And(3, 2), Xor(4, 0)],
+            &[a, b, r, Or(0, 1), Not(2), And(3, 4)],
+            &[a, b, Xor(0, 0)],
+            &[a, Not(0), Or(0, 1)],
+            &[Constant(true)],
+            &[a, b, And(0, 1)],
+        ];
+        for encoded in [
+            CompactReport::encode(&original).unwrap(),
+            CompactReport::encode_adaptive(&original).unwrap(),
+        ] {
+            let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+            for &input in inputs {
+                let anf = TemporalAnf::compile(&TemporalCircuit::compile(input).unwrap()).unwrap();
+                for (lo, hi) in [(1, 1), (1, 16), (1, 68), (63, 65), (65, 68)] {
+                    let mut expected = Vec::new();
+                    for effect in &original.effects {
+                        let signatures = (lo..=hi)
+                            .map(|depth| {
+                                let mut assignment = 0;
+                                for (i, &atom) in anf.atoms().iter().enumerate() {
+                                    if oracle_signed(&effect.steps, depth, Present(atom)) {
+                                        assignment |= 1_u64 << i;
+                                    }
+                                }
+                                let base = oracle_assignment(input, anf.atoms(), assignment);
+                                let mut signature = 0;
+                                for i in 0..anf.atoms().len() {
+                                    let changed = oracle_assignment(
+                                        input,
+                                        anf.atoms(),
+                                        assignment ^ (1_u64 << i),
+                                    );
+                                    if base != changed {
+                                        signature |= 1_u64 << i;
+                                    }
+                                }
+                                signature
+                            })
+                            .collect();
+                        expected.push(TemporalSensitivity {
+                            source: effect.source,
+                            lo,
+                            signatures,
+                        });
+                    }
+                    expected.sort_by_key(|profile| profile.source);
+                    assert_eq!(
+                        encoded.temporal_sensitivities(&anf, lo, hi).unwrap(),
+                        expected
+                    );
+                    assert_eq!(
+                        index.temporal_sensitivities(&anf, lo, hi).unwrap(),
+                        expected
+                    );
+                }
+            }
+            let canceled =
+                TemporalAnf::compile(&TemporalCircuit::compile(&[b, Xor(0, 0)]).unwrap()).unwrap();
+            assert_eq!(
+                index.temporal_sensitivities(&canceled, 1, horizon),
+                Err(CompactError::Step)
+            );
+            let mut invalid = encoded.as_bytes().to_vec();
+            invalid.push(0);
+            assert!(
+                CompactReport::temporal_sensitivities_bytes(&invalid, &canceled, 1, 1).is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn temporal_sensitivity_retains_zero_contexts_and_high_atom_bit() {
+        use TemporalGate::{And, Literal};
+        let mut gates: Vec<_> = (0..64)
+            .map(|i| {
+                Literal(SignedEffect::Present(ElasticEffect {
+                    target: EffectTarget::Coordinate(i),
+                    min_lag: 0,
+                    max_lag: 0,
+                }))
+            })
+            .collect();
+        gates.push(And(0, 63));
+        let anf = TemporalAnf::compile(&TemporalCircuit::compile(&gates).unwrap()).unwrap();
+        let mut original = report(64, 70, vec![]);
+        for step in &mut original.effects[0].steps {
+            step.changed = match step.depth {
+                63 => vec![0],
+                64 => vec![63],
+                65 => vec![0, 63],
+                _ => vec![],
+            };
+        }
+        let encoded = CompactReport::encode_adaptive(&original).unwrap();
+        assert_eq!(
+            encoded.temporal_sensitivities(&anf, 62, 66).unwrap(),
+            vec![TemporalSensitivity {
+                source: 63,
+                lo: 62,
+                signatures: vec![0, 1_u64 << 63, 1, 1 | (1_u64 << 63), 0],
             }]
         );
     }
