@@ -1341,7 +1341,9 @@ impl TemporalSensitivityAdaptive {
     /// Reject malformed externally constructed profiles before consumption.
     /// No dense expansion, no assumptions about unused atom bits.
     pub fn atom_hits(&self, atom_count: usize) -> Result<Vec<(usize, SourceHit)>, CompactError> {
-        if atom_count > MAX_ANF_ATOMS || self.lo == 0 || self.lo > MAX_HORIZON
+        if atom_count > MAX_ANF_ATOMS
+            || self.lo == 0
+            || self.lo > MAX_HORIZON
             || self.source >= MAX_STATE_BITS
         {
             return Err(CompactError::Step);
@@ -1356,7 +1358,8 @@ impl TemporalSensitivityAdaptive {
         let mut previous = None;
         match &self.payload {
             TemporalGradientPayload::Dense(values) => {
-                if values.is_empty() || values.len() > limit
+                if values.is_empty()
+                    || values.len() > limit
                     || values.iter().any(|&v| v & !allowed != 0)
                 {
                     return Err(CompactError::Step);
@@ -1364,7 +1367,8 @@ impl TemporalSensitivityAdaptive {
             }
             TemporalGradientPayload::Runs(runs) => {
                 for run in runs {
-                    if run.len == 0 || run.len > limit - length
+                    if run.len == 0
+                        || run.len > limit - length
                         || run.signature & !allowed != 0
                         || previous == Some(run.signature)
                     {
@@ -1409,7 +1413,11 @@ impl TemporalSensitivityAdaptive {
                 }
             }
         }
-        Ok(hits.into_iter().enumerate().filter_map(|(atom, hit)| hit.map(|h| (atom, h))).collect())
+        Ok(hits
+            .into_iter()
+            .enumerate()
+            .filter_map(|(atom, hit)| hit.map(|h| (atom, h)))
+            .collect())
     }
 }
 
@@ -7626,31 +7634,51 @@ mod tests {
     fn adaptive_gradient_consumption_matches_scalar_hits_and_rejects_malformed_profiles() {
         for anchors in 1..=12 {
             for bits in 0..(1_u64 << anchors) {
-                let values: Vec<_> = (0..anchors).map(|i| {
-                    let bit = (bits >> i) & 1;
-                    bit | ((1 ^ bit) << 63)
-                }).collect();
+                let values: Vec<_> = (0..anchors)
+                    .map(|i| {
+                        let bit = (bits >> i) & 1;
+                        bit | ((1 ^ bit) << 63)
+                    })
+                    .collect();
                 let mut runs = Vec::<TemporalGradientRun>::for_anchors(anchors);
                 let mut adaptive = AdaptiveGradientOutput::for_anchors(anchors);
                 for (offset, &signature) in values.iter().enumerate() {
                     runs.append_interval(offset, offset + 1, signature);
                     adaptive.append_interval(offset, offset + 1, signature);
                 }
-                let expected: Vec<_> = [0, 63].into_iter().filter_map(|atom| {
-                    let depths: Vec<_> = values.iter().enumerate()
-                        .filter(|&(_, &v)| v & (1_u64 << atom) != 0)
-                        .map(|(i, _)| 63 + i)
-                        .collect();
-                    depths.first().map(|&first| (atom, SourceHit {
-                        source: 7,
-                        changed_steps: depths.len(),
-                        first_depth: first,
-                        last_depth: *depths.last().unwrap(),
-                    }))
-                }).collect();
+                let expected: Vec<_> = [0, 63]
+                    .into_iter()
+                    .filter_map(|atom| {
+                        let depths: Vec<_> = values
+                            .iter()
+                            .enumerate()
+                            .filter(|&(_, &v)| v & (1_u64 << atom) != 0)
+                            .map(|(i, _)| 63 + i)
+                            .collect();
+                        depths.first().map(|&first| {
+                            (
+                                atom,
+                                SourceHit {
+                                    source: 7,
+                                    changed_steps: depths.len(),
+                                    first_depth: first,
+                                    last_depth: *depths.last().unwrap(),
+                                },
+                            )
+                        })
+                    })
+                    .collect();
                 for profile in [
-                    TemporalSensitivityAdaptive { source: 7, lo: 63, payload: TemporalGradientPayload::Dense(values) },
-                    TemporalSensitivityAdaptive { source: 7, lo: 63, payload: TemporalGradientPayload::Runs(runs) },
+                    TemporalSensitivityAdaptive {
+                        source: 7,
+                        lo: 63,
+                        payload: TemporalGradientPayload::Dense(values),
+                    },
+                    TemporalSensitivityAdaptive {
+                        source: 7,
+                        lo: 63,
+                        payload: TemporalGradientPayload::Runs(runs),
+                    },
                     adaptive.finish(7, 63),
                 ] {
                     assert_eq!(profile.atom_hits(64).unwrap(), expected);
@@ -7664,18 +7692,40 @@ mod tests {
             TemporalGradientPayload::Dense(vec![]),
             TemporalGradientPayload::Dense(vec![0; MAX_HORIZON + 1]),
             TemporalGradientPayload::Runs(vec![]),
-            TemporalGradientPayload::Runs(vec![TemporalGradientRun { len: 0, signature: 0 }]),
-            TemporalGradientPayload::Runs(vec![TemporalGradientRun { len: usize::MAX, signature: 0 }]),
-            TemporalGradientPayload::Runs(vec![TemporalGradientRun { len: 1, signature: 0 }; 2]),
-            TemporalGradientPayload::Runs(vec![TemporalGradientRun { len: 1, signature: 4 }]),
+            TemporalGradientPayload::Runs(vec![TemporalGradientRun {
+                len: 0,
+                signature: 0,
+            }]),
+            TemporalGradientPayload::Runs(vec![TemporalGradientRun {
+                len: usize::MAX,
+                signature: 0,
+            }]),
+            TemporalGradientPayload::Runs(vec![
+                TemporalGradientRun {
+                    len: 1,
+                    signature: 0
+                };
+                2
+            ]),
+            TemporalGradientPayload::Runs(vec![TemporalGradientRun {
+                len: 1,
+                signature: 4,
+            }]),
         ] {
-            let profile = TemporalSensitivityAdaptive { source: 0, lo: 1, payload };
+            let profile = TemporalSensitivityAdaptive {
+                source: 0,
+                lo: 1,
+                payload,
+            };
             assert_eq!(profile.atom_hits(2), Err(CompactError::Step));
         }
         let profile = TemporalSensitivityAdaptive {
             source: 0,
             lo: MAX_HORIZON,
-            payload: TemporalGradientPayload::Runs(vec![TemporalGradientRun { len: 1, signature: 0 }]),
+            payload: TemporalGradientPayload::Runs(vec![TemporalGradientRun {
+                len: 1,
+                signature: 0,
+            }]),
         };
         assert_eq!(profile.atom_hits(0).unwrap(), vec![]);
         assert_eq!(profile.atom_hits(65), Err(CompactError::Step));
