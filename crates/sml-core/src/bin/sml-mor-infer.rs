@@ -327,7 +327,20 @@ mod tests {
             )
             .unwrap();
         }
-        assert_eq!(first, second, "seeded sampling must be deterministic");
+        // Everything but the wall-clock field must be identical.
+        let without_wall = |out: &[u8]| {
+            String::from_utf8(out.to_vec())
+                .unwrap()
+                .split('\t')
+                .filter(|field| !field.starts_with("wall_ms="))
+                .collect::<Vec<_>>()
+                .join("\t")
+        };
+        assert_eq!(
+            without_wall(&first),
+            without_wall(&second),
+            "seeded sampling must be deterministic"
+        );
         let text_out = String::from_utf8(first).unwrap();
         assert_eq!(text_out.lines().count(), 3);
         assert!(text_out.contains("generated_bytes=12"));
