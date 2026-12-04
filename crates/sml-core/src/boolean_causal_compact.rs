@@ -1732,48 +1732,68 @@ struct AssignmentTransitions {
 
 impl AssignmentTransitions {
     fn from_masks(masks: &[[u64; DEPTH_WORDS]], support: u64, lo: usize, hi: usize) -> Self {
-        let mut initial = 0;
+        let initial = initial_assignment(masks, support, lo);
+        let mut changes = Vec::new();
+        visit_assignment_changes(masks, support, lo, hi, |offset, delta| {
+            changes.push((offset, delta));
+        });
+        Self { initial, changes }
+    }
+}
+
+fn initial_assignment(masks: &[[u64; DEPTH_WORDS]], support: u64, lo: usize) -> u64 {
+    let mut initial = 0;
+    let mut active = support;
+    while active != 0 {
+        let i = active.trailing_zeros() as usize;
+        active &= active - 1;
+        if depth_present(&masks[i], lo) {
+            initial |= 1_u64 << i;
+        }
+    }
+    initial
+}
+
+// Stream ordered transitions with one fixed-size word-local accumulator.
+// No horizon-sized event list, and no transition outside the anchor window.
+fn visit_assignment_changes(
+    masks: &[[u64; DEPTH_WORDS]],
+    support: u64,
+    lo: usize,
+    hi: usize,
+    mut visit: impl FnMut(usize, u64),
+) {
+    if lo == hi || support == 0 {
+        return;
+    }
+    let mut window = [0; DEPTH_WORDS];
+    mark_depths(&mut window, lo + 1, hi);
+    for (w, &allowed) in window.iter().enumerate() {
+        if allowed == 0 {
+            continue;
+        }
+        let mut deltas = [0_u64; 64];
+        let mut occupied = 0;
         let mut active = support;
         while active != 0 {
             let i = active.trailing_zeros() as usize;
             active &= active - 1;
-            if depth_present(&masks[i], lo) {
-                initial |= 1_u64 << i;
+            let current = masks[i][w];
+            let carry = if w == 0 { 0 } else { masks[i][w - 1] >> 63 };
+            let previous = (current << 1) | carry;
+            let mut flips = (current ^ previous) & allowed;
+            occupied |= flips;
+            while flips != 0 {
+                let bit = flips.trailing_zeros() as usize;
+                flips &= flips - 1;
+                deltas[bit] |= 1_u64 << i;
             }
         }
-        let mut changes = Vec::new();
-        if lo < hi {
-            let mut window = [0; DEPTH_WORDS];
-            mark_depths(&mut window, lo + 1, hi);
-            for (w, &allowed) in window.iter().enumerate() {
-                if allowed == 0 {
-                    continue;
-                }
-                let mut deltas = [0_u64; 64];
-                let mut occupied = 0;
-                let mut active = support;
-                while active != 0 {
-                    let i = active.trailing_zeros() as usize;
-                    active &= active - 1;
-                    let current = masks[i][w];
-                    let carry = if w == 0 { 0 } else { masks[i][w - 1] >> 63 };
-                    let previous = (current << 1) | carry;
-                    let mut flips = (current ^ previous) & allowed;
-                    occupied |= flips;
-                    while flips != 0 {
-                        let bit = flips.trailing_zeros() as usize;
-                        flips &= flips - 1;
-                        deltas[bit] |= 1_u64 << i;
-                    }
-                }
-                while occupied != 0 {
-                    let bit = occupied.trailing_zeros() as usize;
-                    occupied &= occupied - 1;
-                    changes.push((w * 64 + bit + 1 - lo, deltas[bit]));
-                }
-            }
+        while occupied != 0 {
+            let bit = occupied.trailing_zeros() as usize;
+            occupied &= occupied - 1;
+            visit(w * 64 + bit + 1 - lo, deltas[bit]);
         }
-        Self { initial, changes }
     }
 }
 
@@ -2292,6 +2312,7 @@ impl SourceIndex<'_> {
         anf: &TemporalAnf,
         lo: usize,
         hi: usize,
+        streamed: bool,
     ) -> Result<TemporalDifferentials, CompactError> {
         anf.validate(self.header, lo, hi)?;
         let sources = (0..self.width())
@@ -2313,12 +2334,19 @@ impl SourceIndex<'_> {
                 continue;
             }
             self.positive_atom_masks(source, anf, &targets, (lo, hi), &mut masks)?;
-            let events = AssignmentTransitions::from_masks(&masks, support, lo, hi);
-            let mut engine = IncrementalDifferential::new(anf, events.initial)?;
+            let events = (!streamed).then(|| AssignmentTransitions::from_masks(&masks, support, lo, hi));
+            let initial = events
+                .as_ref()
+                .map_or_else(|| initial_assignment(&masks, support, lo), |events| events.initial);
+            let mut engine = IncrementalDifferential::new(anf, initial)?;
             let mut signatures = Vec::with_capacity(anchors);
             let mut interactions = vec![None; pair_count(n)];
             let mut offset = 0;
-            for (end, delta) in events.changes.into_iter().chain([(anchors, 0)]) {
+            let mut failure = None;
+            let mut consume = |end, delta| {
+                if failure.is_some() {
+                    return;
+                }
                 accumulate_differential_interval(
                     &engine,
                     &mut signatures,
@@ -2328,9 +2356,20 @@ impl SourceIndex<'_> {
                     end,
                 );
                 if end < anchors {
-                    engine.update(engine.assignment() ^ delta)?;
+                    failure = engine.update(engine.assignment() ^ delta).err();
                 }
                 offset = end;
+            };
+            if let Some(events) = events {
+                for (end, delta) in events.changes {
+                    consume(end, delta);
+                }
+            } else {
+                visit_assignment_changes(&masks, support, lo, hi, &mut consume);
+            }
+            consume(anchors, 0);
+            if let Some(error) = failure {
+                return Err(error);
             }
             result.sensitivities.push(TemporalSensitivity {
                 source,
@@ -3346,7 +3385,18 @@ impl InverseIndex<'_> {
         lo: usize,
         hi: usize,
     ) -> Result<TemporalDifferentials, CompactError> {
-        self.source.temporal_differentials_events(anf, lo, hi)
+        self.source.temporal_differentials_events(anf, lo, hi, false)
+    }
+
+    /// Experimental streaming transition backend. Uses fixed-size local
+    /// event scratch instead of allocating a list of all transitions.
+    pub fn temporal_differentials_streamed_events(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<TemporalDifferentials, CompactError> {
+        self.source.temporal_differentials_events(anf, lo, hi, true)
     }
 
     /// A zero first derivative does not imply zero mixed derivatives.
@@ -6913,6 +6963,12 @@ mod tests {
                         result
                     );
                     assert_eq!(
+                        index
+                            .temporal_differentials_streamed_events(&anf, lo, hi)
+                            .unwrap(),
+                        result
+                    );
+                    assert_eq!(
                         result.sensitivities,
                         index.temporal_sensitivities(&anf, lo, hi).unwrap()
                     );
@@ -7025,6 +7081,12 @@ mod tests {
                     })
                     .collect();
                 assert_eq!(events.changes, changes);
+                let mut streamed = Vec::new();
+                visit_assignment_changes(&masks, support, lo, hi, |offset, delta| {
+                    streamed.push((offset, delta));
+                });
+                assert_eq!(streamed, changes);
+                assert_eq!(initial_assignment(&masks, support, lo), expected[0]);
             }
         }
     }
