@@ -399,7 +399,9 @@ impl XorGraph {
         self.ports
     }
 
-    fn predecessors(&self, node: usize) -> &[u32] {
+    /// Incoming neighbours of `node` (sorted indices).
+    #[must_use]
+    pub fn predecessors(&self, node: usize) -> &[u32] {
         &self.preds[self.offsets[node]..self.offsets[node + 1]]
     }
 
@@ -897,7 +899,11 @@ pub fn predict_ridge(weights: &[f64], row: &[u64]) -> bool {
 
 /// In-place Cholesky of a symmetric positive definite `m x m` matrix
 /// (lower triangle), then solve for each right-hand side in `rhs`.
-fn cholesky_solve(gram: &mut [f64], m: usize, rhs: &mut [Vec<f64>]) -> Result<(), XorError> {
+pub(crate) fn cholesky_solve(
+    gram: &mut [f64],
+    m: usize,
+    rhs: &mut [Vec<f64>],
+) -> Result<(), XorError> {
     for j in 0..m {
         let mut d = gram[j * m + j];
         for k in 0..j {
