@@ -21,10 +21,18 @@
 //! Every subcommand prints one TSV result line with wall time and peak RSS.
 //! Rights: SEC G0 NOT_ADMITTED; 2024 TEST UNOPENED. The heldout here is an
 //! exploratory SEC slice, not a fresh sealed heldout.
+//!
+//! Optional leading `--arch rtlr-v2|rtrl3-h8` (default `rtlr-v2`, whose
+//! output is unchanged). `--arch rtrl3-h8` (issues #602/#608: RTRL-3 resume by
+//! generations) runs the same subcommands with the RTRL-3 recurrence
+//! `ElasticRtrl3::for_mor` (hidden 8, eligibility rank 2, mixing rank 2) and
+//! prints `SML_RTRL3_GEN_*` lines with `mor_steps` in place of the RTLR-V2
+//! topology fields. `select` is architecture-independent.
 use sml_core::{
     elastic_ngram_paged_sha::{hex, parse_hex, Sha256},
-    generation_store::{GenerationPolicy, GenerationStore},
+    generation_store::{Commitment, GenerationPolicy, GenerationStore},
     rtlr_elastic::{RtlrElastic, RtlrElasticConfig, RtlrV2Policy},
+    rtrl3_elastic::{ElasticRtrl3, Rtrl3Config},
     sparse_gradient_atlas::SparseConfig,
     sparse_mor_anf_recurrent::MorAnfRecurrent,
 };
@@ -87,6 +95,145 @@ fn peak_rss_kib() -> u64 {
                 .and_then(|v| v.parse().ok())
         })
         .unwrap_or(0)
+}
+
+/// Recurrence architecture chosen by the optional leading `--arch` flag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Arch {
+    RtlrV2,
+    Rtrl3H8,
+}
+
+impl Arch {
+    fn parse(name: &str) -> Result<Self> {
+        match name {
+            "rtlr-v2" => Ok(Self::RtlrV2),
+            "rtrl3-h8" => Ok(Self::Rtrl3H8),
+            _ => Err("unknown --arch (expected rtlr-v2 or rtrl3-h8)".into()),
+        }
+    }
+
+    /// Prefix of every result and FAIL line of this architecture.
+    fn prefix(self) -> &'static str {
+        match self {
+            Self::RtlrV2 => "SML_RTLR_V2_GEN",
+            Self::Rtrl3H8 => "SML_RTRL3_GEN",
+        }
+    }
+
+    /// Sealed files that bind the snapshot SHA, which carries the page-load
+    /// count, and so may differ between the two generations.
+    fn binds_snapshot(self, name: &str) -> bool {
+        match self {
+            Self::RtlrV2 => matches!(
+                name,
+                "snapshot.tsv" | "joint.sha256.tsv" | "rtlr_v2_joint.sha256.tsv"
+            ),
+            Self::Rtrl3H8 => matches!(
+                name,
+                "snapshot.tsv" | "joint.sha256.tsv" | "rtrl3_mor_joint.sha256.tsv"
+            ),
+        }
+    }
+}
+
+/// One recurrence of either architecture, driven by the same subcommands.
+enum Recurrence {
+    V2(RtlrElastic),
+    R3(ElasticRtrl3),
+}
+
+impl Recurrence {
+    /// The one topology or progress field printed by `step` and `compare`.
+    fn brief(&self) -> (&'static str, String) {
+        match self {
+            Self::V2(r) => ("active", r.active().to_string()),
+            Self::R3(r) => ("mor_steps", r.progress().mor_steps.to_string()),
+        }
+    }
+
+    /// The fields printed by `uninterrupted`.
+    fn summary(&self) -> Vec<(&'static str, String)> {
+        match self {
+            Self::V2(r) => vec![
+                ("active", r.active().to_string()),
+                ("grown", r.stats().grown.to_string()),
+                ("parks", r.stats().bank_parks.to_string()),
+            ],
+            Self::R3(_) => vec![self.brief()],
+        }
+    }
+
+    /// Equal topology and progress; mixed architectures are never equal.
+    fn same_state(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::V2(a), Self::V2(b)) => a.stats() == b.stats() && a.active() == b.active(),
+            (Self::R3(a), Self::R3(b)) => a.progress() == b.progress(),
+            _ => false,
+        }
+    }
+}
+
+fn fresh(arch: Arch, work: &Path) -> Result<Recurrence> {
+    match arch {
+        Arch::RtlrV2 => Ok(Recurrence::V2(fresh_recurrence(work)?)),
+        Arch::Rtrl3H8 => Ok(Recurrence::R3(ElasticRtrl3::for_mor(Rtrl3Config {
+            hidden: 8,
+            eligibility_rank: 2,
+            mixing_rank: 2,
+            learning_rate: 0.005,
+            recurrent_clip_norm: 1e30,
+            seed: 11,
+        })?)),
+    }
+}
+
+fn train_doc(model: &mut MorAnfRecurrent, rec: &mut Recurrence, doc: &[u8]) -> Result<(f64, u64)> {
+    match rec {
+        Recurrence::V2(r) => model.train_document_rtlr_v2_paged(doc, r),
+        Recurrence::R3(r) => {
+            let (loss, events, _clipped) = model.train_document_rtrl3_paged(doc, r)?;
+            Ok((loss, events))
+        }
+    }
+}
+
+fn eval_doc(model: &mut MorAnfRecurrent, rec: &Recurrence, doc: &[u8]) -> Result<(f64, u64)> {
+    match rec {
+        Recurrence::V2(r) => model.evaluate_document_rtlr_elastic_paged(doc, r),
+        Recurrence::R3(r) => model.evaluate_document_rtrl3_paged(doc, r),
+    }
+}
+
+fn seal(
+    model: &mut MorAnfRecurrent,
+    work: &Path,
+    rec: &Recurrence,
+    store: &GenerationStore,
+) -> Result<Commitment> {
+    match rec {
+        Recurrence::V2(r) => model.commit_rtlr_v2_generation(work, r, store),
+        Recurrence::R3(r) => model.commit_rtrl3_generation(work, r, store),
+    }
+}
+
+fn reopen(
+    arch: Arch,
+    store: &GenerationStore,
+    work: &Path,
+) -> Result<(MorAnfRecurrent, Recurrence, Commitment)> {
+    match arch {
+        Arch::RtlrV2 => {
+            let (model, r, commit) =
+                MorAnfRecurrent::resume_rtlr_v2_generation(store, None, work, CONFIG)?;
+            Ok((model, Recurrence::V2(r), commit))
+        }
+        Arch::Rtrl3H8 => {
+            let (model, r, commit) =
+                MorAnfRecurrent::resume_rtrl3_generation(store, None, work, CONFIG)?;
+            Ok((model, Recurrence::R3(r), commit))
+        }
+    }
 }
 
 fn fresh_recurrence(work: &Path) -> Result<RtlrElastic> {
@@ -206,8 +353,8 @@ fn load(docs: &Path, selection_sha: &str, role: &str) -> Result<Vec<Vec<u8>>> {
     Ok(out.into_values().collect())
 }
 
-fn report(kind: &str, fields: &[(&str, String)], start: Instant) {
-    let mut line = format!("SML_RTLR_V2_GEN_{kind}");
+fn report(arch: Arch, kind: &str, fields: &[(&str, String)], start: Instant) {
+    let mut line = format!("{}_{kind}", arch.prefix());
     for (k, v) in fields {
         line.push_str(&format!("\t{k}={v}"));
     }
@@ -219,36 +366,44 @@ fn report(kind: &str, fields: &[(&str, String)], start: Instant) {
     println!("{line}");
 }
 
-fn uninterrupted(docs: &Path, selection: &str, store: &Path, work: &Path) -> Result<()> {
+fn uninterrupted(
+    arch: Arch,
+    docs: &Path,
+    selection: &str,
+    store: &Path,
+    work: &Path,
+) -> Result<()> {
     let start = Instant::now();
     let train = load(docs, selection, "train")?;
     let store = GenerationStore::open(store, POLICY)?;
     let mut model = MorAnfRecurrent::create(work, CONFIG)?;
-    let mut recurrence = fresh_recurrence(work)?;
+    let mut recurrence = fresh(arch, work)?;
     let mut losses = String::new();
     for (i, doc) in train.iter().enumerate() {
-        let (loss, events) = model.train_document_rtlr_v2_paged(doc, &mut recurrence)?;
+        let (loss, events) = train_doc(&mut model, &mut recurrence, doc)?;
         losses.push_str(&format!("{i}:{:016x}:{events},", loss.to_bits()));
     }
-    let commit = model.commit_rtlr_v2_generation(work, &recurrence, &store)?;
-    report(
-        "UNINTERRUPTED",
-        &[
-            ("docs", train.len().to_string()),
-            ("losses", losses),
-            ("sequence", commit.sequence.to_string()),
-            ("manifest", commit.manifest_sha256),
-            ("payload_bytes", commit.payload_bytes.to_string()),
-            ("active", recurrence.active().to_string()),
-            ("grown", recurrence.stats().grown.to_string()),
-            ("parks", recurrence.stats().bank_parks.to_string()),
-        ],
-        start,
-    );
+    let commit = seal(&mut model, work, &recurrence, &store)?;
+    let mut fields = vec![
+        ("docs", train.len().to_string()),
+        ("losses", losses),
+        ("sequence", commit.sequence.to_string()),
+        ("manifest", commit.manifest_sha256),
+        ("payload_bytes", commit.payload_bytes.to_string()),
+    ];
+    fields.extend(recurrence.summary());
+    report(arch, "UNINTERRUPTED", &fields, start);
     Ok(())
 }
 
-fn step(docs: &Path, selection: &str, store: &Path, work: &Path, index: usize) -> Result<()> {
+fn step(
+    arch: Arch,
+    docs: &Path,
+    selection: &str,
+    store: &Path,
+    work: &Path,
+    index: usize,
+) -> Result<()> {
     let start = Instant::now();
     let train = load(docs, selection, "train")?;
     let doc = train.get(index).ok_or("document index out of range")?;
@@ -257,34 +412,27 @@ fn step(docs: &Path, selection: &str, store: &Path, work: &Path, index: usize) -
         if store.current()?.is_some() {
             return Err("step 0 needs an empty store".into());
         }
-        (
-            MorAnfRecurrent::create(work, CONFIG)?,
-            fresh_recurrence(work)?,
-        )
+        (MorAnfRecurrent::create(work, CONFIG)?, fresh(arch, work)?)
     } else {
-        let (model, recurrence, resumed) =
-            MorAnfRecurrent::resume_rtlr_v2_generation(&store, None, work, CONFIG)?;
+        let (model, recurrence, resumed) = reopen(arch, &store, work)?;
         if resumed.sequence != index as u64 {
             return Err("published generation does not precede this document".into());
         }
         (model, recurrence)
     };
     let resumed_ms = start.elapsed().as_millis();
-    let (loss, events) = model.train_document_rtlr_v2_paged(doc, &mut recurrence)?;
-    let commit = model.commit_rtlr_v2_generation(work, &recurrence, &store)?;
-    report(
-        "STEP",
-        &[
-            ("index", index.to_string()),
-            ("loss", format!("{index}:{:016x}:{events},", loss.to_bits())),
-            ("resume_ms", resumed_ms.to_string()),
-            ("sequence", commit.sequence.to_string()),
-            ("manifest", commit.manifest_sha256),
-            ("payload_bytes", commit.payload_bytes.to_string()),
-            ("active", recurrence.active().to_string()),
-        ],
-        start,
-    );
+    let (loss, events) = train_doc(&mut model, &mut recurrence, doc)?;
+    let commit = seal(&mut model, work, &recurrence, &store)?;
+    let mut fields = vec![
+        ("index", index.to_string()),
+        ("loss", format!("{index}:{:016x}:{events},", loss.to_bits())),
+        ("resume_ms", resumed_ms.to_string()),
+        ("sequence", commit.sequence.to_string()),
+        ("manifest", commit.manifest_sha256),
+        ("payload_bytes", commit.payload_bytes.to_string()),
+    ];
+    fields.push(recurrence.brief());
+    report(arch, "STEP", &fields, start);
     Ok(())
 }
 
@@ -310,7 +458,14 @@ fn tree(root: &Path) -> Result<BTreeMap<String, String>> {
     Ok(out)
 }
 
-fn compare(docs: &Path, selection: &str, a: &Path, b: &Path, scratch: &Path) -> Result<()> {
+fn compare(
+    arch: Arch,
+    docs: &Path,
+    selection: &str,
+    a: &Path,
+    b: &Path,
+    scratch: &Path,
+) -> Result<()> {
     let start = Instant::now();
     let heldout = load(docs, selection, "heldout")?;
     fs::create_dir(scratch)?;
@@ -327,12 +482,14 @@ fn compare(docs: &Path, selection: &str, a: &Path, b: &Path, scratch: &Path) -> 
     }
     let mut identical = 0usize;
     for (name, digest) in &fa {
-        match name.as_str() {
-            // These bind snapshot.tsv's SHA, which carries the page-load count.
-            "snapshot.tsv" | "joint.sha256.tsv" | "rtlr_v2_joint.sha256.tsv" => {}
-            _ if &fb[name] != digest => return Err(format!("{name} differs").into()),
-            _ => identical += 1,
+        // These bind snapshot.tsv's SHA, which carries the page-load count.
+        if arch.binds_snapshot(name.as_str()) {
+            continue;
         }
+        if &fb[name] != digest {
+            return Err(format!("{name} differs").into());
+        }
+        identical += 1;
     }
     let fields = |p: &Path| -> Result<Vec<String>> {
         Ok(fs::read_to_string(p.join("snapshot.tsv"))?
@@ -350,17 +507,15 @@ fn compare(docs: &Path, selection: &str, a: &Path, b: &Path, scratch: &Path) -> 
             return Err(format!("snapshot field {i} differs").into());
         }
     }
-    let (mut ma, ra, _) =
-        MorAnfRecurrent::resume_rtlr_v2_generation(&sa, None, &scratch.join("eval-a"), CONFIG)?;
-    let (mut mb, rb, _) =
-        MorAnfRecurrent::resume_rtlr_v2_generation(&sb, None, &scratch.join("eval-b"), CONFIG)?;
-    if ma.counters() != mb.counters() || ra.stats() != rb.stats() || ra.active() != rb.active() {
+    let (mut ma, ra, _) = reopen(arch, &sa, &scratch.join("eval-a"))?;
+    let (mut mb, rb, _) = reopen(arch, &sb, &scratch.join("eval-b"))?;
+    if ma.counters() != mb.counters() || !ra.same_state(&rb) {
         return Err("resumed counters or topology differ".into());
     }
     let (mut la, mut lb, mut events) = (0.0f64, 0.0f64, 0u64);
     for doc in &heldout {
-        let (x, n) = ma.evaluate_document_rtlr_elastic_paged(doc, &ra)?;
-        let (y, m) = mb.evaluate_document_rtlr_elastic_paged(doc, &rb)?;
+        let (x, n) = eval_doc(&mut ma, &ra, doc)?;
+        let (y, m) = eval_doc(&mut mb, &rb, doc)?;
         if x.to_bits() != y.to_bits() || n != m {
             return Err("heldout evaluation differs".into());
         }
@@ -368,44 +523,66 @@ fn compare(docs: &Path, selection: &str, a: &Path, b: &Path, scratch: &Path) -> 
         lb += y;
         events += n;
     }
-    report(
-        "COMPARE_PASS",
-        &[
-            ("identical_sealed_files", identical.to_string()),
-            ("page_loads_a", xa[7].clone()),
-            ("page_loads_b", xb[7].clone()),
-            ("heldout_docs", heldout.len().to_string()),
-            ("heldout_events", events.to_string()),
-            (
-                "heldout_bits_per_byte",
-                format!("{:.9}", la / events as f64),
-            ),
-            (
-                "heldout_bits_equal",
-                (la.to_bits() == lb.to_bits()).to_string(),
-            ),
-            ("active", ra.active().to_string()),
-        ],
-        start,
-    );
+    let mut report_fields = vec![
+        ("identical_sealed_files", identical.to_string()),
+        ("page_loads_a", xa[7].clone()),
+        ("page_loads_b", xb[7].clone()),
+        ("heldout_docs", heldout.len().to_string()),
+        ("heldout_events", events.to_string()),
+        (
+            "heldout_bits_per_byte",
+            format!("{:.9}", la / events as f64),
+        ),
+        (
+            "heldout_bits_equal",
+            (la.to_bits() == lb.to_bits()).to_string(),
+        ),
+    ];
+    report_fields.push(ra.brief());
+    report(arch, "COMPARE_PASS", &report_fields, start);
     Ok(())
 }
 
+/// Split a leading `--arch NAME` off the arguments; the default is rtlr-v2.
+fn split_arch(args: &[String]) -> Result<(Arch, Vec<String>)> {
+    if args.get(1).map(String::as_str) != Some("--arch") {
+        return Ok((Arch::RtlrV2, args.to_vec()));
+    }
+    let name = args.get(2).ok_or("--arch needs rtlr-v2 or rtrl3-h8")?;
+    let arch = Arch::parse(name)?;
+    let rest = args
+        .iter()
+        .take(1)
+        .chain(args.iter().skip(3))
+        .cloned()
+        .collect();
+    Ok((arch, rest))
+}
+
 fn main() {
-    let args: Vec<String> = env::args().collect();
+    let raw: Vec<String> = env::args().collect();
+    let (arch, args) = match split_arch(&raw) {
+        Ok(split) => split,
+        Err(e) => {
+            eprintln!("SML_RTLR_V2_GEN_FAIL\t{e}");
+            std::process::exit(1);
+        }
+    };
     let p = |i: usize| PathBuf::from(&args[i]);
     let result = match args.get(1).map(String::as_str) {
         Some("select") if args.len() == 6 => select(&p(2), &p(3), &args[4], &p(5)),
-        Some("uninterrupted") if args.len() == 6 => uninterrupted(&p(2), &args[3], &p(4), &p(5)),
+        Some("uninterrupted") if args.len() == 6 => {
+            uninterrupted(arch, &p(2), &args[3], &p(4), &p(5))
+        }
         Some("step") if args.len() == 7 => match args[6].parse() {
-            Ok(i) => step(&p(2), &args[3], &p(4), &p(5), i),
+            Ok(i) => step(arch, &p(2), &args[3], &p(4), &p(5), i),
             Err(e) => Err(e.into()),
         },
-        Some("compare") if args.len() == 7 => compare(&p(2), &args[3], &p(4), &p(5), &p(6)),
+        Some("compare") if args.len() == 7 => compare(arch, &p(2), &args[3], &p(4), &p(5), &p(6)),
         _ => Err("usage: sml-rtlr-v2-generations select|uninterrupted|step|compare ...".into()),
     };
     if let Err(e) = result {
-        eprintln!("SML_RTLR_V2_GEN_FAIL\t{e}");
+        eprintln!("{}_FAIL\t{e}", arch.prefix());
         std::process::exit(1);
     }
 }

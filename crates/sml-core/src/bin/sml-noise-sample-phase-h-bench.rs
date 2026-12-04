@@ -798,6 +798,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     }) {
         return run_f2b(&args);
     }
+    if args.get(1).is_some_and(|flag| flag == "--f2b4c2") {
+        return run_f2b4c2(&args);
+    }
     if args.len() > 1 {
         return Err("usage: sml-noise-sample-phase-bench (fixed preregistered matrix)".into());
     }
@@ -1413,9 +1416,645 @@ fn run_f2b(args: &[String]) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+// ---- F2b-4c-2 (docs/F2B4C2-DUAL-PRIOR-CAUSAL-PREREGISTRATION.md) ----
+// A new opt-in mode. F2b-1..4 paths, records and seeds above are untouched.
+
+/// One context word plus 640 scored transitions per calibration document.
+const F2B4C2_CAL_WORDS: usize = VAL_STEPS + 1;
+/// One context word plus 4096 scored transitions in DEV.
+const F2B4C2_DEV_WORDS: usize = TEST_STEPS + 1;
+/// Index/salt domain of this mode, disjoint from F2b-1..4 (0x00ab/cd/ef...).
+const F2B4C2_SALT: u64 = 0x0f2c_0000_0000_0000;
+const F2B4C2_THRESHOLD_PPM: u32 = 10_000;
+/// Domain separators of the input-independent target generators. They are
+/// never shared with the input stream (`stream`) or teacher noise.
+const F2B4C2_NULL_SALT: u64 = 0x4c2a_9e11_d0c3_5a01;
+const F2B4C2_NULL20_SALT: u64 = 0x4c2b_9e11_d0c3_5a02;
+const F2B4C2_MARKOV50_SALT: u64 = 0x4c2c_9e11_d0c3_5a03;
+const F2B4C2_MARKOV20_SALT: u64 = 0x4c2d_9e11_d0c3_5a04;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum F2b4c2Family {
+    Xor,
+    Mixed,
+    Null,
+    Null20,
+    Markov50,
+    Markov20,
+}
+
+impl F2b4c2Family {
+    fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "xor" => Self::Xor,
+            "mixed" => Self::Mixed,
+            "null" => Self::Null,
+            "null20" => Self::Null20,
+            "markov50" => Self::Markov50,
+            "markov20" => Self::Markov20,
+            _ => return None,
+        })
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Xor => Task::XorXorXor.name(),
+            Self::Mixed => Task::AndXorXor.name(),
+            Self::Null => "iid_null",
+            Self::Null20 => "iid_null20",
+            Self::Markov50 => "markov50",
+            Self::Markov20 => "markov20",
+        }
+    }
+
+    /// Input generator task. Input-independent families keep XOR inputs and
+    /// never read the teacher's labels.
+    fn task(self) -> Task {
+        if self == Self::Mixed {
+            Task::AndXorXor
+        } else {
+            Task::XorXorXor
+        }
+    }
+
+    fn input_independent(self) -> bool {
+        !matches!(self, Self::Xor | Self::Mixed)
+    }
+
+    fn target_salt(self) -> Option<u64> {
+        match self {
+            Self::Xor | Self::Mixed => None,
+            Self::Null => Some(F2B4C2_NULL_SALT),
+            Self::Null20 => Some(F2B4C2_NULL20_SALT),
+            Self::Markov50 => Some(F2B4C2_MARKOV50_SALT),
+            Self::Markov20 => Some(F2B4C2_MARKOV20_SALT),
+        }
+    }
+}
+
+/// u64 threshold for a Bernoulli(numerator/denominator) draw.
+fn f2b4c2_cutoff(numerator: u128, denominator: u128) -> u64 {
+    ((u128::from(u64::MAX) + 1) * numerator / denominator) as u64
+}
+
+fn f2b4c2_bernoulli_word(rng: &mut SplitMix64, cutoff: u64) -> u64 {
+    let mut bits = 0_u64;
+    for lane in 0..LANES {
+        if rng.next_u64() < cutoff {
+            bits |= 1_u64 << lane;
+        }
+    }
+    bits
+}
+
+/// Input-independent target stream of one document, from its own RNG
+/// domain. It never consults inputs, teacher, fitted circuit or DEV.
+/// Markov lanes start from their stationary distribution in every document.
+fn f2b4c2_targets(family: F2b4c2Family, stream: u64, steps: usize) -> Option<Vec<u64>> {
+    let mut rng = SplitMix64::new(stream ^ family.target_salt()?);
+    let mut targets = Vec::with_capacity(steps);
+    match family {
+        F2b4c2Family::Xor | F2b4c2Family::Mixed => return None,
+        F2b4c2Family::Null => targets.extend((0..steps).map(|_| rng.next_u64())),
+        F2b4c2Family::Null20 => {
+            let cutoff = f2b4c2_cutoff(1, 5);
+            targets.extend((0..steps).map(|_| f2b4c2_bernoulli_word(&mut rng, cutoff)));
+        }
+        F2b4c2Family::Markov50 | F2b4c2Family::Markov20 => {
+            // (stationary P(1), P(1|0), P(0|1)) in tenths/twentieths.
+            let (stationary, up, down) = if family == F2b4c2Family::Markov50 {
+                (
+                    f2b4c2_cutoff(1, 2),
+                    f2b4c2_cutoff(1, 10),
+                    f2b4c2_cutoff(1, 10),
+                )
+            } else {
+                (
+                    f2b4c2_cutoff(1, 5),
+                    f2b4c2_cutoff(1, 20),
+                    f2b4c2_cutoff(1, 5),
+                )
+            };
+            let mut state = f2b4c2_bernoulli_word(&mut rng, stationary);
+            for t in 0..steps {
+                if t > 0 {
+                    let rise = f2b4c2_bernoulli_word(&mut rng, up);
+                    let fall = f2b4c2_bernoulli_word(&mut rng, down);
+                    state = (!state & rise) | (state & !fall);
+                }
+                targets.push(state);
+            }
+        }
+    }
+    Some(targets)
+}
+
+/// One independent document: C12h inputs (and teacher labels for xor/mixed),
+/// or the family's own input-independent target process.
+fn f2b4c2_data(family: F2b4c2Family, stream: u64, rate: NoiseRate, steps: usize) -> LaneData {
+    let mut sample = data(stream, family.task(), rate, steps);
+    if let Some(targets) = f2b4c2_targets(family, stream, steps) {
+        sample.blocks[0].targets = targets;
+    }
+    sample
+}
+
+/// The first step of a document only, so a model's t=0 errors can be removed
+/// from its full-document count: the recurrent state at t=0 is identical.
+fn f2b4c2_first_step(data: &LaneData) -> LaneData {
+    let b = &data.blocks[0];
+    LaneData {
+        input_bits: INPUT_BITS,
+        target_bits: 1,
+        blocks: vec![LaneBlock {
+            steps: 1,
+            inputs: b.inputs[..INPUT_BITS].to_vec(),
+            targets: b.targets[..1].to_vec(),
+            valid: b.valid,
+        }],
+    }
+}
+
+/// Model errors on the scored suffix t >= 1. Every step is still processed.
+fn f2b4c2_suffix_errors(
+    model: &sml_core::anf_local::LocalAnfNetwork,
+    sample: &LaneData,
+) -> Result<u64, Box<dyn Error>> {
+    let full = native_errors(model, sample)?;
+    let first = native_errors(model, &f2b4c2_first_step(sample))?;
+    full.checked_sub(first)
+        .ok_or_else(|| "F2b4c2 first-step errors exceed document errors".into())
+}
+
+/// Constant-prior errors on the same scored suffix t >= 1.
+fn f2b4c2_constant_errors(
+    prior: sml_core::spectral_baseline_gate::FrozenConstantBitPrior,
+    sample: &LaneData,
+) -> Result<u64, Box<dyn Error>> {
+    let (positive, total) = target_ones(sample, 1)?;
+    Ok(prior.count_errors(positive, total)?)
+}
+
+fn f2b4c2_beats(prior_errors: u64, errors: u64, examples: u64) -> bool {
+    errors < prior_errors
+        && u128::from(prior_errors - errors) * 1_000_000
+            >= u128::from(F2B4C2_THRESHOLD_PPM) * u128::from(examples)
+}
+
+/// Why the frozen route was chosen, from the paired CAL counts alone (the
+/// gate decides; this only labels its decision for the report).
+fn f2b4c2_route_reason(
+    route: sml_core::spectral_method_gate::SpectralMethod,
+    examples: [u64; 2],
+    constant: [u64; 2],
+    markov: [u64; 2],
+    hybrid: [u64; 2],
+) -> &'static str {
+    use sml_core::spectral_method_gate::SpectralMethod;
+    match route {
+        SpectralMethod::Walsh3Exhaustive => "w3_beats_both_priors_and_hybrid",
+        SpectralMethod::HybridW2SketchMitm => "hybrid_beats_both_priors",
+        SpectralMethod::Abstain => {
+            let all =
+                |prior: [u64; 2]| (0..2).all(|p| f2b4c2_beats(prior[p], hybrid[p], examples[p]));
+            match (all(constant), all(markov)) {
+                (true, false) => "abstain_hybrid_beats_constant_not_markov",
+                (false, true) => "abstain_hybrid_beats_markov_not_constant",
+                (false, false) => "abstain_hybrid_beats_neither_prior",
+                (true, true) => "abstain_error_cap_or_cost",
+            }
+        }
+    }
+}
+
+fn f2b4c2_executable_sha256() -> String {
+    use sml_core::elastic_ngram_paged_sha::{hex, Sha256};
+    std::env::current_exe().and_then(std::fs::read).map_or_else(
+        |_| "UNAVAILABLE".to_owned(),
+        |bytes| {
+            let mut digest = Sha256::default();
+            digest.update(&bytes);
+            hex(&digest.finish())
+        },
+    )
+}
+
+fn run_f2b4c2(args: &[String]) -> Result<(), Box<dyn Error>> {
+    use sml_core::frozen_bit_markov_prior::FrozenBitMarkovPrior;
+    use sml_core::spectral_baseline_gate::{BaselineSpectralGateConfig, FrozenConstantBitPrior};
+    use sml_core::spectral_dual_prior_gate::{
+        PairedTrainDualPriorObservation, TrainOnlySpectralDualPriorGate,
+    };
+    use sml_core::spectral_method_gate::SpectralMethod;
+
+    let usage =
+        "usage: --f2b4c2 xor|mixed|null|null20|markov50|markov20 0|40 127|131|137|139 32|508";
+    if args.len() != 6 {
+        return Err(usage.into());
+    }
+    let family = F2b4c2Family::parse(&args[2]).ok_or(usage)?;
+    let rate = match args[3].as_str() {
+        "0" => NoiseRate::Zero,
+        "40" => NoiseRate::TwoIn5,
+        _ => return Err(usage.into()),
+    };
+    if family.input_independent() && rate != NoiseRate::Zero {
+        return Err("F2b4c2 input-independent families accept only noise=0".into());
+    }
+    let index = match args[4].as_str() {
+        "127" => 601,
+        "131" => 607,
+        "137" => 613,
+        "139" => 617,
+        _ => return Err(usage.into()),
+    };
+    let n = match args[5].as_str() {
+        "32" => 32,
+        "508" => 508,
+        _ => return Err(usage.into()),
+    };
+    let task = family.task();
+    let words = if rate == NoiseRate::Zero { 128 } else { 512 };
+    let stage = |id: u64| seed(index, task, id ^ F2B4C2_SALT);
+    let streams = [
+        stage(0xf2b1_0000_0000_0001), // TRAIN_fit
+        stage(0xf2b1_0000_0000_0002), // internal validation
+        stage(0xf2b1_0000_0000_0011), // CAL1
+        stage(0xf2b1_0000_0000_0012), // CAL2
+        stage(0xf2b1_0000_0000_0033), // DEV, generated after freeze
+    ];
+
+    let train = prefix(
+        &f2b4c2_data(family, streams[0], rate, TRAIN_STEPS),
+        WIDTH + words,
+    );
+    let inner_train_validation = f2b4c2_data(family, streams[1], rate, VAL_STEPS);
+    // Both priors see TRAIN_fit truth only (the useful words after the halo).
+    let fit_targets = &train.blocks[0].targets[WIDTH..];
+    let (fitted_train_ones, fitted_train_count) = target_ones(&train, WIDTH)?;
+    let constant = FrozenConstantBitPrior::fit_train(fitted_train_ones, fitted_train_count)?;
+    let markov = FrozenBitMarkovPrior::fit_train(fit_targets)?;
+    let markov_after = [markov.predict_one(false), markov.predict_one(true)];
+
+    let observed = Observed::new(&train, grid(n));
+    let w3_budget_skip = count_combinations(&observed).1 > 1_000_000;
+    if observed.p.len() != words {
+        return Err("F2b4c2 unexpected TRAIN_fit word count".into());
+    }
+    let mut fits: Vec<Option<BudgetFit>> = Vec::with_capacity(2);
+    let mut search_ns = [0_u64; 2];
+    for (method_index, method) in Method::TWO.iter().copied().enumerate() {
+        if w3_budget_skip && method == Method::Walsh3Stream {
+            fits.push(None);
+            continue;
+        }
+        let timer = Instant::now();
+        let screen = propose(&observed, method);
+        let fit = if screen.hypotheses.is_empty() {
+            None
+        } else {
+            Some(fit_three_gate_candidates(
+                &train,
+                &inner_train_validation,
+                WIDTH,
+                &screen.hypotheses,
+            )?)
+        };
+        search_ns[method_index] = u64::try_from(timer.elapsed().as_nanos())?.max(2);
+        fits.push(fit);
+    }
+
+    let config = BaselineSpectralGateConfig {
+        minimum_examples_per_partition: 40_960,
+        minimum_improvement_over_prior_ppm: F2B4C2_THRESHOLD_PPM,
+        minimum_w3_advantage_ppm: 10_000,
+        maximum_error_ppm: 490_000,
+        maximum_hybrid_ns_per_example: 500_000,
+        maximum_w3_ns_per_example: 1_000_000,
+    };
+    let mut gate = TrainOnlySpectralDualPriorGate::new(config)?;
+    let mut examples = [0_u64; 2];
+    let mut constant_cal = [0_u64; 2];
+    let mut markov_cal = [0_u64; 2];
+    let mut errors_cal = [[0_u64; 2]; 2];
+    let mut eval_cal_ns = [0_u64; 2];
+    // CAL documents are generated only after both searches/fits are frozen.
+    for partition in 0..2 {
+        let calibration = f2b4c2_data(family, streams[2 + partition], rate, F2B4C2_CAL_WORDS);
+        let targets = &calibration.blocks[0].targets;
+        let (markov_errors, scored) = markov.score_document(targets)?;
+        if scored != (VAL_STEPS * LANES) as u64 {
+            return Err("F2b4c2 calibration suffix is not 40,960 bits".into());
+        }
+        examples[partition] = scored;
+        markov_cal[partition] = markov_errors;
+        constant_cal[partition] = f2b4c2_constant_errors(constant, &calibration)?;
+        let mut eval_partition_ns = [0_u64; 2];
+        for arm in 0..2 {
+            let timer = Instant::now();
+            // An arm without a fitted model is scored with maximal error.
+            let err = match &fits[arm] {
+                Some(fit) => f2b4c2_suffix_errors(&fit.committed, &calibration)?,
+                None => scored,
+            };
+            eval_partition_ns[arm] = u64::try_from(timer.elapsed().as_nanos())?.max(1);
+            eval_cal_ns[arm] = eval_cal_ns[arm]
+                .checked_add(eval_partition_ns[arm])
+                .ok_or("F2b4c2 calibration time overflow")?;
+            if err > scored {
+                return Err("F2b4c2 calibration errors exceed scored bits".into());
+            }
+            errors_cal[partition][arm] = err;
+        }
+        // Each partition is charged half the measured search+fit plus its own
+        // evaluation (F2b4b two-partition charging). W3 beyond the n508
+        // budget is absent, never a zero-error arm.
+        let charge = |arm: usize| {
+            (search_ns[arm] / 2)
+                .checked_add(u64::from(partition == 1 && search_ns[arm] % 2 != 0))
+                .and_then(|ns| ns.checked_add(eval_partition_ns[arm]))
+                .ok_or("F2b4c2 search plus calibration cost overflow")
+        };
+        let (w3_errors, w3_ns) = if w3_budget_skip {
+            (None, None)
+        } else {
+            (Some(errors_cal[partition][0]), Some(charge(0)?))
+        };
+        gate.observe_train(
+            partition,
+            PairedTrainDualPriorObservation {
+                examples: scored,
+                constant_errors: constant_cal[partition],
+                markov_errors,
+                hybrid_errors: errors_cal[partition][1],
+                w3_errors,
+                hybrid_ns: charge(1)?,
+                w3_ns,
+            },
+        )?;
+    }
+    let route = gate.freeze()?;
+    if gate.route() != Some(route) || gate.freeze().is_ok() {
+        return Err("F2b4c2 route must freeze exactly once".into());
+    }
+    if w3_budget_skip && route == SpectralMethod::Walsh3Exhaustive {
+        return Err("F2b4c2 selected an absent W3 arm".into());
+    }
+    let reason = f2b4c2_route_reason(
+        route,
+        examples,
+        constant_cal,
+        markov_cal,
+        [errors_cal[0][1], errors_cal[1][1]],
+    );
+
+    // DEV exists only after the route is frozen. No fitting, no route change.
+    let dev = f2b4c2_data(family, streams[4], rate, F2B4C2_DEV_WORDS);
+    let (markov_dev, dev_samples) = markov.score_document(&dev.blocks[0].targets)?;
+    if dev_samples != (TEST_STEPS * LANES) as u64 {
+        return Err("F2b4c2 DEV suffix is not 262,144 bits".into());
+    }
+    let constant_dev = f2b4c2_constant_errors(constant, &dev)?;
+    let routed_start = Instant::now();
+    let selected_error = match route {
+        SpectralMethod::Abstain => None,
+        SpectralMethod::Walsh3Exhaustive => Some(f2b4c2_suffix_errors(
+            &fits[0]
+                .as_ref()
+                .ok_or("W3 selected without fitted model")?
+                .committed,
+            &dev,
+        )?),
+        SpectralMethod::HybridW2SketchMitm => Some(f2b4c2_suffix_errors(
+            &fits[1]
+                .as_ref()
+                .ok_or("Hybrid selected without fitted model")?
+                .committed,
+            &dev,
+        )?),
+    };
+    let route_ns = u64::try_from(routed_start.elapsed().as_nanos())?.max(1);
+    let routed_bit_predictions = if selected_error.is_some() {
+        dev_samples
+    } else {
+        0
+    };
+    let shadow_start = Instant::now();
+    let mut shadow_error = [None; 2];
+    for arm in 0..2 {
+        if let Some(fit) = &fits[arm] {
+            shadow_error[arm] = Some(f2b4c2_suffix_errors(&fit.committed, &dev)?);
+        }
+    }
+    let shadow_ns = u64::try_from(shadow_start.elapsed().as_nanos())?.max(1);
+    match route {
+        SpectralMethod::Walsh3Exhaustive if selected_error != shadow_error[0] => {
+            return Err("F2b4c2 Walsh routed/shadow mismatch".into());
+        }
+        SpectralMethod::HybridW2SketchMitm if selected_error != shadow_error[1] => {
+            return Err("F2b4c2 Hybrid routed/shadow mismatch".into());
+        }
+        _ => {}
+    }
+    let route_id = match route {
+        SpectralMethod::HybridW2SketchMitm => 0,
+        SpectralMethod::Walsh3Exhaustive => 1,
+        SpectralMethod::Abstain => 2,
+    };
+    let display_err = |x: Option<u64>| x.map_or(-1, |v| v as i64);
+    // The 35 F2B_ROUTE_V4 fields in their original order (the "prior" is the
+    // constant prior; calibration/DEV counts are the scored suffix bits)...
+    let v4 = format!(
+        "F2B_ROUTE_V5\t{}\t{}\t{}\t{words}\t{}\t{}\t{}\t{}\t{dev_samples}\t{route_id}\t{routed_bit_predictions}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{route_ns}\t{shadow_ns}\t{n}\t{}\t490000\t{fitted_train_ones}\t{}\t{}\t{constant_dev}\t{F2B4C2_THRESHOLD_PPM}",
+        family.name(),
+        args[3],
+        args[4],
+        words * LANES,
+        VAL_STEPS * LANES,
+        examples[0],
+        examples[1],
+        usize::from(fits[1].is_some()),
+        usize::from(fits[0].is_some()),
+        errors_cal[0][1],
+        errors_cal[0][0],
+        errors_cal[1][1],
+        errors_cal[1][0],
+        display_err(shadow_error[1]),
+        display_err(shadow_error[0]),
+        display_err(selected_error),
+        search_ns[1],
+        search_ns[0],
+        eval_cal_ns[1],
+        eval_cal_ns[0],
+        usize::from(w3_budget_skip),
+        constant_cal[0],
+        constant_cal[1],
+    );
+    // ...then the explicitly named dual-prior fields.
+    let rng_ids = streams
+        .iter()
+        .map(|s| format!("{s:016x}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let line = format!(
+        "{v4}\tmarkov_cal1_errors={}\tmarkov_cal2_errors={}\tmarkov_dev_errors={markov_dev}\tscored_bits_cal1={}\tscored_bits_cal2={}\tscored_bits_dev={dev_samples}\tw3_available={}\tmarkov_available=1\tmarkov_after0_one={}\tmarkov_after1_one={}\tdual_threshold_ppm={F2B4C2_THRESHOLD_PPM}\troute_reason={reason}\ttarget_salt={}\tphase_streams={rng_ids}\tsource_sha={}\thost_arch={}\tartifact_sha256={}",
+        markov_cal[0],
+        markov_cal[1],
+        examples[0],
+        examples[1],
+        usize::from(!w3_budget_skip),
+        u8::from(markov_after[0]),
+        u8::from(markov_after[1]),
+        family
+            .target_salt()
+            .map_or_else(|| "teacher".to_owned(), |s| format!("{s:016x}")),
+        std::env::var("SML_SOURCE_SHA").unwrap_or_else(|_| "UNATTESTED".to_owned()),
+        std::env::consts::ARCH,
+        f2b4c2_executable_sha256(),
+    );
+    if line.split('\t').count() != F2B_ROUTE_V5_FIELDS {
+        return Err("F2b4c2 V5 schema length changed".into());
+    }
+    println!("{line}");
+    Ok(())
+}
+
+/// 35 V4 fields + 17 named dual-prior fields.
+const F2B_ROUTE_V5_FIELDS: usize = 52;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn f2b4c2_input_independent_targets_are_deterministic_and_separate() {
+        let stream = 0x0f2c_1234_5678_9abc_u64;
+        for family in [
+            F2b4c2Family::Null,
+            F2b4c2Family::Null20,
+            F2b4c2Family::Markov50,
+            F2b4c2Family::Markov20,
+        ] {
+            let a = f2b4c2_data(family, stream, NoiseRate::Zero, 641);
+            let b = f2b4c2_data(family, stream, NoiseRate::Zero, 641);
+            let teacher = data(stream, Task::XorXorXor, NoiseRate::Zero, 641);
+            assert_eq!(a.blocks[0].targets, b.blocks[0].targets);
+            assert_eq!(a.blocks[0].inputs, teacher.blocks[0].inputs);
+            assert_ne!(a.blocks[0].targets, teacher.blocks[0].targets);
+            // Targets do not depend on the input task at all.
+            assert_eq!(
+                f2b4c2_targets(family, stream, 641),
+                Some(a.blocks[0].targets.clone())
+            );
+        }
+        // Teacher families keep the C12h labels exactly.
+        let xor = f2b4c2_data(F2b4c2Family::Xor, stream, NoiseRate::TwoIn5, 300);
+        assert_eq!(
+            xor.blocks[0].targets,
+            data(stream, Task::XorXorXor, NoiseRate::TwoIn5, 300).blocks[0].targets
+        );
+    }
+
+    #[test]
+    fn f2b4c2_markov_families_match_their_declared_chains() {
+        let mut ones = [0_u64; 2];
+        let mut stays = [0_u64; 2];
+        let mut total = [0_u64; 2];
+        for (i, family) in [F2b4c2Family::Markov50, F2b4c2Family::Markov20]
+            .into_iter()
+            .enumerate()
+        {
+            for doc in 0..16_u64 {
+                let t = f2b4c2_targets(family, 0x77 + doc, 641).unwrap();
+                for pair in t.windows(2) {
+                    ones[i] += u64::from(pair[1].count_ones());
+                    stays[i] += u64::from((!(pair[0] ^ pair[1])).count_ones());
+                    total[i] += 64;
+                }
+            }
+        }
+        let rate = |a: u64, b: u64| a as f64 / b as f64;
+        // markov50: prevalence 0.5, P(same) = 0.9.
+        assert!((rate(ones[0], total[0]) - 0.5).abs() < 0.02);
+        assert!((rate(stays[0], total[0]) - 0.9).abs() < 0.01);
+        // markov20: prevalence 0.2, P(same) = 0.8*0.95 + 0.2*0.8 = 0.92.
+        assert!((rate(ones[1], total[1]) - 0.2).abs() < 0.02);
+        assert!((rate(stays[1], total[1]) - 0.92).abs() < 0.01);
+        // A TRAIN-fit Markov prior predicts "same as previous" on both.
+        for family in [F2b4c2Family::Markov50, F2b4c2Family::Markov20] {
+            let fit = f2b4c2_targets(family, 0x99, 256).unwrap();
+            let prior =
+                sml_core::frozen_bit_markov_prior::FrozenBitMarkovPrior::fit_train(&fit).unwrap();
+            assert!(!prior.predict_one(false) && prior.predict_one(true));
+        }
+    }
+
+    #[test]
+    fn f2b4c2_suffix_scoring_excludes_only_the_first_label() {
+        let sample = f2b4c2_data(F2b4c2Family::Xor, 0x5150, NoiseRate::Zero, 641);
+        let teacher = make_multi_gate_native(WIDTH, &Task::XorXorXor.rules()).unwrap();
+        let full = native_errors(&teacher, &sample).unwrap();
+        let suffix = f2b4c2_suffix_errors(&teacher, &sample).unwrap();
+        let first = native_errors(&teacher, &f2b4c2_first_step(&sample)).unwrap();
+        assert_eq!(full, suffix + first);
+        // Scoring the suffix equals scoring every step of a document whose
+        // first label is replaced by the model's own prediction.
+        let mut patched = sample.clone();
+        patched.blocks[0].targets[0] ^= u64::MAX;
+        let flipped_first = native_errors(&teacher, &f2b4c2_first_step(&patched)).unwrap();
+        assert_eq!(first + flipped_first, LANES as u64);
+        assert_eq!(f2b4c2_suffix_errors(&teacher, &patched).unwrap(), suffix);
+    }
+
+    #[test]
+    fn f2b4c2_rejects_noise_on_null_families_and_bad_arguments() {
+        let run = |a: &[&str]| run_f2b4c2(&a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>());
+        assert!(run(&["x", "--f2b4c2", "markov50", "40", "127", "32"]).is_err());
+        assert!(run(&["x", "--f2b4c2", "null", "40", "127", "32"]).is_err());
+        assert!(run(&["x", "--f2b4c2", "xor", "0", "83", "32"]).is_err());
+        assert!(run(&["x", "--f2b4c2", "xor", "0", "127", "64"]).is_err());
+        assert!(run(&["x", "--f2b4c2", "markov30", "0", "127", "32"]).is_err());
+    }
+
+    #[test]
+    fn f2b4c2_dual_gate_abstains_when_only_the_constant_prior_is_beaten() {
+        use sml_core::spectral_baseline_gate::BaselineSpectralGateConfig;
+        use sml_core::spectral_dual_prior_gate::{
+            PairedTrainDualPriorObservation, TrainOnlySpectralDualPriorGate,
+        };
+        use sml_core::spectral_method_gate::SpectralMethod;
+        let config = BaselineSpectralGateConfig {
+            minimum_examples_per_partition: 40_960,
+            minimum_improvement_over_prior_ppm: 10_000,
+            minimum_w3_advantage_ppm: 10_000,
+            maximum_error_ppm: 490_000,
+            maximum_hybrid_ns_per_example: 500_000,
+            maximum_w3_ns_per_example: 1_000_000,
+        };
+        // A markov50-like case: a last-label rule gets ~10% error, hybrid ~12%.
+        let mut gate = TrainOnlySpectralDualPriorGate::new(config).unwrap();
+        for p in 0..2 {
+            gate.observe_train(
+                p,
+                PairedTrainDualPriorObservation {
+                    examples: 40_960,
+                    constant_errors: 20_480,
+                    markov_errors: 4_096,
+                    hybrid_errors: 4_900,
+                    w3_errors: None,
+                    hybrid_ns: 1_000,
+                    w3_ns: None,
+                },
+            )
+            .unwrap();
+        }
+        let route = gate.freeze().unwrap();
+        assert_eq!(route, SpectralMethod::Abstain);
+        assert_eq!(
+            f2b4c2_route_reason(route, [40_960; 2], [20_480; 2], [4_096; 2], [4_900; 2]),
+            "abstain_hybrid_beats_constant_not_markov"
+        );
+    }
+
     #[test]
     fn f2b4_independent_biased_null_is_deterministic() {
         let stream = 0x402f_44b0_56ce_0007_u64;
