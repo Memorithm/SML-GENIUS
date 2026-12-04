@@ -93,3 +93,34 @@ This is a null result at this protocol, retained as evidence. With unit weights,
 Likely contributors, not yet separated: (1) the readout sees 64 of 128–2048 nodes, seed-ranked rather than chosen by reachability from A/B; (2) the affine Boolean rail mixes inputs through dense recurrence so that the target is not in the span of 64 bits; (3) the numeric rails with all-positive unit weights tend to saturate or stay silent (identical reference/control accuracy at several delays). Four of twelve references have no directed path from an input to the readout port (PORTS-DYN1).
 
 Next diagnostic, before any protocol change: an exact GF(2) span test for the affine rail (is `a[t-d]` in the span of the readout bits at all?), which separates readout capacity from graph mixing. Any change of readout selection, weights or rails is a new, separately pre-declared protocol version.
+
+## Addendum (2026-12-04): exact GF(2) span test
+
+Thor run 47375891665 (`workflow_dispatch` of `v888-delayed-xor-sml-thor.yml` on scirust `master`, SML harness `5ea2fabb43bda59cb673df552bb4f73049c53b69`, same 12 cases x 5 arms, inputs re-verified). `affine_span` propagates the exact GF(2) form of every node over the 256-tick input history from the zero state and tests membership in the span of the 64 readout nodes at the last tick.
+
+Result, every case and every arm (reference and all four matched controls), every delay:
+
+| tested form | in readout span |
+| --- | ---: |
+| `a[t-d] XOR b[t]` (target) | 0 / 60 |
+| `a[t-d]` alone | 0 / 60 |
+| `b[t]` alone | 0 / 60 |
+
+So the first-run null for the affine rail is not a readout-fitting problem: with unit weights and delay one, the readout bits are mixtures of long input histories and the target is not exactly representable by any GF(2) readout over these 64 nodes, on V888 references and controls alike. Not even the current input `b[t]` is isolated. The synthetic chain fixture, where the target is in span, confirms the test itself (`affine_span_matches_the_chain_and_the_reversed_chain`).
+
+Consequence for the protocol: on these graphs, the delayed-XOR question is decided by the readout/port design and by the dynamics, not by topology. A next protocol version would have to change one of those (for example readout nodes chosen by distance from the input ports, an exactly representable target window, or non-unit dynamics), declared before running. Result hashes:
+
+```
+cfa0c9cb7fab8984c427887147cd392c7ddad14a63f778def5f864e8fb39a0b8  ranked-n2048-s17.tsv
+bc10243db243b4f4bfc2e0ce5d73d90a34d6e05ce259cd9360078cc63cb0335b  ranked-n2048-s29.tsv
+54f342cd94cf64360ddb719e5b83a504d83e5a294828822d115c06d8fbb7dbae  ranked-n2048-s43.tsv
+43c8c10744277f891af4ed7d45cac94d5fd6dec8f47fa1e19d7f28a27eb7af8f  weak_bfs-n128-s17.tsv
+5f08483b28b38808732f83c61fefa2eccaf54982c7cce3e1040be536f43176b2  weak_bfs-n128-s29.tsv
+5ee74a6aeb827cfec806fce52d40fac4bae37fb3beb2c8dc708985e09269e9c7  weak_bfs-n128-s43.tsv
+b0ab53031af64ba1b74225abcd9a82a54ef75aff692efea540cdaaf60a15c664  weak_bfs-n2048-s17.tsv
+db7e2436e3c92ed4f11f76ca6a91574d3b37c679619ee228daaea05df917e60c  weak_bfs-n2048-s29.tsv
+affcf7cbbc5e341e88355566b6ef2e75e966b77b09e0141391983f50492a2c88  weak_bfs-n2048-s43.tsv
+2ee0e037cc734dba737032f27a8c045047e0108728cf611e106c6fd06416903f  weak_bfs-n512-s17.tsv
+89a19c32ef85c0af09a6aedc451b4fb7a9f64ed5953395a2591f6a65ffa568bf  weak_bfs-n512-s29.tsv
+836ce470d04417f6454b5fd93669b4eb6cac827a6cb060b4304522795be42e7c  weak_bfs-n512-s43.tsv
+```
