@@ -749,6 +749,33 @@ jobs:
           print("BCD70_CONFIRMATION",json.dumps(result,sort_keys=True))
           (out/"static-selection-confirmation.json").write_text(json.dumps(result,indent=2)+"\n")
           PY
+      - name: Reusable incidence initialization audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/bcd-differential"
+          timeout 120s target/release/examples/boolean_causal_differential --reset-panel > "$out/incidence-reset.csv"
+          python3 - "$out" <<'PY' | tee "$out/incidence-reset-audit.txt"
+          import collections, csv, itertools, statistics, sys
+          from pathlib import Path
+          out=Path(sys.argv[1])
+          cases=collections.defaultdict(list)
+          with (out/"incidence-reset.csv").open(newline="") as stream:
+              for row in csv.DictReader(stream):
+                  row={k:int(v) for k,v in row.items()}
+                  cases[tuple(row[k] for k in ("atoms","family","sources"))].append(row)
+          assert set(cases)==set(itertools.product((4,8,16,32),range(3),(1,8,32,64)))
+          groups=collections.defaultdict(list)
+          for key,rows in sorted(cases.items()):
+              assert [(r["repeat"],r["first"]) for r in rows]==[(i,i%2) for i in range(6)]
+              assert all(r[k]>0 for r in rows for k in ("fresh_ns","reused_ns"))
+              fresh,reused=(statistics.median(r[k] for r in rows) for k in ("fresh_ns","reused_ns"))
+              groups[key[-1]].append((fresh,reused))
+              print("BCD71_CASE",*key,"FRESH_NS",fresh,"REUSED_NS",reused,"RATIO",fresh/reused)
+          for sources,rows in sorted(groups.items()):
+              print("BCD71_GROUP",sources,"CASES",len(rows),"REUSE_WINS",sum(b<a for a,b in rows),"SUM_MEDIANS_RATIO",sum(a for a,b in rows)/sum(b for a,b in rows))
+          print("BCD71_CASES",len(cases),"PAIRED_TRIALS",sum(map(len,cases.values())))
+          PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: success()
         with:
