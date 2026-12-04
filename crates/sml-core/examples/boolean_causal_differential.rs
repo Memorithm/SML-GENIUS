@@ -562,22 +562,32 @@ fn gradient_runs_panel() {
                                         .temporal_differentials_pair_transitions(&anf, lo, hi)
                                         .unwrap()
                                 };
-                                let compressed = || {
-                                    index.temporal_differential_runs(&anf, lo, hi).unwrap()
-                                };
+                                let compressed =
+                                    || index.temporal_differential_runs(&anf, lo, hi).unwrap();
                                 let reference = dense();
-                                let mut output = sensitivity_summaries(n, reference.sensitivities.clone());
+                                let mut output =
+                                    sensitivity_summaries(n, reference.sensitivities.clone());
                                 output.extend(summaries(n, reference.hessians.clone()));
                                 assert_eq!(output, expected);
                                 let packed = compressed();
                                 assert_eq!(packed.hessians, reference.hessians);
-                                assert_eq!(packed.sensitivities.len(), reference.sensitivities.len());
+                                assert_eq!(
+                                    packed.sensitivities.len(),
+                                    reference.sensitivities.len()
+                                );
                                 let mut runs = 0;
-                                for (p, d) in packed.sensitivities.iter().zip(&reference.sensitivities) {
+                                for (p, d) in
+                                    packed.sensitivities.iter().zip(&reference.sensitivities)
+                                {
                                     assert_eq!((p.source, p.lo), (d.source, d.lo));
                                     assert!(p.runs.iter().all(|r| r.len > 0));
-                                    assert!(p.runs.windows(2).all(|w| w[0].signature != w[1].signature));
-                                    let expanded: Vec<_> = p.runs.iter()
+                                    assert!(p
+                                        .runs
+                                        .windows(2)
+                                        .all(|w| w[0].signature != w[1].signature));
+                                    let expanded: Vec<_> = p
+                                        .runs
+                                        .iter()
                                         .flat_map(|r| std::iter::repeat_n(r.signature, r.len))
                                         .collect();
                                     assert_eq!(expanded, d.signatures);
@@ -585,7 +595,10 @@ fn gradient_runs_panel() {
                                 }
                                 let anchors = sources * (hi - lo + 1);
                                 let dense_bytes = anchors * std::mem::size_of::<u64>();
-                                let compressed_bytes = runs * std::mem::size_of::<sml_core::boolean_causal_compact::TemporalGradientRun>();
+                                let compressed_bytes = runs
+                                    * std::mem::size_of::<
+                                        sml_core::boolean_causal_compact::TemporalGradientRun,
+                                    >();
                                 let time_dense = || {
                                     let start = Instant::now();
                                     let value = black_box(dense());
