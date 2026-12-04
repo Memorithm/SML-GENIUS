@@ -1279,6 +1279,40 @@ pub struct TemporalHessian {
     pub interactions: Vec<TemporalInteraction>,
 }
 
+/// Joint first- and second-order temporal results from the experimental
+/// incremental backend. Uses the same source and anchor semantics as
+/// the separate shared kernels.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TemporalDifferentials {
+    pub sensitivities: Vec<TemporalSensitivity>,
+    pub hessians: Vec<TemporalHessian>,
+}
+
+/// Separate conservative work limit for scalar anchor-by-anchor updates.
+/// Unlike the bitset budget, this admission includes the anchor count.
+pub const MAX_INCREMENTAL_TEMPORAL_WORK: usize = 8_000_000;
+
+fn admit_incremental_temporal(
+    anf: &TemporalAnf,
+    sources: usize,
+    anchors: usize,
+) -> Result<(), CompactError> {
+    let n = anf.atoms.len();
+    let term_work: usize = anf
+        .monomials
+        .iter()
+        .map(|term| {
+            let degree = term.count_ones() as usize;
+            1 + 4 * degree + 4 * pair_count(degree)
+        })
+        .sum();
+    let per_anchor = 1 + 2 * n + pair_count(n) + term_work;
+    if per_anchor.saturating_mul(sources).saturating_mul(anchors) > MAX_INCREMENTAL_TEMPORAL_WORK {
+        return Err(CompactError::Budget);
+    }
+    Ok(())
+}
+
 fn pair_count(n: usize) -> usize {
     n * n.saturating_sub(1) / 2
 }
@@ -2092,6 +2126,84 @@ impl SourceIndex<'_> {
             profiles.push(scratch.summarize(source));
         }
         Ok(profiles)
+    }
+
+    fn temporal_differentials_incremental(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<TemporalDifferentials, CompactError> {
+        anf.validate(self.header, lo, hi)?;
+        let sources = (0..self.width())
+            .filter(|&source| self.source_bytes(source).is_some())
+            .count();
+        admit_hessian(&anf.monomials, sources)?;
+        admit_incremental_temporal(anf, sources, hi - lo + 1)?;
+        let n = anf.atoms.len();
+        let support = anf.support();
+        let targets = AtomTargetIndex::new(anf, support);
+        let mut masks = vec![[0; DEPTH_WORDS]; n];
+        let mut assignments = vec![0_u64; hi - lo + 1];
+        let mut result = TemporalDifferentials {
+            sensitivities: Vec::with_capacity(sources),
+            hessians: Vec::with_capacity(sources),
+        };
+        for source in 0..self.width() {
+            if self.source_bytes(source).is_none() {
+                continue;
+            }
+            self.positive_atom_masks(source, anf, &targets, (lo, hi), &mut masks)?;
+            assignments.fill(0);
+            let mut active = support;
+            while active != 0 {
+                let i = active.trailing_zeros() as usize;
+                active &= active - 1;
+                for (offset, assignment) in assignments.iter_mut().enumerate() {
+                    if depth_present(&masks[i], lo + offset) {
+                        *assignment |= 1_u64 << i;
+                    }
+                }
+            }
+            // Each source starts with a fresh engine. No cross-source state.
+            let mut engine = IncrementalDifferential::new(anf, assignments[0])?;
+            let mut signatures = Vec::with_capacity(assignments.len());
+            let mut interactions = vec![None; pair_count(n)];
+            for (offset, &assignment) in assignments.iter().enumerate() {
+                engine.update(assignment)?;
+                signatures.push(engine.gradient());
+                let depth = lo + offset;
+                for (first, &row) in engine.hessian_rows().iter().enumerate() {
+                    let bit = 1_u64 << first;
+                    let mut right = row & !(bit | (bit - 1));
+                    while right != 0 {
+                        let second = right.trailing_zeros() as usize;
+                        right &= right - 1;
+                        let entry = interactions[pair_offset(first, second)].get_or_insert(
+                            TemporalInteraction {
+                                first_atom: first,
+                                second_atom: second,
+                                changed_steps: 0,
+                                first_depth: depth,
+                                last_depth: depth,
+                            },
+                        );
+                        entry.changed_steps += 1;
+                        entry.last_depth = depth;
+                    }
+                }
+            }
+            result.sensitivities.push(TemporalSensitivity {
+                source,
+                lo,
+                signatures,
+            });
+            result.hessians.push(TemporalHessian {
+                source,
+                interactions: interactions.into_iter().flatten().collect(),
+            });
+        }
+        Ok(result)
     }
 
     fn anf_hit(
@@ -3062,6 +3174,17 @@ impl InverseIndex<'_> {
 }
 
 impl InverseIndex<'_> {
+    /// Experimental explicit incremental backend. Computes both orders
+    /// together; the default bitset kernels are unchanged.
+    pub fn temporal_differentials_incremental(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<TemporalDifferentials, CompactError> {
+        self.source.temporal_differentials_incremental(anf, lo, hi)
+    }
+
     /// A zero first derivative does not imply zero mixed derivatives.
     pub fn temporal_hessians(
         &self,
@@ -6566,6 +6689,75 @@ mod tests {
         assert_eq!(engine.gradient(), 0);
         assert!(engine.hessian_rows().is_empty());
         assert_eq!(engine.update(1), Err(CompactError::Step));
+    }
+
+    #[test]
+    fn incremental_temporal_matches_shared_kernels_across_sources_and_windows() {
+        use TemporalGate::{And, Constant, Literal, Xor};
+        let literal = |i, max_lag| {
+            Literal(SignedEffect::Present(ElasticEffect {
+                target: EffectTarget::Coordinate(i),
+                min_lag: 0,
+                max_lag,
+            }))
+        };
+        let a = literal(0, 0);
+        let b = literal(63, 1);
+        let c = literal(64, 2);
+        let inputs: &[&[TemporalGate]] = &[
+            &[Constant(false)],
+            &[a, b, Xor(0, 1)],
+            &[a, b, c, And(0, 1), And(3, 2), Xor(3, 4)],
+            &[a, b, c, Xor(0, 0)],
+        ];
+        let mut original = report(65, 130, vec![0, 63]);
+        for step in &mut original.effects[0].steps {
+            if step.depth % 3 == 0 {
+                step.changed.push(64);
+            }
+        }
+        original.effects.push(SourceEffect {
+            source: 0,
+            steps: (1..=130)
+                .map(|depth| StepEffect {
+                    depth,
+                    changed: if depth % 2 == 0 { vec![64] } else { vec![] },
+                    readout_changed: false,
+                })
+                .collect(),
+        });
+        original.gate_evaluations = 3 * 130 * 66;
+        for encoded in [
+            CompactReport::encode(&original).unwrap(),
+            CompactReport::encode_adaptive(&original).unwrap(),
+        ] {
+            let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+            for &input in inputs {
+                let anf = TemporalAnf::compile(&TemporalCircuit::compile(input).unwrap()).unwrap();
+                for (lo, hi) in [(1, 1), (63, 66), (1, 128), (128, 128)] {
+                    let result = index
+                        .temporal_differentials_incremental(&anf, lo, hi)
+                        .unwrap();
+                    assert_eq!(
+                        result.sensitivities,
+                        index.temporal_sensitivities(&anf, lo, hi).unwrap()
+                    );
+                    assert_eq!(
+                        result.hessians,
+                        index.temporal_hessians(&anf, lo, hi).unwrap()
+                    );
+                }
+                assert!(index
+                    .temporal_differentials_incremental(&anf, 0, 1)
+                    .is_err());
+            }
+        }
+        let anf = TemporalAnf::compile(&TemporalCircuit::compile(inputs[2]).unwrap()).unwrap();
+        assert!(admit_incremental_temporal(&anf, 2, 128).is_ok());
+        assert_eq!(
+            admit_incremental_temporal(&anf, usize::MAX, 128),
+            Err(CompactError::Budget)
+        );
     }
 
     #[test]
