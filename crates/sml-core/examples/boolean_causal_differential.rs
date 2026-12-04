@@ -537,7 +537,92 @@ fn incremental_panel(count: usize) {
     }
 }
 
+fn gradient_runs_panel() {
+    println!("atoms,horizon,sources,pattern,family,codec,window,repeat,first,dense_ns,compressed_ns,anchors,runs,dense_bytes,compressed_bytes");
+    for n in [4, 8, 16] {
+        for family in 0..3 {
+            let (anf, terms) = formula(n, family);
+            let mut queries: Vec<_> = (0..n).map(|i| vec![i]).collect();
+            queries.extend(pairs(n));
+            for horizon in [16, 128] {
+                for sources in [1, 8] {
+                    for pattern in 0..3 {
+                        let report = fixture(horizon, sources, pattern);
+                        for (codec, encoded) in [
+                            (1, CompactReport::encode(&report).unwrap()),
+                            (2, CompactReport::encode_adaptive(&report).unwrap()),
+                        ] {
+                            let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+                            for (window, lo, hi) in
+                                [(0, 1, horizon - 3), (1, horizon - 6, horizon - 3)]
+                            {
+                                let expected = oracle(&report, &anf, &terms, &queries, lo, hi);
+                                let dense = || {
+                                    index
+                                        .temporal_differentials_pair_transitions(&anf, lo, hi)
+                                        .unwrap()
+                                };
+                                let compressed = || {
+                                    index.temporal_differential_runs(&anf, lo, hi).unwrap()
+                                };
+                                let reference = dense();
+                                let mut output = sensitivity_summaries(n, reference.sensitivities.clone());
+                                output.extend(summaries(n, reference.hessians.clone()));
+                                assert_eq!(output, expected);
+                                let packed = compressed();
+                                assert_eq!(packed.hessians, reference.hessians);
+                                assert_eq!(packed.sensitivities.len(), reference.sensitivities.len());
+                                let mut runs = 0;
+                                for (p, d) in packed.sensitivities.iter().zip(&reference.sensitivities) {
+                                    assert_eq!((p.source, p.lo), (d.source, d.lo));
+                                    assert!(p.runs.iter().all(|r| r.len > 0));
+                                    assert!(p.runs.windows(2).all(|w| w[0].signature != w[1].signature));
+                                    let expanded: Vec<_> = p.runs.iter()
+                                        .flat_map(|r| std::iter::repeat_n(r.signature, r.len))
+                                        .collect();
+                                    assert_eq!(expanded, d.signatures);
+                                    runs += p.runs.len();
+                                }
+                                let anchors = sources * (hi - lo + 1);
+                                let dense_bytes = anchors * std::mem::size_of::<u64>();
+                                let compressed_bytes = runs * std::mem::size_of::<sml_core::boolean_causal_compact::TemporalGradientRun>();
+                                let time_dense = || {
+                                    let start = Instant::now();
+                                    let value = black_box(dense());
+                                    let ns = start.elapsed().as_nanos();
+                                    assert_eq!(value, reference);
+                                    ns
+                                };
+                                let time_compressed = || {
+                                    let start = Instant::now();
+                                    let value = black_box(compressed());
+                                    let ns = start.elapsed().as_nanos();
+                                    assert_eq!(value, packed);
+                                    ns
+                                };
+                                for repeat in 0..6 {
+                                    let (a, b) = if repeat % 2 == 0 {
+                                        (time_dense(), time_compressed())
+                                    } else {
+                                        let b = time_compressed();
+                                        (time_dense(), b)
+                                    };
+                                    println!("{n},{horizon},{sources},{pattern},{family},{codec},{window},{repeat},{},{a},{b},{anchors},{runs},{dense_bytes},{compressed_bytes}", repeat % 2);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--gradient-runs") {
+        gradient_runs_panel();
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("--pair-transitions") {
         incremental_panel(7);
         return;
