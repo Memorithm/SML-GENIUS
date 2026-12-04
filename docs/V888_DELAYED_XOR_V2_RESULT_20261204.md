@@ -21,11 +21,12 @@ all 12 case files). One run, no re-runs, analysis exactly as declared.
    `a[t-d]` on 9–11/12 cases (v1: 0/60).
 2. **The affine Boolean rail solves delayed XOR with the GF(2) readout**:
    reference mean held-out accuracy 0.87–0.92 across delays 1–8, ≥ 0.6 on 9–10
-   of 12 cases, maximum 1.000. The cases at chance are the ones where the
-   target is not in span.
+   of 12 cases, maximum 1.000. The 2–3 cases below 0.6 match the count of
+   cases where the target is not in span (the summary does not pair them case
+   by case).
 3. **No advantage for the reference topology.** The best matched control is
    higher on average (≈ 0.96) and the reference beats it on 0–1 of 12 cases per
-   delay. Matched controls reach the inputs at least as well as the reference.
+   delay. The span counts are also equal or higher for the controls.
 4. **The nonlinear rails stay at chance** (Boolean parity/AND except one case at
    delay 1, integer event, LIF: means 0.47–0.54, no case ≥ 0.6), and so does the
    ridge-threshold readout on every rail, including the shift register (≈ 0.5).
