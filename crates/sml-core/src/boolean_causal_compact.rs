@@ -6832,7 +6832,9 @@ mod tests {
             );
             assert_eq!(
                 result,
-                index.temporal_differentials_incremental(&anf, 63, 100).unwrap()
+                index
+                    .temporal_differentials_incremental(&anf, 63, 100)
+                    .unwrap()
             );
             let stationary = index
                 .temporal_differentials_stable_intervals(&anf, 65, 95)
