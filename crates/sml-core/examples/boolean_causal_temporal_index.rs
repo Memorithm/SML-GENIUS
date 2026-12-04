@@ -150,7 +150,10 @@ fn main() {
                             assert_eq!(a, oracle);
                             assert_eq!(b, oracle);
                             let index = TemporalIndex::new(compact.as_bytes()).unwrap();
-                            assert_eq!(index.checkpoint_count(), sources * horizon.div_ceil(TEMPORAL_STRIDE));
+                            assert_eq!(
+                                index.checkpoint_count(),
+                                sources * horizon.div_ceil(TEMPORAL_STRIDE)
+                            );
                             assert!(index.index_bytes() >= 3072 + 8 * index.checkpoint_count());
                             for repeat in 0..7 {
                                 let (sb, sq, tb, tq, a, b) = if repeat % 2 == 0 {
@@ -164,7 +167,11 @@ fn main() {
                                 };
                                 assert_eq!(a, oracle);
                                 assert_eq!(b, oracle);
-                                let first = if repeat % 2 == 0 { "source" } else { "temporal" };
+                                let first = if repeat % 2 == 0 {
+                                    "source"
+                                } else {
+                                    "temporal"
+                                };
                                 println!("{width},{horizon},{sources},{pattern},{format},{count},{repeat},{first},{sb},{sq},{tb},{tq},{},{},{}",
                                     compact.as_bytes().len(), index.index_bytes(), index.checkpoint_count());
                             }
