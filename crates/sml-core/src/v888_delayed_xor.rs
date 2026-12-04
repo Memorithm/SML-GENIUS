@@ -58,6 +58,97 @@ pub const LIF_LEAK: f64 = 0.5;
 pub const LIF_THRESHOLD: f64 = 1.5;
 pub const LIF_DRIVE: f64 = 1.5;
 
+pub const PROTOCOL_ID_V2: &str = "sml.v888-delayed-xor/v2";
+/// v2: short trials from a reset state; the label is read at the last tick only.
+pub const V2_TRIAL_TICKS: usize = 12;
+pub const V2_TRAIN_TRIALS: u64 = 1024;
+pub const V2_TEST_SEED_BASE: u64 = 100_000;
+
+/// Frozen protocol version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Version {
+    /// 8 + 8 episodes of 256 ticks, washout 16, every tick sampled,
+    /// seed-ranked readout nodes.
+    V1,
+    /// 1024 + 1024 trials of 12 ticks from reset, last tick sampled,
+    /// readout nodes ranked by directed hop distance from the input ports.
+    V2,
+}
+
+/// How the bounded readout nodes are chosen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadoutPolicy {
+    /// R, then all other nodes by `splitmix64(id ^ FEATURE_SEED)`.
+    SeedRank,
+    /// R, A, B, then the other nodes by (min directed hop distance from A or
+    /// B, unreachable last; then `splitmix64(id ^ FEATURE_SEED)`).
+    PortDistance,
+}
+
+/// Concrete parameters of one protocol version.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Params {
+    pub id: &'static str,
+    pub episode_ticks: usize,
+    /// First sampled tick of each episode.
+    pub first_sample: usize,
+    pub train_seeds: Vec<u64>,
+    pub test_seeds: Vec<u64>,
+    pub readout: ReadoutPolicy,
+}
+
+impl Version {
+    #[must_use]
+    pub fn params(self) -> Params {
+        match self {
+            Self::V1 => Params {
+                id: PROTOCOL_ID,
+                episode_ticks: EPISODE_TICKS,
+                first_sample: WASHOUT,
+                train_seeds: TRAIN_SEEDS.to_vec(),
+                test_seeds: TEST_SEEDS.to_vec(),
+                readout: ReadoutPolicy::SeedRank,
+            },
+            Self::V2 => Params {
+                id: PROTOCOL_ID_V2,
+                episode_ticks: V2_TRIAL_TICKS,
+                first_sample: V2_TRIAL_TICKS - 1,
+                train_seeds: (1..=V2_TRAIN_TRIALS).collect(),
+                test_seeds: (1..=V2_TRAIN_TRIALS)
+                    .map(|k| V2_TEST_SEED_BASE + k)
+                    .collect(),
+                readout: ReadoutPolicy::PortDistance,
+            },
+        }
+    }
+
+    /// Canonical frozen protocol text; its SHA-256 is printed with results.
+    #[must_use]
+    pub fn text(self) -> String {
+        match self {
+            Self::V1 => protocol_text(),
+            Self::V2 => format!(
+                "protocol={PROTOCOL_ID_V2}\ndelays={DELAYS:?}\ntrain_trials=1..={V2_TRAIN_TRIALS}\n\
+                 test_trials={}..={}\ntrial_ticks={V2_TRIAL_TICKS}\nreset=before_every_trial\n\
+                 sampled_tick=last\nreadout_bits={READOUT_BITS}\n\
+                 readout_policy=R,A,B,then_min_directed_hop_distance_from_A_or_B,unreachable_last,\
+                 tie_splitmix64(id^{FEATURE_SEED:#018x})\nridge_lambda={RIDGE_LAMBDA:e}\n\
+                 integer=div{INTEGER_DIVISOR},thr{INTEGER_THRESHOLD},cap{INTEGER_CAP},\
+                 drive{INTEGER_DRIVE}\nlif=leak{LIF_LEAK},thr{LIF_THRESHOLD},drive{LIF_DRIVE}\n\
+                 weights=unit\ndelay_per_pair=1\ninputs=a->A,b->B,iid_bernoulli_half\n\
+                 span_diagnostic=affine_rail,horizon=trial_ticks\n",
+                V2_TEST_SEED_BASE + 1,
+                V2_TEST_SEED_BASE + V2_TRAIN_TRIALS
+            ),
+        }
+    }
+
+    #[must_use]
+    pub fn sha256_hex(self) -> String {
+        hex(&sha256(self.text().as_bytes()))
+    }
+}
+
 /// Protocol record checked by the existing fail-closed validator.
 pub const fn protocol() -> DelayedXorProtocol {
     DelayedXorProtocol {
@@ -269,6 +360,47 @@ impl XorGraph {
         let mut nodes = vec![r];
         nodes.extend(rest.into_iter().take(READOUT_BITS - 1));
         nodes
+    }
+
+    /// v2 readout nodes: R, A, B, then the other nodes ordered by the minimum
+    /// directed hop distance from A or B (unreachable last), ties broken by
+    /// the same seed rank as v1; truncated to [`READOUT_BITS`]. The rule is
+    /// the same for every arm, the selected nodes follow each arm's edges.
+    #[must_use]
+    pub fn readout_nodes_by_port_distance(&self) -> Vec<usize> {
+        let n = self.nodes();
+        let [a, b, r] = self.ports;
+        let mut succ = vec![Vec::new(); n];
+        for t in 0..n {
+            for &s in self.predecessors(t) {
+                succ[s as usize].push(t);
+            }
+        }
+        let mut dist = vec![usize::MAX; n];
+        let mut queue = std::collections::VecDeque::from([a, b]);
+        dist[a] = 0;
+        dist[b] = 0;
+        while let Some(u) = queue.pop_front() {
+            for &v in &succ[u] {
+                if dist[v] == usize::MAX {
+                    dist[v] = dist[u] + 1;
+                    queue.push_back(v);
+                }
+            }
+        }
+        let mut rest: Vec<usize> = (0..n).filter(|&i| i != a && i != b && i != r).collect();
+        rest.sort_by_key(|&i| (dist[i], splitmix64(self.ids[i] ^ FEATURE_SEED), i));
+        let mut nodes = vec![r, a, b];
+        nodes.extend(rest.into_iter().take(READOUT_BITS - 3));
+        nodes
+    }
+
+    #[must_use]
+    pub fn readout_for(&self, policy: ReadoutPolicy) -> Vec<usize> {
+        match policy {
+            ReadoutPolicy::SeedRank => self.readout_nodes(),
+            ReadoutPolicy::PortDistance => self.readout_nodes_by_port_distance(),
+        }
     }
 }
 
@@ -493,8 +625,13 @@ impl Source {
 
 /// Collect features for the given episode seeds. Each episode starts from a
 /// reset reservoir; features are read from the current state only.
-pub fn collect(graph: &XorGraph, source: Source, seeds: &[u64]) -> (Dataset, Accounting) {
-    let readout = graph.readout_nodes();
+pub fn collect(
+    graph: &XorGraph,
+    source: Source,
+    seeds: &[u64],
+    params: &Params,
+) -> (Dataset, Accounting) {
+    let readout = graph.readout_for(params.readout);
     let width = match source {
         Source::Reservoir(_) => readout.len(),
         Source::ShiftRegister => DELAYS.len() + 1,
@@ -506,16 +643,16 @@ pub fn collect(graph: &XorGraph, source: Source, seeds: &[u64]) -> (Dataset, Acc
         _ => None,
     };
     for &seed in seeds {
-        let a = input_bits(seed, 0xA, EPISODE_TICKS);
-        let b = input_bits(seed, 0xB, EPISODE_TICKS);
+        let a = input_bits(seed, 0xA, params.episode_ticks);
+        let b = input_bits(seed, 0xB, params.episode_ticks);
         if let Some(r) = reservoir.as_mut() {
             r.reset();
         }
-        for t in 0..EPISODE_TICKS {
+        for t in 0..params.episode_ticks {
             if let Some(r) = reservoir.as_mut() {
                 r.step(a[t], b[t]);
             }
-            if t < WASHOUT {
+            if t < params.first_sample {
                 continue;
             }
             match (source, reservoir.as_ref()) {
@@ -706,12 +843,25 @@ pub struct XorScore {
 
 /// Run the frozen protocol for one feature source on one graph.
 pub fn evaluate(graph: &XorGraph, source: Source) -> Result<(Vec<XorScore>, Accounting), XorError> {
+    evaluate_version(graph, source, Version::V1)
+}
+
+/// Run one frozen protocol version for one feature source on one graph.
+pub fn evaluate_version(
+    graph: &XorGraph,
+    source: Source,
+    version: Version,
+) -> Result<(Vec<XorScore>, Accounting), XorError> {
     protocol().validate().map_err(XorError::Protocol)?;
-    if WASHOUT < DELAYS[DELAYS.len() - 1] {
-        return Err(XorError::Readout("washout shorter than largest delay"));
+    let params = version.params();
+    if params.first_sample < DELAYS[DELAYS.len() - 1] || params.first_sample >= params.episode_ticks
+    {
+        return Err(XorError::Readout(
+            "first sampled tick does not cover the largest delay",
+        ));
     }
-    let (train, mut acc) = collect(graph, source, &TRAIN_SEEDS);
-    let (test, test_acc) = collect(graph, source, &TEST_SEEDS);
+    let (train, mut acc) = collect(graph, source, &params.train_seeds, &params);
+    let (test, test_acc) = collect(graph, source, &params.test_seeds, &params);
     acc.ticks += test_acc.ticks;
     acc.edge_visits += test_acc.edge_visits;
     acc.arriving_events += test_acc.arriving_events;
@@ -775,7 +925,15 @@ pub struct AffineSpanReport {
 
 #[must_use]
 pub fn affine_span(graph: &XorGraph) -> AffineSpanReport {
-    let horizon = EPISODE_TICKS;
+    affine_span_version(graph, Version::V1)
+}
+
+/// [`affine_span`] for a given protocol version (its trial length and
+/// readout policy).
+#[must_use]
+pub fn affine_span_version(graph: &XorGraph, version: Version) -> AffineSpanReport {
+    let params = version.params();
+    let horizon = params.episode_ticks;
     let words = (2 * horizon).div_ceil(64);
     let n = graph.nodes();
     let [pa, pb, _] = graph.ports;
@@ -813,7 +971,7 @@ pub fn affine_span(graph: &XorGraph) -> AffineSpanReport {
         }
         v
     };
-    for node in graph.readout_nodes() {
+    for node in graph.readout_for(params.readout) {
         let v = reduce(&basis, forms[node * words..(node + 1) * words].to_vec());
         if let Some(pivot) = (0..2 * horizon).find(|&c| v[c / 64] >> (c % 64) & 1 == 1) {
             basis.push((pivot, v));
@@ -1024,6 +1182,50 @@ mod tests {
         let s = affine_span(&short);
         for (k, &d) in DELAYS.iter().enumerate() {
             assert_eq!(s.delays[k].1, d <= 3, "delay {d}");
+        }
+    }
+
+    #[test]
+    fn v1_protocol_text_is_unchanged_and_v2_is_distinct() {
+        assert_eq!(Version::V1.text(), protocol_text());
+        assert_eq!(Version::V1.sha256_hex(), protocol_sha256_hex());
+        assert_ne!(Version::V2.sha256_hex(), Version::V1.sha256_hex());
+        let p = Version::V2.params();
+        assert_eq!(p.train_seeds.len(), 1024);
+        assert!(p.train_seeds.iter().all(|s| !p.test_seeds.contains(s)));
+    }
+
+    #[test]
+    fn port_distance_readout_orders_by_hops_from_inputs() {
+        // 0=A, 1=B, 2=R; chain A -> 3 -> 4 -> 5, B -> 6; 7.. unreachable.
+        let ids: Vec<u64> = (1..=80).collect();
+        let edges = [(0, 3), (1, 6), (3, 4), (4, 5)];
+        let g = XorGraph::new(ids, &edges, [0, 1, 2]).unwrap();
+        let r = g.readout_nodes_by_port_distance();
+        assert_eq!(r.len(), READOUT_BITS);
+        assert_eq!(&r[..3], &[2, 0, 1]);
+        let mut first: Vec<usize> = r[3..5].to_vec();
+        first.sort_unstable();
+        assert_eq!(first, vec![3, 6]);
+        assert_eq!(r[5], 4);
+        assert_eq!(r[6], 5);
+    }
+
+    #[test]
+    fn v2_chain_is_representable_and_solved() {
+        let g = chain();
+        let span = affine_span_version(&g, Version::V2);
+        assert!(span.b_now && span.delays.iter().all(|&(a, x)| a && x));
+        let (scores, acc_) =
+            evaluate_version(&g, Source::Reservoir(Rail::BooleanAffine), Version::V2).unwrap();
+        for d in DELAYS {
+            assert_eq!(acc(&scores, Readout::Gf2Affine, d), 1.0, "delay {d}");
+        }
+        assert_eq!(acc_.ticks, 2048 * V2_TRIAL_TICKS as u64);
+        let (none, _) = evaluate_version(&g, Source::NoReservoir, Version::V2).unwrap();
+        for d in DELAYS {
+            let n = acc(&none, Readout::Gf2Affine, d);
+            assert!((0.43..0.57).contains(&n), "no-reservoir v2 delay {d}: {n}");
         }
     }
 }
