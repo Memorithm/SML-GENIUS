@@ -2130,6 +2130,139 @@ pub struct TemporalWorkModel {
     pub sources: Vec<TemporalSourceWork>,
 }
 
+/// BCD-69: opt-in policy for the two exact dense-output engines.
+/// Coefficient order matches the BCD-68 calibration panel. No policy
+/// is embedded in the library and no host's timings are assumed portable.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TemporalLinearCost<const N: usize> {
+    pub intercept_ns: f64,
+    pub coefficients_ns: [f64; N],
+}
+
+impl<const N: usize> TemporalLinearCost<N> {
+    fn valid(&self) -> bool {
+        self.intercept_ns.is_finite()
+            && self.intercept_ns >= 0.0
+            && self
+                .coefficients_ns
+                .iter()
+                .all(|&c| c.is_finite() && c >= 0.0)
+    }
+
+    fn predict(&self, features: [u64; N]) -> f64 {
+        self.coefficients_ns
+            .iter()
+            .zip(features)
+            .fold(self.intercept_ns, |sum, (&c, x)| sum + c * x as f64)
+    }
+}
+
+/// Feature order for importing BCD-68 calibration coefficients.
+pub const BCD_BITSET_COST_FIELDS: [&str; 7] = [
+    "sources",
+    "report_bytes",
+    "anchors",
+    "gradient_words",
+    "hessian_factor_words",
+    "hessian_pair_words",
+    "hessian_summary_words",
+];
+
+pub const BCD_EVENT_COST_FIELDS: [&str; 10] = [
+    "sources",
+    "report_bytes",
+    "anchors",
+    "initial_terms",
+    "initial_factors",
+    "incidence_visits",
+    "affected_terms",
+    "affected_factors",
+    "pair_bound",
+    "row_observations",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TemporalDispatchPolicy {
+    pub bitset: TemporalLinearCost<7>,
+    pub event: TemporalLinearCost<10>,
+    /// Caller-supplied estimate of the additional profiling cost for
+    /// this query, in ns. It is not a measured or guaranteed upper bound.
+    pub profile_cost_ns: f64,
+    pub min_savings_ns: f64,
+}
+
+impl TemporalDispatchPolicy {
+    fn valid(&self) -> bool {
+        self.bitset.valid()
+            && self.event.valid()
+            && self.profile_cost_ns.is_finite()
+            && self.profile_cost_ns >= 0.0
+            && self.min_savings_ns.is_finite()
+            && self.min_savings_ns >= 0.0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TemporalEngine {
+    Bitset,
+    PairTransitions,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TemporalDispatchReason {
+    NoPolicy,
+    IncrementalBudget,
+    NonFiniteEstimate,
+    InsufficientSavings,
+    PredictedSavings,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TemporalSelectedDifferentials {
+    pub engine: TemporalEngine,
+    pub reason: TemporalDispatchReason,
+    /// Predicted bitset and event costs, excluding profiling.
+    pub estimates_ns: Option<(f64, f64)>,
+    pub result: TemporalDifferentials,
+}
+
+impl TemporalWorkModel {
+    // Use the identical ordered feature contract as the offline model.
+    fn cost_features(&self, report_bytes: usize) -> ([u64; 7], [u64; 10]) {
+        let common = [
+            self.sources.len() as u64,
+            report_bytes as u64,
+            self.sources.iter().map(|w| w.anchors as u64).sum(),
+        ];
+        let mut bitset = [0; 7];
+        let mut event = [0; 10];
+        bitset[..3].copy_from_slice(&common);
+        event[..3].copy_from_slice(&common);
+        for w in &self.sources {
+            for (total, value) in bitset[3..].iter_mut().zip([
+                w.bitset_gradient_factor_words,
+                w.bitset_hessian_factor_words,
+                w.bitset_hessian_pair_words,
+                w.bitset_hessian_summary_words,
+            ]) {
+                *total += value;
+            }
+            for (total, value) in event[3..].iter_mut().zip([
+                w.incremental_initial_terms,
+                w.incremental_initial_factors,
+                w.incremental_incidence_visits,
+                w.incremental_affected_terms,
+                w.incremental_affected_factors,
+                w.incremental_pair_toggle_bound,
+                w.incremental_row_observations,
+            ]) {
+                *total += value;
+            }
+        }
+        (bitset, event)
+    }
+}
+
 fn describe_source_work(
     algebraic: &TemporalAlgebraicProfile,
     dynamics: &TemporalDynamicsProfile,
@@ -4111,6 +4244,80 @@ impl InverseIndex<'_> {
             profile_incidence_entries: algebraic.factor_occurrences as u64,
             algebraic,
             sources,
+        })
+    }
+
+    /// Explicit experimental dispatch. Without a policy, execute the
+    /// bitset baseline without profiling. The incremental admission
+    /// limit is never relaxed, and invalid queries/policies are rejected.
+    /// Prediction is advisory: profiling may exceed its supplied cost.
+    pub fn temporal_differentials_selected(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+        policy: Option<&TemporalDispatchPolicy>,
+    ) -> Result<TemporalSelectedDifferentials, CompactError> {
+        anf.validate(self.source.header, lo, hi)?;
+        let sources = self.source.header.count;
+        admit_hessian(&anf.monomials, sources)?;
+        let (engine, reason, estimates_ns) = if let Some(policy) = policy {
+            if !policy.valid() {
+                return Err(CompactError::Step);
+            }
+            if admit_incremental_temporal(anf, sources, hi - lo + 1).is_err() {
+                (
+                    TemporalEngine::Bitset,
+                    TemporalDispatchReason::IncrementalBudget,
+                    None,
+                )
+            } else {
+                let work = self.temporal_work_model(anf, lo, hi)?;
+                let (bitset, event) = work.cost_features(self.source.bytes.len());
+                let b = policy.bitset.predict(bitset);
+                let e = policy.event.predict(event);
+                let threshold = e + policy.profile_cost_ns + policy.min_savings_ns;
+                if !b.is_finite() || !threshold.is_finite() {
+                    (
+                        TemporalEngine::Bitset,
+                        TemporalDispatchReason::NonFiniteEstimate,
+                        None,
+                    )
+                } else if b > threshold {
+                    (
+                        TemporalEngine::PairTransitions,
+                        TemporalDispatchReason::PredictedSavings,
+                        Some((b, e)),
+                    )
+                } else {
+                    (
+                        TemporalEngine::Bitset,
+                        TemporalDispatchReason::InsufficientSavings,
+                        Some((b, e)),
+                    )
+                }
+            }
+        } else {
+            (
+                TemporalEngine::Bitset,
+                TemporalDispatchReason::NoPolicy,
+                None,
+            )
+        };
+        let result = match engine {
+            TemporalEngine::Bitset => TemporalDifferentials {
+                sensitivities: self.temporal_sensitivities(anf, lo, hi)?,
+                hessians: self.temporal_hessians(anf, lo, hi)?,
+            },
+            TemporalEngine::PairTransitions => {
+                self.temporal_differentials_pair_transitions(anf, lo, hi)?
+            }
+        };
+        Ok(TemporalSelectedDifferentials {
+            engine,
+            reason,
+            estimates_ns,
+            result,
         })
     }
 
@@ -8381,6 +8588,135 @@ mod tests {
         assert_eq!(work.incremental_pair_toggle_bound, 1);
         assert_eq!(work.incremental_affected_terms, 0);
         assert_eq!(work.incremental_row_observations, 4);
+    }
+
+    #[test]
+    fn temporal_dispatch_preserves_exact_outputs_and_charges_profile() {
+        use TemporalGate::{And, Literal};
+        let literal = |i| {
+            Literal(SignedEffect::Present(ElasticEffect {
+                target: EffectTarget::Coordinate(i),
+                min_lag: 0,
+                max_lag: 0,
+            }))
+        };
+        let anf = TemporalAnf::compile(
+            &TemporalCircuit::compile(&[literal(0), literal(1), And(0, 1)]).unwrap(),
+        )
+        .unwrap();
+        let original = report(2, 10, vec![0, 1]);
+        for encoded in [
+            CompactReport::encode(&original).unwrap(),
+            CompactReport::encode_adaptive(&original).unwrap(),
+        ] {
+            let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+            let baseline = index
+                .temporal_differentials_selected(&anf, 1, 10, None)
+                .unwrap();
+            assert_eq!(baseline.reason, TemporalDispatchReason::NoPolicy);
+            assert_eq!(baseline.engine, TemporalEngine::Bitset);
+            assert_eq!(baseline.estimates_ns, None);
+            let work = index.temporal_work_model(&anf, 1, 10).unwrap();
+            let bytes = encoded.as_bytes().len() as u64;
+            let words = DEPTH_WORDS as u64;
+            assert_eq!(
+                work.cost_features(bytes as usize),
+                (
+                    [1, bytes, 10, 4 * words, 0, 0, 0],
+                    [1, bytes, 10, 1, 2, 0, 0, 0, 1, 4]
+                )
+            );
+            let mut policy = TemporalDispatchPolicy {
+                bitset: TemporalLinearCost {
+                    intercept_ns: 100.0,
+                    coefficients_ns: [0.0; 7],
+                },
+                event: TemporalLinearCost {
+                    intercept_ns: 20.0,
+                    coefficients_ns: [0.0; 10],
+                },
+                profile_cost_ns: 60.0,
+                min_savings_ns: 10.0,
+            };
+            let selected = index
+                .temporal_differentials_selected(&anf, 1, 10, Some(&policy))
+                .unwrap();
+            assert_eq!(selected.engine, TemporalEngine::PairTransitions);
+            assert_eq!(selected.reason, TemporalDispatchReason::PredictedSavings);
+            assert_eq!(selected.estimates_ns, Some((100.0, 20.0)));
+            assert_eq!(selected.result, baseline.result);
+            policy.profile_cost_ns = 70.0;
+            let selected = index
+                .temporal_differentials_selected(&anf, 1, 10, Some(&policy))
+                .unwrap();
+            assert_eq!(selected.engine, TemporalEngine::Bitset);
+            assert_eq!(selected.reason, TemporalDispatchReason::InsufficientSavings);
+            assert_eq!(selected.result, baseline.result);
+            policy.bitset.coefficients_ns[0] = f64::NAN;
+            assert_eq!(
+                index.temporal_differentials_selected(&anf, 1, 10, Some(&policy)),
+                Err(CompactError::Step)
+            );
+            policy.bitset.coefficients_ns[0] = 0.0;
+            policy.event.coefficients_ns[1] = f64::MAX;
+            let selected = index
+                .temporal_differentials_selected(&anf, 1, 10, Some(&policy))
+                .unwrap();
+            assert_eq!(selected.reason, TemporalDispatchReason::NonFiniteEstimate);
+            assert_eq!(selected.result, baseline.result);
+            assert_eq!(
+                index.temporal_differentials_selected(&anf, 0, 10, None),
+                Err(CompactError::Step)
+            );
+        }
+    }
+
+    #[test]
+    fn temporal_dispatch_falls_back_when_incremental_budget_is_exceeded() {
+        use TemporalGate::{And, Literal};
+        let mut gates: Vec<_> = (0..64)
+            .map(|i| {
+                Literal(SignedEffect::Present(ElasticEffect {
+                    target: EffectTarget::Coordinate(i),
+                    min_lag: 0,
+                    max_lag: 0,
+                }))
+            })
+            .collect();
+        let mut last = 0;
+        for i in 1..64 {
+            gates.push(And(last, i));
+            last = gates.len() - 1;
+        }
+        let anf = TemporalAnf::compile(&TemporalCircuit::compile(&gates).unwrap()).unwrap();
+        let encoded = CompactReport::encode(&report(64, MAX_HORIZON, vec![])).unwrap();
+        let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+        assert_eq!(
+            index.temporal_work_model(&anf, 1, MAX_HORIZON),
+            Err(CompactError::Budget)
+        );
+        let policy = TemporalDispatchPolicy {
+            bitset: TemporalLinearCost {
+                intercept_ns: 100.0,
+                coefficients_ns: [0.0; 7],
+            },
+            event: TemporalLinearCost {
+                intercept_ns: 1.0,
+                coefficients_ns: [0.0; 10],
+            },
+            profile_cost_ns: 0.0,
+            min_savings_ns: 0.0,
+        };
+        let selected = index
+            .temporal_differentials_selected(&anf, 1, MAX_HORIZON, Some(&policy))
+            .unwrap();
+        assert_eq!(selected.engine, TemporalEngine::Bitset);
+        assert_eq!(selected.reason, TemporalDispatchReason::IncrementalBudget);
+        assert_eq!(selected.estimates_ns, None);
+        let baseline = index
+            .temporal_differentials_selected(&anf, 1, MAX_HORIZON, None)
+            .unwrap();
+        assert_eq!(selected.result, baseline.result);
     }
 
     #[test]
