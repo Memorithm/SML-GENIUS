@@ -550,6 +550,42 @@ jobs:
           print("BCD64_CASES",len(cases),"PAIRED_TRIALS",sum(len(v) for v in cases.values()))
           PY
           cat "$out/gradient-consumption-resources.txt"
+      - name: Algebraic descriptor audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/bcd-differential"
+          target/release/examples/boolean_causal_differential --algebraic-profile > "$out/algebraic-profile.csv"
+          python3 - "$out" <<'PY' | tee "$out/algebraic-profile-audit.txt"
+          import csv, itertools, sys
+          from pathlib import Path
+          with (Path(sys.argv[1])/"algebraic-profile.csv").open(newline="") as stream:
+              rows=[{k:int(v) for k,v in row.items()} for row in csv.DictReader(stream)]
+          assert len(rows)==12
+          assert {(r["atoms"],r["family"]) for r in rows}==set(itertools.product((4,8,16,32),range(3)))
+          for r in rows:
+              n,f=r["atoms"],r["family"]
+              terms=([3<<i for i in range(n-1)] if f==0 else [(1<<n)-1,(1<<(n//2))-1] if f==1 else [7<<i for i in range(0,n-2,3)]+[3<<(n-2)])
+              # Independent explicit pair sets and incidence enumeration.
+              support=set()
+              all_pairs=set()
+              higher_pairs=set()
+              factors=pair_occurrences=higher_occurrences=0
+              for term in terms:
+                  atoms=[i for i in range(n) if term>>i&1]
+                  pairs=set(itertools.combinations(atoms,2))
+                  support.update(atoms)
+                  all_pairs.update(pairs)
+                  factors+=len(atoms)
+                  pair_occurrences+=len(pairs)
+                  if len(atoms)>=3:
+                      higher_pairs.update(pairs)
+                      higher_occurrences+=len(pairs)
+              expected=dict(active=len(support),degree=max(t.bit_count() for t in terms),monomials=len(terms),factors=factors,pair_occurrences=pair_occurrences,higher_pair_occurrences=higher_occurrences,structural_pairs=len(all_pairs),contextual_pairs=len(higher_pairs),constant_only_pairs=len(all_pairs-higher_pairs))
+              assert all(r[k]==v for k,v in expected.items()),(r,expected)
+              print("BCD65_PROFILE",n,f,*[r[k] for k in expected])
+          print("BCD65_CASES",len(rows))
+          PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: success()
         with:
