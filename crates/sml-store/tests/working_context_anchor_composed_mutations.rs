@@ -153,17 +153,20 @@ fn fx_frozen_sha(fx: Fx) -> &'static str {
 const FROZEN_CORPUS_SHA256: &str =
     "15ceba9cdb3ed42f92acd73bdf2208dcd7050298bd3c489a7f5a64ee0b298bb8";
 
-fn sample_ctx(stream: u64, n: u64, salt: u8) -> WorkingContext {
+/// Construct deterministic synthetic content identifiers and register values.
+/// The marker is public fixture data, not a cryptographic parameter.
+/// Keep the exact bytes for the frozen G17 corpus and its G18 consumers.
+fn sample_ctx(stream: u64, n: u64, fixture_marker: u8) -> WorkingContext {
     let s = ContextStreamId::new(stream).expect("nonzero stream id");
     let mut ctx = WorkingContext::new(s, WorkingPolicy::CapacityBounded { capacity: 4 }).unwrap();
     for i in 1..=n {
-        let mut hash = [salt; 32];
-        hash[0] = u8::try_from(i).expect("fixture generation fits u8");
+        let mut fixture_digest = [fixture_marker; 32];
+        fixture_digest[0] = u8::try_from(i).expect("fixture generation fits u8");
         let seg = WorkingSegment::new(
             ContextSegmentId::new(s, 17_000 + i).unwrap(),
             7 * i,
-            ContextContentHash::from_sha256(hash),
-            (i << 16) | u64::from(salt) | 1,
+            ContextContentHash::from_sha256(fixture_digest),
+            (i << 16) | u64::from(fixture_marker) | 1,
         )
         .unwrap();
         ctx.admit(seg).unwrap();
@@ -172,8 +175,8 @@ fn sample_ctx(stream: u64, n: u64, salt: u8) -> WorkingContext {
 }
 
 fn fx_ctx(fx: Fx) -> WorkingContext {
-    let (stream, n, salt) = fx_facts(fx);
-    sample_ctx(stream, n, salt)
+    let (stream, n, fixture_marker) = fx_facts(fx);
+    sample_ctx(stream, n, fixture_marker)
 }
 
 fn fx_bytes(fx: Fx) -> Vec<u8> {
