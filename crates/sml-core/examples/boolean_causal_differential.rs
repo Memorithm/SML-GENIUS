@@ -2,6 +2,7 @@
 use sml_core::boolean_causal_compact::{
     CompactReport, EffectTarget, ElasticEffect, InverseIndex, SignedEffect, SourceHit, TemporalAnf,
     TemporalCircuit, TemporalGate, TemporalHessian, TemporalHessianPlan, TemporalHessianWorkspace,
+    TemporalSensitivity,
 };
 use sml_core::boolean_causal_intervention::{InterventionReport, SourceEffect, StepEffect};
 use std::hint::black_box;
@@ -98,8 +99,15 @@ fn independent(
 }
 
 fn shared_first(index: &InverseIndex<'_>, anf: &TemporalAnf, lo: usize, hi: usize) -> Results {
-    let mut results = vec![Vec::new(); anf.atoms().len()];
-    for profile in index.temporal_sensitivities(anf, lo, hi).unwrap() {
+    sensitivity_summaries(
+        anf.atoms().len(),
+        index.temporal_sensitivities(anf, lo, hi).unwrap(),
+    )
+}
+
+fn sensitivity_summaries(n: usize, profiles: Vec<TemporalSensitivity>) -> Results {
+    let mut results = vec![Vec::new(); n];
+    for profile in profiles {
         for (i, hits) in results.iter_mut().enumerate() {
             let mut active = profile
                 .signatures
@@ -389,7 +397,415 @@ fn workspace_panel() {
     }
 }
 
+fn incremental_panel(count: usize) {
+    if count >= 4 {
+        println!("atoms,horizon,sources,pattern,family,codec,window,repeat,backend,ns,flips,opportunities,intervals,anchors");
+    } else {
+        println!(
+            "atoms,horizon,sources,pattern,family,codec,window,repeat,backend,ns,flips,opportunities"
+        );
+    }
+    for n in [4, 8, 16] {
+        for family in 0..3 {
+            let (anf, terms) = formula(n, family);
+            let mut queries: Vec<_> = (0..n).map(|i| vec![i]).collect();
+            queries.extend(pairs(n));
+            let derivatives: Vec<_> = queries.iter().map(|q| anf.derivative(q).unwrap()).collect();
+            let support = terms.iter().fold(0_u64, |bits, &term| bits | term);
+            for horizon in [16, 128] {
+                for sources in [1, 8] {
+                    for pattern in 0..3 {
+                        let report = fixture(horizon, sources, pattern);
+                        for (codec, encoded) in [
+                            (1, CompactReport::encode(&report).unwrap()),
+                            (2, CompactReport::encode_adaptive(&report).unwrap()),
+                        ] {
+                            let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+                            for (window, lo, hi) in
+                                [(0, 1, horizon - 3), (1, horizon - 6, horizon - 3)]
+                            {
+                                let expected = oracle(&report, &anf, &terms, &queries, lo, hi);
+                                let mut flips = 0;
+                                let mut intervals = sources;
+                                for effect in &report.effects {
+                                    let mut previous: Option<u64> = None;
+                                    for depth in lo..=hi {
+                                        let assignment = anf.atoms().iter().enumerate().fold(
+                                            0_u64,
+                                            |bits, (i, atom)| {
+                                                let present =
+                                                    (atom.min_lag..=atom.max_lag).any(|lag| {
+                                                        let step = &effect.steps[depth + lag - 1];
+                                                        match atom.target {
+                                                            EffectTarget::Coordinate(c) => {
+                                                                step.changed.contains(&c)
+                                                            }
+                                                            EffectTarget::Readout => {
+                                                                step.readout_changed
+                                                            }
+                                                        }
+                                                    });
+                                                bits | (u64::from(present) << i)
+                                            },
+                                        ) & support;
+                                        if let Some(old) = previous {
+                                            flips += (assignment ^ old).count_ones() as usize;
+                                            intervals += usize::from(assignment != old);
+                                        }
+                                        previous = Some(assignment);
+                                    }
+                                }
+                                let opportunities =
+                                    sources * (hi - lo) * support.count_ones() as usize;
+                                let separate = || independent(&index, &derivatives, lo, hi);
+                                let shared = || {
+                                    let mut result = shared_first(&index, &anf, lo, hi);
+                                    result.extend(shared_second(&index, &anf, lo, hi));
+                                    result
+                                };
+                                let incremental = || {
+                                    let result = index
+                                        .temporal_differentials_incremental(&anf, lo, hi)
+                                        .unwrap();
+                                    let mut output = sensitivity_summaries(n, result.sensitivities);
+                                    output.extend(summaries(n, result.hessians));
+                                    output
+                                };
+                                let stable_intervals = || {
+                                    let result = index
+                                        .temporal_differentials_stable_intervals(&anf, lo, hi)
+                                        .unwrap();
+                                    let mut output = sensitivity_summaries(n, result.sensitivities);
+                                    output.extend(summaries(n, result.hessians));
+                                    output
+                                };
+                                let events = || {
+                                    let result =
+                                        index.temporal_differentials_events(&anf, lo, hi).unwrap();
+                                    let mut output = sensitivity_summaries(n, result.sensitivities);
+                                    output.extend(summaries(n, result.hessians));
+                                    output
+                                };
+                                let streamed_events = || {
+                                    let result = index
+                                        .temporal_differentials_streamed_events(&anf, lo, hi)
+                                        .unwrap();
+                                    let mut output = sensitivity_summaries(n, result.sensitivities);
+                                    output.extend(summaries(n, result.hessians));
+                                    output
+                                };
+                                let pair_transitions = || {
+                                    let result = index
+                                        .temporal_differentials_pair_transitions(&anf, lo, hi)
+                                        .unwrap();
+                                    let mut output = sensitivity_summaries(n, result.sensitivities);
+                                    output.extend(summaries(n, result.hessians));
+                                    output
+                                };
+                                let all_backends: [&dyn Fn() -> Results; 7] = [
+                                    &separate,
+                                    &shared,
+                                    &incremental,
+                                    &stable_intervals,
+                                    &events,
+                                    &streamed_events,
+                                    &pair_transitions,
+                                ];
+                                let backends = &all_backends[..count];
+                                for backend in backends {
+                                    assert_eq!(backend(), expected);
+                                }
+                                for repeat in 0..count {
+                                    for offset in 0..count {
+                                        let backend = (repeat + offset) % count;
+                                        let (ns, result) = timed(backends[backend]);
+                                        assert_eq!(result, expected);
+                                        if count >= 4 {
+                                            let anchors = sources * (hi - lo + 1);
+                                            println!("{n},{horizon},{sources},{pattern},{family},{codec},{window},{repeat},{backend},{ns},{flips},{opportunities},{intervals},{anchors}");
+                                        } else {
+                                            println!("{n},{horizon},{sources},{pattern},{family},{codec},{window},{repeat},{backend},{ns},{flips},{opportunities}");
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn gradient_runs_panel(adaptive: bool) {
+    if adaptive {
+        println!("atoms,horizon,sources,pattern,family,codec,window,repeat,first,dense_ns,compressed_ns,adaptive_ns,anchors,runs,dense_bytes,compressed_bytes,adaptive_bytes,dense_sources");
+    } else {
+        println!("atoms,horizon,sources,pattern,family,codec,window,repeat,first,dense_ns,compressed_ns,anchors,runs,dense_bytes,compressed_bytes");
+    }
+    for n in [4, 8, 16] {
+        for family in 0..3 {
+            let (anf, terms) = formula(n, family);
+            let mut queries: Vec<_> = (0..n).map(|i| vec![i]).collect();
+            queries.extend(pairs(n));
+            for horizon in [16, 128] {
+                for sources in [1, 8] {
+                    for pattern in 0..3 {
+                        let report = fixture(horizon, sources, pattern);
+                        for (codec, encoded) in [
+                            (1, CompactReport::encode(&report).unwrap()),
+                            (2, CompactReport::encode_adaptive(&report).unwrap()),
+                        ] {
+                            let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+                            for (window, lo, hi) in
+                                [(0, 1, horizon - 3), (1, horizon - 6, horizon - 3)]
+                            {
+                                let expected = oracle(&report, &anf, &terms, &queries, lo, hi);
+                                let dense = || {
+                                    index
+                                        .temporal_differentials_pair_transitions(&anf, lo, hi)
+                                        .unwrap()
+                                };
+                                let compressed =
+                                    || index.temporal_differential_runs(&anf, lo, hi).unwrap();
+                                let reference = dense();
+                                let mut output =
+                                    sensitivity_summaries(n, reference.sensitivities.clone());
+                                output.extend(summaries(n, reference.hessians.clone()));
+                                assert_eq!(output, expected);
+                                let packed = compressed();
+                                assert_eq!(packed.hessians, reference.hessians);
+                                assert_eq!(
+                                    packed.sensitivities.len(),
+                                    reference.sensitivities.len()
+                                );
+                                let mut runs = 0;
+                                for (p, d) in
+                                    packed.sensitivities.iter().zip(&reference.sensitivities)
+                                {
+                                    assert_eq!((p.source, p.lo), (d.source, d.lo));
+                                    assert!(p.runs.iter().all(|r| r.len > 0));
+                                    assert!(p
+                                        .runs
+                                        .windows(2)
+                                        .all(|w| w[0].signature != w[1].signature));
+                                    let expanded: Vec<_> = p
+                                        .runs
+                                        .iter()
+                                        .flat_map(|r| std::iter::repeat_n(r.signature, r.len))
+                                        .collect();
+                                    assert_eq!(expanded, d.signatures);
+                                    runs += p.runs.len();
+                                }
+                                let anchors = sources * (hi - lo + 1);
+                                let dense_bytes = anchors * std::mem::size_of::<u64>();
+                                let compressed_bytes = runs
+                                    * std::mem::size_of::<
+                                        sml_core::boolean_causal_compact::TemporalGradientRun,
+                                    >();
+                                let time_dense = || {
+                                    let start = Instant::now();
+                                    let value = black_box(dense());
+                                    let ns = start.elapsed().as_nanos();
+                                    assert_eq!(value, reference);
+                                    ns
+                                };
+                                let time_compressed = || {
+                                    let start = Instant::now();
+                                    let value = black_box(compressed());
+                                    let ns = start.elapsed().as_nanos();
+                                    assert_eq!(value, packed);
+                                    ns
+                                };
+                                if adaptive {
+                                    use sml_core::boolean_causal_compact::TemporalGradientPayload;
+                                    let adaptive_query = || {
+                                        index.temporal_differentials_adaptive(&anf, lo, hi).unwrap()
+                                    };
+                                    let selected = adaptive_query();
+                                    assert_eq!(selected.hessians, reference.hessians);
+                                    assert_eq!(selected.sensitivities.len(), sources);
+                                    let mut selected_bytes = 0;
+                                    let mut dense_sources = 0;
+                                    for ((s, d), p) in selected
+                                        .sensitivities
+                                        .iter()
+                                        .zip(&reference.sensitivities)
+                                        .zip(&packed.sensitivities)
+                                    {
+                                        assert_eq!((s.source, s.lo), (d.source, d.lo));
+                                        let db = d.signatures.len() * 8;
+                                        let rb = p.runs.len() * std::mem::size_of::<sml_core::boolean_causal_compact::TemporalGradientRun>();
+                                        assert_eq!(s.payload.payload_bytes(), db.min(rb));
+                                        selected_bytes += s.payload.payload_bytes();
+                                        match &s.payload {
+                                            TemporalGradientPayload::Dense(values) => {
+                                                assert_eq!(values, &d.signatures);
+                                                assert!(db <= rb);
+                                                dense_sources += 1;
+                                            }
+                                            TemporalGradientPayload::Runs(values) => {
+                                                assert_eq!(values, &p.runs);
+                                                assert!(rb < db);
+                                            }
+                                        }
+                                    }
+                                    let time_adaptive = || {
+                                        let start = Instant::now();
+                                        let value = black_box(adaptive_query());
+                                        let ns = start.elapsed().as_nanos();
+                                        assert_eq!(value, selected);
+                                        ns
+                                    };
+                                    for repeat in 0..6 {
+                                        let mut times = [0; 3];
+                                        for offset in 0..3 {
+                                            let backend = (repeat + offset) % 3;
+                                            times[backend] = match backend {
+                                                0 => time_dense(),
+                                                1 => time_compressed(),
+                                                _ => time_adaptive(),
+                                            };
+                                        }
+                                        println!("{n},{horizon},{sources},{pattern},{family},{codec},{window},{repeat},{},{},{},{},{anchors},{runs},{dense_bytes},{compressed_bytes},{selected_bytes},{dense_sources}", repeat % 3, times[0], times[1], times[2]);
+                                    }
+                                    continue;
+                                }
+                                for repeat in 0..6 {
+                                    let (a, b) = if repeat % 2 == 0 {
+                                        (time_dense(), time_compressed())
+                                    } else {
+                                        let b = time_compressed();
+                                        (time_dense(), b)
+                                    };
+                                    println!("{n},{horizon},{sources},{pattern},{family},{codec},{window},{repeat},{},{a},{b},{anchors},{runs},{dense_bytes},{compressed_bytes}", repeat % 2);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn gradient_consumption_panel() {
+    println!("atoms,horizon,sources,pattern,family,codec,window,repeat,first,expanded_ns,direct_ns,anchors,payload_bytes");
+    for n in [4, 8, 16] {
+        for family in 0..3 {
+            let (anf, terms) = formula(n, family);
+            let queries: Vec<_> = (0..n).map(|i| vec![i]).collect();
+            for horizon in [16, 128] {
+                for sources in [1, 8] {
+                    for pattern in 0..3 {
+                        let report = fixture(horizon, sources, pattern);
+                        for (codec, encoded) in [
+                            (1, CompactReport::encode(&report).unwrap()),
+                            (2, CompactReport::encode_adaptive(&report).unwrap()),
+                        ] {
+                            let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+                            for (window, lo, hi) in
+                                [(0, 1, horizon - 3), (1, horizon - 6, horizon - 3)]
+                            {
+                                use sml_core::boolean_causal_compact::TemporalGradientPayload;
+                                let expected = oracle(&report, &anf, &terms, &queries, lo, hi);
+                                let output =
+                                    index.temporal_differentials_adaptive(&anf, lo, hi).unwrap();
+                                let profiles = &output.sensitivities;
+                                let payload_bytes: usize =
+                                    profiles.iter().map(|p| p.payload.payload_bytes()).sum();
+                                let expanded = || {
+                                    let dense = profiles
+                                        .iter()
+                                        .map(|p| {
+                                            let signatures = match &p.payload {
+                                                TemporalGradientPayload::Dense(v) => v.clone(),
+                                                TemporalGradientPayload::Runs(runs) => runs
+                                                    .iter()
+                                                    .flat_map(|r| {
+                                                        std::iter::repeat_n(r.signature, r.len)
+                                                    })
+                                                    .collect(),
+                                            };
+                                            TemporalSensitivity {
+                                                source: p.source,
+                                                lo: p.lo,
+                                                signatures,
+                                            }
+                                        })
+                                        .collect();
+                                    sensitivity_summaries(n, dense)
+                                };
+                                let direct = || {
+                                    let mut hits = vec![Vec::new(); n];
+                                    for profile in profiles {
+                                        for (atom, hit) in profile.atom_hits(n).unwrap() {
+                                            hits[atom].push(hit);
+                                        }
+                                    }
+                                    hits
+                                };
+                                assert_eq!(expanded(), expected);
+                                assert_eq!(direct(), expected);
+                                let timed = |f: &dyn Fn() -> Results| {
+                                    let start = Instant::now();
+                                    let value = black_box(f());
+                                    let ns = start.elapsed().as_nanos();
+                                    assert_eq!(value, expected);
+                                    ns
+                                };
+                                let anchors = sources * (hi - lo + 1);
+                                for repeat in 0..6 {
+                                    let (a, b) = if repeat % 2 == 0 {
+                                        (timed(&expanded), timed(&direct))
+                                    } else {
+                                        let b = timed(&direct);
+                                        (timed(&expanded), b)
+                                    };
+                                    println!("{n},{horizon},{sources},{pattern},{family},{codec},{window},{repeat},{},{a},{b},{anchors},{payload_bytes}", repeat % 2);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--gradient-consumption") {
+        gradient_consumption_panel();
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("--adaptive-gradient") {
+        gradient_runs_panel(true);
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("--gradient-runs") {
+        gradient_runs_panel(false);
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("--pair-transitions") {
+        incremental_panel(7);
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("--streamed-events") {
+        incremental_panel(6);
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("--events") {
+        incremental_panel(5);
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("--stable-intervals") {
+        incremental_panel(4);
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("--incremental") {
+        incremental_panel(3);
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("--workspace") {
         workspace_panel();
         return;
