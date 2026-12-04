@@ -423,7 +423,7 @@ fn incremental_panel() {
                                 let expected = oracle(&report, &anf, &terms, &queries, lo, hi);
                                 let mut flips = 0;
                                 for effect in &report.effects {
-                                    let mut previous = None;
+                                    let mut previous: Option<u64> = None;
                                     for depth in lo..=hi {
                                         let assignment = anf.atoms().iter().enumerate().fold(
                                             0_u64,
