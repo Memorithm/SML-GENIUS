@@ -782,8 +782,25 @@ fn algebraic_profile_panel() {
             let support = terms.iter().fold(0_u64, |bits, &term| bits | term);
             assert_eq!(profile.support, support);
             assert_eq!(profile.monomial_count, terms.len());
-            assert_eq!(profile.factor_occurrences, terms.iter().map(|term| term.count_ones() as usize).sum::<usize>());
-            println!("{n},{family},{},{},{},{},{},{},{},{},{}", profile.support.count_ones(), anf.degree().unwrap_or(0), profile.monomial_count, profile.factor_occurrences, profile.pair_occurrences, profile.higher_pair_occurrences, profile.structural_pairs, profile.contextual_pairs, profile.constant_only_pairs);
+            assert_eq!(
+                profile.factor_occurrences,
+                terms
+                    .iter()
+                    .map(|term| term.count_ones() as usize)
+                    .sum::<usize>()
+            );
+            println!(
+                "{n},{family},{},{},{},{},{},{},{},{},{}",
+                profile.support.count_ones(),
+                anf.degree().unwrap_or(0),
+                profile.monomial_count,
+                profile.factor_occurrences,
+                profile.pair_occurrences,
+                profile.higher_pair_occurrences,
+                profile.structural_pairs,
+                profile.contextual_pairs,
+                profile.constant_only_pairs
+            );
         }
     }
 }
