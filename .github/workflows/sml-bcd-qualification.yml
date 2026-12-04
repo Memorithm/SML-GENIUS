@@ -16,6 +16,8 @@ on:
       - 'crates/sml-core/examples/boolean_causal_local_gather.rs'
       - 'crates/sml-core/examples/boolean_causal_workspace.rs'
       - 'crates/sml-core/examples/boolean_causal_frozen.rs'
+      - 'crates/sml-core/examples/boolean_causal_compact.rs'
+      - 'crates/sml-core/examples/boolean_causal_streaming.rs'
       - '.github/workflows/sml-bcd-qualification.yml'
 
 permissions:
