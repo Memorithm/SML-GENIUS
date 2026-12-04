@@ -183,6 +183,72 @@ pub struct PreparedHybrid<'a> {
     weighted_costs: Option<WeightedCosts>,
 }
 
+/// A frozen reference trajectory bound to the exact immutable prepared plan.
+/// Owns a copy of the input sequence and all reference states. Only the
+/// intervention source list may vary between executions.
+#[derive(Debug)]
+pub struct FrozenReference<'p, 'a> {
+    plan: &'p PreparedHybrid<'a>,
+    inputs: Vec<bool>,
+    states: Vec<Vec<bool>>,
+    outputs: Vec<bool>,
+}
+
+impl FrozenReference<'_, '_> {
+    /// Actual scalar gate calls paid once when preparing this reference.
+    pub fn preparation_gate_calls(&self) -> u64 {
+        self.inputs.len() as u64 * (self.plan.network.state_bits() as u64 + 1)
+    }
+
+    /// Retained logical Boolean entries, excluding allocation overhead.
+    pub fn logical_entries(&self) -> usize {
+        self.states.iter().map(Vec::len).sum::<usize>() + self.inputs.len() + self.outputs.len()
+    }
+
+    /// Preserve the original per-panel logical admission cost even though
+    /// the reference has already been paid. Actual baseline calls are zero.
+    pub fn execute(
+        &self,
+        sources: &[usize],
+        logical_budget: u64,
+        workspace: &mut HybridWorkspace,
+    ) -> Result<HybridReport, InterventionError> {
+        let gate_evaluations = validate(
+            self.plan.network,
+            &self.states[0],
+            &self.inputs,
+            sources,
+            logical_budget,
+        )?;
+        let mut report = self.plan.execute_against_reference(
+            &self.inputs,
+            sources,
+            gate_evaluations,
+            &self.states,
+            &self.outputs,
+            workspace,
+        );
+        report.work.baseline_gate_calls = 0;
+        Ok(report)
+    }
+}
+
+fn reference_trajectory(
+    network: &LocalAnfNetwork,
+    initial: &[bool],
+    inputs: &[bool],
+) -> (Vec<Vec<bool>>, Vec<bool>) {
+    let mut baseline = Vec::with_capacity(inputs.len() + 1);
+    let mut outputs = Vec::with_capacity(inputs.len());
+    baseline.push(initial.to_vec());
+    for (t, &input) in inputs.iter().enumerate() {
+        let (next, output) = network.step(&baseline[t], input);
+        baseline.push(next);
+        outputs.push(output);
+    }
+    (baseline, outputs)
+}
+
 /// Reusable temporary storage, independent of the owned intervention report.
 /// A workspace may be reused across plans; dimensions and contents are reset
 /// after logical admission. It never caches coefficients or topology.
@@ -305,6 +371,27 @@ impl<'a> PreparedHybrid<'a> {
         })
     }
 
+    /// Prepare a bounded reference for repeated interventions under one context.
+    /// Validate the context before allocating; this does not admit any future
+    /// intervention panel or relax its original logical budget.
+    pub fn freeze_reference(
+        &self,
+        initial: &[bool],
+        inputs: &[bool],
+    ) -> Result<FrozenReference<'_, 'a>, InterventionError> {
+        use crate::boolean_causal_intervention::MAX_GATE_EVALUATIONS;
+        // A one-source panel validates all context bounds. The source is not
+        // evaluated here; actual preparation runs only the baseline.
+        validate(self.network, initial, inputs, &[0], MAX_GATE_EVALUATIONS)?;
+        let (states, outputs) = reference_trajectory(self.network, initial, inputs);
+        Ok(FrozenReference {
+            plan: self,
+            inputs: inputs.to_vec(),
+            states,
+            outputs,
+        })
+    }
+
     pub fn execute(
         &self,
         initial: &[bool],
@@ -354,19 +441,26 @@ impl<'a> PreparedHybrid<'a> {
         gate_evaluations: u64,
         workspace: &mut HybridWorkspace,
     ) -> HybridReport {
+        let (baseline, outputs) = reference_trajectory(self.network, initial, inputs);
+        self.execute_against_reference(
+            inputs, sources, gate_evaluations, &baseline, &outputs, workspace,
+        )
+    }
+
+    fn execute_against_reference(
+        &self,
+        inputs: &[bool],
+        sources: &[usize],
+        gate_evaluations: u64,
+        baseline: &[Vec<bool>],
+        outputs: &[bool],
+        workspace: &mut HybridWorkspace,
+    ) -> HybridReport {
         let network = self.network;
         let width = network.state_bits();
         let policy = self.policy;
         let reverse = &self.reverse;
         let weighted_costs = self.weighted_costs.as_ref();
-        let mut baseline = Vec::with_capacity(inputs.len() + 1);
-        let mut outputs = Vec::with_capacity(inputs.len());
-        baseline.push(initial.to_vec());
-        for (t, &input) in inputs.iter().enumerate() {
-            let (next, output) = network.step(&baseline[t], input);
-            baseline.push(next);
-            outputs.push(output);
-        }
         let mut work = HybridWork {
             baseline_gate_calls: inputs.len() as u64 * (width as u64 + 1),
             batches: sources.len().div_ceil(LANES),
@@ -1039,6 +1133,52 @@ mod tests {
                         .unwrap()
                 );
             }
+        }
+    }
+
+    #[test]
+    fn frozen_reference_reuses_exact_context_and_preserves_logical_budget() {
+        let width = 65;
+        let gates = (0..width)
+            .map(|i| gate(vec![i, width], &[false, true, true, false], width + 1))
+            .collect();
+        let network =
+            LocalAnfNetwork::new(width, gates, gate(vec![0], &[false, true], width + 1))
+                .unwrap();
+        let mut initial = vec![false; width];
+        let mut inputs = vec![true, false, true];
+        let saved_initial = initial.clone();
+        let saved_inputs = inputs.clone();
+        let mut workspace = HybridWorkspace::default();
+        for mode in [GatherMode::Full, GatherMode::Local] {
+            let plan = PreparedHybrid::with_gather_mode(
+                &network, FrontierPolicy::unique_weighted(50), mode,
+            ).unwrap();
+            let frozen = plan.freeze_reference(&initial, &inputs).unwrap();
+            assert_eq!(frozen.preparation_gate_calls(), 198);
+            assert_eq!(frozen.logical_entries(), 266);
+            initial[0] = true;
+            inputs[0] = false;
+            for sources in [&[0][..], &[64, 0, 1][..]] {
+                let mut expected = plan.execute(
+                    &saved_initial, &saved_inputs, sources, MAX_GATE_EVALUATIONS,
+                ).unwrap();
+                assert_eq!(
+                    expected.logical,
+                    intervene(&network, &saved_initial, &saved_inputs, sources, MAX_GATE_EVALUATIONS).unwrap()
+                );
+                expected.work.baseline_gate_calls = 0;
+                let actual = frozen.execute(sources, MAX_GATE_EVALUATIONS, &mut workspace).unwrap();
+                assert_eq!(actual, expected);
+                assert_eq!(
+                    frozen.execute(sources, actual.logical.gate_evaluations - 1, &mut workspace),
+                    Err(InterventionError::Budget)
+                );
+            }
+            assert!(matches!(plan.freeze_reference(&[], &inputs), Err(InterventionError::StateWidth)));
+            assert!(matches!(plan.freeze_reference(&initial, &[]), Err(InterventionError::Horizon)));
+            initial.clone_from(&saved_initial);
+            inputs.clone_from(&saved_inputs);
         }
     }
 
