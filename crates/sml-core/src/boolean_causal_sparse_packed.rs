@@ -15,6 +15,7 @@ pub const LANES: usize = 64;
 pub struct FrontierPolicy {
     dense_percent: u8,
     weighted: bool,
+    unique: bool,
 }
 
 impl FrontierPolicy {
@@ -22,6 +23,7 @@ impl FrontierPolicy {
         (1..=100).contains(&dense_percent).then_some(Self {
             dense_percent,
             weighted: false,
+            unique: false,
         })
     }
 
@@ -33,6 +35,11 @@ impl FrontierPolicy {
             ..p
         })
     }
+
+    /// Count each affected target's ANF slot weight once, reusing the frontier.
+    pub fn unique_weighted(dense_percent: u8) -> Option<Self> {
+        Self::weighted(dense_percent).map(|p| Self { unique: true, ..p })
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -42,6 +49,8 @@ pub struct HybridWork {
     pub word_readout_calls: u64,
     pub edge_visits: u64,
     pub degree_lookups: u64,
+    pub unique_weight_lookups: u64,
+    pub duplicate_targets: u64,
     pub sparse_steps: u64,
     pub dense_steps: u64,
     pub mode_switches: u64,
@@ -110,177 +119,299 @@ fn intervene_with_policy(
     policy: Option<FrontierPolicy>,
 ) -> Result<HybridReport, InterventionError> {
     let gate_evaluations = validate(network, initial, inputs, sources, logical_budget)?;
-    let width = network.state_bits();
-    let graph = topology(network).map_err(|_| InterventionError::StateWidth)?;
-    let mut reverse = vec![Vec::new(); width];
-    for (target, gate) in graph.state.iter().enumerate() {
-        for &source in &gate.functional {
-            if source < width {
-                reverse[source].push(target);
+    let prepared = PreparedHybrid::new(network, policy)?;
+    Ok(prepared.execute_validated(initial, inputs, sources, gate_evaluations))
+}
+
+#[derive(Debug)]
+struct WeightedCosts {
+    total: usize,
+    outgoing: Vec<usize>,
+    weights: Vec<usize>,
+}
+
+/// Reusable graph preparation tied to an immutable borrow of the exact network.
+/// Rust prevents coefficient or wiring mutation while the plan is in use.
+/// A policy is frozen at preparation; every execution independently validates
+/// its logical budget and builds a fresh baseline and scratch buffers.
+///
+/// ```compile_fail
+/// use sml_core::anf_local::LocalAnfNetwork;
+/// use sml_core::boolean_causal_sparse_packed::PreparedHybrid;
+/// fn stale(network: &mut LocalAnfNetwork) {
+///     let plan = PreparedHybrid::new(network, None).unwrap();
+///     network.gates_mut()[0].flip(0);
+///     let _ = plan.execute(&[false], &[true], &[0], 4);
+/// }
+/// ```
+#[derive(Debug)]
+pub struct PreparedHybrid<'a> {
+    network: &'a LocalAnfNetwork,
+    policy: Option<FrontierPolicy>,
+    reverse: Vec<Vec<usize>>,
+    readout_support: Vec<usize>,
+    weighted_costs: Option<WeightedCosts>,
+}
+
+impl<'a> PreparedHybrid<'a> {
+    pub fn new(
+        network: &'a LocalAnfNetwork,
+        policy: Option<FrontierPolicy>,
+    ) -> Result<Self, InterventionError> {
+        if network.state_bits() == 0
+            || network.state_bits() > crate::boolean_causal_intervention::MAX_STATE_BITS
+        {
+            return Err(InterventionError::StateWidth);
+        }
+        if network.input_bits() != 1 {
+            return Err(InterventionError::InputWidth);
+        }
+        let width = network.state_bits();
+        let graph = topology(network).map_err(|_| InterventionError::StateWidth)?;
+        let mut reverse = vec![Vec::new(); width];
+        for (target, gate) in graph.state.iter().enumerate() {
+            for &source in &gate.functional {
+                if source < width {
+                    reverse[source].push(target);
+                }
             }
         }
-    }
-
-    // Precompute once, only for weighted policies. Repeated targets
-    // are intentionally counted more than once in the outgoing bound.
-    let weighted_costs = policy.filter(|p| p.weighted).map(|_| {
-        let weights: Vec<_> = network
-            .gates()
-            .iter()
-            .map(|gate| gate.monomial_count())
+        let readout_support = graph
+            .readout
+            .functional
+            .into_iter()
+            .filter(|&source| source < width)
             .collect();
-        let total: usize = weights.iter().sum();
-        let outgoing: Vec<usize> = reverse
-            .iter()
-            .map(|targets| targets.iter().map(|&j| weights[j]).sum())
-            .collect();
-        (total, outgoing)
-    });
 
-    let mut baseline = Vec::with_capacity(inputs.len() + 1);
-    let mut outputs = Vec::with_capacity(inputs.len());
-    baseline.push(initial.to_vec());
-    for (t, &input) in inputs.iter().enumerate() {
-        let (next, output) = network.step(&baseline[t], input);
-        baseline.push(next);
-        outputs.push(output);
-    }
-    let mut work = HybridWork {
-        baseline_gate_calls: inputs.len() as u64 * (width as u64 + 1),
-        batches: sources.len().div_ceil(LANES),
-        ..HybridWork::default()
-    };
-    let mut effects = Vec::with_capacity(sources.len());
-    let mut words = vec![0_u64; width + 1];
-    let mut products = vec![0_u64; network.scratch_len()];
-    let mut delta = vec![0_u64; width];
-    let mut active = Vec::with_capacity(width);
-    let mut affected = Vec::with_capacity(width);
-    let mut marked = vec![false; width];
-
-    for batch in sources.chunks(LANES) {
-        let mask = u64::MAX >> (LANES - batch.len());
-        delta.fill(0);
-        active.clear();
-        let mut batch_effects = Vec::with_capacity(batch.len());
-        for (lane, &source) in batch.iter().enumerate() {
-            delta[source] = 1_u64 << lane;
-            active.push(source);
-            batch_effects.push(SourceEffect {
-                source,
-                steps: Vec::with_capacity(inputs.len()),
-            });
-        }
-        let mut previous_dense = None;
-        for (t, &input) in inputs.iter().enumerate() {
-            if active.is_empty() {
-                work.extinct_batch_steps += (inputs.len() - t) as u64;
-                for effect in &mut batch_effects {
-                    effect.steps.extend((t..inputs.len()).map(|i| StepEffect {
-                        depth: i + 1,
-                        changed: Vec::new(),
-                        readout_changed: false,
-                    }));
-                }
-                break;
-            }
-            affected.clear();
-            // Stop the degree estimate as soon as the threshold is met.
-            let dense = policy.is_some_and(|p| {
-                let total = weighted_costs.as_ref().map_or(width, |(total, _)| *total);
-                let threshold = (total * usize::from(p.dense_percent)).div_ceil(100);
-                let mut cost_sum = 0;
-                for &coordinate in &active {
-                    work.degree_lookups += 1;
-                    cost_sum += weighted_costs
-                        .as_ref()
-                        .map_or_else(|| reverse[coordinate].len(), |(_, costs)| costs[coordinate]);
-                    if cost_sum >= threshold {
-                        return true;
-                    }
-                }
-                false
-            });
-            if previous_dense.is_some_and(|previous| previous != dense) {
-                work.mode_switches += 1;
-            }
-            previous_dense = Some(dense);
-            if dense {
-                work.dense_steps += 1;
-                affected.extend(0..width);
+        let weighted_costs = policy.filter(|p| p.weighted).map(|_| {
+            let weights: Vec<_> = network
+                .gates()
+                .iter()
+                .map(|gate| gate.monomial_count())
+                .collect();
+            let total = weights.iter().sum();
+            let outgoing = if policy.is_some_and(|p| p.unique) {
+                Vec::new()
             } else {
-                work.sparse_steps += 1;
-                for &coordinate in &active {
-                    for &target in &reverse[coordinate] {
-                        work.edge_visits += 1;
-                        if !marked[target] {
-                            marked[target] = true;
-                            affected.push(target);
-                        }
-                    }
-                }
-                affected.sort_unstable();
+                reverse
+                    .iter()
+                    .map(|targets| targets.iter().map(|&j| weights[j]).sum())
+                    .collect()
+            };
+            WeightedCosts {
+                total,
+                outgoing,
+                weights,
             }
-            if !affected.is_empty() {
-                gather(&mut words, &baseline[t], &delta, input);
-                work.gathered_words += width as u64 + 1;
-            }
-            // The input words are frozen before any next-state delta is set.
-            for coordinate in active.drain(..) {
-                delta[coordinate] = 0;
-            }
-            for effect in &mut batch_effects {
-                effect.steps.push(StepEffect {
-                    depth: t + 1,
-                    changed: Vec::new(),
-                    readout_changed: false,
+        });
+
+        Ok(Self {
+            network,
+            policy,
+            reverse,
+            readout_support,
+            weighted_costs,
+        })
+    }
+
+    pub fn execute(
+        &self,
+        initial: &[bool],
+        inputs: &[bool],
+        sources: &[usize],
+        logical_budget: u64,
+    ) -> Result<HybridReport, InterventionError> {
+        let gate_evaluations = validate(self.network, initial, inputs, sources, logical_budget)?;
+        Ok(self.execute_validated(initial, inputs, sources, gate_evaluations))
+    }
+
+    fn execute_validated(
+        &self,
+        initial: &[bool],
+        inputs: &[bool],
+        sources: &[usize],
+        gate_evaluations: u64,
+    ) -> HybridReport {
+        let network = self.network;
+        let width = network.state_bits();
+        let policy = self.policy;
+        let reverse = &self.reverse;
+        let weighted_costs = self.weighted_costs.as_ref();
+        let mut baseline = Vec::with_capacity(inputs.len() + 1);
+        let mut outputs = Vec::with_capacity(inputs.len());
+        baseline.push(initial.to_vec());
+        for (t, &input) in inputs.iter().enumerate() {
+            let (next, output) = network.step(&baseline[t], input);
+            baseline.push(next);
+            outputs.push(output);
+        }
+        let mut work = HybridWork {
+            baseline_gate_calls: inputs.len() as u64 * (width as u64 + 1),
+            batches: sources.len().div_ceil(LANES),
+            ..HybridWork::default()
+        };
+        let mut effects = Vec::with_capacity(sources.len());
+        let mut words = vec![0_u64; width + 1];
+        let mut products = vec![0_u64; network.scratch_len()];
+        let mut delta = vec![0_u64; width];
+        let mut active = Vec::with_capacity(width);
+        let mut affected = Vec::with_capacity(width);
+        let mut marked = vec![false; width];
+
+        for batch in sources.chunks(LANES) {
+            let mask = u64::MAX >> (LANES - batch.len());
+            delta.fill(0);
+            active.clear();
+            let mut batch_effects = Vec::with_capacity(batch.len());
+            for (lane, &source) in batch.iter().enumerate() {
+                delta[source] = 1_u64 << lane;
+                active.push(source);
+                batch_effects.push(SourceEffect {
+                    source,
+                    steps: Vec::with_capacity(inputs.len()),
                 });
             }
-            for &target in &affected {
-                marked[target] = false;
-                work.word_state_gate_calls += 1;
-                let output = network.gates()[target].evaluate_lanes(&words, &mut products);
-                let mut changed = (output ^ broadcast(baseline[t + 1][target])) & mask;
-                delta[target] = changed;
-                if changed != 0 {
-                    active.push(target);
+            let mut previous_dense = None;
+            for (t, &input) in inputs.iter().enumerate() {
+                if active.is_empty() {
+                    work.extinct_batch_steps += (inputs.len() - t) as u64;
+                    for effect in &mut batch_effects {
+                        effect.steps.extend((t..inputs.len()).map(|i| StepEffect {
+                            depth: i + 1,
+                            changed: Vec::new(),
+                            readout_changed: false,
+                        }));
+                    }
+                    break;
                 }
-                while changed != 0 {
-                    let lane = changed.trailing_zeros() as usize;
-                    batch_effects[lane].steps[t].changed.push(target);
-                    work.changed_lane_coordinates += 1;
-                    changed &= changed - 1;
+                affected.clear();
+                // The unique policy builds the actual frontier at most once.
+                // Stop early on crossing the threshold; discard partial marks
+                // before evaluating all gates in dense mode.
+                let unique = policy.is_some_and(|p| p.unique);
+                let dense = if unique {
+                    let p = policy.expect("unique policy");
+                    let costs = weighted_costs.expect("weighted costs");
+                    let threshold = (costs.total * usize::from(p.dense_percent)).div_ceil(100);
+                    let mut cost = 0;
+                    let mut crossed = false;
+                    'frontier: for &coordinate in &active {
+                        for &target in &reverse[coordinate] {
+                            work.edge_visits += 1;
+                            if marked[target] {
+                                work.duplicate_targets += 1;
+                                continue;
+                            }
+                            marked[target] = true;
+                            affected.push(target);
+                            work.unique_weight_lookups += 1;
+                            cost += costs.weights[target];
+                            if cost >= threshold {
+                                crossed = true;
+                                break 'frontier;
+                            }
+                        }
+                    }
+                    crossed
+                } else {
+                    policy.is_some_and(|p| {
+                        let total = weighted_costs.map_or(width, |costs| costs.total);
+                        let threshold = (total * usize::from(p.dense_percent)).div_ceil(100);
+                        let mut cost_sum = 0;
+                        for &coordinate in &active {
+                            work.degree_lookups += 1;
+                            cost_sum += weighted_costs.map_or_else(
+                                || reverse[coordinate].len(),
+                                |costs| costs.outgoing[coordinate],
+                            );
+                            if cost_sum >= threshold {
+                                return true;
+                            }
+                        }
+                        false
+                    })
+                };
+                if previous_dense.is_some_and(|previous| previous != dense) {
+                    work.mode_switches += 1;
+                }
+                previous_dense = Some(dense);
+                if dense {
+                    work.dense_steps += 1;
+                    for target in affected.drain(..) {
+                        marked[target] = false;
+                    }
+                    affected.extend(0..width);
+                } else {
+                    work.sparse_steps += 1;
+                    if !unique {
+                        for &coordinate in &active {
+                            for &target in &reverse[coordinate] {
+                                work.edge_visits += 1;
+                                if !marked[target] {
+                                    marked[target] = true;
+                                    affected.push(target);
+                                }
+                            }
+                        }
+                    }
+                    affected.sort_unstable();
+                }
+                if !affected.is_empty() {
+                    gather(&mut words, &baseline[t], &delta, input);
+                    work.gathered_words += width as u64 + 1;
+                }
+                // The input words are frozen before any next-state delta is set.
+                for coordinate in active.drain(..) {
+                    delta[coordinate] = 0;
+                }
+                for effect in &mut batch_effects {
+                    effect.steps.push(StepEffect {
+                        depth: t + 1,
+                        changed: Vec::new(),
+                        readout_changed: false,
+                    });
+                }
+                for &target in &affected {
+                    marked[target] = false;
+                    work.word_state_gate_calls += 1;
+                    let output = network.gates()[target].evaluate_lanes(&words, &mut products);
+                    let mut changed = (output ^ broadcast(baseline[t + 1][target])) & mask;
+                    delta[target] = changed;
+                    if changed != 0 {
+                        active.push(target);
+                    }
+                    while changed != 0 {
+                        let lane = changed.trailing_zeros() as usize;
+                        batch_effects[lane].steps[t].changed.push(target);
+                        work.changed_lane_coordinates += 1;
+                        changed &= changed - 1;
+                    }
+                }
+                if self.readout_support.iter().any(|&i| delta[i] != 0) {
+                    gather(&mut words, &baseline[t + 1], &delta, input);
+                    work.gathered_words += width as u64 + 1;
+                    work.word_readout_calls += 1;
+                    let output = network.readout().evaluate_lanes(&words, &mut products);
+                    let mut changed = (output ^ broadcast(outputs[t])) & mask;
+                    while changed != 0 {
+                        let lane = changed.trailing_zeros() as usize;
+                        batch_effects[lane].steps[t].readout_changed = true;
+                        changed &= changed - 1;
+                    }
                 }
             }
-            if graph
-                .readout
-                .functional
-                .iter()
-                .any(|&i| i < width && delta[i] != 0)
-            {
-                gather(&mut words, &baseline[t + 1], &delta, input);
-                work.gathered_words += width as u64 + 1;
-                work.word_readout_calls += 1;
-                let output = network.readout().evaluate_lanes(&words, &mut products);
-                let mut changed = (output ^ broadcast(outputs[t])) & mask;
-                while changed != 0 {
-                    let lane = changed.trailing_zeros() as usize;
-                    batch_effects[lane].steps[t].readout_changed = true;
-                    changed &= changed - 1;
-                }
-            }
+            effects.extend(batch_effects);
         }
-        effects.extend(batch_effects);
+        HybridReport {
+            logical: InterventionReport {
+                width,
+                horizon: inputs.len(),
+                gate_evaluations,
+                effects,
+            },
+            work,
+        }
     }
-    Ok(HybridReport {
-        logical: InterventionReport {
-            width,
-            horizon: inputs.len(),
-            gate_evaluations,
-            effects,
-        },
-        work,
-    })
 }
 
 #[cfg(test)]
@@ -386,6 +517,16 @@ mod tests {
                     )
                     .unwrap();
                     assert_eq!(weighted.logical, scalar);
+                    let unique = intervene_dynamic(
+                        &network,
+                        &initial,
+                        &inputs,
+                        &sources,
+                        MAX_GATE_EVALUATIONS,
+                        FrontierPolicy::unique_weighted(threshold).unwrap(),
+                    )
+                    .unwrap();
+                    assert_eq!(unique.logical, scalar);
                 }
                 assert_eq!(hybrid.work.batches, width.div_ceil(LANES));
                 let changed: usize = scalar
@@ -518,6 +659,106 @@ mod tests {
         }
         assert!(FrontierPolicy::weighted(0).is_none());
         assert!(FrontierPolicy::weighted(101).is_none());
+    }
+
+    #[test]
+    fn unique_weighted_frontier_avoids_reconvergent_double_count() {
+        let xor = &[false, true, true, false];
+        let network = LocalAnfNetwork::new(
+            4,
+            vec![
+                gate(vec![0, 1], xor, 5),
+                gate(vec![0, 1], xor, 5),
+                gate(vec![2], &[false, true], 5),
+                gate(vec![3], &[false, true], 5),
+            ],
+            gate(vec![0], &[false, true], 5),
+        )
+        .unwrap();
+        let initial = [false; 4];
+        let inputs = [false, true];
+        let sources = [0, 1];
+        let bound = intervene_dynamic(
+            &network,
+            &initial,
+            &inputs,
+            &sources,
+            30,
+            FrontierPolicy::weighted(100).unwrap(),
+        )
+        .unwrap();
+        let unique = intervene_dynamic(
+            &network,
+            &initial,
+            &inputs,
+            &sources,
+            30,
+            FrontierPolicy::unique_weighted(100).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(unique.logical, bound.logical);
+        assert_eq!(
+            unique.logical,
+            intervene(&network, &initial, &inputs, &sources, 30).unwrap()
+        );
+        assert_eq!(bound.work.dense_steps, 2);
+        assert_eq!(unique.work.dense_steps, 0);
+        assert_eq!(unique.work.sparse_steps, 2);
+        assert_eq!(unique.work.unique_weight_lookups, 4);
+        assert_eq!(unique.work.duplicate_targets, 4);
+        assert_eq!(unique.work.edge_visits, 8);
+        assert_eq!(unique.work.word_state_gate_calls, 4);
+        assert!(FrontierPolicy::unique_weighted(0).is_none());
+        assert!(FrontierPolicy::unique_weighted(101).is_none());
+    }
+
+    #[test]
+    fn prepared_reuse_preserves_full_reports_and_budget() {
+        let mut network = LocalAnfNetwork::new(
+            2,
+            vec![
+                gate(vec![0, 2], &[false, true, true, false], 3),
+                gate(vec![0, 1], &[false, true, true, false], 3),
+            ],
+            gate(vec![1], &[false, true], 3),
+        )
+        .unwrap();
+        for policy in [
+            None,
+            FrontierPolicy::new(50),
+            FrontierPolicy::weighted(50),
+            FrontierPolicy::unique_weighted(50),
+        ] {
+            let prepared = PreparedHybrid::new(&network, policy).unwrap();
+            for initial in [[false, true], [true, false]] {
+                for sources in [&[0, 1][..], &[1][..]] {
+                    let inputs = [true, false, true];
+                    let expected =
+                        intervene_with_policy(&network, &initial, &inputs, sources, 27, policy)
+                            .unwrap();
+                    let actual = prepared.execute(&initial, &inputs, sources, 27).unwrap();
+                    assert_eq!(actual, expected);
+                    assert_eq!(
+                        actual.logical,
+                        intervene(&network, &initial, &inputs, sources, 27).unwrap()
+                    );
+                }
+            }
+            assert_eq!(
+                prepared.execute(&[false; 2], &[true], &[0], 5),
+                Err(InterventionError::Budget)
+            );
+        }
+        // A new plan is required after a coefficient change.
+        network.gates_mut()[0].flip(1);
+        let prepared = PreparedHybrid::new(&network, None).unwrap();
+        assert_eq!(
+            prepared
+                .execute(&[false; 2], &[true], &[0], 6)
+                .unwrap()
+                .logical,
+            intervene(&network, &[false; 2], &[true], &[0], 6).unwrap()
+        );
     }
 
     #[test]
