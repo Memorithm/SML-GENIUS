@@ -1048,9 +1048,12 @@ impl CompactReport {
         let mut hits = Vec::new();
         for source in 0..index.width() {
             if index.source_bytes(source).is_some() {
-                if let Some(hit) =
-                    index.motif_hit(source, terms.iter().copied().map(ElasticEffect::from), lo, hi)?
-                {
+                if let Some(hit) = index.motif_hit(
+                    source,
+                    terms.iter().copied().map(ElasticEffect::from),
+                    lo,
+                    hi,
+                )? {
                     hits.push(hit);
                 }
             }
@@ -1288,7 +1291,10 @@ impl InverseIndex<'_> {
             while bits != 0 {
                 let source = word * 64 + bits.trailing_zeros() as usize;
                 bits &= bits - 1;
-                if let Some(hit) = self.source.motif_hit(source, terms.iter().copied(), lo, hi)? {
+                if let Some(hit) = self
+                    .source
+                    .motif_hit(source, terms.iter().copied(), lo, hi)?
+                {
                     hits.push(hit);
                 }
             }
@@ -2242,9 +2248,7 @@ mod tests {
             );
             let mut invalid = encoded.as_bytes().to_vec();
             invalid.push(0);
-            assert!(
-                CompactReport::sources_for_elastic_motif_bytes(&invalid, &[a], 1, 1).is_err()
-            );
+            assert!(CompactReport::sources_for_elastic_motif_bytes(&invalid, &[a], 1, 1).is_err());
         }
     }
 
