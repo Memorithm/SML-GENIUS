@@ -5947,6 +5947,206 @@ mod tests {
         }
     }
 
+    // Research-only routing candidates. Do not select a production path
+    // using the timings from this panel until the holdout has been audited.
+    fn bcd54_distinct(targets: &AtomTargetIndex, run: &RunView<'_>, distinct: &[usize]) -> u64 {
+        let mut matching = if run.readout_changed {
+            targets.readout
+        } else {
+            0
+        };
+        for &coordinate in distinct {
+            if run.has_effect(EffectTarget::Coordinate(coordinate)) {
+                matching |= targets.coordinates[coordinate];
+            }
+        }
+        matching
+    }
+
+    fn bcd54_direct(targets: &AtomTargetIndex, run: &RunView<'_>) -> u64 {
+        let mut matching = if run.readout_changed {
+            targets.readout
+        } else {
+            0
+        };
+        match run.payload {
+            RunPayload::Sparse(indices) => {
+                for &coordinate in indices {
+                    matching |= targets.coordinates[usize::from(coordinate)];
+                }
+            }
+            RunPayload::Bitmap(bitmap) => {
+                for (j, (&observed, &requested)) in
+                    bitmap.iter().zip(&targets.requested).enumerate()
+                {
+                    let mut bits = observed & requested;
+                    while bits != 0 {
+                        let coordinate = j * 8 + bits.trailing_zeros() as usize;
+                        bits &= bits - 1;
+                        matching |= targets.coordinates[coordinate];
+                    }
+                }
+            }
+        }
+        matching
+    }
+
+    fn bcd54_route(
+        candidate: usize,
+        targets: &AtomTargetIndex,
+        run: &RunView<'_>,
+        anf: &TemporalAnf,
+        distinct: &[usize],
+    ) -> u64 {
+        match candidate {
+            0 => targets.matching(run, anf),
+            1 => bcd54_distinct(targets, run, distinct),
+            2 => bcd54_direct(targets, run),
+            3..=5 => {
+                let cost = match run.payload {
+                    RunPayload::Sparse(indices) => indices.len(),
+                    RunPayload::Bitmap(bitmap) => {
+                        bitmap.len()
+                            + bitmap
+                                .iter()
+                                .zip(&targets.requested)
+                                .map(|(&a, &b)| (a & b).count_ones() as usize)
+                                .sum::<usize>()
+                    }
+                };
+                if cost <= distinct.len() * (1 << (candidate - 3)) {
+                    bcd54_direct(targets, run)
+                } else {
+                    bcd54_distinct(targets, run, distinct)
+                }
+            }
+            _ => unreachable!("fixed research candidates"),
+        }
+    }
+
+    #[test]
+    #[ignore = "release-mode routing microbenchmark; dedicated CI audits DEV and holdout"]
+    fn bcd54_routing_calibration_panel() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        const CALLS: usize = 128;
+        println!("BCD54_HEADER split,width,atoms,sharing,density,codec,repeat,candidate,ns,distinct,observed");
+        for split in 0..2 {
+            let widths = if split == 0 {
+                [32, 64, 128, 256]
+            } else {
+                [17, 65, 129, 255]
+            };
+            let counts = if split == 0 {
+                [8, 16, 32, 64]
+            } else {
+                [5, 13, 29, 61]
+            };
+            for width in widths {
+                for n in counts {
+                    for sharing in [1, 2, 4] {
+                        let target_count = (n / sharing).max(1).min(width);
+                        let gates: Vec<_> = (0..n)
+                            .map(|i| {
+                                let target = if i == n - 1 {
+                                    EffectTarget::Readout
+                                } else {
+                                    EffectTarget::Coordinate(
+                                        (i % target_count * 17 + split * 3) % width,
+                                    )
+                                };
+                                TemporalGate::Literal(SignedEffect::Present(ElasticEffect {
+                                    target,
+                                    min_lag: 0,
+                                    max_lag: i,
+                                }))
+                            })
+                            .collect();
+                        let anf = TemporalAnf::compile(&TemporalCircuit::compile(&gates).unwrap())
+                            .unwrap();
+                        let support = u64::MAX >> (64 - n);
+                        let targets = AtomTargetIndex::new(&anf, support);
+                        let distinct: Vec<_> = (0..width)
+                            .filter(|&i| targets.coordinates[i] != 0)
+                            .collect();
+                        for density in 0..5 {
+                            let coordinates: Vec<_> = (0..width)
+                                .filter(|&i| {
+                                    let hash = (i * 73 + n * 19 + width * 11 + split * 31) % 257;
+                                    match density {
+                                        0 => false,
+                                        1 => i == width - 1,
+                                        2 => hash < 19,
+                                        3 => hash < 128,
+                                        _ => hash < 240,
+                                    }
+                                })
+                                .collect();
+                            let sparse: Vec<_> = coordinates.iter().map(|&i| i as u8).collect();
+                            let mut bitmap = vec![0_u8; width.div_ceil(8)];
+                            for &i in &coordinates {
+                                bitmap[i / 8] |= 1 << (i % 8);
+                            }
+                            for codec in 0..2 {
+                                let run = RunView {
+                                    offset: 0,
+                                    source: 0,
+                                    depth: 1,
+                                    len: 1,
+                                    readout_changed: (density + split) % 2 == 0,
+                                    payload: if codec == 0 {
+                                        RunPayload::Sparse(&sparse)
+                                    } else {
+                                        RunPayload::Bitmap(&bitmap)
+                                    },
+                                };
+                                let expected = anf.atoms().iter().enumerate().fold(
+                                    0_u64,
+                                    |bits, (i, atom)| {
+                                        let present = match atom.target {
+                                            EffectTarget::Coordinate(c) => coordinates.contains(&c),
+                                            EffectTarget::Readout => run.readout_changed,
+                                        };
+                                        bits | (u64::from(present) << i)
+                                    },
+                                );
+                                for repeat in 0..6 {
+                                    // Every candidate occupies every timing position once.
+                                    for offset in 0..6 {
+                                        let candidate = (repeat + offset) % 6;
+                                        assert_eq!(
+                                            bcd54_route(candidate, &targets, &run, &anf, &distinct),
+                                            expected
+                                        );
+                                        let start = Instant::now();
+                                        let mut checksum = 0;
+                                        for _ in 0..CALLS {
+                                            checksum ^= black_box(bcd54_route(
+                                                black_box(candidate),
+                                                black_box(&targets),
+                                                black_box(&run),
+                                                black_box(&anf),
+                                                black_box(&distinct),
+                                            ));
+                                        }
+                                        let ns = start.elapsed().as_nanos();
+                                        assert_eq!(black_box(checksum), 0);
+                                        println!(
+                                            "BCD54_ROW {split},{width},{n},{sharing},{density},{codec},{repeat},{candidate},{ns},{},{}",
+                                            distinct.len(),
+                                            coordinates.len()
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn temporal_hessian_pair_storage_and_work_are_bounded() {
         assert_eq!(pair_count(64), 2016);
