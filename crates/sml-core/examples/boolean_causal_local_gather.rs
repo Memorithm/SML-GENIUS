@@ -9,7 +9,13 @@ fn fixture(width: usize, k: usize, modular: bool) -> LocalAnfNetwork {
     let gates = (0..width)
         .map(|i| {
             let mut wiring: Vec<_> = (0..k - 1)
-                .map(|j| if modular { (i / 8) * 8 + (i + j) % 8 } else { (i + 13 * j) % width })
+                .map(|j| {
+                    if modular {
+                        (i / 8) * 8 + (i + j) % 8
+                    } else {
+                        (i + 13 * j) % width
+                    }
+                })
                 .collect();
             wiring.push(width);
             let table: Vec<_> = (0..1_usize << k)
@@ -34,7 +40,10 @@ fn run(
     sources: &[usize],
 ) -> (u128, HybridReport) {
     let start = Instant::now();
-    let report = black_box(plan.execute(initial, inputs, sources, MAX_GATE_EVALUATIONS).unwrap());
+    let report = black_box(
+        plan.execute(initial, inputs, sources, MAX_GATE_EVALUATIONS)
+            .unwrap(),
+    );
     (start.elapsed().as_nanos(), report)
 }
 
@@ -45,7 +54,8 @@ fn main() {
             for k in [3, 8] {
                 let network = fixture(width, k, modular);
                 let full = PreparedHybrid::new(&network, None).unwrap();
-                let local = PreparedHybrid::with_gather_mode(&network, None, GatherMode::Local).unwrap();
+                let local =
+                    PreparedHybrid::with_gather_mode(&network, None, GatherMode::Local).unwrap();
                 let initial: Vec<_> = (0..width).map(|i| i % 5 < 2).collect();
                 for horizon in [4, 24] {
                     let inputs: Vec<_> = (0..horizon).map(|t| t % 7 < 4).collect();
@@ -54,7 +64,9 @@ fn main() {
                             continue;
                         }
                         let sources: Vec<_> = (0..count).map(|i| (i * 13 + 19) % width).collect();
-                        let oracle = intervene(&network, &initial, &inputs, &sources, MAX_GATE_EVALUATIONS).unwrap();
+                        let oracle =
+                            intervene(&network, &initial, &inputs, &sources, MAX_GATE_EVALUATIONS)
+                                .unwrap();
                         let (_, a) = run(&full, &initial, &inputs, &sources);
                         let (_, b) = run(&local, &initial, &inputs, &sources);
                         assert_eq!(a.logical, oracle);
@@ -73,8 +85,15 @@ fn main() {
                             assert_eq!(l.logical, oracle);
                             assert_eq!(f.work.word_state_gate_calls, l.work.word_state_gate_calls);
                             assert_eq!(f.work.word_readout_calls, l.work.word_readout_calls);
-                            assert_eq!(l.work.local_gather_calls, l.work.word_state_gate_calls + l.work.word_readout_calls);
-                            assert_eq!(l.work.gathered_words, k as u64 * l.work.word_state_gate_calls + 2 * l.work.word_readout_calls);
+                            assert_eq!(
+                                l.work.local_gather_calls,
+                                l.work.word_state_gate_calls + l.work.word_readout_calls
+                            );
+                            assert_eq!(
+                                l.work.gathered_words,
+                                k as u64 * l.work.word_state_gate_calls
+                                    + 2 * l.work.word_readout_calls
+                            );
                             let first = if repeat % 2 == 0 { "full" } else { "local" };
                             println!("{},{width},{k},{horizon},{count},{repeat},{first},{ft},{lt},{},{},{},{},{}",
                                 usize::from(modular), f.work.gathered_words, l.work.gathered_words,
