@@ -2,7 +2,7 @@
 use sml_core::boolean_causal_compact::{
     CompactReport, EffectTarget, ElasticEffect, InverseIndex, SignedEffect, SourceHit, TemporalAnf,
     TemporalCircuit, TemporalGate, TemporalHessian, TemporalHessianPlan, TemporalHessianWorkspace,
-    TemporalSensitivity,
+    TemporalEngine, TemporalLinearCost, TemporalSensitivity, TemporalStaticPolicy,
 };
 use sml_core::boolean_causal_intervention::{InterventionReport, SourceEffect, StepEffect};
 use std::hint::black_box;
@@ -1047,7 +1047,125 @@ fn work_calibration_panel() {
     }
 }
 
+// Third, previously unused grid. Policy coefficients are frozen on DEV.
+fn static_selection_panel(policy_path: &str) {
+    let raw = std::fs::read_to_string(policy_path).unwrap();
+    let coefficients: Vec<f64> = raw
+        .split_whitespace()
+        .map(|v| v.parse().unwrap())
+        .collect();
+    assert_eq!(coefficients.len(), 16);
+    let policy = TemporalStaticPolicy {
+        bitset: TemporalLinearCost {
+            intercept_ns: coefficients[0],
+            coefficients_ns: coefficients[1..8].try_into().unwrap(),
+        },
+        event: TemporalLinearCost {
+            intercept_ns: coefficients[8],
+            coefficients_ns: coefficients[9..16].try_into().unwrap(),
+        },
+        min_savings_ns: 0.0,
+    };
+    println!("atoms,family,horizon,sources,pattern,codec,window,repeat,first,selected_engine,bitset_ns,event_ns,selected_ns");
+    for n in [5, 10, 20] {
+        for family in 0..3 {
+            let (anf, terms) = formula(n, family);
+            let mut queries: Vec<_> = (0..n).map(|i| vec![i]).collect();
+            queries.extend(pairs(n));
+            for horizon in [24, 80] {
+                for sources in [1, 8] {
+                    for pattern in 0..3 {
+                        let report = fixture(horizon, sources, pattern);
+                        for (codec, encoded) in [
+                            (1, CompactReport::encode(&report).unwrap()),
+                            (2, CompactReport::encode_adaptive(&report).unwrap()),
+                        ] {
+                            let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+                            for (window, lo, hi) in
+                                [(0, 1, horizon - 3), (1, horizon - 6, horizon - 3)]
+                            {
+                                let bitset = || {
+                                    (
+                                        index.temporal_sensitivities(&anf, lo, hi).unwrap(),
+                                        index.temporal_hessians(&anf, lo, hi).unwrap(),
+                                    )
+                                };
+                                let event = || {
+                                    let result = index
+                                        .temporal_differentials_pair_transitions(&anf, lo, hi)
+                                        .unwrap();
+                                    (result.sensitivities, result.hessians)
+                                };
+                                let select = || {
+                                    index
+                                        .temporal_differentials_static(&anf, lo, hi, &policy)
+                                        .unwrap()
+                                };
+                                let expected = bitset();
+                                assert_eq!(event(), expected);
+                                let mut hits = sensitivity_summaries(n, expected.0.clone());
+                                hits.extend(summaries(n, expected.1.clone()));
+                                assert_eq!(hits, oracle(&report, &anf, &terms, &queries, lo, hi));
+                                let chosen = select().engine;
+                                for (repeat, order) in [
+                                    [0, 1, 2],
+                                    [1, 2, 0],
+                                    [2, 0, 1],
+                                    [0, 2, 1],
+                                    [1, 0, 2],
+                                    [2, 1, 0],
+                                ]
+                                .into_iter()
+                                .enumerate()
+                                {
+                                    let mut ns = [0; 3];
+                                    for arm in order {
+                                        match arm {
+                                            0 => {
+                                                let (t, result) = timed(bitset);
+                                                ns[0] = t;
+                                                assert_eq!(result, expected);
+                                            }
+                                            1 => {
+                                                let (t, result) = timed(event);
+                                                ns[1] = t;
+                                                assert_eq!(result, expected);
+                                            }
+                                            _ => {
+                                                let (t, result) = timed(select);
+                                                ns[2] = t;
+                                                assert_eq!(result.engine, chosen);
+                                                assert_eq!(
+                                                    (
+                                                        result.result.sensitivities,
+                                                        result.result.hessians
+                                                    ),
+                                                    expected
+                                                );
+                                            }
+                                        }
+                                    }
+                                    let engine =
+                                        usize::from(chosen == TemporalEngine::PairTransitions);
+                                    println!(
+                                        "{n},{family},{horizon},{sources},{pattern},{codec},{window},{repeat},{},{engine},{},{},{}",
+                                        order[0], ns[0], ns[1], ns[2]
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--static-selection") {
+        static_selection_panel(&std::env::args().nth(2).expect("policy path"));
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("--work-calibration") {
         work_calibration_panel();
         return;
