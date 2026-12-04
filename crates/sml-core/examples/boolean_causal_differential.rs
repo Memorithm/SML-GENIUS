@@ -537,8 +537,12 @@ fn incremental_panel(count: usize) {
     }
 }
 
-fn gradient_runs_panel() {
-    println!("atoms,horizon,sources,pattern,family,codec,window,repeat,first,dense_ns,compressed_ns,anchors,runs,dense_bytes,compressed_bytes");
+fn gradient_runs_panel(adaptive: bool) {
+    if adaptive {
+        println!("atoms,horizon,sources,pattern,family,codec,window,repeat,first,dense_ns,compressed_ns,adaptive_ns,anchors,runs,dense_bytes,compressed_bytes,adaptive_bytes,dense_sources");
+    } else {
+        println!("atoms,horizon,sources,pattern,family,codec,window,repeat,first,dense_ns,compressed_ns,anchors,runs,dense_bytes,compressed_bytes");
+    }
     for n in [4, 8, 16] {
         for family in 0..3 {
             let (anf, terms) = formula(n, family);
@@ -613,6 +617,55 @@ fn gradient_runs_panel() {
                                     assert_eq!(value, packed);
                                     ns
                                 };
+                                if adaptive {
+                                    use sml_core::boolean_causal_compact::TemporalGradientPayload;
+                                    let adaptive_query = || {
+                                        index.temporal_differentials_adaptive(&anf, lo, hi).unwrap()
+                                    };
+                                    let selected = adaptive_query();
+                                    assert_eq!(selected.hessians, reference.hessians);
+                                    assert_eq!(selected.sensitivities.len(), sources);
+                                    let mut selected_bytes = 0;
+                                    let mut dense_sources = 0;
+                                    for ((s, d), p) in selected.sensitivities.iter().zip(&reference.sensitivities).zip(&packed.sensitivities) {
+                                        assert_eq!((s.source, s.lo), (d.source, d.lo));
+                                        let db = d.signatures.len() * 8;
+                                        let rb = p.runs.len() * std::mem::size_of::<sml_core::boolean_causal_compact::TemporalGradientRun>();
+                                        assert_eq!(s.payload.payload_bytes(), db.min(rb));
+                                        selected_bytes += s.payload.payload_bytes();
+                                        match &s.payload {
+                                            TemporalGradientPayload::Dense(values) => {
+                                                assert_eq!(values, &d.signatures);
+                                                assert!(db <= rb);
+                                                dense_sources += 1;
+                                            }
+                                            TemporalGradientPayload::Runs(values) => {
+                                                assert_eq!(values, &p.runs);
+                                                assert!(rb < db);
+                                            }
+                                        }
+                                    }
+                                    let time_adaptive = || {
+                                        let start = Instant::now();
+                                        let value = black_box(adaptive_query());
+                                        let ns = start.elapsed().as_nanos();
+                                        assert_eq!(value, selected);
+                                        ns
+                                    };
+                                    for repeat in 0..6 {
+                                        let mut times = [0; 3];
+                                        for offset in 0..3 {
+                                            let backend = (repeat + offset) % 3;
+                                            times[backend] = match backend {
+                                                0 => time_dense(),
+                                                1 => time_compressed(),
+                                                _ => time_adaptive(),
+                                            };
+                                        }
+                                        println!("{n},{horizon},{sources},{pattern},{family},{codec},{window},{repeat},{},{},{},{},{anchors},{runs},{dense_bytes},{compressed_bytes},{selected_bytes},{dense_sources}", repeat % 3, times[0], times[1], times[2]);
+                                    }
+                                    continue;
+                                }
                                 for repeat in 0..6 {
                                     let (a, b) = if repeat % 2 == 0 {
                                         (time_dense(), time_compressed())
@@ -632,8 +685,12 @@ fn gradient_runs_panel() {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--adaptive-gradient") {
+        gradient_runs_panel(true);
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("--gradient-runs") {
-        gradient_runs_panel();
+        gradient_runs_panel(false);
         return;
     }
     if std::env::args().nth(1).as_deref() == Some("--pair-transitions") {
