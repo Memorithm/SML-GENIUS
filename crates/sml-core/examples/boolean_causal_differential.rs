@@ -805,7 +805,88 @@ fn algebraic_profile_panel() {
     }
 }
 
+fn temporal_profile_panel() {
+    println!("atoms,family,horizon,sources,pattern,codec,window,source,anchors,intervals,flips,max_flips,visits,affected,factors,pairs,profile_ns");
+    for n in [4, 8, 16] {
+        for family in 0..3 {
+            let (anf, terms) = formula(n, family);
+            let support = anf.support();
+            for horizon in [16, 128] {
+                for sources in [1, 8] {
+                    for pattern in 0..3 {
+                        let report = fixture(horizon, sources, pattern);
+                        for (codec, encoded) in [
+                            (1, CompactReport::encode(&report).unwrap()),
+                            (2, CompactReport::encode_adaptive(&report).unwrap()),
+                        ] {
+                            let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+                            for (window, lo, hi) in
+                                [(0, 1, horizon - 3), (1, horizon - 6, horizon - 3)]
+                            {
+                                let start = Instant::now();
+                                let profiles = black_box(index.temporal_dynamics_profiles(&anf, lo, hi).unwrap());
+                                let ns = start.elapsed().as_nanos();
+                                assert_eq!(profiles.len(), sources);
+                                for (source, p) in profiles.iter().enumerate() {
+                                    let effect = report.effects.iter().find(|e| e.source == source).unwrap();
+                                    let assignments: Vec<_> = (lo..=hi).map(|depth| {
+                                        anf.atoms().iter().enumerate().fold(0_u64, |bits, (i, atom)| {
+                                            let present = (atom.min_lag..=atom.max_lag).any(|lag| {
+                                                let step = &effect.steps[depth + lag - 1];
+                                                match atom.target {
+                                                    EffectTarget::Coordinate(c) => step.changed.contains(&c),
+                                                    EffectTarget::Readout => step.readout_changed,
+                                                }
+                                            });
+                                            bits | (u64::from(present) << i)
+                                        }) & support
+                                    }).collect();
+                                    assert_eq!((p.source, p.lo, p.anchors, p.support, p.initial_assignment), (source, lo, assignments.len(), support, assignments[0]));
+                                    let mut intervals = 1;
+                                    let mut flips = 0;
+                                    let mut max_flips = 0;
+                                    let mut visits = 0;
+                                    let mut affected = 0;
+                                    let mut factors = 0;
+                                    let mut pairs = 0;
+                                    for w in assignments.windows(2) {
+                                        let delta = w[0] ^ w[1];
+                                        let count = delta.count_ones() as usize;
+                                        intervals += usize::from(delta != 0);
+                                        flips += count;
+                                        max_flips = max_flips.max(count);
+                                        for &term in &terms {
+                                            visits += (term & delta).count_ones() as usize;
+                                            if term & delta != 0 {
+                                                affected += 1;
+                                                let degree = term.count_ones() as usize;
+                                                factors += degree;
+                                                pairs += degree * degree.saturating_sub(1) / 2;
+                                            }
+                                        }
+                                    }
+                                    assert_eq!((p.intervals, p.atom_flips, p.max_simultaneous_flips, p.incident_term_visits, p.affected_terms, p.affected_factors, p.affected_pairs), (intervals, flips, max_flips, visits, affected, factors, pairs));
+                                    for i in 0..n {
+                                        let bit = 1_u64 << i;
+                                        assert_eq!(p.per_atom_active_anchors[i], assignments.iter().filter(|&&a| a & bit != 0).count());
+                                        assert_eq!(p.per_atom_flips[i], assignments.windows(2).filter(|w| (w[0] ^ w[1]) & bit != 0).count());
+                                    }
+                                    println!("{n},{family},{horizon},{sources},{pattern},{codec},{window},{source},{},{intervals},{flips},{max_flips},{visits},{affected},{factors},{pairs},{ns}", p.anchors);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--temporal-profile") {
+        temporal_profile_panel();
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("--algebraic-profile") {
         algebraic_profile_panel();
         return;
