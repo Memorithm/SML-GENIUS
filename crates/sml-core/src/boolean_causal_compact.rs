@@ -8621,7 +8621,10 @@ mod tests {
             let words = DEPTH_WORDS as u64;
             assert_eq!(
                 work.cost_features(bytes as usize),
-                ([1, bytes, 10, 4 * words, 0, 0, 0], [1, bytes, 10, 1, 2, 0, 0, 0, 1, 4])
+                (
+                    [1, bytes, 10, 4 * words, 0, 0, 0],
+                    [1, bytes, 10, 1, 2, 0, 0, 0, 1, 4]
+                )
             );
             let mut policy = TemporalDispatchPolicy {
                 bitset: TemporalLinearCost {
