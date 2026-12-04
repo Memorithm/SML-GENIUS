@@ -4,6 +4,7 @@ use crate::boolean_causal_intervention::{
 };
 
 const MAGIC: &[u8; 4] = b"BCD1";
+const ADAPTIVE_MAGIC: &[u8; 4] = b"BCD2";
 const HEADER: usize = 10;
 const MAX_BYTES: usize = HEADER + MAX_STATE_BITS * (1 + MAX_HORIZON * 35);
 
@@ -69,6 +70,171 @@ fn valid_coordinates(changed: &[usize], width: usize) -> bool {
     changed.iter().all(|&i| i < width) && changed.windows(2).all(|p| p[0] < p[1])
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CoordinateSummary {
+    pub coordinate: usize,
+    pub changed_steps: usize,
+    pub first_depth: usize,
+    pub last_depth: usize,
+}
+
+/// Exact effects in an inclusive depth window. An empty step is not
+/// proof of permanent extinction or of cancellation between paths.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceSummary {
+    pub source: usize,
+    pub first_depth: usize,
+    pub last_depth: usize,
+    pub state_changed_steps: usize,
+    pub readout_changed_steps: usize,
+    pub first_effect_depth: Option<usize>,
+    pub last_effect_depth: Option<usize>,
+    pub max_changed_coordinates: usize,
+    pub coordinates: Vec<CoordinateSummary>,
+}
+
+#[derive(Clone, Copy)]
+struct ReportHeader {
+    width: usize,
+    horizon: usize,
+    count: usize,
+    gate_evaluations: u64,
+    adaptive: bool,
+}
+
+enum RunPayload<'a> {
+    Sparse(&'a [u8]),
+    Bitmap(&'a [u8]),
+}
+
+struct RunView<'a> {
+    source: usize,
+    depth: usize,
+    len: usize,
+    readout_changed: bool,
+    payload: RunPayload<'a>,
+}
+
+impl RunView<'_> {
+    fn coordinates(&self, mut visit: impl FnMut(usize)) {
+        match self.payload {
+            RunPayload::Sparse(indices) => {
+                for &i in indices {
+                    visit(usize::from(i));
+                }
+            }
+            RunPayload::Bitmap(bitmap) => {
+                for (j, &word) in bitmap.iter().enumerate() {
+                    let mut bits = word;
+                    while bits != 0 {
+                        visit(j * 8 + bits.trailing_zeros() as usize);
+                        bits &= bits - 1;
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn read_header(bytes: &[u8]) -> Result<(Reader<'_>, ReportHeader), CompactError> {
+    if bytes.len() > MAX_BYTES {
+        return Err(CompactError::Encoding);
+    }
+    let mut r = Reader { bytes, at: 0 };
+    let magic = r.take(4)?;
+    let adaptive = magic == ADAPTIVE_MAGIC;
+    if !adaptive && magic != MAGIC {
+        return Err(CompactError::Encoding);
+    }
+    let width = r.u16()?;
+    let horizon = r.u16()?;
+    let count = r.u16()?;
+    let gate_evaluations = logical_cost(width, horizon, count)?;
+    Ok((
+        r,
+        ReportHeader {
+            width,
+            horizon,
+            count,
+            gate_evaluations,
+            adaptive,
+        },
+    ))
+}
+
+// One parser for full reconstruction and selective analysis. No run
+// expansion or allocation occurs here; the visitor receives borrowed payloads.
+fn walk_runs(
+    mut r: Reader<'_>,
+    header: ReportHeader,
+    mut visit: impl FnMut(RunView<'_>),
+) -> Result<(), CompactError> {
+    let bitmap_len = header.width.div_ceil(8);
+    let mut seen = [false; MAX_STATE_BITS];
+    for _ in 0..header.count {
+        let source = usize::from(r.byte()?);
+        if source >= header.width || seen[source] {
+            return Err(CompactError::Source);
+        }
+        seen[source] = true;
+        let mut steps = 0;
+        while steps < header.horizon {
+            let (len, tag) = if header.adaptive {
+                let tag = r.byte()?;
+                if tag > 7 {
+                    return Err(CompactError::Encoding);
+                }
+                if tag & 4 != 0 {
+                    let len = r.u16()?;
+                    if len < 2 {
+                        return Err(CompactError::Encoding);
+                    }
+                    (len, tag & 3)
+                } else {
+                    (1, tag)
+                }
+            } else {
+                (r.u16()?, r.byte()?)
+            };
+            if len == 0 || len > header.horizon - steps {
+                return Err(CompactError::Encoding);
+            }
+            let payload = match tag {
+                0 | 1 => {
+                    let n = usize::from(r.byte()?);
+                    let indices = r.take(n)?;
+                    if indices.iter().any(|&i| usize::from(i) >= header.width)
+                        || indices.windows(2).any(|p| p[0] >= p[1])
+                    {
+                        return Err(CompactError::Step);
+                    }
+                    RunPayload::Sparse(indices)
+                }
+                2 | 3 => {
+                    let bitmap = r.take(bitmap_len)?;
+                    if header.width % 8 != 0 && bitmap[bitmap_len - 1] >> (header.width % 8) != 0 {
+                        return Err(CompactError::Encoding);
+                    }
+                    RunPayload::Bitmap(bitmap)
+                }
+                _ => return Err(CompactError::Encoding),
+            };
+            visit(RunView {
+                source,
+                depth: steps + 1,
+                len,
+                readout_changed: tag & 1 != 0,
+                payload,
+            });
+            steps += len;
+        }
+    }
+    if r.at != r.bytes.len() {
+        return Err(CompactError::Encoding);
+    }
+    Ok(())
+}
+
 impl CompactReport {
     /// Encode exact ordered reports, rejecting malformed or over-budget data.
     pub fn encode(report: &InterventionReport) -> Result<Self, CompactError> {
@@ -128,6 +294,64 @@ impl CompactReport {
         Ok(Self { bytes })
     }
 
+    /// BCD2 elides the run length for isolated steps. Repeated runs
+    /// retain the same cost as BCD1. Legacy encoding remains available.
+    pub fn encode_adaptive(report: &InterventionReport) -> Result<Self, CompactError> {
+        Self::encode(report)?.into_adaptive()
+    }
+
+    /// Convert trusted compact output without expanding the full report.
+    /// This temporarily retains both encoded byte vectors.
+    pub fn into_adaptive(self) -> Result<Self, CompactError> {
+        if self.bytes.starts_with(ADAPTIVE_MAGIC) {
+            return Ok(self);
+        }
+        let mut r = Reader {
+            bytes: &self.bytes,
+            at: 0,
+        };
+        if r.take(4)? != MAGIC {
+            return Err(CompactError::Encoding);
+        }
+        let width = r.u16()?;
+        let horizon = r.u16()?;
+        let count = r.u16()?;
+        logical_cost(width, horizon, count)?;
+        let mut bytes = ADAPTIVE_MAGIC.to_vec();
+        put_u16(&mut bytes, width);
+        put_u16(&mut bytes, horizon);
+        put_u16(&mut bytes, count);
+        for _ in 0..count {
+            bytes.push(r.byte()?);
+            let mut steps = 0;
+            while steps < horizon {
+                let run = r.u16()?;
+                let tag = r.byte()?;
+                if run == 0 || run > horizon - steps || tag > 3 {
+                    return Err(CompactError::Encoding);
+                }
+                if run == 1 {
+                    bytes.push(tag);
+                } else {
+                    bytes.push(tag | 4);
+                    put_u16(&mut bytes, run);
+                }
+                if tag & 2 == 0 {
+                    let n = r.byte()?;
+                    bytes.push(n);
+                    bytes.extend_from_slice(r.take(usize::from(n))?);
+                } else {
+                    bytes.extend_from_slice(r.take(width.div_ceil(8))?);
+                }
+                steps += run;
+            }
+        }
+        if r.at != self.bytes.len() {
+            return Err(CompactError::Encoding);
+        }
+        Ok(Self { bytes })
+    }
+
     pub fn as_bytes(&self) -> &[u8] {
         &self.bytes
     }
@@ -144,71 +368,121 @@ impl CompactReport {
     /// Bounded decoding of external data. This validates structure and
     /// logical cost, not the truth of an intervention claim.
     pub fn decode_bytes(bytes: &[u8]) -> Result<InterventionReport, CompactError> {
-        if bytes.len() > MAX_BYTES {
-            return Err(CompactError::Encoding);
-        }
-        let mut r = Reader { bytes, at: 0 };
-        if r.take(4)? != MAGIC {
-            return Err(CompactError::Encoding);
-        }
-        let width = r.u16()?;
-        let horizon = r.u16()?;
-        let count = r.u16()?;
-        let gate_evaluations = logical_cost(width, horizon, count)?;
-        let bitmap_len = width.div_ceil(8);
-        let mut seen = [false; MAX_STATE_BITS];
-        let mut effects = Vec::with_capacity(count);
-        for _ in 0..count {
-            let source = usize::from(r.byte()?);
-            if source >= width || seen[source] {
-                return Err(CompactError::Source);
+        let (reader, header) = read_header(bytes)?;
+        let mut effects = Vec::with_capacity(header.count);
+        walk_runs(reader, header, |run| {
+            if run.depth == 1 {
+                effects.push(SourceEffect {
+                    source: run.source,
+                    steps: Vec::with_capacity(header.horizon),
+                });
             }
-            seen[source] = true;
-            let mut steps = Vec::with_capacity(horizon);
-            while steps.len() < horizon {
-                let run = r.u16()?;
-                if run == 0 || run > horizon - steps.len() {
-                    return Err(CompactError::Encoding);
-                }
-                let tag = r.byte()?;
-                let changed: Vec<usize> = match tag {
-                    0 | 1 => {
-                        let n = usize::from(r.byte()?);
-                        r.take(n)?.iter().map(|&i| usize::from(i)).collect()
-                    }
-                    2 | 3 => {
-                        let bitmap = r.take(bitmap_len)?;
-                        if width % 8 != 0 && bitmap[bitmap_len - 1] >> (width % 8) != 0 {
-                            return Err(CompactError::Encoding);
-                        }
-                        (0..width)
-                            .filter(|&i| bitmap[i / 8] & (1 << (i % 8)) != 0)
-                            .collect()
-                    }
-                    _ => return Err(CompactError::Encoding),
-                };
-                if !valid_coordinates(&changed, width) {
-                    return Err(CompactError::Step);
-                }
-                for _ in 0..run {
-                    steps.push(StepEffect {
-                        depth: steps.len() + 1,
-                        changed: changed.clone(),
-                        readout_changed: tag & 1 != 0,
-                    });
-                }
+            let mut changed = Vec::new();
+            run.coordinates(|i| changed.push(i));
+            let steps = &mut effects.last_mut().expect("source began").steps;
+            for depth in run.depth..run.depth + run.len {
+                steps.push(StepEffect {
+                    depth,
+                    changed: changed.clone(),
+                    readout_changed: run.readout_changed,
+                });
             }
-            effects.push(SourceEffect { source, steps });
-        }
-        if r.at != bytes.len() {
-            return Err(CompactError::Encoding);
-        }
+        })?;
         Ok(InterventionReport {
-            width,
-            horizon,
-            gate_evaluations,
+            width: header.width,
+            horizon: header.horizon,
+            gate_evaluations: header.gate_evaluations,
             effects,
         })
+    }
+
+    /// Summarize one source in an inclusive, one-based depth interval.
+    pub fn summarize_source(
+        &self,
+        source: usize,
+        first_depth: usize,
+        last_depth: usize,
+    ) -> Result<SourceSummary, CompactError> {
+        Self::summarize_bytes(&self.bytes, source, first_depth, last_depth)
+    }
+
+    /// Scan and validate the ENTIRE encoded report, including unselected
+    /// sources and the suffix. Return no partial summary on invalid data.
+    /// Memory is bounded by the coordinate width, not the horizon or
+    /// source count; repeated runs contribute via interval arithmetic.
+    pub fn summarize_bytes(
+        bytes: &[u8],
+        source: usize,
+        first_depth: usize,
+        last_depth: usize,
+    ) -> Result<SourceSummary, CompactError> {
+        let (reader, header) = read_header(bytes)?;
+        if source >= header.width {
+            return Err(CompactError::Source);
+        }
+        if first_depth == 0 || first_depth > last_depth || last_depth > header.horizon {
+            return Err(CompactError::Step);
+        }
+        let mut found = false;
+        let mut counts = [0_usize; MAX_STATE_BITS];
+        let mut first = [0_usize; MAX_STATE_BITS];
+        let mut last = [0_usize; MAX_STATE_BITS];
+        let mut summary = SourceSummary {
+            source,
+            first_depth,
+            last_depth,
+            state_changed_steps: 0,
+            readout_changed_steps: 0,
+            first_effect_depth: None,
+            last_effect_depth: None,
+            max_changed_coordinates: 0,
+            coordinates: Vec::new(),
+        };
+        walk_runs(reader, header, |run| {
+            if run.source != source {
+                return;
+            }
+            found = true;
+            let lo = first_depth.max(run.depth);
+            let hi = last_depth.min(run.depth + run.len - 1);
+            if lo > hi {
+                return;
+            }
+            let overlap = hi - lo + 1;
+            let mut changed = 0;
+            run.coordinates(|i| {
+                changed += 1;
+                counts[i] += overlap;
+                if first[i] == 0 {
+                    first[i] = lo;
+                }
+                last[i] = hi;
+            });
+            if changed != 0 {
+                summary.state_changed_steps += overlap;
+            }
+            if run.readout_changed {
+                summary.readout_changed_steps += overlap;
+            }
+            if changed != 0 || run.readout_changed {
+                summary.first_effect_depth.get_or_insert(lo);
+                summary.last_effect_depth = Some(hi);
+            }
+            summary.max_changed_coordinates = summary.max_changed_coordinates.max(changed);
+        })?;
+        if !found {
+            return Err(CompactError::Source);
+        }
+        summary.coordinates = (0..header.width)
+            .filter(|&i| counts[i] != 0)
+            .map(|i| CoordinateSummary {
+                coordinate: i,
+                changed_steps: counts[i],
+                first_depth: first[i],
+                last_depth: last[i],
+            })
+            .collect();
+        Ok(summary)
     }
 }
 
@@ -423,6 +697,154 @@ mod tests {
         invalid = original;
         invalid.gate_evaluations += 1;
         assert_eq!(CompactReport::encode(&invalid), Err(CompactError::Budget));
+    }
+
+    #[test]
+    fn adaptive_never_exceeds_legacy_or_declared_raw_size() {
+        for width in [1, 7, 8, 9, 63, 64, 65, 255, 256] {
+            for horizon in [1, 2, 17, 128] {
+                for pattern in 0..4 {
+                    let mut original = report(width, horizon, vec![]);
+                    for step in &mut original.effects[0].steps {
+                        step.changed = match pattern {
+                            0 => vec![],
+                            1 => vec![step.depth % width],
+                            2 => (0..width).filter(|i| (i + step.depth) % 3 != 0).collect(),
+                            _ => vec![width - 1],
+                        };
+                        step.readout_changed = pattern == 1 && step.depth % 2 == 0;
+                    }
+                    let legacy = CompactReport::encode(&original).unwrap();
+                    let adaptive = CompactReport::encode_adaptive(&original).unwrap();
+                    let raw = 11
+                        + original.effects[0]
+                            .steps
+                            .iter()
+                            .map(|s| 3 + s.changed.len())
+                            .sum::<usize>();
+                    assert!(adaptive.as_bytes().len() <= raw);
+                    assert!(adaptive.as_bytes().len() <= legacy.as_bytes().len());
+                    assert_eq!(adaptive.decode().unwrap(), original);
+                    assert_eq!(legacy.decode().unwrap(), original);
+                    assert_eq!(legacy.into_adaptive().unwrap(), adaptive);
+                    assert_eq!(adaptive.clone().into_adaptive().unwrap(), adaptive);
+                    for end in [0, 4, 9, adaptive.as_bytes().len() - 1] {
+                        assert!(CompactReport::decode_bytes(&adaptive.as_bytes()[..end]).is_err());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn adaptive_rejects_bad_tags_and_nonpositive_or_single_runs() {
+        let compact = CompactReport::encode_adaptive(&report(9, 2, vec![1])).unwrap();
+        let mut bytes = compact.as_bytes().to_vec();
+        bytes[11] = 8;
+        assert_eq!(
+            CompactReport::decode_bytes(&bytes),
+            Err(CompactError::Encoding)
+        );
+        for count in [0, 1, 3] {
+            let mut bytes = compact.as_bytes().to_vec();
+            bytes[12] = count;
+            assert_eq!(
+                CompactReport::decode_bytes(&bytes),
+                Err(CompactError::Encoding)
+            );
+        }
+    }
+
+    #[test]
+    fn selective_summary_matches_full_report_in_both_formats() {
+        for width in [1, 7, 8, 9, 64, 65, 256] {
+            let mut original = report(width, 12, vec![width - 1]);
+            for step in &mut original.effects[0].steps {
+                step.changed = match step.depth {
+                    1..=4 => vec![width - 1],
+                    5..=8 => (0..width).collect(),
+                    _ => vec![],
+                };
+                step.readout_changed = step.depth <= 2 || step.depth == 9;
+            }
+            for encoded in [
+                CompactReport::encode(&original).unwrap(),
+                CompactReport::encode_adaptive(&original).unwrap(),
+            ] {
+                for lo in 1..=12 {
+                    for hi in lo..=12 {
+                        let s = encoded.summarize_source(width - 1, lo, hi).unwrap();
+                        let selected = &original.effects[0].steps[lo - 1..hi];
+                        assert_eq!(
+                            s.state_changed_steps,
+                            selected.iter().filter(|x| !x.changed.is_empty()).count()
+                        );
+                        assert_eq!(
+                            s.readout_changed_steps,
+                            selected.iter().filter(|x| x.readout_changed).count()
+                        );
+                        assert_eq!(
+                            s.max_changed_coordinates,
+                            selected.iter().map(|x| x.changed.len()).max().unwrap()
+                        );
+                        let effect = |x: &&StepEffect| !x.changed.is_empty() || x.readout_changed;
+                        assert_eq!(
+                            s.first_effect_depth,
+                            selected.iter().find(effect).map(|x| x.depth)
+                        );
+                        assert_eq!(
+                            s.last_effect_depth,
+                            selected.iter().rev().find(effect).map(|x| x.depth)
+                        );
+                        for i in 0..width {
+                            let hits: Vec<_> =
+                                selected.iter().filter(|x| x.changed.contains(&i)).collect();
+                            let actual = s.coordinates.iter().find(|x| x.coordinate == i);
+                            if hits.is_empty() {
+                                assert!(actual.is_none());
+                            } else {
+                                assert_eq!(
+                                    actual,
+                                    Some(&CoordinateSummary {
+                                        coordinate: i,
+                                        changed_steps: hits.len(),
+                                        first_depth: hits[0].depth,
+                                        last_depth: hits.last().unwrap().depth,
+                                    })
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn selective_scan_rejects_malformed_unselected_suffix() {
+        let mut original = report(9, 2, vec![8]);
+        original.effects.push(SourceEffect {
+            source: 0,
+            steps: original.effects[0].steps.clone(),
+        });
+        original.gate_evaluations = 60;
+        for encoded in [
+            CompactReport::encode(&original).unwrap(),
+            CompactReport::encode_adaptive(&original).unwrap(),
+        ] {
+            assert!(encoded.summarize_source(8, 1, 2).is_ok());
+            assert_eq!(encoded.summarize_source(1, 1, 2), Err(CompactError::Source));
+            assert_eq!(encoded.summarize_source(8, 0, 2), Err(CompactError::Step));
+            let mut bytes = encoded.as_bytes().to_vec();
+            bytes.pop();
+            assert!(CompactReport::summarize_bytes(&bytes, 8, 1, 2).is_err());
+            let mut bytes = encoded.as_bytes().to_vec();
+            bytes.push(0);
+            assert_eq!(
+                CompactReport::summarize_bytes(&bytes, 8, 1, 2),
+                Err(CompactError::Encoding)
+            );
+        }
     }
 
     #[test]

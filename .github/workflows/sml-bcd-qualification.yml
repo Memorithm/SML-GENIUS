@@ -18,6 +18,8 @@ on:
       - 'crates/sml-core/examples/boolean_causal_frozen.rs'
       - 'crates/sml-core/examples/boolean_causal_compact.rs'
       - 'crates/sml-core/examples/boolean_causal_streaming.rs'
+      - 'crates/sml-core/examples/boolean_causal_adaptive.rs'
+      - 'crates/sml-core/examples/boolean_causal_selective.rs'
       - '.github/workflows/sml-bcd-qualification.yml'
 
 permissions:
