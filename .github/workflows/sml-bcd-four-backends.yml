@@ -6,6 +6,7 @@ on:
       - 'research/sml-bcd-*'
     paths:
       - 'crates/sml-core/examples/boolean_causal_four_backends.rs'
+      - 'crates/sml-core/examples/boolean_causal_multiregime.rs'
       - 'crates/sml-core/src/boolean_causal_*.rs'
       - '.github/workflows/sml-bcd-four-backends.yml'
 permissions:
@@ -82,6 +83,7 @@ jobs:
           print("BCD17_CASES", len(cases), "WINNERS", dict(wins))
           PY
           cat "$out/resources.txt"
+          cargo run --locked --release -p sml-core --example boolean_causal_multiregime -- "$out/panel.csv" | tee "$out/transfer.csv"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: success()
         with:
