@@ -1764,7 +1764,20 @@ impl SourceIndex<'_> {
         window: (usize, usize),
         masks: &mut [[u64; DEPTH_WORDS]],
     ) -> Result<(), CompactError> {
-        let support = targets.support;
+        self.positive_atom_masks_routed(source, anf, targets.support, window, masks, |run| {
+            targets.matching(run, anf)
+        })
+    }
+
+    fn positive_atom_masks_routed(
+        &self,
+        source: usize,
+        anf: &TemporalAnf,
+        support: u64,
+        window: (usize, usize),
+        masks: &mut [[u64; DEPTH_WORDS]],
+        mut route: impl FnMut(&RunView<'_>) -> u64,
+    ) -> Result<(), CompactError> {
         if support == 0 {
             return Ok(());
         }
@@ -1781,7 +1794,7 @@ impl SourceIndex<'_> {
         let mut reader = Reader { bytes, at: 0 };
         walk_window(&mut reader, self.header, source, 1, last, |run| {
             let run_end = run.depth + run.len - 1;
-            let mut active = targets.matching(&run, anf);
+            let mut active = route(&run);
             while active != 0 {
                 let i = active.trailing_zeros() as usize;
                 active &= active - 1;
@@ -6137,6 +6150,190 @@ mod tests {
                                             distinct.len(),
                                             coordinates.len()
                                         );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // The chosen IDs are supplied by the BCD54 DEV-only audit.
+    // These fixtures are a third, report-level panel, not calibration data.
+    #[test]
+    #[ignore = "release-mode complete temporal extraction comparison"]
+    fn bcd55_report_routing_holdout() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        let selected = ["BCD54_SPARSE", "BCD54_BITMAP"].map(|name| {
+            let value: usize = std::env::var(name).unwrap().parse().unwrap();
+            assert!(value < 6);
+            value
+        });
+        println!("BCD55_HEADER width,atoms,sharing,pattern,horizon,sources,codec,window,repeat,first,baseline_ns,selected_ns");
+        for width in [24_usize, 96, 193] {
+            for n in [7, 23, 47] {
+                for sharing in [1, 4] {
+                    let gates: Vec<_> = (0..n)
+                        .map(|i| {
+                            let target = if i == n - 1 {
+                                EffectTarget::Readout
+                            } else {
+                                EffectTarget::Coordinate((i / sharing * 11 + 7) % width)
+                            };
+                            TemporalGate::Literal(SignedEffect::Present(ElasticEffect {
+                                target,
+                                min_lag: i % 2,
+                                max_lag: i % 2 + i % 5,
+                            }))
+                        })
+                        .collect();
+                    let anf =
+                        TemporalAnf::compile(&TemporalCircuit::compile(&gates).unwrap()).unwrap();
+                    let support = u64::MAX >> (64 - anf.atoms().len());
+                    for pattern in 0..3 {
+                        for horizon in [24, 96] {
+                            for sources in [1, 4] {
+                                let mut original = report(width, horizon, vec![]);
+                                original.effects = (0..sources)
+                                    .map(|source| SourceEffect {
+                                        source,
+                                        steps: (1..=horizon)
+                                            .map(|depth| StepEffect {
+                                                depth,
+                                                changed: (0..width)
+                                                    .filter(|&i| {
+                                                        let phase =
+                                                            (i * 43 + depth * 17 + source * 29)
+                                                                % 101;
+                                                        match pattern {
+                                                            0 => phase < 5,
+                                                            1 => phase < 80,
+                                                            _ => {
+                                                                (i * 43
+                                                                    + (depth / 8) * 17
+                                                                    + source * 29)
+                                                                    % 101
+                                                                    < 40
+                                                            }
+                                                        }
+                                                    })
+                                                    .collect(),
+                                                readout_changed: (depth + source) % 3 == 0,
+                                            })
+                                            .collect(),
+                                    })
+                                    .collect();
+                                original.gate_evaluations =
+                                    (sources as u64 + 1) * horizon as u64 * (width as u64 + 1);
+                                for (codec, encoded) in [
+                                    (1, CompactReport::encode(&original).unwrap()),
+                                    (2, CompactReport::encode_adaptive(&original).unwrap()),
+                                ] {
+                                    let index = SourceIndex::new(encoded.as_bytes()).unwrap();
+                                    for (window, lo, hi) in
+                                        [(0, 1, horizon - 5), (1, horizon - 8, horizon - 5)]
+                                    {
+                                        anf.validate(index.header, lo, hi).unwrap();
+                                        let expected: Vec<Vec<_>> = (0..sources)
+                                            .map(|source| {
+                                                anf.atoms()
+                                                    .iter()
+                                                    .map(|&atom| {
+                                                        index
+                                                            .literal_mask(
+                                                                source,
+                                                                SignedEffect::Present(atom),
+                                                                lo,
+                                                                hi,
+                                                            )
+                                                            .unwrap()
+                                                    })
+                                                    .collect()
+                                            })
+                                            .collect();
+                                        let baseline = || {
+                                            let targets = AtomTargetIndex::new(&anf, support);
+                                            (0..sources)
+                                                .map(|source| {
+                                                    let mut masks =
+                                                        vec![[0; DEPTH_WORDS]; anf.atoms().len()];
+                                                    index
+                                                        .positive_atom_masks(
+                                                            source,
+                                                            &anf,
+                                                            &targets,
+                                                            (lo, hi),
+                                                            &mut masks,
+                                                        )
+                                                        .unwrap();
+                                                    masks
+                                                })
+                                                .collect::<Vec<_>>()
+                                        };
+                                        let candidate = || {
+                                            let targets = AtomTargetIndex::new(&anf, support);
+                                            let distinct: Vec<_> =
+                                                if selected.iter().any(|&id| id == 1 || id >= 3) {
+                                                    (0..width)
+                                                        .filter(|&i| targets.coordinates[i] != 0)
+                                                        .collect()
+                                                } else {
+                                                    Vec::new()
+                                                };
+                                            (0..sources)
+                                                .map(|source| {
+                                                    let mut masks =
+                                                        vec![[0; DEPTH_WORDS]; anf.atoms().len()];
+                                                    index
+                                                        .positive_atom_masks_routed(
+                                                            source,
+                                                            &anf,
+                                                            support,
+                                                            (lo, hi),
+                                                            &mut masks,
+                                                            |run| {
+                                                                let id = match run.payload {
+                                                                    RunPayload::Sparse(_) => {
+                                                                        selected[0]
+                                                                    }
+                                                                    RunPayload::Bitmap(_) => {
+                                                                        selected[1]
+                                                                    }
+                                                                };
+                                                                bcd54_route(
+                                                                    id, &targets, run, &anf,
+                                                                    &distinct,
+                                                                )
+                                                            },
+                                                        )
+                                                        .unwrap();
+                                                    masks
+                                                })
+                                                .collect::<Vec<_>>()
+                                        };
+                                        assert_eq!(baseline(), expected);
+                                        assert_eq!(candidate(), expected);
+                                        for repeat in 0..5 {
+                                            let timed =
+                                                |f: &dyn Fn() -> Vec<Vec<[u64; DEPTH_WORDS]>>| {
+                                                    let start = Instant::now();
+                                                    let result = black_box(f());
+                                                    let elapsed = start.elapsed().as_nanos();
+                                                    assert_eq!(result, expected);
+                                                    elapsed
+                                                };
+                                            let (a, b) = if repeat % 2 == 0 {
+                                                (timed(&baseline), timed(&candidate))
+                                            } else {
+                                                let b = timed(&candidate);
+                                                (timed(&baseline), b)
+                                            };
+                                            println!("BCD55_ROW {width},{n},{sharing},{pattern},{horizon},{sources},{codec},{window},{repeat},{},{a},{b}", repeat % 2);
+                                        }
                                     }
                                 }
                             }
