@@ -1,9 +1,9 @@
 //! BCD-45: matched warm-index differential queries versus shared kernels.
 use sml_core::boolean_causal_compact::{
-    CompactReport, EffectTarget, ElasticEffect, IncrementalDifferential, InverseIndex, SignedEffect,
-    SourceHit, TemporalAnf, TemporalCircuit, TemporalEngine, TemporalGate, TemporalHessian,
-    TemporalHessianPlan, TemporalHessianWorkspace, TemporalLinearCost, TemporalSensitivity,
-    TemporalStaticPolicy,
+    CompactReport, EffectTarget, ElasticEffect, IncrementalDifferential, InverseIndex,
+    SignedEffect, SourceHit, TemporalAnf, TemporalCircuit, TemporalEngine, TemporalGate,
+    TemporalHessian, TemporalHessianPlan, TemporalHessianWorkspace, TemporalLinearCost,
+    TemporalSensitivity, TemporalStaticPolicy,
 };
 use sml_core::boolean_causal_intervention::{InterventionReport, SourceEffect, StepEffect};
 use std::hint::black_box;
