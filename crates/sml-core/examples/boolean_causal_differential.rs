@@ -480,9 +480,8 @@ fn incremental_panel(count: usize) {
                                     output
                                 };
                                 let events = || {
-                                    let result = index
-                                        .temporal_differentials_events(&anf, lo, hi)
-                                        .unwrap();
+                                    let result =
+                                        index.temporal_differentials_events(&anf, lo, hi).unwrap();
                                     let mut output = sensitivity_summaries(n, result.sensitivities);
                                     output.extend(summaries(n, result.hessians));
                                     output
