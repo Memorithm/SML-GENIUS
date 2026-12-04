@@ -92,10 +92,11 @@ struct FullCapture {
 impl Capture for FullCapture {
     fn begin_batch(&mut self, sources: &[usize], horizon: usize) {
         self.batch_start = self.effects.len();
-        self.effects.extend(sources.iter().map(|&source| SourceEffect {
-            source,
-            steps: Vec::with_capacity(horizon),
-        }));
+        self.effects
+            .extend(sources.iter().map(|&source| SourceEffect {
+                source,
+                steps: Vec::with_capacity(horizon),
+            }));
     }
 
     fn begin_step(&mut self, depth: usize) {
@@ -109,11 +110,20 @@ impl Capture for FullCapture {
     }
 
     fn changed(&mut self, lane: usize, target: usize) {
-        self.effects[self.batch_start + lane].steps.last_mut().expect("active step").changed.push(target);
+        self.effects[self.batch_start + lane]
+            .steps
+            .last_mut()
+            .expect("active step")
+            .changed
+            .push(target);
     }
 
     fn readout(&mut self, lane: usize) {
-        self.effects[self.batch_start + lane].steps.last_mut().expect("active step").readout_changed = true;
+        self.effects[self.batch_start + lane]
+            .steps
+            .last_mut()
+            .expect("active step")
+            .readout_changed = true;
     }
 
     fn finish_step(&mut self) {}
@@ -301,9 +311,19 @@ impl FrozenReference<'_, '_> {
         logical_budget: u64,
         workspace: &mut HybridWorkspace,
     ) -> Result<CompactHybridReport, InterventionError> {
-        validate(self.plan.network, &self.states[0], &self.inputs, sources, logical_budget)?;
+        validate(
+            self.plan.network,
+            &self.states[0],
+            &self.inputs,
+            sources,
+            logical_budget,
+        )?;
         let mut report = self.plan.compact_against_reference(
-            &self.inputs, sources, &self.states, &self.outputs, workspace,
+            &self.inputs,
+            sources,
+            &self.states,
+            &self.outputs,
+            workspace,
         );
         report.work.baseline_gate_calls = 0;
         Ok(report)
@@ -583,9 +603,13 @@ impl<'a> PreparedHybrid<'a> {
         outputs: &[bool],
         workspace: &mut HybridWorkspace,
     ) -> CompactHybridReport {
-        let mut capture = StreamingBuilder::new(self.network.state_bits(), inputs.len(), sources.len());
+        let mut capture =
+            StreamingBuilder::new(self.network.state_bits(), inputs.len(), sources.len());
         let work = self.propagate(inputs, sources, baseline, outputs, workspace, &mut capture);
-        CompactHybridReport { logical: capture.finish(), work }
+        CompactHybridReport {
+            logical: capture.finish(),
+            work,
+        }
     }
 
     fn execute_against_reference(
@@ -1348,8 +1372,11 @@ mod tests {
                 .map(|i| gate(vec![i, width], &[false, false, false, true], width + 1))
                 .collect();
             let network = LocalAnfNetwork::new(
-                width, gates, gate(vec![width - 1], &[false, true], width + 1),
-            ).unwrap();
+                width,
+                gates,
+                gate(vec![width - 1], &[false, true], width + 1),
+            )
+            .unwrap();
             let initial = vec![true; width];
             let inputs = [true, true, false, true, false];
             let sources: Vec<_> = (0..width).rev().collect();
@@ -1357,21 +1384,41 @@ mod tests {
                 for policy in [None, FrontierPolicy::unique_weighted(50)] {
                     let plan = PreparedHybrid::with_gather_mode(&network, policy, mode).unwrap();
                     let mut workspace = HybridWorkspace::default();
-                    let full = plan.execute(&initial, &inputs, &sources, MAX_GATE_EVALUATIONS).unwrap();
-                    let direct = plan.execute_compact(
-                        &initial, &inputs, &sources, MAX_GATE_EVALUATIONS, &mut workspace,
-                    ).unwrap();
-                    assert_eq!(direct.logical, CompactReport::encode(&full.logical).unwrap());
+                    let full = plan
+                        .execute(&initial, &inputs, &sources, MAX_GATE_EVALUATIONS)
+                        .unwrap();
+                    let direct = plan
+                        .execute_compact(
+                            &initial,
+                            &inputs,
+                            &sources,
+                            MAX_GATE_EVALUATIONS,
+                            &mut workspace,
+                        )
+                        .unwrap();
+                    assert_eq!(
+                        direct.logical,
+                        CompactReport::encode(&full.logical).unwrap()
+                    );
                     assert_eq!(direct.logical.decode().unwrap(), full.logical);
                     assert_eq!(direct.work, full.work);
-                    assert_eq!(full.logical, intervene(&network, &initial, &inputs, &sources, MAX_GATE_EVALUATIONS).unwrap());
+                    assert_eq!(
+                        full.logical,
+                        intervene(&network, &initial, &inputs, &sources, MAX_GATE_EVALUATIONS)
+                            .unwrap()
+                    );
                     let frozen = plan.freeze_reference(&initial, &inputs).unwrap();
-                    let cached = frozen.execute_compact(&sources, MAX_GATE_EVALUATIONS, &mut workspace).unwrap();
+                    let cached = frozen
+                        .execute_compact(&sources, MAX_GATE_EVALUATIONS, &mut workspace)
+                        .unwrap();
                     assert_eq!(cached.logical, direct.logical);
                     let mut expected = direct.work;
                     expected.baseline_gate_calls = 0;
                     assert_eq!(cached.work, expected);
-                    assert_eq!(frozen.execute_compact(&sources, 0, &mut workspace), Err(InterventionError::Budget));
+                    assert_eq!(
+                        frozen.execute_compact(&sources, 0, &mut workspace),
+                        Err(InterventionError::Budget)
+                    );
                 }
             }
         }
