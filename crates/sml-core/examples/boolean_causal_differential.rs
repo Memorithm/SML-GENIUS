@@ -689,7 +689,83 @@ fn gradient_runs_panel(adaptive: bool) {
     }
 }
 
+fn gradient_consumption_panel() {
+    println!("atoms,horizon,sources,pattern,family,codec,window,repeat,first,expanded_ns,direct_ns,anchors,payload_bytes");
+    for n in [4, 8, 16] {
+        for family in 0..3 {
+            let (anf, terms) = formula(n, family);
+            let queries: Vec<_> = (0..n).map(|i| vec![i]).collect();
+            for horizon in [16, 128] {
+                for sources in [1, 8] {
+                    for pattern in 0..3 {
+                        let report = fixture(horizon, sources, pattern);
+                        for (codec, encoded) in [
+                            (1, CompactReport::encode(&report).unwrap()),
+                            (2, CompactReport::encode_adaptive(&report).unwrap()),
+                        ] {
+                            let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+                            for (window, lo, hi) in
+                                [(0, 1, horizon - 3), (1, horizon - 6, horizon - 3)]
+                            {
+                                use sml_core::boolean_causal_compact::TemporalGradientPayload;
+                                let expected = oracle(&report, &anf, &terms, &queries, lo, hi);
+                                let output = index.temporal_differentials_adaptive(&anf, lo, hi).unwrap();
+                                let profiles = &output.sensitivities;
+                                let payload_bytes: usize = profiles.iter().map(|p| p.payload.payload_bytes()).sum();
+                                let expanded = || {
+                                    let dense = profiles.iter().map(|p| {
+                                        let signatures = match &p.payload {
+                                            TemporalGradientPayload::Dense(v) => v.clone(),
+                                            TemporalGradientPayload::Runs(runs) => runs.iter()
+                                                .flat_map(|r| std::iter::repeat_n(r.signature, r.len))
+                                                .collect(),
+                                        };
+                                        TemporalSensitivity { source: p.source, lo: p.lo, signatures }
+                                    }).collect();
+                                    sensitivity_summaries(n, dense)
+                                };
+                                let direct = || {
+                                    let mut hits = vec![Vec::new(); n];
+                                    for profile in profiles {
+                                        for (atom, hit) in profile.atom_hits(n).unwrap() {
+                                            hits[atom].push(hit);
+                                        }
+                                    }
+                                    hits
+                                };
+                                assert_eq!(expanded(), expected);
+                                assert_eq!(direct(), expected);
+                                let timed = |f: &dyn Fn() -> Results| {
+                                    let start = Instant::now();
+                                    let value = black_box(f());
+                                    let ns = start.elapsed().as_nanos();
+                                    assert_eq!(value, expected);
+                                    ns
+                                };
+                                let anchors = sources * (hi - lo + 1);
+                                for repeat in 0..6 {
+                                    let (a, b) = if repeat % 2 == 0 {
+                                        (timed(&expanded), timed(&direct))
+                                    } else {
+                                        let b = timed(&direct);
+                                        (timed(&expanded), b)
+                                    };
+                                    println!("{n},{horizon},{sources},{pattern},{family},{codec},{window},{repeat},{},{a},{b},{anchors},{payload_bytes}", repeat % 2);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--gradient-consumption") {
+        gradient_consumption_panel();
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("--adaptive-gradient") {
         gradient_runs_panel(true);
         return;
