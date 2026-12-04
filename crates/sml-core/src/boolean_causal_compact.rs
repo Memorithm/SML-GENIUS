@@ -1828,6 +1828,57 @@ fn accumulate_differential_interval(
     }
 }
 
+// Open intervals are closed only when the corresponding Hessian bit
+// turns off, or at the exclusive end of the requested window.
+struct HessianTransitionAccumulator {
+    previous: [u64; MAX_ANF_ATOMS],
+    opened: Vec<usize>,
+}
+
+impl HessianTransitionAccumulator {
+    fn new(n: usize) -> Self {
+        Self {
+            previous: [0; MAX_ANF_ATOMS],
+            opened: vec![0; pair_count(n)],
+        }
+    }
+
+    fn observe(
+        &mut self,
+        rows: &[u64],
+        depth: usize,
+        interactions: &mut [Option<TemporalInteraction>],
+    ) {
+        for (first, &row) in rows.iter().enumerate() {
+            let bit = 1_u64 << first;
+            let upper = row & !(bit | (bit - 1));
+            let mut changed = upper ^ self.previous[first];
+            self.previous[first] = upper;
+            while changed != 0 {
+                let second = changed.trailing_zeros() as usize;
+                let second_bit = 1_u64 << second;
+                changed &= changed - 1;
+                let slot = pair_offset(first, second);
+                if upper & second_bit != 0 {
+                    self.opened[slot] = depth;
+                    interactions[slot].get_or_insert(TemporalInteraction {
+                        first_atom: first,
+                        second_atom: second,
+                        changed_steps: 0,
+                        first_depth: depth,
+                        last_depth: depth,
+                    });
+                } else {
+                    let entry = interactions[slot].as_mut().expect("open interaction");
+                    entry.changed_steps += depth - self.opened[slot];
+                    entry.last_depth = depth - 1;
+                    self.opened[slot] = 0;
+                }
+            }
+        }
+    }
+}
+
 // Propagate valid suffix dates backwards. The nearest feasible successor
 // at or after depth + min_gap is sufficient to decide the bounded edge.
 fn retain_predecessors(
@@ -2313,6 +2364,7 @@ impl SourceIndex<'_> {
         lo: usize,
         hi: usize,
         streamed: bool,
+        changed_pairs_only: bool,
     ) -> Result<TemporalDifferentials, CompactError> {
         anf.validate(self.header, lo, hi)?;
         let sources = (0..self.width())
@@ -2344,19 +2396,25 @@ impl SourceIndex<'_> {
             let mut signatures = Vec::with_capacity(anchors);
             let mut interactions = vec![None; pair_count(n)];
             let mut offset = 0;
+            let mut pair_tracker = changed_pairs_only.then(|| HessianTransitionAccumulator::new(n));
             let mut failure = None;
             let mut consume = |end, delta| {
                 if failure.is_some() {
                     return;
                 }
-                accumulate_differential_interval(
-                    &engine,
-                    &mut signatures,
-                    &mut interactions,
-                    lo,
-                    offset,
-                    end,
-                );
+                if let Some(tracker) = &mut pair_tracker {
+                    signatures.resize(end, engine.gradient());
+                    tracker.observe(engine.hessian_rows(), lo + offset, &mut interactions);
+                } else {
+                    accumulate_differential_interval(
+                        &engine,
+                        &mut signatures,
+                        &mut interactions,
+                        lo,
+                        offset,
+                        end,
+                    );
+                }
                 if end < anchors {
                     failure = engine.update(engine.assignment() ^ delta).err();
                 }
@@ -2372,6 +2430,9 @@ impl SourceIndex<'_> {
             consume(anchors, 0);
             if let Some(error) = failure {
                 return Err(error);
+            }
+            if let Some(tracker) = &mut pair_tracker {
+                tracker.observe(&[0; MAX_ANF_ATOMS][..n], hi + 1, &mut interactions);
             }
             result.sensitivities.push(TemporalSensitivity {
                 source,
@@ -3388,7 +3449,7 @@ impl InverseIndex<'_> {
         hi: usize,
     ) -> Result<TemporalDifferentials, CompactError> {
         self.source
-            .temporal_differentials_events(anf, lo, hi, false)
+            .temporal_differentials_events(anf, lo, hi, false, false)
     }
 
     /// Experimental streaming transition backend. Uses fixed-size local
@@ -3399,7 +3460,20 @@ impl InverseIndex<'_> {
         lo: usize,
         hi: usize,
     ) -> Result<TemporalDifferentials, CompactError> {
-        self.source.temporal_differentials_events(anf, lo, hi, true)
+        self.source
+            .temporal_differentials_events(anf, lo, hi, true, false)
+    }
+
+    /// Experimental streamed backend aggregating only Hessian pair transitions.
+    /// Exact summaries include disjoint activation intervals and final closure.
+    pub fn temporal_differentials_pair_transitions(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<TemporalDifferentials, CompactError> {
+        self.source
+            .temporal_differentials_events(anf, lo, hi, true, true)
     }
 
     /// A zero first derivative does not imply zero mixed derivatives.
@@ -6972,6 +7046,12 @@ mod tests {
                         result
                     );
                     assert_eq!(
+                        index
+                            .temporal_differentials_pair_transitions(&anf, lo, hi)
+                            .unwrap(),
+                        result
+                    );
+                    assert_eq!(
                         result.sensitivities,
                         index.temporal_sensitivities(&anf, lo, hi).unwrap()
                     );
@@ -7092,6 +7172,43 @@ mod tests {
                 assert_eq!(initial_assignment(&masks, support, lo), expected[0]);
             }
         }
+    }
+
+    #[test]
+    fn pair_transition_aggregation_closes_disjoint_high_bit_intervals() {
+        let mut tracker = HessianTransitionAccumulator::new(64);
+        let mut summaries = vec![None; pair_count(64)];
+        let mut rows = [0_u64; 64];
+        rows[0] = 1_u64 << 63;
+        rows[63] = 1;
+        tracker.observe(&rows, 63, &mut summaries);
+        tracker.observe(&rows, 64, &mut summaries);
+        tracker.observe(&[0; 64], 65, &mut summaries);
+        tracker.observe(&rows, 96, &mut summaries);
+        rows[1] = 1_u64 << 63;
+        rows[63] |= 2;
+        tracker.observe(&rows, 98, &mut summaries);
+        tracker.observe(&[0; 64], 101, &mut summaries);
+        assert!(tracker.opened.iter().all(|&depth| depth == 0));
+        assert_eq!(
+            summaries.into_iter().flatten().collect::<Vec<_>>(),
+            vec![
+                TemporalInteraction {
+                    first_atom: 0,
+                    second_atom: 63,
+                    changed_steps: 7,
+                    first_depth: 63,
+                    last_depth: 100,
+                },
+                TemporalInteraction {
+                    first_atom: 1,
+                    second_atom: 63,
+                    changed_steps: 3,
+                    first_depth: 98,
+                    last_depth: 100,
+                },
+            ]
+        );
     }
 
     #[test]

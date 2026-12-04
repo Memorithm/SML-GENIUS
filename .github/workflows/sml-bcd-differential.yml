@@ -401,6 +401,46 @@ jobs:
           print("BCD60_CASES",len(cases),"MATCHED_TRIALS",sum(len(v)//6 for v in cases.values()))
           PY
           cat "$out/streamed-resources.txt"
+      - name: Hessian pair transition aggregation comparison
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/bcd-differential"
+          /usr/bin/time -v -o "$out/pair-transitions-resources.txt" timeout 480s target/release/examples/boolean_causal_differential --pair-transitions > "$out/pair-transitions.csv"
+          python3 - "$out" <<'PY' | tee "$out/pair-transitions-audit.txt"
+          import collections, csv, itertools, statistics, sys
+          from pathlib import Path
+          out=Path(sys.argv[1])
+          fields=("atoms","horizon","sources","pattern","family","codec","window")
+          cases=collections.defaultdict(list)
+          with (out/"pair-transitions.csv").open(newline="") as stream:
+              for row in csv.DictReader(stream):
+                  cases[tuple(int(row[k]) for k in fields)].append(row)
+          assert set(cases)==set(itertools.product((4,8,16),(16,128),(1,8),range(3),range(3),(1,2),range(2)))
+          groups=collections.defaultdict(list)
+          print(",".join(fields)+",interval_fraction,independent_ns,shared_ns,incremental_ns,stable_ns,event_ns,streamed_ns,pair_transition_ns,intervals,anchors")
+          for key,rows in sorted(cases.items()):
+              assert len(rows)==49
+              assert [(int(r["repeat"]),int(r["backend"])) for r in rows]==[(i,(i+j)%7) for i in range(7) for j in range(7)]
+              assert len({tuple(r[k] for k in ("flips","opportunities","intervals","anchors")) for r in rows})==1
+              flips,opportunities,intervals,anchors=(int(rows[0][k]) for k in ("flips","opportunities","intervals","anchors"))
+              assert anchors==key[2]*(key[1]-3 if key[-1]==0 else 4)
+              assert 0<=flips<=opportunities and opportunities>0
+              assert key[2]<=intervals<=anchors
+              assert (intervals==key[2])==(flips==0)
+              assert intervals-key[2]<=flips
+              assert all(int(r["ns"])>0 for r in rows)
+              med=[statistics.median(int(r["ns"]) for r in rows if int(r["backend"])==b) for b in range(7)]
+              fraction=intervals/anchors
+              bucket="stationary" if flips==0 else "compressed" if fraction<=0.5 else "dynamic"
+              groups[(key[0],key[4],bucket)].append((*med,intervals,anchors))
+              print(*key,fraction,*med,intervals,anchors,sep=",")
+          for key,rows in sorted(groups.items()):
+              totals=[sum(r[i] for r in rows) for i in range(9)]
+              print("BCD61_GROUP",*key,"CASES",len(rows),"PAIR_WINS_STREAMED",sum(r[6]<r[5] for r in rows),"PAIR_WINS_SHARED",sum(r[6]<r[1] for r in rows),"INDEPENDENT_RATIO",totals[0]/totals[6],"SHARED_RATIO",totals[1]/totals[6],"STREAMED_RATIO",totals[5]/totals[6],"ANCHORS_PER_INTERVAL",totals[8]/totals[7])
+          print("BCD61_CASES",len(cases),"MATCHED_TRIALS",sum(len(v)//7 for v in cases.values()))
+          PY
+          cat "$out/pair-transitions-resources.txt"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: success()
         with:
