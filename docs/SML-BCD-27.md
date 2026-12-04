@@ -47,3 +47,14 @@ no model throughput claim, no physical target-host dispatch. Next:
 streaming compact assembly directly from intervention effects, with
 exact full-report equivalence and peak-memory qualification on actual
 network trajectories. Cross-project reuse requires independent tests.
+
+## Observed result
+
+Hosted run 47238430490, job 144723386676: 48 controlled cases, 336
+exact roundtrips. Smaller payload in 36 cases; all 12 alternating
+sparse cases expanded relative to declared binary comparator.
+Sum of comparison payload sizes 782724 bytes versus 188364 compact
+bytes. Best single-case ratio 8218/106 = 77.5283. Combined process
+RSS 9780 KiB (includes decoded and original reports). Retained
+capacity estimates are not peak allocation measurements. 60 focused
+tests passed in job 144723386075; rustfmt corrections applied.
