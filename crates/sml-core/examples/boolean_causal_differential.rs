@@ -486,8 +486,22 @@ fn incremental_panel(count: usize) {
                                     output.extend(summaries(n, result.hessians));
                                     output
                                 };
-                                let all_backends: [&dyn Fn() -> Results; 5] =
-                                    [&separate, &shared, &incremental, &stable_intervals, &events];
+                                let streamed_events = || {
+                                    let result = index
+                                        .temporal_differentials_streamed_events(&anf, lo, hi)
+                                        .unwrap();
+                                    let mut output = sensitivity_summaries(n, result.sensitivities);
+                                    output.extend(summaries(n, result.hessians));
+                                    output
+                                };
+                                let all_backends: [&dyn Fn() -> Results; 6] = [
+                                    &separate,
+                                    &shared,
+                                    &incremental,
+                                    &stable_intervals,
+                                    &events,
+                                    &streamed_events,
+                                ];
                                 let backends = &all_backends[..count];
                                 for backend in backends {
                                     assert_eq!(backend(), expected);
@@ -515,6 +529,10 @@ fn incremental_panel(count: usize) {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--streamed-events") {
+        incremental_panel(6);
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("--events") {
         incremental_panel(5);
         return;
