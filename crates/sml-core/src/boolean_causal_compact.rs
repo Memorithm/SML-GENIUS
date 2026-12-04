@@ -1012,10 +1012,18 @@ impl TemporalAnf {
                 }
             }
         }
-        profile.structural_pairs = profile.pair_rows.iter()
-            .map(|row| row.count_ones() as usize).sum::<usize>() / 2;
-        profile.contextual_pairs = profile.contextual_pair_rows.iter()
-            .map(|row| row.count_ones() as usize).sum::<usize>() / 2;
+        profile.structural_pairs = profile
+            .pair_rows
+            .iter()
+            .map(|row| row.count_ones() as usize)
+            .sum::<usize>()
+            / 2;
+        profile.contextual_pairs = profile
+            .contextual_pair_rows
+            .iter()
+            .map(|row| row.count_ones() as usize)
+            .sum::<usize>()
+            / 2;
         profile.constant_only_pairs = profile.structural_pairs - profile.contextual_pairs;
         profile
     }
@@ -7833,12 +7841,18 @@ mod tests {
             assert_eq!(profile.atom_count, anf.atoms().len());
             assert_eq!(profile.support, anf.support());
             assert_eq!(profile.monomial_count, anf.monomials().len());
-            assert_eq!(profile.degree_histogram.iter().sum::<usize>(), profile.monomial_count);
+            assert_eq!(
+                profile.degree_histogram.iter().sum::<usize>(),
+                profile.monomial_count
+            );
             assert_eq!(
                 profile.degree_histogram.iter().rposition(|&n| n != 0),
                 anf.degree().map(|d| d as usize)
             );
-            assert_eq!(profile.factor_occurrences, profile.atom_incidence.iter().sum::<usize>());
+            assert_eq!(
+                profile.factor_occurrences,
+                profile.atom_incidence.iter().sum::<usize>()
+            );
             let mut structural = 0;
             let mut contextual = 0;
             let mut occurrences = 0;
@@ -7846,7 +7860,11 @@ mod tests {
             for i in 0..profile.atom_count {
                 let derivative = anf.derivative(&[i]).unwrap();
                 assert_eq!(profile.atom_incidence[i], derivative.monomials().len());
-                let higher = derivative.monomials().iter().filter(|m| m.count_ones() >= 2).count();
+                let higher = derivative
+                    .monomials()
+                    .iter()
+                    .filter(|m| m.count_ones() >= 2)
+                    .count();
                 assert_eq!(profile.higher_atom_incidence[i], higher);
                 assert_eq!(profile.higher_support & (1_u64 << i) != 0, higher != 0);
                 assert_eq!(profile.pair_rows[i] & (1_u64 << i), 0);
@@ -7861,7 +7879,10 @@ mod tests {
                     higher_occurrences += mixed.monomials().iter().filter(|&&m| m != 0).count();
                     for (left, right) in [(i, j), (j, i)] {
                         assert_eq!(profile.pair_rows[left] & (1_u64 << right) != 0, present);
-                        assert_eq!(profile.contextual_pair_rows[left] & (1_u64 << right) != 0, varies);
+                        assert_eq!(
+                            profile.contextual_pair_rows[left] & (1_u64 << right) != 0,
+                            varies
+                        );
                     }
                 }
             }
