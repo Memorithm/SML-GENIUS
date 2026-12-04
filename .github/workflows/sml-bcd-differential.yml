@@ -683,6 +683,14 @@ jobs:
                       delta=beta[j]-old
                       residual=[e-delta*v for e,v in zip(residual,col)]
               return {"intercept_ns":beta[0]*scale_y,"coefficients_ns":{f:b*scale_y/s for f,b,s in zip(fields,beta[1:],scales)}}
+          static_fields=("sources","report_bytes","anchors","atoms","initial_terms","initial_factors","hessian_pair_words")
+          static_models={t:fit(dev,t,static_fields) for t in features}
+          static_coefficients=[]
+          for t in ("bitset_ns","event_ns"):
+              model=static_models[t]
+              static_coefficients.extend([model["intercept_ns"]]+[model["coefficients_ns"][f] for f in static_fields])
+          (out/"static-selection-policy.txt").write_text(" ".join(map(str,static_coefficients))+"\n")
+          (out/"static-selection-model.json").write_text(json.dumps({"schema":"bcd70/v1","fields":static_fields,"models":static_models,"dev_cases":len(dev),"margin_ns":0},indent=2)+"\n")
           models={t:fit(dev,t,fields) for t,fields in features.items()}
           def predict(row,target):
               model=models[target]
@@ -705,6 +713,41 @@ jobs:
               print("BCD68",label,json.dumps(result[label],sort_keys=True))
           (out/"work-calibration-model.json").write_text(json.dumps({"schema":"bcd68/v1","models":models,"evaluation":result,"dev_cases":len(dev),"holdout_cases":len(holdout),"profile_charged_per_query":True},indent=2)+"\n")
           print("BCD68_CASES",len(cases),"MATCHED_TRIALS",sum(map(len,groups.values())))
+          PY
+      - name: Profile-free selector independent confirmation
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/bcd-differential"
+          timeout 480s target/release/examples/boolean_causal_differential --static-selection "$out/static-selection-policy.txt" > "$out/static-selection.csv"
+          python3 - "$out" <<'PY' | tee "$out/static-selection-audit.txt"
+          import collections, csv, itertools, json, statistics, sys
+          from pathlib import Path
+          out=Path(sys.argv[1])
+          fields=("atoms","family","horizon","sources","pattern","codec","window")
+          groups=collections.defaultdict(list)
+          with (out/"static-selection.csv").open(newline="") as stream:
+              for row in csv.DictReader(stream):
+                  row={k:int(v) for k,v in row.items()}
+                  groups[tuple(row[k] for k in fields)].append(row)
+          assert set(groups)==set(itertools.product((5,10,20),range(3),(24,80),(1,8),range(3),(1,2),range(2)))
+          cases=[]
+          for key,rows in sorted(groups.items()):
+              assert [(r["repeat"],r["first"]) for r in rows]==list(enumerate((0,1,2,0,1,2)))
+              assert len({r["selected_engine"] for r in rows})==1
+              engine=rows[0]["selected_engine"]
+              assert engine in (0,1)
+              ts=("bitset_ns","event_ns","selected_ns")
+              assert all(r[t]>0 for r in rows for t in ts)
+              b,e,s=(statistics.median(r[t] for r in rows) for t in ts)
+              cases.append((b,e,s,engine))
+          total_b=sum(r[0] for r in cases)
+          total_e=sum(r[1] for r in cases)
+          total_s=sum(r[2] for r in cases)
+          regret=sorted(s/min(b,e) for b,e,s,_ in cases)
+          result={"cases":len(cases),"matched_trials":sum(map(len,groups.values())),"bitset_ns":total_b,"event_ns":total_e,"selected_full_ns":total_s,"oracle_ns":sum(min(b,e) for b,e,_,_ in cases),"event_selected":sum(engine for *_,engine in cases),"winner_accuracy":sum((e if engine else b)==min(b,e) for b,e,_,engine in cases)/len(cases),"median_regret":statistics.median(regret),"p95_regret":regret[(95*len(regret)+99)//100-1],"net_vs_bitset":total_b/total_s,"net_vs_event":total_e/total_s,"beats_both_baselines":total_s<min(total_b,total_e)}
+          print("BCD70_CONFIRMATION",json.dumps(result,sort_keys=True))
+          (out/"static-selection-confirmation.json").write_text(json.dumps(result,indent=2)+"\n")
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: success()
