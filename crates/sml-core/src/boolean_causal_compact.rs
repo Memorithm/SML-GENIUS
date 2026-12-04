@@ -6541,7 +6541,10 @@ mod tests {
             for i in [0, 31, 63] {
                 assert_eq!(
                     engine.gradient() & (1_u64 << i) != 0,
-                    anf.derivative(&[i]).unwrap().evaluate_assignment(assignment).unwrap()
+                    anf.derivative(&[i])
+                        .unwrap()
+                        .evaluate_assignment(assignment)
+                        .unwrap()
                 );
                 for j in [0, 31, 63] {
                     if i != j {
@@ -6556,8 +6559,8 @@ mod tests {
                 }
             }
         }
-        let zero = TemporalAnf::compile(&TemporalCircuit::compile(&[Constant(false)]).unwrap())
-            .unwrap();
+        let zero =
+            TemporalAnf::compile(&TemporalCircuit::compile(&[Constant(false)]).unwrap()).unwrap();
         let mut engine = IncrementalDifferential::new(&zero, 0).unwrap();
         assert_eq!(engine.update(0).unwrap(), 0);
         assert_eq!(engine.gradient(), 0);
