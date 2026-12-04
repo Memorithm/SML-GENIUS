@@ -20,11 +20,17 @@ fn fixture(width: usize, horizon: usize, sources: usize, pattern: usize) -> Inte
                             0 if depth > 1 => vec![],
                             0 | 1 => vec![source],
                             2 => vec![(source + depth) % width],
-                            _ => (0..width).filter(|i| (i + depth + source) % 3 != 0).collect(),
+                            _ => (0..width)
+                                .filter(|i| (i + depth + source) % 3 != 0)
+                                .collect(),
                         };
                         StepEffect {
                             depth,
-                            readout_changed: if pattern == 0 { depth == 1 } else { pattern >= 2 && depth % 2 == 0 },
+                            readout_changed: if pattern == 0 {
+                                depth == 1
+                            } else {
+                                pattern >= 2 && depth % 2 == 0
+                            },
                             changed,
                         }
                     })
@@ -37,10 +43,18 @@ fn fixture(width: usize, horizon: usize, sources: usize, pattern: usize) -> Inte
 fn owned_bytes(report: &InterventionReport) -> usize {
     size_of::<InterventionReport>()
         + report.effects.capacity() * size_of::<SourceEffect>()
-        + report.effects.iter().map(|effect| {
-            effect.steps.capacity() * size_of::<StepEffect>()
-                + effect.steps.iter().map(|step| step.changed.capacity() * size_of::<usize>()).sum::<usize>()
-        }).sum::<usize>()
+        + report
+            .effects
+            .iter()
+            .map(|effect| {
+                effect.steps.capacity() * size_of::<StepEffect>()
+                    + effect
+                        .steps
+                        .iter()
+                        .map(|step| step.changed.capacity() * size_of::<usize>())
+                        .sum::<usize>()
+            })
+            .sum::<usize>()
 }
 
 fn main() {
@@ -53,10 +67,19 @@ fn main() {
                     // Explicit comparison format: 10-byte header, one byte per
                     // source, implicit depth, u16 count + readout byte per
                     // step, and one byte per changed coordinate.
-                    let raw = 10 + sources + report.effects.iter().flat_map(|e| &e.steps)
-                        .map(|s| 3 + s.changed.len()).sum::<usize>();
+                    let raw = 10
+                        + sources
+                        + report
+                            .effects
+                            .iter()
+                            .flat_map(|e| &e.steps)
+                            .map(|s| 3 + s.changed.len())
+                            .sum::<usize>();
                     let owned = owned_bytes(&report);
-                    assert_eq!(CompactReport::encode(&report).unwrap().decode().unwrap(), report);
+                    assert_eq!(
+                        CompactReport::encode(&report).unwrap().decode().unwrap(),
+                        report
+                    );
                     for repeat in 0..7 {
                         let start = Instant::now();
                         let compact = black_box(CompactReport::encode(black_box(&report)).unwrap());
