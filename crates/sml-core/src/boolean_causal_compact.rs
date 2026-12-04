@@ -3936,7 +3936,9 @@ mod tests {
             &[Constant(true), Constant(false), Xor(0, 1)],
             &[x, y, And(0, 1), x],
         ];
-        let compile = |gates| TemporalAnf::compile(&TemporalCircuit::compile(gates).unwrap()).unwrap();
+        let compile = |gates: &[TemporalGate]| {
+            TemporalAnf::compile(&TemporalCircuit::compile(gates).unwrap()).unwrap()
+        };
         assert_eq!(compile(inputs[0]).monomials(), &[1, 2, 3]);
         assert!(compile(inputs[1]).monomials().is_empty());
         assert_eq!(compile(inputs[2]).monomials(), &[0]);
