@@ -1,8 +1,8 @@
 //! BCD-45: matched warm-index differential queries versus shared kernels.
 use sml_core::boolean_causal_compact::{
     CompactReport, EffectTarget, ElasticEffect, InverseIndex, SignedEffect, SourceHit, TemporalAnf,
-    TemporalCircuit, TemporalGate, TemporalHessian, TemporalHessianPlan, TemporalHessianWorkspace,
-    TemporalEngine, TemporalLinearCost, TemporalSensitivity, TemporalStaticPolicy,
+    TemporalCircuit, TemporalEngine, TemporalGate, TemporalHessian, TemporalHessianPlan,
+    TemporalHessianWorkspace, TemporalLinearCost, TemporalSensitivity, TemporalStaticPolicy,
 };
 use sml_core::boolean_causal_intervention::{InterventionReport, SourceEffect, StepEffect};
 use std::hint::black_box;
@@ -1050,10 +1050,7 @@ fn work_calibration_panel() {
 // Third, previously unused grid. Policy coefficients are frozen on DEV.
 fn static_selection_panel(policy_path: &str) {
     let raw = std::fs::read_to_string(policy_path).unwrap();
-    let coefficients: Vec<f64> = raw
-        .split_whitespace()
-        .map(|v| v.parse().unwrap())
-        .collect();
+    let coefficients: Vec<f64> = raw.split_whitespace().map(|v| v.parse().unwrap()).collect();
     assert_eq!(coefficients.len(), 16);
     let policy = TemporalStaticPolicy {
         bitset: TemporalLinearCost {
