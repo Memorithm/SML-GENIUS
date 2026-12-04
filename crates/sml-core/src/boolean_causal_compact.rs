@@ -1731,12 +1731,7 @@ struct AssignmentTransitions {
 }
 
 impl AssignmentTransitions {
-    fn from_masks(
-        masks: &[[u64; DEPTH_WORDS]],
-        support: u64,
-        lo: usize,
-        hi: usize,
-    ) -> Self {
+    fn from_masks(masks: &[[u64; DEPTH_WORDS]], support: u64, lo: usize, hi: usize) -> Self {
         let mut initial = 0;
         let mut active = support;
         while active != 0 {
@@ -1799,15 +1794,14 @@ fn accumulate_differential_interval(
         while right != 0 {
             let second = right.trailing_zeros() as usize;
             right &= right - 1;
-            let entry = interactions[pair_offset(first, second)].get_or_insert(
-                TemporalInteraction {
+            let entry =
+                interactions[pair_offset(first, second)].get_or_insert(TemporalInteraction {
                     first_atom: first,
                     second_atom: second,
                     changed_steps: 0,
                     first_depth: depth,
                     last_depth: depth,
-                },
-            );
+                });
             entry.changed_steps += end - offset;
             entry.last_depth = last_depth;
         }
