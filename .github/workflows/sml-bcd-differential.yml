@@ -163,6 +163,393 @@ jobs:
           print("BCD50_CASES",len(cases),"PAIRED_TRIALS",sum(map(len,cases.values())))
           PY
           cat "$out/workspace-resources.txt"
+      - name: Routing calibration and independent holdout audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/bcd-differential"
+          timeout 480s cargo test --locked --release -p sml-core --lib bcd54_routing_calibration_panel -- --ignored --nocapture > "$out/routing-raw.txt"
+          python3 - "$out" <<'PY' | tee "$out/routing-audit.txt"
+          import collections, csv, itertools, statistics, sys
+          from pathlib import Path
+          out=Path(sys.argv[1])
+          cases=collections.defaultdict(list)
+          header="split,width,atoms,sharing,density,codec,repeat,candidate,ns,distinct,observed"
+          with (out/"routing-raw.txt").open() as stream, (out/"routing.csv").open("w") as dest:
+              dest.write(header+"\n")
+              for line in stream:
+                  if line.startswith("BCD54_ROW "):
+                      row=line.removeprefix("BCD54_ROW ").strip()
+                      dest.write(row+"\n")
+                      values=tuple(map(int,row.split(",")))
+                      assert len(values)==11
+                      cases[values[:6]].append(values[6:])
+          expected=set()
+          for split,widths,counts in ((0,(32,64,128,256),(8,16,32,64)),(1,(17,65,129,255),(5,13,29,61))):
+              expected.update(itertools.product((split,),widths,counts,(1,2,4),range(5),range(2)))
+          assert set(cases)==expected
+          medians={}
+          for key,rows in sorted(cases.items()):
+              assert len(rows)==36
+              assert [(r[0],r[1]) for r in rows]==[(repeat,(repeat+offset)%6) for repeat in range(6) for offset in range(6)]
+              assert len({(r[3],r[4]) for r in rows})==1
+              assert all(r[2]>0 and 0<=r[3]<=key[2] and 0<=r[4]<=key[1] for r in rows)
+              medians[key]=[statistics.median(r[2] for r in rows if r[1]==c) for c in range(6)]
+          # Fixed objective: minimum total median time on DEV, separately per codec.
+          # Never tune the candidate, threshold or objective on holdout.
+          for codec in range(2):
+              dev=[v for k,v in medians.items() if k[0]==0 and k[-1]==codec]
+              holdout=[v for k,v in medians.items() if k[0]==1 and k[-1]==codec]
+              selected=min(range(6),key=lambda c:sum(v[c] for v in dev))
+              for label,rows in (("DEV",dev),("HOLDOUT",holdout)):
+                  totals=[sum(v[c] for v in rows) for c in range(6)]
+                  regret=[v[selected]/min(v) for v in rows]
+                  print("BCD54_GROUP",codec,label,"SELECTED",selected,"CASES",len(rows),"BASELINE_RATIO",totals[0]/totals[selected],"WINS",sum(v[selected]<v[0] for v in rows),"MEDIAN_ORACLE_REGRET",statistics.median(regret),"MAX_ORACLE_REGRET",max(regret),"CANDIDATE_TOTALS_NS",totals)
+          print("BCD54_CASES",len(cases),"TIMED_BATCHES",sum(map(len,cases.values())),"CALLS_PER_BATCH",128)
+          PY
+      - name: Report-level routing holdout
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/bcd-differential"
+          export BCD54_SPARSE="$(awk '$1=="BCD54_GROUP" && $2==0 && $3=="DEV" {print $5}' "$out/routing-audit.txt")"
+          export BCD54_BITMAP="$(awk '$1=="BCD54_GROUP" && $2==1 && $3=="DEV" {print $5}' "$out/routing-audit.txt")"
+          [[ "$BCD54_SPARSE" =~ ^[0-5]$ && "$BCD54_BITMAP" =~ ^[0-5]$ ]]
+          timeout 480s cargo test --locked --release -p sml-core --lib bcd55_report_routing_holdout -- --ignored --nocapture > "$out/report-routing-raw.txt"
+          python3 - "$out" <<'PY' | tee "$out/report-routing-audit.txt"
+          import collections, itertools, statistics, sys, os
+          from pathlib import Path
+          out=Path(sys.argv[1])
+          cases=collections.defaultdict(list)
+          with (out/"report-routing-raw.txt").open() as stream, (out/"report-routing.csv").open("w") as dest:
+              dest.write("width,atoms,sharing,pattern,horizon,sources,codec,window,repeat,first,baseline_ns,selected_ns\n")
+              for line in stream:
+                  if line.startswith("BCD55_ROW "):
+                      row=line.removeprefix("BCD55_ROW ").strip()
+                      dest.write(row+"\n")
+                      v=tuple(map(int,row.split(",")))
+                      assert len(v)==12
+                      cases[v[:8]].append(v[8:])
+          assert set(cases)==set(itertools.product((24,96,193),(7,23,47),(1,4),range(3),(24,96),(1,4),(1,2),range(2)))
+          groups=collections.defaultdict(list)
+          for key,rows in sorted(cases.items()):
+              assert len(rows)==5
+              assert [(r[0],r[1]) for r in rows]==[(i,i%2) for i in range(5)]
+              assert all(r[2]>0 and r[3]>0 for r in rows)
+              a,b=(statistics.median(r[i] for r in rows) for i in (2,3))
+              groups[(key[3],key[6])].append((a,b))
+          print("BCD55_SELECTION",os.environ["BCD54_SPARSE"],os.environ["BCD54_BITMAP"])
+          for (pattern,codec),rows in sorted(groups.items()):
+              print("BCD55_GROUP",pattern,codec,"CASES",len(rows),"WINS",sum(a>b for a,b in rows),"SUM_MEDIANS_RATIO",sum(a for a,b in rows)/sum(b for a,b in rows),"WORST_REGRET",max(b/a for a,b in rows))
+          rows=[r for group in groups.values() for r in group]
+          print("BCD55_TOTAL_RATIO",sum(a for a,b in rows)/sum(b for a,b in rows))
+          print("BCD55_CASES",len(cases),"PAIRED_TRIALS",sum(map(len,cases.values())))
+          PY
+      - name: Incremental differential backend comparison
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/bcd-differential"
+          /usr/bin/time -v -o "$out/incremental-resources.txt" timeout 480s target/release/examples/boolean_causal_differential --incremental > "$out/incremental.csv"
+          python3 - "$out" <<'PY' | tee "$out/incremental-audit.txt"
+          import collections, csv, itertools, statistics, sys
+          from pathlib import Path
+          out=Path(sys.argv[1])
+          fields=("atoms","horizon","sources","pattern","family","codec","window")
+          cases=collections.defaultdict(list)
+          with (out/"incremental.csv").open(newline="") as stream:
+              for row in csv.DictReader(stream):
+                  cases[tuple(int(row[k]) for k in fields)].append(row)
+          assert set(cases)==set(itertools.product((4,8,16),(16,128),(1,8),range(3),range(3),(1,2),range(2)))
+          groups=collections.defaultdict(list)
+          print(",".join(fields)+",flip_fraction,independent_ns,shared_ns,incremental_ns")
+          for key,rows in sorted(cases.items()):
+              assert len(rows)==9
+              assert [(int(r["repeat"]),int(r["backend"])) for r in rows]==[(i,(i+j)%3) for i in range(3) for j in range(3)]
+              assert len({(r["flips"],r["opportunities"]) for r in rows})==1
+              flips,opportunities=int(rows[0]["flips"]),int(rows[0]["opportunities"])
+              assert 0<=flips<=opportunities and opportunities>0
+              assert all(int(r["ns"])>0 for r in rows)
+              med=[statistics.median(int(r["ns"]) for r in rows if int(r["backend"])==b) for b in range(3)]
+              fraction=flips/opportunities
+              bucket="stationary" if flips==0 else "low" if fraction<=0.1 else "high"
+              groups[(key[0],key[4],bucket)].append(med)
+              print(*key,fraction,*med,sep=",")
+          for key,rows in sorted(groups.items()):
+              totals=[sum(r[i] for r in rows) for i in range(3)]
+              print("BCD57_GROUP",*key,"CASES",len(rows),"INCREMENTAL_WINS_SHARED",sum(r[2]<r[1] for r in rows),"INDEPENDENT_RATIO",totals[0]/totals[2],"SHARED_RATIO",totals[1]/totals[2])
+          print("BCD57_CASES",len(cases),"MATCHED_TRIALS",sum(len(v)//3 for v in cases.values()))
+          PY
+          cat "$out/incremental-resources.txt"
+      - name: Stable assignment interval differential comparison
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/bcd-differential"
+          /usr/bin/time -v -o "$out/stable-resources.txt" timeout 480s target/release/examples/boolean_causal_differential --stable-intervals > "$out/stable.csv"
+          python3 - "$out" <<'PY' | tee "$out/stable-audit.txt"
+          import collections, csv, itertools, statistics, sys
+          from pathlib import Path
+          out=Path(sys.argv[1])
+          fields=("atoms","horizon","sources","pattern","family","codec","window")
+          cases=collections.defaultdict(list)
+          with (out/"stable.csv").open(newline="") as stream:
+              for row in csv.DictReader(stream):
+                  cases[tuple(int(row[k]) for k in fields)].append(row)
+          assert set(cases)==set(itertools.product((4,8,16),(16,128),(1,8),range(3),range(3),(1,2),range(2)))
+          groups=collections.defaultdict(list)
+          print(",".join(fields)+",interval_fraction,independent_ns,shared_ns,incremental_ns,stable_ns,intervals,anchors")
+          for key,rows in sorted(cases.items()):
+              assert len(rows)==16
+              assert [(int(r["repeat"]),int(r["backend"])) for r in rows]==[(i,(i+j)%4) for i in range(4) for j in range(4)]
+              assert len({tuple(r[k] for k in ("flips","opportunities","intervals","anchors")) for r in rows})==1
+              flips,opportunities,intervals,anchors=(int(rows[0][k]) for k in ("flips","opportunities","intervals","anchors"))
+              assert anchors==key[2]*(key[1]-3 if key[-1]==0 else 4)
+              assert 0<=flips<=opportunities and opportunities>0
+              assert key[2]<=intervals<=anchors
+              assert (intervals==key[2])==(flips==0)
+              assert intervals-key[2]<=flips
+              assert all(int(r["ns"])>0 for r in rows)
+              med=[statistics.median(int(r["ns"]) for r in rows if int(r["backend"])==b) for b in range(4)]
+              fraction=intervals/anchors
+              bucket="stationary" if flips==0 else "compressed" if fraction<=0.5 else "dynamic"
+              groups[(key[0],key[4],bucket)].append((*med,intervals,anchors))
+              print(*key,fraction,*med,intervals,anchors,sep=",")
+          for key,rows in sorted(groups.items()):
+              totals=[sum(r[i] for r in rows) for i in range(6)]
+              print("BCD58_GROUP",*key,"CASES",len(rows),"STABLE_WINS_INCREMENTAL",sum(r[3]<r[2] for r in rows),"STABLE_WINS_SHARED",sum(r[3]<r[1] for r in rows),"INDEPENDENT_RATIO",totals[0]/totals[3],"SHARED_RATIO",totals[1]/totals[3],"INCREMENTAL_RATIO",totals[2]/totals[3],"ANCHORS_PER_INTERVAL",totals[5]/totals[4])
+          print("BCD58_CASES",len(cases),"MATCHED_TRIALS",sum(len(v)//4 for v in cases.values()))
+          PY
+          cat "$out/stable-resources.txt"
+      - name: Event-driven differential backend comparison
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/bcd-differential"
+          /usr/bin/time -v -o "$out/events-resources.txt" timeout 480s target/release/examples/boolean_causal_differential --events > "$out/events.csv"
+          python3 - "$out" <<'PY' | tee "$out/events-audit.txt"
+          import collections, csv, itertools, statistics, sys
+          from pathlib import Path
+          out=Path(sys.argv[1])
+          fields=("atoms","horizon","sources","pattern","family","codec","window")
+          cases=collections.defaultdict(list)
+          with (out/"events.csv").open(newline="") as stream:
+              for row in csv.DictReader(stream):
+                  cases[tuple(int(row[k]) for k in fields)].append(row)
+          assert set(cases)==set(itertools.product((4,8,16),(16,128),(1,8),range(3),range(3),(1,2),range(2)))
+          groups=collections.defaultdict(list)
+          print(",".join(fields)+",interval_fraction,independent_ns,shared_ns,incremental_ns,stable_ns,event_ns,intervals,anchors")
+          for key,rows in sorted(cases.items()):
+              assert len(rows)==25
+              assert [(int(r["repeat"]),int(r["backend"])) for r in rows]==[(i,(i+j)%5) for i in range(5) for j in range(5)]
+              assert len({tuple(r[k] for k in ("flips","opportunities","intervals","anchors")) for r in rows})==1
+              flips,opportunities,intervals,anchors=(int(rows[0][k]) for k in ("flips","opportunities","intervals","anchors"))
+              assert anchors==key[2]*(key[1]-3 if key[-1]==0 else 4)
+              assert 0<=flips<=opportunities and opportunities>0
+              assert key[2]<=intervals<=anchors
+              assert (intervals==key[2])==(flips==0)
+              assert intervals-key[2]<=flips
+              assert all(int(r["ns"])>0 for r in rows)
+              med=[statistics.median(int(r["ns"]) for r in rows if int(r["backend"])==b) for b in range(5)]
+              fraction=intervals/anchors
+              bucket="stationary" if flips==0 else "compressed" if fraction<=0.5 else "dynamic"
+              groups[(key[0],key[4],bucket)].append((*med,intervals,anchors))
+              print(*key,fraction,*med,intervals,anchors,sep=",")
+          for key,rows in sorted(groups.items()):
+              totals=[sum(r[i] for r in rows) for i in range(7)]
+              print("BCD59_GROUP",*key,"CASES",len(rows),"EVENT_WINS_STABLE",sum(r[4]<r[3] for r in rows),"EVENT_WINS_SHARED",sum(r[4]<r[1] for r in rows),"INDEPENDENT_RATIO",totals[0]/totals[4],"SHARED_RATIO",totals[1]/totals[4],"INCREMENTAL_RATIO",totals[2]/totals[4],"STABLE_RATIO",totals[3]/totals[4],"ANCHORS_PER_INTERVAL",totals[6]/totals[5])
+          print("BCD59_CASES",len(cases),"MATCHED_TRIALS",sum(len(v)//5 for v in cases.values()))
+          PY
+          cat "$out/events-resources.txt"
+      - name: Streamed transition differential comparison
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/bcd-differential"
+          /usr/bin/time -v -o "$out/streamed-resources.txt" timeout 480s target/release/examples/boolean_causal_differential --streamed-events > "$out/streamed.csv"
+          python3 - "$out" <<'PY' | tee "$out/streamed-audit.txt"
+          import collections, csv, itertools, statistics, sys
+          from pathlib import Path
+          out=Path(sys.argv[1])
+          fields=("atoms","horizon","sources","pattern","family","codec","window")
+          cases=collections.defaultdict(list)
+          with (out/"streamed.csv").open(newline="") as stream:
+              for row in csv.DictReader(stream):
+                  cases[tuple(int(row[k]) for k in fields)].append(row)
+          assert set(cases)==set(itertools.product((4,8,16),(16,128),(1,8),range(3),range(3),(1,2),range(2)))
+          groups=collections.defaultdict(list)
+          print(",".join(fields)+",interval_fraction,independent_ns,shared_ns,incremental_ns,stable_ns,event_ns,streamed_ns,intervals,anchors")
+          for key,rows in sorted(cases.items()):
+              assert len(rows)==36
+              assert [(int(r["repeat"]),int(r["backend"])) for r in rows]==[(i,(i+j)%6) for i in range(6) for j in range(6)]
+              assert len({tuple(r[k] for k in ("flips","opportunities","intervals","anchors")) for r in rows})==1
+              flips,opportunities,intervals,anchors=(int(rows[0][k]) for k in ("flips","opportunities","intervals","anchors"))
+              assert anchors==key[2]*(key[1]-3 if key[-1]==0 else 4)
+              assert 0<=flips<=opportunities and opportunities>0
+              assert key[2]<=intervals<=anchors
+              assert (intervals==key[2])==(flips==0)
+              assert intervals-key[2]<=flips
+              assert all(int(r["ns"])>0 for r in rows)
+              med=[statistics.median(int(r["ns"]) for r in rows if int(r["backend"])==b) for b in range(6)]
+              fraction=intervals/anchors
+              bucket="stationary" if flips==0 else "compressed" if fraction<=0.5 else "dynamic"
+              groups[(key[0],key[4],bucket)].append((*med,intervals,anchors))
+              print(*key,fraction,*med,intervals,anchors,sep=",")
+          for key,rows in sorted(groups.items()):
+              totals=[sum(r[i] for r in rows) for i in range(8)]
+              print("BCD60_GROUP",*key,"CASES",len(rows),"STREAM_WINS_EVENT",sum(r[5]<r[4] for r in rows),"STREAM_WINS_SHARED",sum(r[5]<r[1] for r in rows),"INDEPENDENT_RATIO",totals[0]/totals[5],"SHARED_RATIO",totals[1]/totals[5],"STABLE_RATIO",totals[3]/totals[5],"EVENT_RATIO",totals[4]/totals[5],"ANCHORS_PER_INTERVAL",totals[7]/totals[6])
+          print("BCD60_CASES",len(cases),"MATCHED_TRIALS",sum(len(v)//6 for v in cases.values()))
+          PY
+          cat "$out/streamed-resources.txt"
+      - name: Hessian pair transition aggregation comparison
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/bcd-differential"
+          /usr/bin/time -v -o "$out/pair-transitions-resources.txt" timeout 480s target/release/examples/boolean_causal_differential --pair-transitions > "$out/pair-transitions.csv"
+          python3 - "$out" <<'PY' | tee "$out/pair-transitions-audit.txt"
+          import collections, csv, itertools, statistics, sys
+          from pathlib import Path
+          out=Path(sys.argv[1])
+          fields=("atoms","horizon","sources","pattern","family","codec","window")
+          cases=collections.defaultdict(list)
+          with (out/"pair-transitions.csv").open(newline="") as stream:
+              for row in csv.DictReader(stream):
+                  cases[tuple(int(row[k]) for k in fields)].append(row)
+          assert set(cases)==set(itertools.product((4,8,16),(16,128),(1,8),range(3),range(3),(1,2),range(2)))
+          groups=collections.defaultdict(list)
+          print(",".join(fields)+",interval_fraction,independent_ns,shared_ns,incremental_ns,stable_ns,event_ns,streamed_ns,pair_transition_ns,intervals,anchors")
+          for key,rows in sorted(cases.items()):
+              assert len(rows)==49
+              assert [(int(r["repeat"]),int(r["backend"])) for r in rows]==[(i,(i+j)%7) for i in range(7) for j in range(7)]
+              assert len({tuple(r[k] for k in ("flips","opportunities","intervals","anchors")) for r in rows})==1
+              flips,opportunities,intervals,anchors=(int(rows[0][k]) for k in ("flips","opportunities","intervals","anchors"))
+              assert anchors==key[2]*(key[1]-3 if key[-1]==0 else 4)
+              assert 0<=flips<=opportunities and opportunities>0
+              assert key[2]<=intervals<=anchors
+              assert (intervals==key[2])==(flips==0)
+              assert intervals-key[2]<=flips
+              assert all(int(r["ns"])>0 for r in rows)
+              med=[statistics.median(int(r["ns"]) for r in rows if int(r["backend"])==b) for b in range(7)]
+              fraction=intervals/anchors
+              bucket="stationary" if flips==0 else "compressed" if fraction<=0.5 else "dynamic"
+              groups[(key[0],key[4],bucket)].append((*med,intervals,anchors))
+              print(*key,fraction,*med,intervals,anchors,sep=",")
+          for key,rows in sorted(groups.items()):
+              totals=[sum(r[i] for r in rows) for i in range(9)]
+              print("BCD61_GROUP",*key,"CASES",len(rows),"PAIR_WINS_STREAMED",sum(r[6]<r[5] for r in rows),"PAIR_WINS_SHARED",sum(r[6]<r[1] for r in rows),"INDEPENDENT_RATIO",totals[0]/totals[6],"SHARED_RATIO",totals[1]/totals[6],"STREAMED_RATIO",totals[5]/totals[6],"ANCHORS_PER_INTERVAL",totals[8]/totals[7])
+          print("BCD61_CASES",len(cases),"MATCHED_TRIALS",sum(len(v)//7 for v in cases.values()))
+          PY
+          cat "$out/pair-transitions-resources.txt"
+      - name: Lossless gradient run output comparison
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/bcd-differential"
+          /usr/bin/time -v -o "$out/gradient-runs-resources.txt" timeout 480s target/release/examples/boolean_causal_differential --gradient-runs > "$out/gradient-runs.csv"
+          python3 - "$out" <<'PY' | tee "$out/gradient-runs-audit.txt"
+          import collections, csv, itertools, statistics, sys
+          from pathlib import Path
+          out=Path(sys.argv[1])
+          fields=("atoms","horizon","sources","pattern","family","codec","window")
+          cases=collections.defaultdict(list)
+          with (out/"gradient-runs.csv").open(newline="") as stream:
+              for row in csv.DictReader(stream):
+                  cases[tuple(int(row[k]) for k in fields)].append(row)
+          assert set(cases)==set(itertools.product((4,8,16),(16,128),(1,8),range(3),range(3),(1,2),range(2)))
+          groups=collections.defaultdict(list)
+          print(",".join(fields)+",anchors,runs,dense_bytes,compressed_bytes,dense_ns,compressed_ns")
+          for key,rows in sorted(cases.items()):
+              assert len(rows)==6
+              assert [(int(r["repeat"]),int(r["first"])) for r in rows]==[(i,i%2) for i in range(6)]
+              assert len({tuple(r[k] for k in ("anchors","runs","dense_bytes","compressed_bytes")) for r in rows})==1
+              anchors,runs,dense,compressed=(int(rows[0][k]) for k in ("anchors","runs","dense_bytes","compressed_bytes"))
+              assert anchors==key[2]*(key[1]-3 if key[-1]==0 else 4)
+              assert key[2]<=runs<=anchors
+              assert dense==anchors*8 and compressed==runs*16
+              assert all(int(r[k])>0 for r in rows for k in ("dense_ns","compressed_ns"))
+              med=[statistics.median(int(r[k]) for r in rows) for k in ("dense_ns","compressed_ns")]
+              groups[(key[0],key[4],key[3])].append((dense,compressed,*med,runs,anchors))
+              print(*key,anchors,runs,dense,compressed,*med,sep=",")
+          for key,rows in sorted(groups.items()):
+              totals=[sum(r[i] for r in rows) for i in range(6)]
+              print("BCD62_GROUP",*key,"CASES",len(rows),"PAYLOAD_WINS",sum(r[1]<r[0] for r in rows),"CPU_WINS",sum(r[3]<r[2] for r in rows),"PAYLOAD_RATIO",totals[0]/totals[1],"TIME_RATIO",totals[2]/totals[3],"ANCHORS_PER_RUN",totals[5]/totals[4])
+          print("BCD62_CASES",len(cases),"PAIRED_TRIALS",sum(len(v) for v in cases.values()))
+          PY
+          cat "$out/gradient-runs-resources.txt"
+      - name: Adaptive gradient output comparison
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/bcd-differential"
+          /usr/bin/time -v -o "$out/adaptive-gradient-resources.txt" timeout 480s target/release/examples/boolean_causal_differential --adaptive-gradient > "$out/adaptive-gradient.csv"
+          python3 - "$out" <<'PY' | tee "$out/adaptive-gradient-audit.txt"
+          import collections, csv, itertools, statistics, sys
+          from pathlib import Path
+          out=Path(sys.argv[1])
+          fields=("atoms","horizon","sources","pattern","family","codec","window")
+          cases=collections.defaultdict(list)
+          with (out/"adaptive-gradient.csv").open(newline="") as stream:
+              for row in csv.DictReader(stream):
+                  cases[tuple(int(row[k]) for k in fields)].append(row)
+          assert set(cases)==set(itertools.product((4,8,16),(16,128),(1,8),range(3),range(3),(1,2),range(2)))
+          groups=collections.defaultdict(list)
+          payload_fields=("anchors","runs","dense_bytes","compressed_bytes","adaptive_bytes","dense_sources")
+          print(",".join(fields)+",anchors,runs,dense_bytes,compressed_bytes,adaptive_bytes,dense_sources,dense_ns,compressed_ns,adaptive_ns")
+          for key,rows in sorted(cases.items()):
+              assert len(rows)==6
+              assert [(int(r["repeat"]),int(r["first"])) for r in rows]==[(i,i%3) for i in range(6)]
+              assert len({tuple(r[k] for k in payload_fields) for r in rows})==1
+              anchors,runs,dense,compressed,adaptive,dense_sources=(int(rows[0][k]) for k in payload_fields)
+              assert anchors==key[2]*(key[1]-3 if key[-1]==0 else 4)
+              assert key[2]<=runs<=anchors and 0<=dense_sources<=key[2]
+              assert dense==anchors*8 and compressed==runs*16
+              assert 0<adaptive<=min(dense,compressed)
+              assert all(int(r[k])>0 for r in rows for k in ("dense_ns","compressed_ns","adaptive_ns"))
+              med=[statistics.median(int(r[k]) for r in rows) for k in ("dense_ns","compressed_ns","adaptive_ns")]
+              groups[(key[0],key[4],key[3])].append((dense,compressed,adaptive,*med,dense_sources,key[2]))
+              print(*key,anchors,runs,dense,compressed,adaptive,dense_sources,*med,sep=",")
+          for key,rows in sorted(groups.items()):
+              totals=[sum(r[i] for r in rows) for i in range(8)]
+              print("BCD63_GROUP",*key,"CASES",len(rows),"DENSE_PAYLOAD_RATIO",totals[0]/totals[2],"RUN_PAYLOAD_RATIO",totals[1]/totals[2],"DENSE_TIME_RATIO",totals[3]/totals[5],"RUN_TIME_RATIO",totals[4]/totals[5],"DENSE_SOURCES",totals[6],"SOURCES",totals[7])
+          print("BCD63_CASES",len(cases),"MATCHED_TRIALS",sum(len(v) for v in cases.values()))
+          PY
+          cat "$out/adaptive-gradient-resources.txt"
+      - name: Direct gradient consumption comparison
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/bcd-differential"
+          /usr/bin/time -v -o "$out/gradient-consumption-resources.txt" timeout 480s target/release/examples/boolean_causal_differential --gradient-consumption > "$out/gradient-consumption.csv"
+          python3 - "$out" <<'PY' | tee "$out/gradient-consumption-audit.txt"
+          import collections, csv, itertools, statistics, sys
+          from pathlib import Path
+          out=Path(sys.argv[1])
+          fields=("atoms","horizon","sources","pattern","family","codec","window")
+          cases=collections.defaultdict(list)
+          with (out/"gradient-consumption.csv").open(newline="") as stream:
+              for row in csv.DictReader(stream):
+                  cases[tuple(int(row[k]) for k in fields)].append(row)
+          assert set(cases)==set(itertools.product((4,8,16),(16,128),(1,8),range(3),range(3),(1,2),range(2)))
+          groups=collections.defaultdict(list)
+          print(",".join(fields)+",anchors,payload_bytes,expanded_ns,direct_ns")
+          for key,rows in sorted(cases.items()):
+              assert len(rows)==6
+              assert [(int(r["repeat"]),int(r["first"])) for r in rows]==[(i,i%2) for i in range(6)]
+              assert len({(r["anchors"],r["payload_bytes"]) for r in rows})==1
+              anchors,payload=int(rows[0]["anchors"]),int(rows[0]["payload_bytes"])
+              assert anchors==key[2]*(key[1]-3 if key[-1]==0 else 4)
+              assert 0<payload<=anchors*8
+              assert all(int(r[k])>0 for r in rows for k in ("expanded_ns","direct_ns"))
+              med=[statistics.median(int(r[k]) for r in rows) for k in ("expanded_ns","direct_ns")]
+              groups[(key[0],key[4],key[3])].append((*med,anchors*8,payload))
+              print(*key,anchors,payload,*med,sep=",")
+          for key,rows in sorted(groups.items()):
+              totals=[sum(r[i] for r in rows) for i in range(4)]
+              print("BCD64_GROUP",*key,"CASES",len(rows),"DIRECT_WINS",sum(r[1]<r[0] for r in rows),"TIME_RATIO",totals[0]/totals[1],"PAYLOAD_RATIO",totals[2]/totals[3])
+          print("BCD64_CASES",len(cases),"PAIRED_TRIALS",sum(len(v) for v in cases.values()))
+          PY
+          cat "$out/gradient-consumption-resources.txt"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: success()
         with:
