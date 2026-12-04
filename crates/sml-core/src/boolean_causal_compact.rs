@@ -5929,16 +5929,17 @@ mod tests {
                             readout_changed,
                             payload: RunPayload::Bitmap(&bitmap),
                         };
-                        let expected = anf.atoms().iter().enumerate().fold(
-                            0_u64,
-                            |matching, (i, atom)| {
-                                let present = match atom.target {
-                                    EffectTarget::Coordinate(c) => coordinates.contains(&c),
-                                    EffectTarget::Readout => readout_changed,
-                                };
-                                matching | ((support & (1_u64 << i)) * u64::from(present))
-                            },
-                        );
+                        let expected =
+                            anf.atoms()
+                                .iter()
+                                .enumerate()
+                                .fold(0_u64, |matching, (i, atom)| {
+                                    let present = match atom.target {
+                                        EffectTarget::Coordinate(c) => coordinates.contains(&c),
+                                        EffectTarget::Readout => readout_changed,
+                                    };
+                                    matching | ((support & (1_u64 << i)) * u64::from(present))
+                                });
                         assert_eq!(targets.matching(&run, &anf), expected);
                     }
                 }
