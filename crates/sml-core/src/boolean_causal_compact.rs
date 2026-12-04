@@ -755,6 +755,25 @@ pub struct LaggedEffect {
     pub lag: usize,
 }
 
+/// An effect observed at any inclusive offset in a bounded interval.
+/// Each term has its own existential witness relative to the anchor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ElasticEffect {
+    pub target: EffectTarget,
+    pub min_lag: usize,
+    pub max_lag: usize,
+}
+
+impl From<LaggedEffect> for ElasticEffect {
+    fn from(term: LaggedEffect) -> Self {
+        Self {
+            target: term.target,
+            min_lag: term.lag,
+            max_lag: term.lag,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SourceHit {
     pub source: usize,
@@ -813,6 +832,24 @@ fn validate_motif(
     Ok(())
 }
 
+fn validate_elastic_motif(
+    header: ReportHeader,
+    terms: &[ElasticEffect],
+    lo: usize,
+    hi: usize,
+) -> Result<(), CompactError> {
+    if terms.is_empty() {
+        return Err(CompactError::Step);
+    }
+    for term in terms {
+        validate_query(header, term.target, lo, hi)?;
+        if term.min_lag > term.max_lag || term.max_lag > header.horizon - hi {
+            return Err(CompactError::Step);
+        }
+    }
+    Ok(())
+}
+
 // Set inclusive one-based anchor depths. All callers clip to a
 // validated horizon; neither shift can reach 64.
 fn mark_depths(words: &mut [u64; DEPTH_WORDS], start: usize, end: usize) {
@@ -835,7 +872,7 @@ impl SourceIndex<'_> {
     fn motif_hit(
         &self,
         source: usize,
-        terms: &[LaggedEffect],
+        terms: impl IntoIterator<Item = ElasticEffect>,
         lo: usize,
         hi: usize,
     ) -> Result<Option<SourceHit>, CompactError> {
@@ -845,13 +882,19 @@ impl SourceIndex<'_> {
         for term in terms {
             let mut matching = [0_u64; DEPTH_WORDS];
             let mut reader = Reader { bytes, at: 0 };
-            let first = lo + term.lag;
-            let last = hi + term.lag;
+            let first = lo + term.min_lag;
+            let last = hi + term.max_lag;
             walk_window(&mut reader, self.header, source, 1, last, |run| {
                 let start = first.max(run.depth);
                 let end = last.min(run.depth + run.len - 1);
                 if start <= end && run.has_effect(term.target) {
-                    mark_depths(&mut matching, start - term.lag, end - term.lag);
+                    // For an observed interval [start,end], the union of
+                    // feasible anchors is [start-max_lag,end-min_lag].
+                    let anchor_start = lo.max(start.saturating_sub(term.max_lag));
+                    let anchor_end = hi.min(end - term.min_lag);
+                    if anchor_start <= anchor_end {
+                        mark_depths(&mut matching, anchor_start, anchor_end);
+                    }
                 }
             })?;
             for (word, mask) in anchors.iter_mut().zip(matching) {
@@ -1005,7 +1048,46 @@ impl CompactReport {
         let mut hits = Vec::new();
         for source in 0..index.width() {
             if index.source_bytes(source).is_some() {
-                if let Some(hit) = index.motif_hit(source, terms, lo, hi)? {
+                if let Some(hit) = index.motif_hit(
+                    source,
+                    terms.iter().copied().map(ElasticEffect::from),
+                    lo,
+                    hi,
+                )? {
+                    hits.push(hit);
+                }
+            }
+        }
+        Ok(hits)
+    }
+}
+
+impl CompactReport {
+    /// Each term must occur at some offset in its inclusive lag interval.
+    /// Witnesses are independent: overlapping intervals do not impose
+    /// mutual order or distinct observation cycles.
+    pub fn sources_for_elastic_motif(
+        &self,
+        terms: &[ElasticEffect],
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<SourceHit>, CompactError> {
+        Self::sources_for_elastic_motif_bytes(&self.bytes, terms, lo, hi)
+    }
+
+    /// Validate the complete encoded report before querying every source.
+    pub fn sources_for_elastic_motif_bytes(
+        bytes: &[u8],
+        terms: &[ElasticEffect],
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<SourceHit>, CompactError> {
+        let index = SourceIndex::new(bytes)?;
+        validate_elastic_motif(index.header, terms, lo, hi)?;
+        let mut hits = Vec::new();
+        for source in 0..index.width() {
+            if index.source_bytes(source).is_some() {
+                if let Some(hit) = index.motif_hit(source, terms.iter().copied(), lo, hi)? {
                     hits.push(hit);
                 }
             }
@@ -1173,7 +1255,46 @@ impl InverseIndex<'_> {
             while bits != 0 {
                 let source = word * 64 + bits.trailing_zeros() as usize;
                 bits &= bits - 1;
-                if let Some(hit) = self.source.motif_hit(source, terms, lo, hi)? {
+                if let Some(hit) = self.source.motif_hit(
+                    source,
+                    terms.iter().copied().map(ElasticEffect::from),
+                    lo,
+                    hi,
+                )? {
+                    hits.push(hit);
+                }
+            }
+        }
+        Ok(hits)
+    }
+}
+
+impl InverseIndex<'_> {
+    /// Exact bounded existential lag query. Whole-horizon membership
+    /// only excludes sources; the run-derived anchor masks prove matches.
+    pub fn sources_for_elastic_motif(
+        &self,
+        terms: &[ElasticEffect],
+        lo: usize,
+        hi: usize,
+    ) -> Result<Vec<SourceHit>, CompactError> {
+        validate_elastic_motif(self.source.header, terms, lo, hi)?;
+        let mut candidates = *self.membership(terms[0].target);
+        for term in &terms[1..] {
+            for (word, mask) in candidates.iter_mut().zip(self.membership(term.target)) {
+                *word &= *mask;
+            }
+        }
+        let mut hits = Vec::new();
+        for (word, membership) in candidates.into_iter().enumerate() {
+            let mut bits = membership;
+            while bits != 0 {
+                let source = word * 64 + bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                if let Some(hit) = self
+                    .source
+                    .motif_hit(source, terms.iter().copied(), lo, hi)?
+                {
                     hits.push(hit);
                 }
             }
@@ -2005,6 +2126,167 @@ mod tests {
         assert_eq!(
             index.sources_for_motif(&[term], 1, 2),
             Err(CompactError::Step)
+        );
+    }
+
+    #[test]
+    fn elastic_motif_exhaustive_small_windows_match_independent_oracle() {
+        use EffectTarget::{Coordinate, Readout};
+        let horizon = 9;
+        let mut original = report(65, horizon, vec![]);
+        original.effects.clear();
+        for source in [64, 63, 0] {
+            original.effects.push(SourceEffect {
+                source,
+                steps: (1..=horizon)
+                    .map(|depth| StepEffect {
+                        depth,
+                        changed: match (source, depth) {
+                            (0, 1..=3) => vec![1],
+                            (0, 5..=6) => vec![2],
+                            (63, 1..=3) => vec![2],
+                            (63, 5..=6) => vec![1],
+                            (64, 3..=7) => (0..65).collect(),
+                            _ => vec![],
+                        },
+                        readout_changed: (depth + source) % 3 == 0,
+                    })
+                    .collect(),
+            });
+        }
+        original.gate_evaluations = 4 * horizon as u64 * 66;
+        let a = ElasticEffect {
+            target: Coordinate(1),
+            min_lag: 0,
+            max_lag: 0,
+        };
+        for encoded in [
+            CompactReport::encode(&original).unwrap(),
+            CompactReport::encode_adaptive(&original).unwrap(),
+        ] {
+            let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+            assert_eq!(index.index_bytes(), 10272);
+            for target in [Coordinate(2), Readout, Coordinate(64)] {
+                for min_lag in 0..horizon {
+                    for max_lag in min_lag..horizon {
+                        let b = ElasticEffect {
+                            target,
+                            min_lag,
+                            max_lag,
+                        };
+                        let terms = [a, b];
+                        for lo in 1..=horizon - max_lag {
+                            for hi in lo..=horizon - max_lag {
+                                let mut expected = Vec::new();
+                                for effect in &original.effects {
+                                    let anchors: Vec<_> = (lo..=hi)
+                                        .filter(|&depth| {
+                                            terms.iter().all(|term| {
+                                                (term.min_lag..=term.max_lag).any(|lag| {
+                                                    let step = &effect.steps[depth + lag - 1];
+                                                    match term.target {
+                                                        Coordinate(i) => step.changed.contains(&i),
+                                                        Readout => step.readout_changed,
+                                                    }
+                                                })
+                                            })
+                                        })
+                                        .collect();
+                                    if let Some(&first) = anchors.first() {
+                                        expected.push(SourceHit {
+                                            source: effect.source,
+                                            changed_steps: anchors.len(),
+                                            first_depth: first,
+                                            last_depth: *anchors.last().unwrap(),
+                                        });
+                                    }
+                                }
+                                expected.sort_by_key(|hit| hit.source);
+                                assert_eq!(
+                                    encoded.sources_for_elastic_motif(&terms, lo, hi).unwrap(),
+                                    expected
+                                );
+                                assert_eq!(
+                                    index.sources_for_elastic_motif(&terms, lo, hi).unwrap(),
+                                    expected
+                                );
+                                if min_lag == max_lag {
+                                    let fixed = [
+                                        LaggedEffect {
+                                            target: a.target,
+                                            lag: 0,
+                                        },
+                                        LaggedEffect {
+                                            target,
+                                            lag: min_lag,
+                                        },
+                                    ];
+                                    assert_eq!(
+                                        index.sources_for_motif(&fixed, lo, hi).unwrap(),
+                                        expected
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            for (min_lag, max_lag) in [(3, 2), (0, usize::MAX), (0, horizon)] {
+                let bad = ElasticEffect {
+                    target: Readout,
+                    min_lag,
+                    max_lag,
+                };
+                assert_eq!(
+                    index.sources_for_elastic_motif(&[bad], 1, 1),
+                    Err(CompactError::Step)
+                );
+            }
+            assert_eq!(
+                index.sources_for_elastic_motif(&[], 1, 1),
+                Err(CompactError::Step)
+            );
+            let mut invalid = encoded.as_bytes().to_vec();
+            invalid.push(0);
+            assert!(CompactReport::sources_for_elastic_motif_bytes(&invalid, &[a], 1, 1).is_err());
+        }
+    }
+
+    #[test]
+    fn elastic_motif_crosses_depth_words_and_saturates_at_first_cycle() {
+        let horizon = 130;
+        let mut original = report(64, horizon, vec![]);
+        for step in &mut original.effects[0].steps {
+            step.changed = if step.depth == 66 { vec![1] } else { vec![] };
+        }
+        let encoded = CompactReport::encode_adaptive(&original).unwrap();
+        let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+        let term = ElasticEffect {
+            target: EffectTarget::Coordinate(1),
+            min_lag: 0,
+            max_lag: 65,
+        };
+        assert_eq!(
+            index.sources_for_elastic_motif(&[term], 1, 65).unwrap(),
+            vec![SourceHit {
+                source: 63,
+                changed_steps: 65,
+                first_depth: 1,
+                last_depth: 65,
+            }]
+        );
+        let term = ElasticEffect {
+            max_lag: 100,
+            ..term
+        };
+        assert_eq!(
+            index.sources_for_elastic_motif(&[term], 1, 30).unwrap(),
+            vec![SourceHit {
+                source: 63,
+                changed_steps: 30,
+                first_depth: 1,
+                last_depth: 30,
+            }]
         );
     }
 
