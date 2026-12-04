@@ -1,9 +1,10 @@
 //! Delayed-XOR campaign on one V888-BOOL-0.2a source case (CSP / V888-BOOL).
 //!
-//! Usage: `sml-v888-delayed-xor [--protocol v1|v2] CASE_DIR [ARM...]`
+//! Usage: `sml-v888-delayed-xor [--protocol v1|v2|v3] CASE_DIR [ARM...]`
 //!
-//! `--protocol` defaults to `v1` (unchanged); `v2` is the declared
-//! short-trial protocol (`docs/V888_DELAYED_XOR_V2_PROTOCOL.md`).
+//! `--protocol` defaults to `v1` (unchanged); `v2` and `v3` are declared in
+//! `docs/V888_DELAYED_XOR_V2_PROTOCOL.md` and `docs/V888_DELAYED_XOR_V3_PROTOCOL.md`.
+//! The last TSV column, `budget`, is the number of readout features used.
 //!
 //! `CASE_DIR` holds `nodes.tsv`, `ports.tsv` and `<arm>.edges.tsv` as produced
 //! by the SciRust BOOL-0.2a subset/control qualification. The default arms are
@@ -15,8 +16,8 @@
 
 use sml_core::elastic_ngram_paged_sha::sha256;
 use sml_core::v888_delayed_xor::{
-    affine_span_version, evaluate_version, hex, parse_edges, parse_nodes, parse_original_ports,
-    Accounting, Rail, Source, Version, XorGraph, XorScore, DELAYS, READOUT_BITS,
+    affine_span_budgets, evaluate_version, hex, parse_edges, parse_nodes, parse_original_ports,
+    Accounting, Rail, Source, Version, XorGraph, XorScore, READOUT_BITS,
 };
 use std::path::Path;
 
@@ -41,7 +42,7 @@ fn read(path: &Path) -> Result<(String, String), Box<dyn std::error::Error>> {
 
 fn row(case: &str, arm: &str, s: &XorScore, a: &Accounting) -> String {
     format!(
-        "{case}\t{arm}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:.6}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+        "{case}\t{arm}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:.6}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
         s.source.name(),
         s.readout.name(),
         s.delay,
@@ -58,6 +59,7 @@ fn row(case: &str, arm: &str, s: &XorScore, a: &Accounting) -> String {
         a.active_node_ticks,
         a.clipped,
         a.state_bytes,
+        s.budget,
     )
 }
 
@@ -68,12 +70,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         version = match args.get(1).map(String::as_str) {
             Some("v1") => Version::V1,
             Some("v2") => Version::V2,
-            _ => return Err("--protocol takes v1 or v2".into()),
+            Some("v3") => Version::V3,
+            _ => return Err("--protocol takes v1, v2 or v3".into()),
         };
         args.drain(..2);
     }
     let Some(dir) = args.first() else {
-        return Err("usage: sml-v888-delayed-xor [--protocol v1|v2] CASE_DIR [ARM...]".into());
+        return Err("usage: sml-v888-delayed-xor [--protocol v1|v2|v3] CASE_DIR [ARM...]".into());
     };
     let dir = Path::new(dir);
     let case = dir
@@ -109,7 +112,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!(
         "case\tarm\tsource\treadout\tdelay\ttrain_correct\ttrain_total\ttest_correct\ttest_total\t\
          test_accuracy\tgf2_conflicts\tgf2_rank\tticks\tedge_visits\tarriving_events\t\
-         active_node_ticks\tclipped\tstate_bytes"
+         active_node_ticks\tclipped\tstate_bytes\tbudget"
     );
 
     let mut controls_done = false;
@@ -131,21 +134,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             controls_done = true;
         }
         // Exact GF(2) span diagnostic (affine rail): 1/1 = in span, 0/1 = not.
-        let span = affine_span_version(&graph, version);
+        let params = version.params();
         let bit = |x: bool| usize::from(x);
-        for (k, &(a_in, target_in)) in span.delays.iter().enumerate() {
-            let d = DELAYS[k];
-            for (name, value) in [
-                ("span_target", target_in),
-                ("span_a_delayed", a_in),
-                ("span_b_now", span.b_now),
-            ] {
-                println!(
-                    "{case}\t{arm}\tspan_affine\t{name}\t{d}\t0\t0\t{}\t1\t{}.000000\t0\t{}\t0\t0\t0\t0\t0\t0",
-                    bit(value),
-                    bit(value),
-                    span.rank
-                );
+        for (budget, span) in affine_span_budgets(&graph, version, &params.budgets) {
+            for (k, &(a_in, target_in)) in span.delays.iter().enumerate() {
+                let d = params.delays[k];
+                for (name, value) in [
+                    ("span_target", target_in),
+                    ("span_a_delayed", a_in),
+                    ("span_b_now", span.b_now),
+                ] {
+                    println!(
+                        "{case}\t{arm}\tspan_affine\t{name}\t{d}\t0\t0\t{}\t1\t{}.000000\t0\t{}\t0\t0\t0\t0\t0\t0\t{budget}",
+                        bit(value),
+                        bit(value),
+                        span.rank
+                    );
+                }
             }
         }
         for rail in Rail::ALL {
