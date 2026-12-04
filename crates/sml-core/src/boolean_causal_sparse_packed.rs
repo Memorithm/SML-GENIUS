@@ -323,7 +323,13 @@ impl<'a> PreparedHybrid<'a> {
         sources: &[usize],
         gate_evaluations: u64,
     ) -> HybridReport {
-        self.execute_in_workspace(initial, inputs, sources, gate_evaluations, &mut HybridWorkspace::default())
+        self.execute_in_workspace(
+            initial,
+            inputs,
+            sources,
+            gate_evaluations,
+            &mut HybridWorkspace::default(),
+        )
     }
 
     /// Reuse scratch capacity; admission failure leaves the workspace intact.
@@ -978,19 +984,28 @@ mod tests {
             let gates = (0..width)
                 .map(|i| gate(vec![i, width], &[false, true, true, false], width + 1))
                 .collect();
-            let network = LocalAnfNetwork::new(
-                width, gates, gate(vec![0], &[false, true], width + 1),
-            ).unwrap();
+            let network =
+                LocalAnfNetwork::new(width, gates, gate(vec![0], &[false, true], width + 1))
+                    .unwrap();
             let initial = vec![false; width];
             for mode in [GatherMode::Local, GatherMode::Full, GatherMode::Local] {
                 let plan = PreparedHybrid::with_gather_mode(
-                    &network, FrontierPolicy::unique_weighted(50), mode,
-                ).unwrap();
+                    &network,
+                    FrontierPolicy::unique_weighted(50),
+                    mode,
+                )
+                .unwrap();
                 let sources: Vec<_> = (0..width).rev().collect();
                 let inputs = [true, false, true];
-                let first = plan.execute_reusing(
-                    &initial, &inputs, &sources, MAX_GATE_EVALUATIONS, &mut workspace,
-                ).unwrap();
+                let first = plan
+                    .execute_reusing(
+                        &initial,
+                        &inputs,
+                        &sources,
+                        MAX_GATE_EVALUATIONS,
+                        &mut workspace,
+                    )
+                    .unwrap();
                 let caps = workspace.capacities();
                 let snapshot = first.clone();
                 assert_eq!(
@@ -998,17 +1013,31 @@ mod tests {
                     Err(InterventionError::Budget)
                 );
                 assert_eq!(workspace.capacities(), caps);
-                let second = plan.execute_reusing(
-                    &initial, &[false], &[0], MAX_GATE_EVALUATIONS, &mut workspace,
-                ).unwrap();
-                assert_eq!(second, plan.execute(&initial, &[false], &[0], MAX_GATE_EVALUATIONS).unwrap());
+                let second = plan
+                    .execute_reusing(
+                        &initial,
+                        &[false],
+                        &[0],
+                        MAX_GATE_EVALUATIONS,
+                        &mut workspace,
+                    )
+                    .unwrap();
+                assert_eq!(
+                    second,
+                    plan.execute(&initial, &[false], &[0], MAX_GATE_EVALUATIONS)
+                        .unwrap()
+                );
                 assert_eq!(workspace.capacities(), caps);
                 assert_eq!(first, snapshot);
                 assert_eq!(
                     first.logical,
                     intervene(&network, &initial, &inputs, &sources, MAX_GATE_EVALUATIONS).unwrap()
                 );
-                assert_eq!(first, plan.execute(&initial, &inputs, &sources, MAX_GATE_EVALUATIONS).unwrap());
+                assert_eq!(
+                    first,
+                    plan.execute(&initial, &inputs, &sources, MAX_GATE_EVALUATIONS)
+                        .unwrap()
+                );
             }
         }
     }
