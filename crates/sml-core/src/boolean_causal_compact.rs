@@ -2084,6 +2084,95 @@ pub struct TemporalDynamicsProfile {
     pub affected_pairs: usize,
 }
 
+/// BCD-67: comparable workload descriptors, not calibrated latency estimates.
+/// Counts are deliberately separated by operation class; adding unlike
+/// counts would silently assume equal machine costs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TemporalSourceWork {
+    pub source: usize,
+    pub anchors: usize,
+    /// Full fixed-width word visits in the profiler's activity pass.
+    pub profile_activity_words: u64,
+    /// Supported atom/word visits in the profiler's transition scan.
+    pub profile_transition_words: u64,
+    pub profile_atom_flips: u64,
+    pub profile_incidence_visits: u64,
+    /// Prefix and reverse factor/word loop iterations for the gradient.
+    pub bitset_gradient_factor_words: u64,
+    /// Prefix and suffix factor/word iterations for higher-order terms.
+    pub bitset_hessian_factor_words: u64,
+    /// Inner pair/word iterations for higher-order terms.
+    pub bitset_hessian_pair_words: u64,
+    /// Pair-mask words visited by the Hessian summary (zero for a
+    /// constant-only plan, which does not allocate pair masks).
+    pub bitset_hessian_summary_words: u64,
+    pub incremental_initial_terms: u64,
+    pub incremental_initial_factors: u64,
+    pub incremental_incidence_visits: u64,
+    pub incremental_affected_terms: u64,
+    pub incremental_affected_factors: u64,
+    /// Upper bound on unordered pair toggles inside initialization and
+    /// old/new term contributions, before XOR cancellation.
+    pub incremental_pair_toggle_bound: u64,
+    /// All row observations, including the final interval closure.
+    pub incremental_row_observations: u64,
+    /// Dense gradient payload elements for either engine.
+    pub dense_signature_elements: u64,
+}
+
+/// Exact count descriptors for an admitted joint gradient/Hessian query.
+/// The profiler itself has a separate incidence build and per-source
+/// mask pass. No automatic dispatch or measured speed claim is made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TemporalWorkModel {
+    pub algebraic: TemporalAlgebraicProfile,
+    pub profile_incidence_entries: u64,
+    pub sources: Vec<TemporalSourceWork>,
+}
+
+fn describe_source_work(
+    algebraic: &TemporalAlgebraicProfile,
+    dynamics: &TemporalDynamicsProfile,
+) -> TemporalSourceWork {
+    // All values originate from a bounded ANF and admitted report.
+    // u64 keeps the counters independent of target pointer width.
+    let words = DEPTH_WORDS as u64;
+    let active = algebraic.support.count_ones() as u64;
+    let factors = algebraic.factor_occurrences as u64;
+    let higher_factors = algebraic.higher_atom_incidence.iter().sum::<usize>() as u64;
+    let transition_words = if dynamics.anchors == 1 {
+        0
+    } else {
+        let hi = dynamics.lo + dynamics.anchors - 1;
+        ((hi - 1) / 64 - dynamics.lo / 64 + 1) as u64
+    };
+    TemporalSourceWork {
+        source: dynamics.source,
+        anchors: dynamics.anchors,
+        profile_activity_words: active * words,
+        profile_transition_words: active * transition_words,
+        profile_atom_flips: dynamics.atom_flips as u64,
+        profile_incidence_visits: dynamics.incident_term_visits as u64,
+        bitset_gradient_factor_words: 2 * factors * words,
+        bitset_hessian_factor_words: 2 * higher_factors * words,
+        bitset_hessian_pair_words: algebraic.higher_pair_occurrences as u64 * words,
+        bitset_hessian_summary_words: if higher_factors == 0 {
+            0
+        } else {
+            algebraic.structural_pairs as u64 * words
+        },
+        incremental_initial_terms: algebraic.monomial_count as u64,
+        incremental_initial_factors: factors,
+        incremental_incidence_visits: dynamics.incident_term_visits as u64,
+        incremental_affected_terms: dynamics.affected_terms as u64,
+        incremental_affected_factors: dynamics.affected_factors as u64,
+        incremental_pair_toggle_bound: algebraic.pair_occurrences as u64
+            + 2 * dynamics.affected_pairs as u64,
+        incremental_row_observations: algebraic.atom_count as u64 * (dynamics.intervals as u64 + 1),
+        dense_signature_elements: dynamics.anchors as u64,
+    }
+}
+
 // Query-local incidence index. Built once and reused across sources.
 // Lowest changed atom owns a monomial when several factors flip.
 struct DynamicsIncidence {
@@ -3997,6 +4086,32 @@ impl InverseIndex<'_> {
         hi: usize,
     ) -> Result<Vec<TemporalDynamicsProfile>, CompactError> {
         self.source.temporal_dynamics_profiles(anf, lo, hi)
+    }
+
+    /// Compute separate work counters for the two exact joint engines.
+    /// Both existing admission limits remain in force. Profiling is
+    /// additional work; these counters omit parsing, allocation, cache
+    /// effects, and data-dependent output traversal. Do not rank engines
+    /// by summing the fields without empirical calibration.
+    pub fn temporal_work_model(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<TemporalWorkModel, CompactError> {
+        anf.validate(self.source.header, lo, hi)?;
+        admit_hessian(&anf.monomials, self.source.header.count)?;
+        let dynamics = self.temporal_dynamics_profiles(anf, lo, hi)?;
+        let algebraic = anf.algebraic_profile();
+        let sources = dynamics
+            .iter()
+            .map(|profile| describe_source_work(&algebraic, profile))
+            .collect();
+        Ok(TemporalWorkModel {
+            profile_incidence_entries: algebraic.factor_occurrences as u64,
+            algebraic,
+            sources,
+        })
     }
 
     /// Stream joint differential results, choosing the smaller gradient
@@ -8176,6 +8291,96 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn temporal_work_model_counts_overlap_and_word_boundaries() {
+        use TemporalGate::{And, Literal, Xor};
+        let literal = |i| {
+            Literal(SignedEffect::Present(ElasticEffect {
+                target: EffectTarget::Coordinate(i),
+                min_lag: 0,
+                max_lag: 0,
+            }))
+        };
+        let gates = [
+            literal(0),
+            literal(1),
+            literal(2),
+            And(0, 1),
+            And(3, 2),
+            Xor(3, 4),
+        ];
+        let anf = TemporalAnf::compile(&TemporalCircuit::compile(&gates).unwrap()).unwrap();
+        let mut original = report(64, 65, vec![]);
+        original.effects[0].steps[63].changed = vec![0];
+        original.effects[0].steps[64].changed = vec![0, 1, 2];
+        let words = DEPTH_WORDS as u64;
+        for encoded in [
+            CompactReport::encode(&original).unwrap(),
+            CompactReport::encode_adaptive(&original).unwrap(),
+        ] {
+            let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+            let model = index.temporal_work_model(&anf, 63, 65).unwrap();
+            assert_eq!(model.profile_incidence_entries, 5);
+            assert_eq!(
+                model.sources,
+                vec![TemporalSourceWork {
+                    source: 63,
+                    anchors: 3,
+                    profile_activity_words: 3 * words,
+                    profile_transition_words: 6,
+                    profile_atom_flips: 3,
+                    profile_incidence_visits: 5,
+                    bitset_gradient_factor_words: 10 * words,
+                    bitset_hessian_factor_words: 6 * words,
+                    bitset_hessian_pair_words: 3 * words,
+                    bitset_hessian_summary_words: 3 * words,
+                    incremental_initial_terms: 2,
+                    incremental_initial_factors: 5,
+                    incremental_incidence_visits: 5,
+                    incremental_affected_terms: 4,
+                    incremental_affected_factors: 10,
+                    incremental_pair_toggle_bound: 20,
+                    incremental_row_observations: 12,
+                    dense_signature_elements: 3,
+                }]
+            );
+            let single = index.temporal_work_model(&anf, 64, 64).unwrap();
+            assert_eq!(single.sources[0].profile_transition_words, 0);
+            assert_eq!(single.sources[0].incremental_pair_toggle_bound, 4);
+            assert_eq!(single.sources[0].incremental_row_observations, 6);
+            assert_eq!(
+                index.temporal_work_model(&anf, 0, 65),
+                Err(CompactError::Step)
+            );
+        }
+    }
+
+    #[test]
+    fn temporal_work_model_constant_hessian_needs_no_pair_words() {
+        use TemporalGate::{And, Literal};
+        let literal = |i| {
+            Literal(SignedEffect::Present(ElasticEffect {
+                target: EffectTarget::Coordinate(i),
+                min_lag: 0,
+                max_lag: 0,
+            }))
+        };
+        let anf = TemporalAnf::compile(
+            &TemporalCircuit::compile(&[literal(0), literal(1), And(0, 1)]).unwrap(),
+        )
+        .unwrap();
+        let encoded = CompactReport::encode(&report(2, 10, vec![0, 1])).unwrap();
+        let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+        let model = index.temporal_work_model(&anf, 1, 10).unwrap();
+        let work = &model.sources[0];
+        assert_eq!(work.bitset_hessian_factor_words, 0);
+        assert_eq!(work.bitset_hessian_pair_words, 0);
+        assert_eq!(work.bitset_hessian_summary_words, 0);
+        assert_eq!(work.incremental_pair_toggle_bound, 1);
+        assert_eq!(work.incremental_affected_terms, 0);
+        assert_eq!(work.incremental_row_observations, 4);
     }
 
     #[test]
