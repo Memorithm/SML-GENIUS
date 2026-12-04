@@ -494,13 +494,22 @@ fn incremental_panel(count: usize) {
                                     output.extend(summaries(n, result.hessians));
                                     output
                                 };
-                                let all_backends: [&dyn Fn() -> Results; 6] = [
+                                let pair_transitions = || {
+                                    let result = index
+                                        .temporal_differentials_pair_transitions(&anf, lo, hi)
+                                        .unwrap();
+                                    let mut output = sensitivity_summaries(n, result.sensitivities);
+                                    output.extend(summaries(n, result.hessians));
+                                    output
+                                };
+                                let all_backends: [&dyn Fn() -> Results; 7] = [
                                     &separate,
                                     &shared,
                                     &incremental,
                                     &stable_intervals,
                                     &events,
                                     &streamed_events,
+                                    &pair_transitions,
                                 ];
                                 let backends = &all_backends[..count];
                                 for backend in backends {
@@ -529,6 +538,10 @@ fn incremental_panel(count: usize) {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--pair-transitions") {
+        incremental_panel(7);
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("--streamed-events") {
         incremental_panel(6);
         return;
