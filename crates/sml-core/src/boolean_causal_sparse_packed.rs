@@ -2,7 +2,7 @@
 //! A separate scalar reference frees all 64 word lanes for perturbations.
 //! Evaluate only gates touched by an actual difference in at least one lane.
 
-use crate::anf_local::LocalAnfNetwork;
+use crate::anf_local::{LocalAnfGate, LocalAnfNetwork, LOCAL_ANF_MAX_FAN_IN};
 use crate::boolean_causal_intervention::{
     validate, InterventionError, InterventionReport, SourceEffect, StepEffect,
 };
@@ -55,6 +55,7 @@ pub struct HybridWork {
     pub dense_steps: u64,
     pub mode_switches: u64,
     pub gathered_words: u64,
+    pub local_gather_calls: u64,
     pub changed_lane_coordinates: u64,
     pub extinct_batch_steps: u64,
     pub batches: usize,
@@ -75,6 +76,34 @@ fn gather(words: &mut [u64], reference: &[bool], delta: &[u64], input: bool) {
         *word = broadcast(bit) ^ difference;
     }
     words[reference.len()] = broadcast(input);
+}
+
+/// Explicit collection strategy, with no change to the default backend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GatherMode {
+    Full,
+    Local,
+}
+
+fn evaluate_local(
+    gate: &LocalAnfGate,
+    reference: &[bool],
+    delta: &[u64],
+    input: bool,
+    products: &mut [u64],
+    work: &mut HybridWork,
+) -> u64 {
+    let mut values = [0_u64; LOCAL_ANF_MAX_FAN_IN];
+    for (value, &source) in values.iter_mut().zip(gate.inputs()) {
+        *value = if source == reference.len() {
+            broadcast(input)
+        } else {
+            broadcast(reference[source]) ^ delta[source]
+        };
+    }
+    work.gathered_words += gate.fan_in() as u64;
+    work.local_gather_calls += 1;
+    gate.evaluate_gathered(&values[..gate.fan_in()], products)
 }
 
 /// Preserve the scalar logical budget and complete report, including empty
@@ -148,15 +177,142 @@ struct WeightedCosts {
 pub struct PreparedHybrid<'a> {
     network: &'a LocalAnfNetwork,
     policy: Option<FrontierPolicy>,
+    gather_mode: GatherMode,
     reverse: Vec<Vec<usize>>,
     readout_support: Vec<usize>,
     weighted_costs: Option<WeightedCosts>,
+}
+
+/// A frozen reference trajectory bound to the exact immutable prepared plan.
+/// Owns a copy of the input sequence and all reference states. Only the
+/// intervention source list may vary between executions.
+#[derive(Debug)]
+pub struct FrozenReference<'p, 'a> {
+    plan: &'p PreparedHybrid<'a>,
+    inputs: Vec<bool>,
+    states: Vec<Vec<bool>>,
+    outputs: Vec<bool>,
+}
+
+impl FrozenReference<'_, '_> {
+    /// Actual scalar gate calls paid once when preparing this reference.
+    pub fn preparation_gate_calls(&self) -> u64 {
+        self.inputs.len() as u64 * (self.plan.network.state_bits() as u64 + 1)
+    }
+
+    /// Retained logical Boolean entries, excluding allocation overhead.
+    pub fn logical_entries(&self) -> usize {
+        self.states.iter().map(Vec::len).sum::<usize>() + self.inputs.len() + self.outputs.len()
+    }
+
+    /// Preserve the original per-panel logical admission cost even though
+    /// the reference has already been paid. Actual baseline calls are zero.
+    pub fn execute(
+        &self,
+        sources: &[usize],
+        logical_budget: u64,
+        workspace: &mut HybridWorkspace,
+    ) -> Result<HybridReport, InterventionError> {
+        let gate_evaluations = validate(
+            self.plan.network,
+            &self.states[0],
+            &self.inputs,
+            sources,
+            logical_budget,
+        )?;
+        let mut report = self.plan.execute_against_reference(
+            &self.inputs,
+            sources,
+            gate_evaluations,
+            &self.states,
+            &self.outputs,
+            workspace,
+        );
+        report.work.baseline_gate_calls = 0;
+        Ok(report)
+    }
+}
+
+fn reference_trajectory(
+    network: &LocalAnfNetwork,
+    initial: &[bool],
+    inputs: &[bool],
+) -> (Vec<Vec<bool>>, Vec<bool>) {
+    let mut baseline = Vec::with_capacity(inputs.len() + 1);
+    let mut outputs = Vec::with_capacity(inputs.len());
+    baseline.push(initial.to_vec());
+    for (t, &input) in inputs.iter().enumerate() {
+        let (next, output) = network.step(&baseline[t], input);
+        baseline.push(next);
+        outputs.push(output);
+    }
+    (baseline, outputs)
+}
+
+/// Reusable temporary storage, independent of the owned intervention report.
+/// A workspace may be reused across plans; dimensions and contents are reset
+/// after logical admission. It never caches coefficients or topology.
+#[derive(Debug, Default)]
+pub struct HybridWorkspace {
+    words: Vec<u64>,
+    next_delta: Vec<u64>,
+    next_active: Vec<usize>,
+    products: Vec<u64>,
+    delta: Vec<u64>,
+    active: Vec<usize>,
+    affected: Vec<usize>,
+    marked: Vec<bool>,
+}
+
+impl HybridWorkspace {
+    fn reset(&mut self, width: usize, scratch: usize, local: bool) {
+        self.words.resize(if local { 0 } else { width + 1 }, 0);
+        self.next_delta.resize(if local { width } else { 0 }, 0);
+        self.next_delta.fill(0);
+        self.products.resize(scratch, 0);
+        self.delta.resize(width, 0);
+        self.delta.fill(0);
+        self.marked.resize(width, false);
+        self.marked.fill(false);
+        self.active.clear();
+        self.affected.clear();
+        self.next_active.clear();
+        self.active.reserve(width);
+        self.affected.reserve(width);
+        if local {
+            self.next_active.reserve(width);
+        }
+    }
+
+    /// Retained capacity of the eight scratch vectors, in elements.
+    /// This is not a byte count: element sizes differ and Vec<bool> is
+    /// represented here in logical bool elements.
+    pub fn capacities(&self) -> [usize; 8] {
+        [
+            self.words.capacity(),
+            self.next_delta.capacity(),
+            self.next_active.capacity(),
+            self.products.capacity(),
+            self.delta.capacity(),
+            self.active.capacity(),
+            self.affected.capacity(),
+            self.marked.capacity(),
+        ]
+    }
 }
 
 impl<'a> PreparedHybrid<'a> {
     pub fn new(
         network: &'a LocalAnfNetwork,
         policy: Option<FrontierPolicy>,
+    ) -> Result<Self, InterventionError> {
+        Self::with_gather_mode(network, policy, GatherMode::Full)
+    }
+
+    pub fn with_gather_mode(
+        network: &'a LocalAnfNetwork,
+        policy: Option<FrontierPolicy>,
+        gather_mode: GatherMode,
     ) -> Result<Self, InterventionError> {
         if network.state_bits() == 0
             || network.state_bits() > crate::boolean_causal_intervention::MAX_STATE_BITS
@@ -208,9 +364,31 @@ impl<'a> PreparedHybrid<'a> {
         Ok(Self {
             network,
             policy,
+            gather_mode,
             reverse,
             readout_support,
             weighted_costs,
+        })
+    }
+
+    /// Prepare a bounded reference for repeated interventions under one context.
+    /// Validate the context before allocating; this does not admit any future
+    /// intervention panel or relax its original logical budget.
+    pub fn freeze_reference(
+        &self,
+        initial: &[bool],
+        inputs: &[bool],
+    ) -> Result<FrozenReference<'_, 'a>, InterventionError> {
+        use crate::boolean_causal_intervention::MAX_GATE_EVALUATIONS;
+        // A one-source panel validates all context bounds. The source is not
+        // evaluated here; actual preparation runs only the baseline.
+        validate(self.network, initial, inputs, &[0], MAX_GATE_EVALUATIONS)?;
+        let (states, outputs) = reference_trajectory(self.network, initial, inputs);
+        Ok(FrozenReference {
+            plan: self,
+            inputs: inputs.to_vec(),
+            states,
+            outputs,
         })
     }
 
@@ -232,31 +410,80 @@ impl<'a> PreparedHybrid<'a> {
         sources: &[usize],
         gate_evaluations: u64,
     ) -> HybridReport {
+        self.execute_in_workspace(
+            initial,
+            inputs,
+            sources,
+            gate_evaluations,
+            &mut HybridWorkspace::default(),
+        )
+    }
+
+    /// Reuse scratch capacity; admission failure leaves the workspace intact.
+    /// Reports own their data, so later executions cannot mutate old reports.
+    pub fn execute_reusing(
+        &self,
+        initial: &[bool],
+        inputs: &[bool],
+        sources: &[usize],
+        logical_budget: u64,
+        workspace: &mut HybridWorkspace,
+    ) -> Result<HybridReport, InterventionError> {
+        let gate_evaluations = validate(self.network, initial, inputs, sources, logical_budget)?;
+        Ok(self.execute_in_workspace(initial, inputs, sources, gate_evaluations, workspace))
+    }
+
+    fn execute_in_workspace(
+        &self,
+        initial: &[bool],
+        inputs: &[bool],
+        sources: &[usize],
+        gate_evaluations: u64,
+        workspace: &mut HybridWorkspace,
+    ) -> HybridReport {
+        let (baseline, outputs) = reference_trajectory(self.network, initial, inputs);
+        self.execute_against_reference(
+            inputs,
+            sources,
+            gate_evaluations,
+            &baseline,
+            &outputs,
+            workspace,
+        )
+    }
+
+    fn execute_against_reference(
+        &self,
+        inputs: &[bool],
+        sources: &[usize],
+        gate_evaluations: u64,
+        baseline: &[Vec<bool>],
+        outputs: &[bool],
+        workspace: &mut HybridWorkspace,
+    ) -> HybridReport {
         let network = self.network;
         let width = network.state_bits();
         let policy = self.policy;
         let reverse = &self.reverse;
         let weighted_costs = self.weighted_costs.as_ref();
-        let mut baseline = Vec::with_capacity(inputs.len() + 1);
-        let mut outputs = Vec::with_capacity(inputs.len());
-        baseline.push(initial.to_vec());
-        for (t, &input) in inputs.iter().enumerate() {
-            let (next, output) = network.step(&baseline[t], input);
-            baseline.push(next);
-            outputs.push(output);
-        }
         let mut work = HybridWork {
             baseline_gate_calls: inputs.len() as u64 * (width as u64 + 1),
             batches: sources.len().div_ceil(LANES),
             ..HybridWork::default()
         };
         let mut effects = Vec::with_capacity(sources.len());
-        let mut words = vec![0_u64; width + 1];
-        let mut products = vec![0_u64; network.scratch_len()];
-        let mut delta = vec![0_u64; width];
-        let mut active = Vec::with_capacity(width);
-        let mut affected = Vec::with_capacity(width);
-        let mut marked = vec![false; width];
+        let local = self.gather_mode == GatherMode::Local;
+        workspace.reset(width, network.scratch_len(), local);
+        let HybridWorkspace {
+            words,
+            next_delta,
+            next_active,
+            products,
+            delta,
+            active,
+            affected,
+            marked,
+        } = workspace;
 
         for batch in sources.chunks(LANES) {
             let mask = u64::MAX >> (LANES - batch.len());
@@ -295,7 +522,7 @@ impl<'a> PreparedHybrid<'a> {
                     let threshold = (costs.total * usize::from(p.dense_percent)).div_ceil(100);
                     let mut cost = 0;
                     let mut crossed = false;
-                    'frontier: for &coordinate in &active {
+                    'frontier: for &coordinate in active.iter() {
                         for &target in &reverse[coordinate] {
                             work.edge_visits += 1;
                             if marked[target] {
@@ -318,7 +545,7 @@ impl<'a> PreparedHybrid<'a> {
                         let total = weighted_costs.map_or(width, |costs| costs.total);
                         let threshold = (total * usize::from(p.dense_percent)).div_ceil(100);
                         let mut cost_sum = 0;
-                        for &coordinate in &active {
+                        for &coordinate in active.iter() {
                             work.degree_lookups += 1;
                             cost_sum += weighted_costs.map_or_else(
                                 || reverse[coordinate].len(),
@@ -344,7 +571,7 @@ impl<'a> PreparedHybrid<'a> {
                 } else {
                     work.sparse_steps += 1;
                     if !unique {
-                        for &coordinate in &active {
+                        for &coordinate in active.iter() {
                             for &target in &reverse[coordinate] {
                                 work.edge_visits += 1;
                                 if !marked[target] {
@@ -356,13 +583,16 @@ impl<'a> PreparedHybrid<'a> {
                     }
                     affected.sort_unstable();
                 }
-                if !affected.is_empty() {
-                    gather(&mut words, &baseline[t], &delta, input);
+                if !local && !affected.is_empty() {
+                    gather(words, &baseline[t], delta, input);
                     work.gathered_words += width as u64 + 1;
                 }
-                // The input words are frozen before any next-state delta is set.
-                for coordinate in active.drain(..) {
-                    delta[coordinate] = 0;
+                // The full gather freezes the entire old state. Local
+                // gathering instead uses separate old and new differences.
+                if !local {
+                    for coordinate in active.drain(..) {
+                        delta[coordinate] = 0;
+                    }
                 }
                 for effect in &mut batch_effects {
                     effect.steps.push(StepEffect {
@@ -371,14 +601,26 @@ impl<'a> PreparedHybrid<'a> {
                         readout_changed: false,
                     });
                 }
-                for &target in &affected {
+                for &target in affected.iter() {
                     marked[target] = false;
                     work.word_state_gate_calls += 1;
-                    let output = network.gates()[target].evaluate_lanes(&words, &mut products);
+                    let gate = &network.gates()[target];
+                    let output = if local {
+                        evaluate_local(gate, &baseline[t], delta, input, products, &mut work)
+                    } else {
+                        gate.evaluate_lanes(words, products)
+                    };
                     let mut changed = (output ^ broadcast(baseline[t + 1][target])) & mask;
-                    delta[target] = changed;
-                    if changed != 0 {
-                        active.push(target);
+                    if local {
+                        next_delta[target] = changed;
+                        if changed != 0 {
+                            next_active.push(target);
+                        }
+                    } else {
+                        delta[target] = changed;
+                        if changed != 0 {
+                            active.push(target);
+                        }
                     }
                     while changed != 0 {
                         let lane = changed.trailing_zeros() as usize;
@@ -387,11 +629,29 @@ impl<'a> PreparedHybrid<'a> {
                         changed &= changed - 1;
                     }
                 }
+                if local {
+                    for coordinate in active.drain(..) {
+                        delta[coordinate] = 0;
+                    }
+                    core::mem::swap(delta, next_delta);
+                    core::mem::swap(active, next_active);
+                }
                 if self.readout_support.iter().any(|&i| delta[i] != 0) {
-                    gather(&mut words, &baseline[t + 1], &delta, input);
-                    work.gathered_words += width as u64 + 1;
                     work.word_readout_calls += 1;
-                    let output = network.readout().evaluate_lanes(&words, &mut products);
+                    let output = if local {
+                        evaluate_local(
+                            network.readout(),
+                            &baseline[t + 1],
+                            delta,
+                            input,
+                            products,
+                            &mut work,
+                        )
+                    } else {
+                        gather(words, &baseline[t + 1], delta, input);
+                        work.gathered_words += width as u64 + 1;
+                        network.readout().evaluate_lanes(words, products)
+                    };
                     let mut changed = (output ^ broadcast(outputs[t])) & mask;
                     while changed != 0 {
                         let lane = changed.trailing_zeros() as usize;
@@ -527,6 +787,24 @@ mod tests {
                     )
                     .unwrap();
                     assert_eq!(unique.logical, scalar);
+                    for policy in [
+                        None,
+                        FrontierPolicy::new(threshold),
+                        FrontierPolicy::weighted(threshold),
+                        FrontierPolicy::unique_weighted(threshold),
+                    ] {
+                        let plan =
+                            PreparedHybrid::with_gather_mode(&network, policy, GatherMode::Local)
+                                .unwrap();
+                        let result = plan
+                            .execute(&initial, &inputs, &sources, MAX_GATE_EVALUATIONS)
+                            .unwrap();
+                        assert_eq!(result.logical, scalar);
+                        assert_eq!(
+                            result.work.local_gather_calls,
+                            result.work.word_state_gate_calls + result.work.word_readout_calls,
+                        );
+                    }
                 }
                 assert_eq!(hybrid.work.batches, width.div_ceil(LANES));
                 let changed: usize = scalar
@@ -759,6 +1037,171 @@ mod tests {
                 .logical,
             intervene(&network, &[false; 2], &[true], &[0], 6).unwrap()
         );
+    }
+
+    #[test]
+    fn local_gather_preserves_synchronous_state_and_readout() {
+        // Swap two state bits, then read the new state and current input.
+        let network = LocalAnfNetwork::new(
+            4,
+            vec![
+                gate(vec![1], &[false, true], 5),
+                gate(vec![0], &[false, true], 5),
+                gate(vec![2], &[false, false], 5),
+                gate(vec![3], &[false, false], 5),
+            ],
+            gate(vec![0, 4], &[false, true, true, false], 5),
+        )
+        .unwrap();
+        let initial = [false; 4];
+        let inputs = [true, false, true];
+        let sources = [0];
+        let full = PreparedHybrid::new(&network, None)
+            .unwrap()
+            .execute(&initial, &inputs, &sources, 30)
+            .unwrap();
+        let local = PreparedHybrid::with_gather_mode(&network, None, GatherMode::Local)
+            .unwrap()
+            .execute(&initial, &inputs, &sources, 30)
+            .unwrap();
+        assert_eq!(local.logical, full.logical);
+        assert_eq!(
+            local.logical,
+            intervene(&network, &initial, &inputs, &sources, 30).unwrap()
+        );
+        assert_eq!(full.work.gathered_words, 20);
+        assert_eq!(local.work.gathered_words, 5);
+        assert_eq!(local.work.local_gather_calls, 4);
+        assert_eq!(local.logical.effects[0].steps[0].changed, vec![1]);
+        assert_eq!(local.logical.effects[0].steps[1].changed, vec![0]);
+    }
+
+    #[test]
+    fn workspace_reuse_across_shapes_modes_and_rejected_calls() {
+        let mut workspace = HybridWorkspace::default();
+        for width in [65, 1, 128, 8, 65] {
+            let gates = (0..width)
+                .map(|i| gate(vec![i, width], &[false, true, true, false], width + 1))
+                .collect();
+            let network =
+                LocalAnfNetwork::new(width, gates, gate(vec![0], &[false, true], width + 1))
+                    .unwrap();
+            let initial = vec![false; width];
+            for mode in [GatherMode::Local, GatherMode::Full, GatherMode::Local] {
+                let plan = PreparedHybrid::with_gather_mode(
+                    &network,
+                    FrontierPolicy::unique_weighted(50),
+                    mode,
+                )
+                .unwrap();
+                let sources: Vec<_> = (0..width).rev().collect();
+                let inputs = [true, false, true];
+                let first = plan
+                    .execute_reusing(
+                        &initial,
+                        &inputs,
+                        &sources,
+                        MAX_GATE_EVALUATIONS,
+                        &mut workspace,
+                    )
+                    .unwrap();
+                let caps = workspace.capacities();
+                let snapshot = first.clone();
+                assert_eq!(
+                    plan.execute_reusing(&initial, &inputs, &sources, 0, &mut workspace),
+                    Err(InterventionError::Budget)
+                );
+                assert_eq!(workspace.capacities(), caps);
+                let second = plan
+                    .execute_reusing(
+                        &initial,
+                        &[false],
+                        &[0],
+                        MAX_GATE_EVALUATIONS,
+                        &mut workspace,
+                    )
+                    .unwrap();
+                assert_eq!(
+                    second,
+                    plan.execute(&initial, &[false], &[0], MAX_GATE_EVALUATIONS)
+                        .unwrap()
+                );
+                assert_eq!(workspace.capacities(), caps);
+                assert_eq!(first, snapshot);
+                assert_eq!(
+                    first.logical,
+                    intervene(&network, &initial, &inputs, &sources, MAX_GATE_EVALUATIONS).unwrap()
+                );
+                assert_eq!(
+                    first,
+                    plan.execute(&initial, &inputs, &sources, MAX_GATE_EVALUATIONS)
+                        .unwrap()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn frozen_reference_reuses_exact_context_and_preserves_logical_budget() {
+        let width = 65;
+        let gates = (0..width)
+            .map(|i| gate(vec![i, width], &[false, true, true, false], width + 1))
+            .collect();
+        let network =
+            LocalAnfNetwork::new(width, gates, gate(vec![0], &[false, true], width + 1)).unwrap();
+        let mut initial = vec![false; width];
+        let mut inputs = vec![true, false, true];
+        let saved_initial = initial.clone();
+        let saved_inputs = inputs.clone();
+        let mut workspace = HybridWorkspace::default();
+        for mode in [GatherMode::Full, GatherMode::Local] {
+            let plan = PreparedHybrid::with_gather_mode(
+                &network,
+                FrontierPolicy::unique_weighted(50),
+                mode,
+            )
+            .unwrap();
+            let frozen = plan.freeze_reference(&initial, &inputs).unwrap();
+            assert_eq!(frozen.preparation_gate_calls(), 198);
+            assert_eq!(frozen.logical_entries(), 266);
+            initial[0] = true;
+            inputs[0] = false;
+            for sources in [&[0][..], &[64, 0, 1][..]] {
+                let mut expected = plan
+                    .execute(&saved_initial, &saved_inputs, sources, MAX_GATE_EVALUATIONS)
+                    .unwrap();
+                assert_eq!(
+                    expected.logical,
+                    intervene(
+                        &network,
+                        &saved_initial,
+                        &saved_inputs,
+                        sources,
+                        MAX_GATE_EVALUATIONS
+                    )
+                    .unwrap()
+                );
+                expected.work.baseline_gate_calls = 0;
+                let actual = frozen
+                    .execute(sources, MAX_GATE_EVALUATIONS, &mut workspace)
+                    .unwrap();
+                assert_eq!(actual, expected);
+                assert_eq!(
+                    frozen.execute(sources, actual.logical.gate_evaluations - 1, &mut workspace),
+                    Err(InterventionError::Budget)
+                );
+            }
+            assert!(matches!(
+                plan.freeze_reference(&[], &inputs),
+                Err(InterventionError::StateWidth)
+            ));
+            assert!(matches!(
+                plan.freeze_reference(&initial, &[]),
+                Err(InterventionError::Horizon)
+            ));
+            initial.clone_from(&saved_initial);
+            inputs.clone_from(&saved_inputs);
+        }
     }
 
     #[test]
