@@ -550,6 +550,81 @@ jobs:
           print("BCD64_CASES",len(cases),"PAIRED_TRIALS",sum(len(v) for v in cases.values()))
           PY
           cat "$out/gradient-consumption-resources.txt"
+      - name: Algebraic descriptor audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/bcd-differential"
+          target/release/examples/boolean_causal_differential --algebraic-profile > "$out/algebraic-profile.csv"
+          python3 - "$out" <<'PY' | tee "$out/algebraic-profile-audit.txt"
+          import csv, itertools, sys
+          from pathlib import Path
+          with (Path(sys.argv[1])/"algebraic-profile.csv").open(newline="") as stream:
+              rows=[{k:int(v) for k,v in row.items()} for row in csv.DictReader(stream)]
+          assert len(rows)==12
+          assert {(r["atoms"],r["family"]) for r in rows}==set(itertools.product((4,8,16,32),range(3)))
+          for r in rows:
+              n,f=r["atoms"],r["family"]
+              terms=([3<<i for i in range(n-1)] if f==0 else [(1<<n)-1,(1<<(n//2))-1] if f==1 else [7<<i for i in range(0,n-2,3)]+[3<<(n-2)])
+              # Independent explicit pair sets and incidence enumeration.
+              support=set()
+              all_pairs=set()
+              higher_pairs=set()
+              factors=pair_occurrences=higher_occurrences=0
+              for term in terms:
+                  atoms=[i for i in range(n) if term>>i&1]
+                  pairs=set(itertools.combinations(atoms,2))
+                  support.update(atoms)
+                  all_pairs.update(pairs)
+                  factors+=len(atoms)
+                  pair_occurrences+=len(pairs)
+                  if len(atoms)>=3:
+                      higher_pairs.update(pairs)
+                      higher_occurrences+=len(pairs)
+              expected=dict(active=len(support),degree=max(t.bit_count() for t in terms),monomials=len(terms),factors=factors,pair_occurrences=pair_occurrences,higher_pair_occurrences=higher_occurrences,structural_pairs=len(all_pairs),contextual_pairs=len(higher_pairs),constant_only_pairs=len(all_pairs-higher_pairs))
+              assert all(r[k]==v for k,v in expected.items()),(r,expected)
+              print("BCD65_PROFILE",n,f,*[r[k] for k in expected])
+          print("BCD65_CASES",len(rows))
+          PY
+      - name: Temporal dynamics descriptor audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/bcd-differential"
+          timeout 480s target/release/examples/boolean_causal_differential --temporal-profile > "$out/temporal-profile.csv"
+          python3 - "$out" <<'PY' | tee "$out/temporal-profile-audit.txt"
+          import collections, csv, itertools, statistics, sys
+          from pathlib import Path
+          fields=("atoms","family","horizon","sources","pattern","codec","window")
+          cases=collections.defaultdict(list)
+          with (Path(sys.argv[1])/"temporal-profile.csv").open(newline="") as stream:
+              for row in csv.DictReader(stream):
+                  row={k:int(v) for k,v in row.items()}
+                  cases[tuple(row[k] for k in fields)].append(row)
+          assert set(cases)==set(itertools.product((4,8,16),range(3),(16,128),(1,8),range(3),(1,2),range(2)))
+          groups=collections.defaultdict(list)
+          for key,rows in sorted(cases.items()):
+              n,f,h,s,p,c,w=key
+              assert [r["source"] for r in rows]==list(range(s))
+              assert len({r["profile_ns"] for r in rows})==1
+              assert rows[0]["profile_ns"]>0
+              for r in rows:
+                  assert r["anchors"]==(h-3 if w==0 else 4)
+                  assert 1<=r["intervals"]<=r["anchors"]
+                  assert r["intervals"]-1<=r["flips"]<=n*(r["intervals"]-1)
+                  assert (r["flips"]==0)==(r["max_flips"]==0)
+                  assert 0<=r["max_flips"]<=n
+                  assert 0<=r["affected"]<=r["visits"]<=r["factors"]
+                  assert r["pairs"]>=0
+              groups[(n,f,p)].append((sum(r["anchors"] for r in rows),sum(r["intervals"] for r in rows),sum(r["flips"] for r in rows),sum(r["visits"] for r in rows),sum(r["affected"] for r in rows),rows[0]["profile_ns"]))
+              if c==2:
+                  other=cases[(n,f,h,s,p,1,w)]
+                  assert [{k:v for k,v in r.items() if k not in ("codec","profile_ns")} for r in rows]==[{k:v for k,v in r.items() if k not in ("codec","profile_ns")} for r in other]
+          for key,rows in sorted(groups.items()):
+              totals=[sum(r[i] for r in rows) for i in range(5)]
+              print("BCD66_GROUP",*key,"CASES",len(rows),"ANCHORS",totals[0],"INTERVALS",totals[1],"FLIPS",totals[2],"INCIDENCE_VISITS",totals[3],"DISTINCT_AFFECTED",totals[4],"MEDIAN_PROFILE_NS",statistics.median(r[5] for r in rows))
+          print("BCD66_CASES",len(cases),"SOURCE_PROFILES",sum(map(len,cases.values())))
+          PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: success()
         with:
