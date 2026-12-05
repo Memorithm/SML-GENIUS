@@ -4909,8 +4909,12 @@ impl InverseIndex<'_> {
         lo: usize,
         hi: usize,
     ) -> Result<TemporalDifferentials, CompactError> {
-        self.source
-            .temporal_differentials_joint_bitset(anf, lo, hi, JointBitsetMode::PopulationMasks)
+        self.source.temporal_differentials_joint_bitset(
+            anf,
+            lo,
+            hi,
+            JointBitsetMode::PopulationMasks,
+        )
     }
 
     /// A zero first derivative does not imply zero mixed derivatives.
