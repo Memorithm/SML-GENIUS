@@ -1,8 +1,9 @@
 //! BCD-45: matched warm-index differential queries versus shared kernels.
 use sml_core::boolean_causal_compact::{
-    CompactReport, EffectTarget, ElasticEffect, InverseIndex, SignedEffect, SourceHit, TemporalAnf,
-    TemporalCircuit, TemporalGate, TemporalHessian, TemporalHessianPlan, TemporalHessianWorkspace,
-    TemporalSensitivity,
+    CompactReport, EffectTarget, ElasticEffect, IncrementalDifferential, InverseIndex,
+    SignedEffect, SourceHit, TemporalAnf, TemporalCircuit, TemporalEngine, TemporalGate,
+    TemporalHessian, TemporalHessianPlan, TemporalHessianWorkspace, TemporalLinearCost,
+    TemporalSensitivity, TemporalStaticPolicy,
 };
 use sml_core::boolean_causal_intervention::{InterventionReport, SourceEffect, StepEffect};
 use std::hint::black_box;
@@ -773,7 +774,1083 @@ fn gradient_consumption_panel() {
     }
 }
 
+fn algebraic_profile_panel() {
+    println!("atoms,family,active,degree,monomials,factors,pair_occurrences,higher_pair_occurrences,structural_pairs,contextual_pairs,constant_only_pairs");
+    for n in [4, 8, 16, 32] {
+        for family in 0..3 {
+            let (anf, terms) = formula(n, family);
+            let profile = anf.algebraic_profile();
+            let support = terms.iter().fold(0_u64, |bits, &term| bits | term);
+            assert_eq!(profile.support, support);
+            assert_eq!(profile.monomial_count, terms.len());
+            assert_eq!(
+                profile.factor_occurrences,
+                terms
+                    .iter()
+                    .map(|term| term.count_ones() as usize)
+                    .sum::<usize>()
+            );
+            println!(
+                "{n},{family},{},{},{},{},{},{},{},{},{}",
+                profile.support.count_ones(),
+                anf.degree().unwrap_or(0),
+                profile.monomial_count,
+                profile.factor_occurrences,
+                profile.pair_occurrences,
+                profile.higher_pair_occurrences,
+                profile.structural_pairs,
+                profile.contextual_pairs,
+                profile.constant_only_pairs
+            );
+        }
+    }
+}
+
+fn temporal_profile_panel() {
+    println!("atoms,family,horizon,sources,pattern,codec,window,source,anchors,intervals,flips,max_flips,visits,affected,factors,pairs,profile_ns");
+    for n in [4, 8, 16] {
+        for family in 0..3 {
+            let (anf, terms) = formula(n, family);
+            let support = anf.support();
+            for horizon in [16, 128] {
+                for sources in [1, 8] {
+                    for pattern in 0..3 {
+                        let report = fixture(horizon, sources, pattern);
+                        for (codec, encoded) in [
+                            (1, CompactReport::encode(&report).unwrap()),
+                            (2, CompactReport::encode_adaptive(&report).unwrap()),
+                        ] {
+                            let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+                            for (window, lo, hi) in
+                                [(0, 1, horizon - 3), (1, horizon - 6, horizon - 3)]
+                            {
+                                let start = Instant::now();
+                                let profiles = black_box(
+                                    index.temporal_dynamics_profiles(&anf, lo, hi).unwrap(),
+                                );
+                                let ns = start.elapsed().as_nanos();
+                                assert_eq!(profiles.len(), sources);
+                                for (source, p) in profiles.iter().enumerate() {
+                                    let effect =
+                                        report.effects.iter().find(|e| e.source == source).unwrap();
+                                    let assignments: Vec<_> = (lo..=hi)
+                                        .map(|depth| {
+                                            anf.atoms().iter().enumerate().fold(
+                                                0_u64,
+                                                |bits, (i, atom)| {
+                                                    let present = (atom.min_lag..=atom.max_lag)
+                                                        .any(|lag| {
+                                                            let step =
+                                                                &effect.steps[depth + lag - 1];
+                                                            match atom.target {
+                                                                EffectTarget::Coordinate(c) => {
+                                                                    step.changed.contains(&c)
+                                                                }
+                                                                EffectTarget::Readout => {
+                                                                    step.readout_changed
+                                                                }
+                                                            }
+                                                        });
+                                                    bits | (u64::from(present) << i)
+                                                },
+                                            ) & support
+                                        })
+                                        .collect();
+                                    assert_eq!(
+                                        (
+                                            p.source,
+                                            p.lo,
+                                            p.anchors,
+                                            p.support,
+                                            p.initial_assignment
+                                        ),
+                                        (source, lo, assignments.len(), support, assignments[0])
+                                    );
+                                    let mut intervals = 1;
+                                    let mut flips = 0;
+                                    let mut max_flips = 0;
+                                    let mut visits = 0;
+                                    let mut affected = 0;
+                                    let mut factors = 0;
+                                    let mut pairs = 0;
+                                    for w in assignments.windows(2) {
+                                        let delta = w[0] ^ w[1];
+                                        let count = delta.count_ones() as usize;
+                                        intervals += usize::from(delta != 0);
+                                        flips += count;
+                                        max_flips = max_flips.max(count);
+                                        for &term in &terms {
+                                            visits += (term & delta).count_ones() as usize;
+                                            if term & delta != 0 {
+                                                affected += 1;
+                                                let degree = term.count_ones() as usize;
+                                                factors += degree;
+                                                pairs += degree * degree.saturating_sub(1) / 2;
+                                            }
+                                        }
+                                    }
+                                    assert_eq!(
+                                        (
+                                            p.intervals,
+                                            p.atom_flips,
+                                            p.max_simultaneous_flips,
+                                            p.incident_term_visits,
+                                            p.affected_terms,
+                                            p.affected_factors,
+                                            p.affected_pairs
+                                        ),
+                                        (
+                                            intervals, flips, max_flips, visits, affected, factors,
+                                            pairs
+                                        )
+                                    );
+                                    for i in 0..n {
+                                        let bit = 1_u64 << i;
+                                        assert_eq!(
+                                            p.per_atom_active_anchors[i],
+                                            assignments.iter().filter(|&&a| a & bit != 0).count()
+                                        );
+                                        assert_eq!(
+                                            p.per_atom_flips[i],
+                                            assignments
+                                                .windows(2)
+                                                .filter(|w| (w[0] ^ w[1]) & bit != 0)
+                                                .count()
+                                        );
+                                    }
+                                    println!("{n},{family},{horizon},{sources},{pattern},{codec},{window},{source},{},{intervals},{flips},{max_flips},{visits},{affected},{factors},{pairs},{ns}", p.anchors);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// BCD-68: native outputs, matched trials, fixed disjoint holdout grid.
+// Time profiling independently: it is not free at dispatch time.
+fn work_calibration_panel() {
+    println!("split,atoms,family,horizon,sources,pattern,codec,window,repeat,first,profile_ns,bitset_ns,event_ns,report_bytes,anchors,gradient_words,hessian_factor_words,hessian_pair_words,hessian_summary_words,initial_terms,initial_factors,incidence_visits,affected_terms,affected_factors,pair_bound,row_observations");
+    for (split, widths, horizons) in [(0, [4, 8, 16], [16, 128]), (1, [6, 12, 24], [32, 96])] {
+        for n in widths {
+            for family in 0..3 {
+                let (anf, terms) = formula(n, family);
+                let mut queries: Vec<_> = (0..n).map(|i| vec![i]).collect();
+                queries.extend(pairs(n));
+                for horizon in horizons {
+                    for sources in [1, 8] {
+                        for pattern in 0..3 {
+                            let report = fixture(horizon, sources, pattern);
+                            for (codec, encoded) in [
+                                (1, CompactReport::encode(&report).unwrap()),
+                                (2, CompactReport::encode_adaptive(&report).unwrap()),
+                            ] {
+                                let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+                                for (window, lo, hi) in
+                                    [(0, 1, horizon - 3), (1, horizon - 6, horizon - 3)]
+                                {
+                                    let profile =
+                                        || index.temporal_work_model(&anf, lo, hi).unwrap();
+                                    let bitset = || {
+                                        (
+                                            index.temporal_sensitivities(&anf, lo, hi).unwrap(),
+                                            index.temporal_hessians(&anf, lo, hi).unwrap(),
+                                        )
+                                    };
+                                    let event = || {
+                                        let result = index
+                                            .temporal_differentials_pair_transitions(&anf, lo, hi)
+                                            .unwrap();
+                                        (result.sensitivities, result.hessians)
+                                    };
+                                    let model = profile();
+                                    let expected = bitset();
+                                    assert_eq!(event(), expected);
+                                    let mut hits = sensitivity_summaries(n, expected.0.clone());
+                                    hits.extend(summaries(n, expected.1.clone()));
+                                    assert_eq!(
+                                        hits,
+                                        oracle(&report, &anf, &terms, &queries, lo, hi)
+                                    );
+                                    let mut features = [0_u64; 12];
+                                    for w in &model.sources {
+                                        for (total, value) in features.iter_mut().zip([
+                                            w.anchors as u64,
+                                            w.bitset_gradient_factor_words,
+                                            w.bitset_hessian_factor_words,
+                                            w.bitset_hessian_pair_words,
+                                            w.bitset_hessian_summary_words,
+                                            w.incremental_initial_terms,
+                                            w.incremental_initial_factors,
+                                            w.incremental_incidence_visits,
+                                            w.incremental_affected_terms,
+                                            w.incremental_affected_factors,
+                                            w.incremental_pair_toggle_bound,
+                                            w.incremental_row_observations,
+                                        ]) {
+                                            *total += value;
+                                        }
+                                    }
+                                    let feature_csv = features
+                                        .iter()
+                                        .map(u64::to_string)
+                                        .collect::<Vec<_>>()
+                                        .join(",");
+                                    for (repeat, order) in [
+                                        [0, 1, 2],
+                                        [1, 2, 0],
+                                        [2, 0, 1],
+                                        [0, 2, 1],
+                                        [1, 0, 2],
+                                        [2, 1, 0],
+                                    ]
+                                    .into_iter()
+                                    .enumerate()
+                                    {
+                                        let mut ns = [0; 3];
+                                        for arm in order {
+                                            match arm {
+                                                0 => {
+                                                    let (t, result) = timed(profile);
+                                                    ns[0] = t;
+                                                    assert_eq!(result, model);
+                                                }
+                                                1 => {
+                                                    let (t, result) = timed(bitset);
+                                                    ns[1] = t;
+                                                    assert_eq!(result, expected);
+                                                }
+                                                _ => {
+                                                    let (t, result) = timed(event);
+                                                    ns[2] = t;
+                                                    assert_eq!(result, expected);
+                                                }
+                                            }
+                                        }
+                                        println!(
+                                            "{split},{n},{family},{horizon},{sources},{pattern},{codec},{window},{repeat},{},{},{},{},{},{feature_csv}",
+                                            order[0],
+                                            ns[0],
+                                            ns[1],
+                                            ns[2],
+                                            encoded.as_bytes().len()
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Third, previously unused grid. Policy coefficients are frozen on DEV.
+fn static_selection_panel(policy_path: &str) {
+    let raw = std::fs::read_to_string(policy_path).unwrap();
+    let coefficients: Vec<f64> = raw.split_whitespace().map(|v| v.parse().unwrap()).collect();
+    assert_eq!(coefficients.len(), 16);
+    let policy = TemporalStaticPolicy {
+        bitset: TemporalLinearCost {
+            intercept_ns: coefficients[0],
+            coefficients_ns: coefficients[1..8].try_into().unwrap(),
+        },
+        event: TemporalLinearCost {
+            intercept_ns: coefficients[8],
+            coefficients_ns: coefficients[9..16].try_into().unwrap(),
+        },
+        min_savings_ns: 0.0,
+    };
+    println!("atoms,family,horizon,sources,pattern,codec,window,repeat,first,selected_engine,bitset_ns,event_ns,selected_ns");
+    for n in [5, 10, 20] {
+        for family in 0..3 {
+            let (anf, terms) = formula(n, family);
+            let mut queries: Vec<_> = (0..n).map(|i| vec![i]).collect();
+            queries.extend(pairs(n));
+            for horizon in [24, 80] {
+                for sources in [1, 8] {
+                    for pattern in 0..3 {
+                        let report = fixture(horizon, sources, pattern);
+                        for (codec, encoded) in [
+                            (1, CompactReport::encode(&report).unwrap()),
+                            (2, CompactReport::encode_adaptive(&report).unwrap()),
+                        ] {
+                            let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+                            for (window, lo, hi) in
+                                [(0, 1, horizon - 3), (1, horizon - 6, horizon - 3)]
+                            {
+                                let bitset = || {
+                                    (
+                                        index.temporal_sensitivities(&anf, lo, hi).unwrap(),
+                                        index.temporal_hessians(&anf, lo, hi).unwrap(),
+                                    )
+                                };
+                                let event = || {
+                                    let result = index
+                                        .temporal_differentials_pair_transitions(&anf, lo, hi)
+                                        .unwrap();
+                                    (result.sensitivities, result.hessians)
+                                };
+                                let select = || {
+                                    index
+                                        .temporal_differentials_static(&anf, lo, hi, &policy)
+                                        .unwrap()
+                                };
+                                let expected = bitset();
+                                assert_eq!(event(), expected);
+                                let mut hits = sensitivity_summaries(n, expected.0.clone());
+                                hits.extend(summaries(n, expected.1.clone()));
+                                assert_eq!(hits, oracle(&report, &anf, &terms, &queries, lo, hi));
+                                let chosen = select().engine;
+                                for (repeat, order) in [
+                                    [0, 1, 2],
+                                    [1, 2, 0],
+                                    [2, 0, 1],
+                                    [0, 2, 1],
+                                    [1, 0, 2],
+                                    [2, 1, 0],
+                                ]
+                                .into_iter()
+                                .enumerate()
+                                {
+                                    let mut ns = [0; 3];
+                                    for arm in order {
+                                        match arm {
+                                            0 => {
+                                                let (t, result) = timed(bitset);
+                                                ns[0] = t;
+                                                assert_eq!(result, expected);
+                                            }
+                                            1 => {
+                                                let (t, result) = timed(event);
+                                                ns[1] = t;
+                                                assert_eq!(result, expected);
+                                            }
+                                            _ => {
+                                                let (t, result) = timed(select);
+                                                ns[2] = t;
+                                                assert_eq!(result.engine, chosen);
+                                                assert_eq!(
+                                                    (
+                                                        result.result.sensitivities,
+                                                        result.result.hessians
+                                                    ),
+                                                    expected
+                                                );
+                                            }
+                                        }
+                                    }
+                                    let engine =
+                                        usize::from(chosen == TemporalEngine::PairTransitions);
+                                    println!(
+                                        "{n},{family},{horizon},{sources},{pattern},{codec},{window},{repeat},{},{engine},{},{},{}",
+                                        order[0], ns[0], ns[1], ns[2]
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Exact same initial states; only incidence/buffer allocation differs.
+fn reset_panel() {
+    println!("atoms,family,sources,repeat,first,fresh_ns,reused_ns");
+    for n in [4, 8, 16, 32] {
+        for family in 0..3 {
+            let (anf, _) = formula(n, family);
+            let mask = (1_u64 << n) - 1;
+            for sources in [1, 8, 32, 64] {
+                let assignments: Vec<_> = (0..sources)
+                    .map(|i| match i % 4 {
+                        0 => 0,
+                        1 => mask,
+                        _ => (i as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) & mask,
+                    })
+                    .collect();
+                let mut check = IncrementalDifferential::new(&anf, assignments[0]).unwrap();
+                for &assignment in &assignments {
+                    check.reset(assignment).unwrap();
+                    let fresh = IncrementalDifferential::new(&anf, assignment).unwrap();
+                    assert_eq!(check.gradient(), fresh.gradient());
+                    assert_eq!(check.hessian_rows(), fresh.hessian_rows());
+                }
+                let fresh = || {
+                    for &assignment in black_box(&assignments) {
+                        let engine = IncrementalDifferential::new(&anf, assignment).unwrap();
+                        black_box((engine.gradient(), engine.hessian_rows()));
+                    }
+                };
+                let reused = || {
+                    let mut inputs = black_box(&assignments).iter().copied();
+                    let mut engine =
+                        IncrementalDifferential::new(&anf, inputs.next().unwrap()).unwrap();
+                    black_box((engine.gradient(), engine.hessian_rows()));
+                    for assignment in inputs {
+                        engine.reset(assignment).unwrap();
+                        black_box((engine.gradient(), engine.hessian_rows()));
+                    }
+                };
+                for repeat in 0..6 {
+                    let (fresh_ns, reused_ns) = if repeat % 2 == 0 {
+                        (timed(fresh).0, timed(reused).0)
+                    } else {
+                        let b = timed(reused).0;
+                        (timed(fresh).0, b)
+                    };
+                    println!(
+                        "{n},{family},{sources},{repeat},{},{fresh_ns},{reused_ns}",
+                        repeat % 2
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn joint_bitset_panel() {
+    println!("atoms,family,horizon,sources,pattern,codec,window,repeat,first,bitset_ns,event_ns,joint_ns");
+    for n in [5, 10, 20] {
+        for family in 0..3 {
+            let (anf, terms) = formula(n, family);
+            let mut queries: Vec<_> = (0..n).map(|i| vec![i]).collect();
+            queries.extend(pairs(n));
+            for horizon in [24, 80] {
+                for sources in [1, 8] {
+                    for pattern in 0..3 {
+                        let report = fixture(horizon, sources, pattern);
+                        for (codec, encoded) in [
+                            (1, CompactReport::encode(&report).unwrap()),
+                            (2, CompactReport::encode_adaptive(&report).unwrap()),
+                        ] {
+                            let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+                            for (window, lo, hi) in
+                                [(0, 1, horizon - 3), (1, horizon - 6, horizon - 3)]
+                            {
+                                let bitset = || {
+                                    (
+                                        index.temporal_sensitivities(&anf, lo, hi).unwrap(),
+                                        index.temporal_hessians(&anf, lo, hi).unwrap(),
+                                    )
+                                };
+                                let event = || {
+                                    let result = index
+                                        .temporal_differentials_pair_transitions(&anf, lo, hi)
+                                        .unwrap();
+                                    (result.sensitivities, result.hessians)
+                                };
+                                let joint = || {
+                                    index
+                                        .temporal_differentials_joint_bitset(&anf, lo, hi)
+                                        .unwrap()
+                                };
+                                let expected = bitset();
+                                assert_eq!(event(), expected);
+                                let mut hits = sensitivity_summaries(n, expected.0.clone());
+                                hits.extend(summaries(n, expected.1.clone()));
+                                assert_eq!(hits, oracle(&report, &anf, &terms, &queries, lo, hi));
+                                for (repeat, order) in [
+                                    [0, 1, 2],
+                                    [1, 2, 0],
+                                    [2, 0, 1],
+                                    [0, 2, 1],
+                                    [1, 0, 2],
+                                    [2, 1, 0],
+                                ]
+                                .into_iter()
+                                .enumerate()
+                                {
+                                    let mut ns = [0; 3];
+                                    for arm in order {
+                                        match arm {
+                                            0 => {
+                                                let (t, result) = timed(bitset);
+                                                ns[0] = t;
+                                                assert_eq!(result, expected);
+                                            }
+                                            1 => {
+                                                let (t, result) = timed(event);
+                                                ns[1] = t;
+                                                assert_eq!(result, expected);
+                                            }
+                                            _ => {
+                                                let (t, result) = timed(joint);
+                                                ns[2] = t;
+                                                assert_eq!(
+                                                    (result.sensitivities, result.hessians),
+                                                    expected
+                                                );
+                                            }
+                                        }
+                                    }
+                                    println!(
+                                        "{n},{family},{horizon},{sources},{pattern},{codec},{window},{repeat},{},{},{},{}",
+                                        order[0], ns[0], ns[1], ns[2]
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn fused_bitset_panel() {
+    println!(
+        "atoms,family,horizon,sources,pattern,codec,window,repeat,first,joint_ns,event_ns,fused_ns"
+    );
+    for n in [5, 10, 20] {
+        for family in 0..3 {
+            let (anf, terms) = formula(n, family);
+            let mut queries: Vec<_> = (0..n).map(|i| vec![i]).collect();
+            queries.extend(pairs(n));
+            for horizon in [24, 80] {
+                for sources in [1, 8] {
+                    for pattern in 0..3 {
+                        let report = fixture(horizon, sources, pattern);
+                        for (codec, encoded) in [
+                            (1, CompactReport::encode(&report).unwrap()),
+                            (2, CompactReport::encode_adaptive(&report).unwrap()),
+                        ] {
+                            let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+                            for (window, lo, hi) in
+                                [(0, 1, horizon - 3), (1, horizon - 6, horizon - 3)]
+                            {
+                                let separate = || {
+                                    (
+                                        index.temporal_sensitivities(&anf, lo, hi).unwrap(),
+                                        index.temporal_hessians(&anf, lo, hi).unwrap(),
+                                    )
+                                };
+                                let event = || {
+                                    let result = index
+                                        .temporal_differentials_pair_transitions(&anf, lo, hi)
+                                        .unwrap();
+                                    (result.sensitivities, result.hessians)
+                                };
+                                let fused = || {
+                                    index
+                                        .temporal_differentials_fused_bitset(&anf, lo, hi)
+                                        .unwrap()
+                                };
+                                let joint = || {
+                                    let result = index
+                                        .temporal_differentials_joint_bitset(&anf, lo, hi)
+                                        .unwrap();
+                                    (result.sensitivities, result.hessians)
+                                };
+                                let expected = separate();
+                                assert_eq!(joint(), expected);
+                                assert_eq!(event(), expected);
+                                let mut hits = sensitivity_summaries(n, expected.0.clone());
+                                hits.extend(summaries(n, expected.1.clone()));
+                                assert_eq!(hits, oracle(&report, &anf, &terms, &queries, lo, hi));
+                                for (repeat, order) in [
+                                    [0, 1, 2],
+                                    [1, 2, 0],
+                                    [2, 0, 1],
+                                    [0, 2, 1],
+                                    [1, 0, 2],
+                                    [2, 1, 0],
+                                ]
+                                .into_iter()
+                                .enumerate()
+                                {
+                                    let mut ns = [0; 3];
+                                    for arm in order {
+                                        match arm {
+                                            0 => {
+                                                let (t, result) = timed(joint);
+                                                ns[0] = t;
+                                                assert_eq!(result, expected);
+                                            }
+                                            1 => {
+                                                let (t, result) = timed(event);
+                                                ns[1] = t;
+                                                assert_eq!(result, expected);
+                                            }
+                                            _ => {
+                                                let (t, result) = timed(fused);
+                                                ns[2] = t;
+                                                assert_eq!(
+                                                    (result.sensitivities, result.hessians),
+                                                    expected
+                                                );
+                                            }
+                                        }
+                                    }
+                                    println!(
+                                        "{n},{family},{horizon},{sources},{pattern},{codec},{window},{repeat},{},{},{},{}",
+                                        order[0], ns[0], ns[1], ns[2]
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn zero_mask_panel() {
+    println!(
+        "atoms,family,horizon,sources,pattern,codec,window,repeat,first,fused_ns,event_ns,zero_ns"
+    );
+    for n in [5, 10, 20] {
+        for family in 0..3 {
+            let (anf, terms) = formula(n, family);
+            let mut queries: Vec<_> = (0..n).map(|i| vec![i]).collect();
+            queries.extend(pairs(n));
+            for horizon in [24, 80] {
+                for sources in [1, 8] {
+                    for pattern in 0..3 {
+                        let report = fixture(horizon, sources, pattern);
+                        for (codec, encoded) in [
+                            (1, CompactReport::encode(&report).unwrap()),
+                            (2, CompactReport::encode_adaptive(&report).unwrap()),
+                        ] {
+                            let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+                            for (window, lo, hi) in
+                                [(0, 1, horizon - 3), (1, horizon - 6, horizon - 3)]
+                            {
+                                let separate = || {
+                                    (
+                                        index.temporal_sensitivities(&anf, lo, hi).unwrap(),
+                                        index.temporal_hessians(&anf, lo, hi).unwrap(),
+                                    )
+                                };
+                                let event = || {
+                                    let result = index
+                                        .temporal_differentials_pair_transitions(&anf, lo, hi)
+                                        .unwrap();
+                                    (result.sensitivities, result.hessians)
+                                };
+                                let zero = || {
+                                    index
+                                        .temporal_differentials_zero_mask_bitset(&anf, lo, hi)
+                                        .unwrap()
+                                };
+                                let fused = || {
+                                    let result = index
+                                        .temporal_differentials_fused_bitset(&anf, lo, hi)
+                                        .unwrap();
+                                    (result.sensitivities, result.hessians)
+                                };
+                                let expected = separate();
+                                assert_eq!(fused(), expected);
+                                assert_eq!(event(), expected);
+                                let mut hits = sensitivity_summaries(n, expected.0.clone());
+                                hits.extend(summaries(n, expected.1.clone()));
+                                assert_eq!(hits, oracle(&report, &anf, &terms, &queries, lo, hi));
+                                for (repeat, order) in [
+                                    [0, 1, 2],
+                                    [1, 2, 0],
+                                    [2, 0, 1],
+                                    [0, 2, 1],
+                                    [1, 0, 2],
+                                    [2, 1, 0],
+                                ]
+                                .into_iter()
+                                .enumerate()
+                                {
+                                    let mut ns = [0; 3];
+                                    for arm in order {
+                                        match arm {
+                                            0 => {
+                                                let (t, result) = timed(fused);
+                                                ns[0] = t;
+                                                assert_eq!(result, expected);
+                                            }
+                                            1 => {
+                                                let (t, result) = timed(event);
+                                                ns[1] = t;
+                                                assert_eq!(result, expected);
+                                            }
+                                            _ => {
+                                                let (t, result) = timed(zero);
+                                                ns[2] = t;
+                                                assert_eq!(
+                                                    (result.sensitivities, result.hessians),
+                                                    expected
+                                                );
+                                            }
+                                        }
+                                    }
+                                    println!(
+                                        "{n},{family},{horizon},{sources},{pattern},{codec},{window},{repeat},{},{},{},{}",
+                                        order[0], ns[0], ns[1], ns[2]
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn word_local_panel() {
+    println!(
+        "atoms,family,horizon,sources,pattern,codec,window,repeat,first,zero_ns,event_ns,word_ns"
+    );
+    for n in [5, 10, 20] {
+        for family in 0..3 {
+            let (anf, terms) = formula(n, family);
+            let mut queries: Vec<_> = (0..n).map(|i| vec![i]).collect();
+            queries.extend(pairs(n));
+            for horizon in [24, 80, 192] {
+                for sources in [1, 8] {
+                    for pattern in 0..3 {
+                        let report = fixture(horizon, sources, pattern);
+                        for (codec, encoded) in [
+                            (1, CompactReport::encode(&report).unwrap()),
+                            (2, CompactReport::encode_adaptive(&report).unwrap()),
+                        ] {
+                            let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+                            for (window, lo, hi) in
+                                [(0, 1, horizon - 3), (1, horizon - 6, horizon - 3)]
+                            {
+                                let separate = || {
+                                    (
+                                        index.temporal_sensitivities(&anf, lo, hi).unwrap(),
+                                        index.temporal_hessians(&anf, lo, hi).unwrap(),
+                                    )
+                                };
+                                let event = || {
+                                    let result = index
+                                        .temporal_differentials_pair_transitions(&anf, lo, hi)
+                                        .unwrap();
+                                    (result.sensitivities, result.hessians)
+                                };
+                                let word = || {
+                                    index
+                                        .temporal_differentials_word_local_bitset(&anf, lo, hi)
+                                        .unwrap()
+                                };
+                                let zero = || {
+                                    let result = index
+                                        .temporal_differentials_zero_mask_bitset(&anf, lo, hi)
+                                        .unwrap();
+                                    (result.sensitivities, result.hessians)
+                                };
+                                let expected = separate();
+                                assert_eq!(zero(), expected);
+                                assert_eq!(event(), expected);
+                                let mut hits = sensitivity_summaries(n, expected.0.clone());
+                                hits.extend(summaries(n, expected.1.clone()));
+                                assert_eq!(hits, oracle(&report, &anf, &terms, &queries, lo, hi));
+                                for (repeat, order) in [
+                                    [0, 1, 2],
+                                    [1, 2, 0],
+                                    [2, 0, 1],
+                                    [0, 2, 1],
+                                    [1, 0, 2],
+                                    [2, 1, 0],
+                                ]
+                                .into_iter()
+                                .enumerate()
+                                {
+                                    let mut ns = [0; 3];
+                                    for arm in order {
+                                        match arm {
+                                            0 => {
+                                                let (t, result) = timed(zero);
+                                                ns[0] = t;
+                                                assert_eq!(result, expected);
+                                            }
+                                            1 => {
+                                                let (t, result) = timed(event);
+                                                ns[1] = t;
+                                                assert_eq!(result, expected);
+                                            }
+                                            _ => {
+                                                let (t, result) = timed(word);
+                                                ns[2] = t;
+                                                assert_eq!(
+                                                    (result.sensitivities, result.hessians),
+                                                    expected
+                                                );
+                                            }
+                                        }
+                                    }
+                                    println!(
+                                        "{n},{family},{horizon},{sources},{pattern},{codec},{window},{repeat},{},{},{},{}",
+                                        order[0], ns[0], ns[1], ns[2]
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn population_panel() {
+    println!(
+        "atoms,family,horizon,sources,pattern,codec,window,repeat,first,word_ns,event_ns,pop_ns"
+    );
+    for n in [5, 10, 20] {
+        for family in 0..3 {
+            let (anf, terms) = formula(n, family);
+            let mut queries: Vec<_> = (0..n).map(|i| vec![i]).collect();
+            queries.extend(pairs(n));
+            for horizon in [24, 80, 192] {
+                for sources in [1, 8] {
+                    for pattern in 0..3 {
+                        let report = fixture(horizon, sources, pattern);
+                        for (codec, encoded) in [
+                            (1, CompactReport::encode(&report).unwrap()),
+                            (2, CompactReport::encode_adaptive(&report).unwrap()),
+                        ] {
+                            let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+                            for (window, lo, hi) in
+                                [(0, 1, horizon - 3), (1, horizon - 6, horizon - 3)]
+                            {
+                                let separate = || {
+                                    (
+                                        index.temporal_sensitivities(&anf, lo, hi).unwrap(),
+                                        index.temporal_hessians(&anf, lo, hi).unwrap(),
+                                    )
+                                };
+                                let event = || {
+                                    let result = index
+                                        .temporal_differentials_pair_transitions(&anf, lo, hi)
+                                        .unwrap();
+                                    (result.sensitivities, result.hessians)
+                                };
+                                let pop = || {
+                                    index
+                                        .temporal_differentials_population_bitset(&anf, lo, hi)
+                                        .unwrap()
+                                };
+                                let word = || {
+                                    let result = index
+                                        .temporal_differentials_word_local_bitset(&anf, lo, hi)
+                                        .unwrap();
+                                    (result.sensitivities, result.hessians)
+                                };
+                                let expected = separate();
+                                assert_eq!(word(), expected);
+                                assert_eq!(event(), expected);
+                                let mut hits = sensitivity_summaries(n, expected.0.clone());
+                                hits.extend(summaries(n, expected.1.clone()));
+                                assert_eq!(hits, oracle(&report, &anf, &terms, &queries, lo, hi));
+                                for (repeat, order) in [
+                                    [0, 1, 2],
+                                    [1, 2, 0],
+                                    [2, 0, 1],
+                                    [0, 2, 1],
+                                    [1, 0, 2],
+                                    [2, 1, 0],
+                                ]
+                                .into_iter()
+                                .enumerate()
+                                {
+                                    let mut ns = [0; 3];
+                                    for arm in order {
+                                        match arm {
+                                            0 => {
+                                                let (t, result) = timed(word);
+                                                ns[0] = t;
+                                                assert_eq!(result, expected);
+                                            }
+                                            1 => {
+                                                let (t, result) = timed(event);
+                                                ns[1] = t;
+                                                assert_eq!(result, expected);
+                                            }
+                                            _ => {
+                                                let (t, result) = timed(pop);
+                                                ns[2] = t;
+                                                assert_eq!(
+                                                    (result.sensitivities, result.hessians),
+                                                    expected
+                                                );
+                                            }
+                                        }
+                                    }
+                                    println!(
+                                        "{n},{family},{horizon},{sources},{pattern},{codec},{window},{repeat},{},{},{},{}",
+                                        order[0], ns[0], ns[1], ns[2]
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Train and confirmation are separate processes; the latter reads a
+// frozen policy and never contributes timing data to its coefficients.
+fn multi_backend_panel(policy_path: Option<&str>) {
+    use sml_core::boolean_causal_compact::{TemporalMultiEngine, TemporalMultiPolicy};
+    let policy = policy_path.map(|path| {
+        let raw = std::fs::read_to_string(path).unwrap();
+        let values: Vec<f64> = raw.split_whitespace().map(|v| v.parse().unwrap()).collect();
+        assert_eq!(values.len(), 27);
+        TemporalMultiPolicy {
+            costs: core::array::from_fn(|i| TemporalLinearCost {
+                intercept_ns: values[9 * i],
+                coefficients_ns: values[9 * i + 1..9 * i + 9].try_into().unwrap(),
+            }),
+            min_savings_ns: 0.0,
+        }
+    });
+    let (widths, horizons) = if policy.is_some() {
+        ([7, 14, 21], [48, 144, 224])
+    } else {
+        ([4, 8, 16], [16, 64, 128])
+    };
+    println!("atoms,family,horizon,sources,pattern,codec,window,repeat,first,report_bytes,anchors,initial_terms,initial_factors,hessian_pair_words,active_words,word_ns,pop_ns,event_ns,selected_ns,engine");
+    for n in widths {
+        for family in 0..3 {
+            let (anf, terms) = formula(n, family);
+            let mut queries: Vec<_> = (0..n).map(|i| vec![i]).collect();
+            queries.extend(pairs(n));
+            for horizon in horizons {
+                for sources in [1, 8] {
+                    for pattern in 0..3 {
+                        let report = fixture(horizon, sources, pattern);
+                        for (codec, encoded) in [
+                            (1, CompactReport::encode(&report).unwrap()),
+                            (2, CompactReport::encode_adaptive(&report).unwrap()),
+                        ] {
+                            let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+                            for (window, lo, hi) in
+                                [(0, 1, horizon - 3), (1, horizon - 6, horizon - 3)]
+                            {
+                                let features = index.temporal_multi_features(&anf, lo, hi).unwrap();
+                                let expected = index
+                                    .temporal_differentials_joint_bitset(&anf, lo, hi)
+                                    .unwrap();
+                                let mut hits =
+                                    sensitivity_summaries(n, expected.sensitivities.clone());
+                                hits.extend(summaries(n, expected.hessians.clone()));
+                                assert_eq!(hits, oracle(&report, &anf, &terms, &queries, lo, hi));
+                                let arms = if policy.is_some() { 4 } else { 3 };
+                                for repeat in 0..2 * arms {
+                                    let mut ns = [0; 4];
+                                    let mut engine = 3;
+                                    for k in 0..arms {
+                                        // Each arm occupies each position twice.
+                                        let arm = if repeat < arms {
+                                            (repeat + k) % arms
+                                        } else {
+                                            (repeat - arms + arms - k) % arms
+                                        };
+                                        let (t, result) = timed(|| match arm {
+                                            0 => index
+                                                .temporal_differentials_word_local_bitset(
+                                                    &anf, lo, hi,
+                                                )
+                                                .unwrap(),
+                                            1 => index
+                                                .temporal_differentials_population_bitset(
+                                                    &anf, lo, hi,
+                                                )
+                                                .unwrap(),
+                                            2 => index
+                                                .temporal_differentials_pair_transitions(
+                                                    &anf, lo, hi,
+                                                )
+                                                .unwrap(),
+                                            _ => {
+                                                let selected = index
+                                                    .temporal_differentials_multi(
+                                                        &anf,
+                                                        lo,
+                                                        hi,
+                                                        policy.as_ref().unwrap(),
+                                                    )
+                                                    .unwrap();
+                                                engine = match selected.engine {
+                                                    TemporalMultiEngine::WordLocal => 0,
+                                                    TemporalMultiEngine::Population => 1,
+                                                    TemporalMultiEngine::PairTransitions => 2,
+                                                };
+                                                selected.result
+                                            }
+                                        });
+                                        ns[arm] = t;
+                                        assert_eq!(result, expected);
+                                    }
+                                    println!(
+                                        "{n},{family},{horizon},{sources},{pattern},{codec},{window},{repeat},{},{},{},{},{},{},{},{},{},{},{},{engine}",
+                                        repeat % arms, features[1], features[2], features[4],
+                                        features[5], features[6], features[7], ns[0], ns[1],
+                                        ns[2], ns[3]
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--multi-backend") {
+        let path = std::env::args().nth(2);
+        multi_backend_panel(path.as_deref());
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("--population") {
+        population_panel();
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("--word-local") {
+        word_local_panel();
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("--zero-mask") {
+        zero_mask_panel();
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("--fused-bitset") {
+        fused_bitset_panel();
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("--joint-bitset") {
+        joint_bitset_panel();
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("--reset-panel") {
+        reset_panel();
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("--static-selection") {
+        static_selection_panel(&std::env::args().nth(2).expect("policy path"));
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("--work-calibration") {
+        work_calibration_panel();
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("--temporal-profile") {
+        temporal_profile_panel();
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("--algebraic-profile") {
+        algebraic_profile_panel();
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("--gradient-consumption") {
         gradient_consumption_panel();
         return;
