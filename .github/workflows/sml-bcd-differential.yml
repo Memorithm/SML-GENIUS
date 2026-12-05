@@ -625,6 +625,391 @@ jobs:
               print("BCD66_GROUP",*key,"CASES",len(rows),"ANCHORS",totals[0],"INTERVALS",totals[1],"FLIPS",totals[2],"INCIDENCE_VISITS",totals[3],"DISTINCT_AFFECTED",totals[4],"MEDIAN_PROFILE_NS",statistics.median(r[5] for r in rows))
           print("BCD66_CASES",len(cases),"SOURCE_PROFILES",sum(map(len,cases.values())))
           PY
+      - name: Native work model calibration and disjoint holdout
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/bcd-differential"
+          timeout 480s target/release/examples/boolean_causal_differential --work-calibration > "$out/work-calibration.csv"
+          python3 - "$out" <<'PY' | tee "$out/work-calibration-audit.txt"
+          import collections, csv, itertools, json, statistics, sys
+          from pathlib import Path
+          out=Path(sys.argv[1])
+          keys=("split","atoms","family","horizon","sources","pattern","codec","window")
+          times=("profile_ns","bitset_ns","event_ns")
+          common=("sources","report_bytes","anchors")
+          features={
+              "bitset_ns":common+("gradient_words","hessian_factor_words","hessian_pair_words","hessian_summary_words"),
+              "event_ns":common+("initial_terms","initial_factors","incidence_visits","affected_terms","affected_factors","pair_bound","row_observations"),
+          }
+          groups=collections.defaultdict(list)
+          with (out/"work-calibration.csv").open(newline="") as stream:
+              for row in csv.DictReader(stream):
+                  row={k:int(v) for k,v in row.items()}
+                  groups[tuple(row[k] for k in keys)].append(row)
+          expected=set()
+          for split,widths,horizons in ((0,(4,8,16),(16,128)),(1,(6,12,24),(32,96))):
+              expected.update(itertools.product((split,),widths,range(3),horizons,(1,8),range(3),(1,2),range(2)))
+          assert set(groups)==expected
+          cases=[]
+          for key,rows in sorted(groups.items()):
+              assert [(r["repeat"],r["first"]) for r in rows]==list(enumerate((0,1,2,0,1,2)))
+              assert all(r[t]>0 for r in rows for t in times)
+              stable=set(rows[0])-set(times)-{"repeat","first"}
+              assert all(all(r[k]==rows[0][k] for k in stable) for r in rows)
+              row=rows[0].copy()
+              row.update({t:statistics.median(r[t] for r in rows) for t in times})
+              assert row["anchors"]==key[4]*(key[3]-3 if key[-1]==0 else 4)
+              cases.append(row)
+          dev=[r for r in cases if r["split"]==0]
+          holdout=[r for r in cases if r["split"]==1]
+          assert len(dev)==len(holdout)==432
+          # Fixed nonnegative ridge least squares on relative residuals.
+          # Scale and fit exclusively on DEV. No holdout-dependent tuning.
+          def fit(rows,target,fields):
+              scales=[max(1,max(r[f] for r in rows)) for f in fields]
+              x=[[1.0/r[target]]+[r[f]/s/r[target] for f,s in zip(fields,scales)] for r in rows]
+              # Normalize response units for numerical conditioning.
+              scale_y=statistics.median(r[target] for r in rows)
+              x=[[v*scale_y for v in row] for row in x]
+              beta=[0.0]*(len(fields)+1)
+              residual=[1.0]*len(rows)
+              columns=list(zip(*x))
+              for _ in range(500):
+                  for j,col in enumerate(columns):
+                      old=beta[j]
+                      norm=sum(v*v for v in col)+1e-6
+                      beta[j]=max(0.0,old+(sum(v*e for v,e in zip(col,residual))-1e-6*old)/norm)
+                      delta=beta[j]-old
+                      residual=[e-delta*v for e,v in zip(residual,col)]
+              return {"intercept_ns":beta[0]*scale_y,"coefficients_ns":{f:b*scale_y/s for f,b,s in zip(fields,beta[1:],scales)}}
+          static_fields=("sources","report_bytes","anchors","atoms","initial_terms","initial_factors","hessian_pair_words")
+          static_models={t:fit(dev,t,static_fields) for t in features}
+          static_coefficients=[]
+          for t in ("bitset_ns","event_ns"):
+              model=static_models[t]
+              static_coefficients.extend([model["intercept_ns"]]+[model["coefficients_ns"][f] for f in static_fields])
+          (out/"static-selection-policy.txt").write_text(" ".join(map(str,static_coefficients))+"\n")
+          (out/"static-selection-model.json").write_text(json.dumps({"schema":"bcd70/v1","fields":static_fields,"models":static_models,"dev_cases":len(dev),"margin_ns":0},indent=2)+"\n")
+          models={t:fit(dev,t,fields) for t,fields in features.items()}
+          def predict(row,target):
+              model=models[target]
+              return model["intercept_ns"]+sum(row[f]*c for f,c in model["coefficients_ns"].items())
+          result={}
+          for label,rows in (("dev",dev),("holdout",holdout)):
+              selected=oracle=bitset=event=profile=correct=0
+              regrets=[]
+              for row in rows:
+                  choice=min(features,key=lambda t:predict(row,t))
+                  best=min(row[t] for t in features)
+                  selected+=row[choice]
+                  oracle+=best
+                  profile+=row["profile_ns"]
+                  bitset+=row["bitset_ns"]
+                  event+=row["event_ns"]
+                  correct+=row[choice]==best
+                  regrets.append(row[choice]/best)
+              result[label]={"cases":len(rows),"winner_accuracy":correct/len(rows),"median_regret":statistics.median(regrets),"p95_regret":sorted(regrets)[(95*len(rows)+99)//100-1],"oracle_ns":oracle,"selected_ns":selected,"profile_ns":profile,"always_bitset_ns":bitset,"always_event_ns":event,"net_vs_bitset":bitset/(selected+profile),"net_vs_event":event/(selected+profile)}
+              print("BCD68",label,json.dumps(result[label],sort_keys=True))
+          (out/"work-calibration-model.json").write_text(json.dumps({"schema":"bcd68/v1","models":models,"evaluation":result,"dev_cases":len(dev),"holdout_cases":len(holdout),"profile_charged_per_query":True},indent=2)+"\n")
+          print("BCD68_CASES",len(cases),"MATCHED_TRIALS",sum(map(len,groups.values())))
+          PY
+      - name: Profile-free selector independent confirmation
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/bcd-differential"
+          timeout 480s target/release/examples/boolean_causal_differential --static-selection "$out/static-selection-policy.txt" > "$out/static-selection.csv"
+          python3 - "$out" <<'PY' | tee "$out/static-selection-audit.txt"
+          import collections, csv, itertools, json, statistics, sys
+          from pathlib import Path
+          out=Path(sys.argv[1])
+          fields=("atoms","family","horizon","sources","pattern","codec","window")
+          groups=collections.defaultdict(list)
+          with (out/"static-selection.csv").open(newline="") as stream:
+              for row in csv.DictReader(stream):
+                  row={k:int(v) for k,v in row.items()}
+                  groups[tuple(row[k] for k in fields)].append(row)
+          assert set(groups)==set(itertools.product((5,10,20),range(3),(24,80),(1,8),range(3),(1,2),range(2)))
+          cases=[]
+          for key,rows in sorted(groups.items()):
+              assert [(r["repeat"],r["first"]) for r in rows]==list(enumerate((0,1,2,0,1,2)))
+              assert len({r["selected_engine"] for r in rows})==1
+              engine=rows[0]["selected_engine"]
+              assert engine in (0,1)
+              ts=("bitset_ns","event_ns","selected_ns")
+              assert all(r[t]>0 for r in rows for t in ts)
+              b,e,s=(statistics.median(r[t] for r in rows) for t in ts)
+              cases.append((b,e,s,engine))
+          total_b=sum(r[0] for r in cases)
+          total_e=sum(r[1] for r in cases)
+          total_s=sum(r[2] for r in cases)
+          regret=sorted(s/min(b,e) for b,e,s,_ in cases)
+          result={"cases":len(cases),"matched_trials":sum(map(len,groups.values())),"bitset_ns":total_b,"event_ns":total_e,"selected_full_ns":total_s,"oracle_ns":sum(min(b,e) for b,e,_,_ in cases),"event_selected":sum(engine for *_,engine in cases),"winner_accuracy":sum((e if engine else b)==min(b,e) for b,e,_,engine in cases)/len(cases),"median_regret":statistics.median(regret),"p95_regret":regret[(95*len(regret)+99)//100-1],"net_vs_bitset":total_b/total_s,"net_vs_event":total_e/total_s,"beats_both_baselines":total_s<min(total_b,total_e)}
+          print("BCD70_CONFIRMATION",json.dumps(result,sort_keys=True))
+          (out/"static-selection-confirmation.json").write_text(json.dumps(result,indent=2)+"\n")
+          PY
+      - name: Reusable incidence initialization audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/bcd-differential"
+          timeout 120s target/release/examples/boolean_causal_differential --reset-panel > "$out/incidence-reset.csv"
+          python3 - "$out" <<'PY' | tee "$out/incidence-reset-audit.txt"
+          import collections, csv, itertools, statistics, sys
+          from pathlib import Path
+          out=Path(sys.argv[1])
+          cases=collections.defaultdict(list)
+          with (out/"incidence-reset.csv").open(newline="") as stream:
+              for row in csv.DictReader(stream):
+                  row={k:int(v) for k,v in row.items()}
+                  cases[tuple(row[k] for k in ("atoms","family","sources"))].append(row)
+          assert set(cases)==set(itertools.product((4,8,16,32),range(3),(1,8,32,64)))
+          groups=collections.defaultdict(list)
+          for key,rows in sorted(cases.items()):
+              assert [(r["repeat"],r["first"]) for r in rows]==[(i,i%2) for i in range(6)]
+              assert all(r[k]>0 for r in rows for k in ("fresh_ns","reused_ns"))
+              fresh,reused=(statistics.median(r[k] for r in rows) for k in ("fresh_ns","reused_ns"))
+              groups[key[-1]].append((fresh,reused))
+              print("BCD71_CASE",*key,"FRESH_NS",fresh,"REUSED_NS",reused,"RATIO",fresh/reused)
+          for sources,rows in sorted(groups.items()):
+              print("BCD71_GROUP",sources,"CASES",len(rows),"REUSE_WINS",sum(b<a for a,b in rows),"SUM_MEDIANS_RATIO",sum(a for a,b in rows)/sum(b for a,b in rows))
+          print("BCD71_CASES",len(cases),"PAIRED_TRIALS",sum(map(len,cases.values())))
+          PY
+      - name: Joint bitset extraction comparison
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/bcd-differential"
+          timeout 480s target/release/examples/boolean_causal_differential --joint-bitset > "$out/joint-bitset.csv"
+          python3 - "$out" <<'PY' | tee "$out/joint-bitset-audit.txt"
+          import collections, csv, itertools, json, statistics, sys
+          from pathlib import Path
+          out=Path(sys.argv[1])
+          fields=("atoms","family","horizon","sources","pattern","codec","window")
+          groups=collections.defaultdict(list)
+          with (out/"joint-bitset.csv").open(newline="") as stream:
+              for row in csv.DictReader(stream):
+                  row={k:int(v) for k,v in row.items()}
+                  groups[tuple(row[k] for k in fields)].append(row)
+          assert set(groups)==set(itertools.product((5,10,20),range(3),(24,80),(1,8),range(3),(1,2),range(2)))
+          cases=[]
+          for key,rows in sorted(groups.items()):
+              assert [(r["repeat"],r["first"]) for r in rows]==list(enumerate((0,1,2,0,1,2)))
+              ts=("bitset_ns","event_ns","joint_ns")
+              assert all(r[t]>0 for r in rows for t in ts)
+              b,e,j=(statistics.median(r[t] for r in rows) for t in ts)
+              cases.append((b,e,j))
+          result={"cases":len(cases),"matched_trials":sum(map(len,groups.values())),"separate_ns":sum(b for b,e,j in cases),"event_ns":sum(e for b,e,j in cases),"joint_ns":sum(j for b,e,j in cases),"joint_wins_vs_separate":sum(j<b for b,e,j in cases),"joint_wins_vs_event":sum(j<e for b,e,j in cases)}
+          result["speedup_vs_separate"]=result["separate_ns"]/result["joint_ns"]
+          result["speedup_vs_event"]=result["event_ns"]/result["joint_ns"]
+          print("BCD72_JOINT",json.dumps(result,sort_keys=True))
+          (out/"joint-bitset-audit.json").write_text(json.dumps(result,indent=2)+"\n")
+          PY
+      - name: Fused differential product comparison
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/bcd-differential"
+          timeout 480s target/release/examples/boolean_causal_differential --fused-bitset > "$out/fused-bitset.csv"
+          python3 - "$out" <<'PY' | tee "$out/fused-bitset-audit.txt"
+          import collections, csv, itertools, json, statistics, sys
+          from pathlib import Path
+          out=Path(sys.argv[1])
+          fields=("atoms","family","horizon","sources","pattern","codec","window")
+          groups=collections.defaultdict(list)
+          with (out/"fused-bitset.csv").open(newline="") as stream:
+              for row in csv.DictReader(stream):
+                  row={k:int(v) for k,v in row.items()}
+                  groups[tuple(row[k] for k in fields)].append(row)
+          assert set(groups)==set(itertools.product((5,10,20),range(3),(24,80),(1,8),range(3),(1,2),range(2)))
+          cases=[]
+          for key,rows in sorted(groups.items()):
+              assert [(r["repeat"],r["first"]) for r in rows]==list(enumerate((0,1,2,0,1,2)))
+              ts=("joint_ns","event_ns","fused_ns")
+              assert all(r[t]>0 for r in rows for t in ts)
+              j,e,f=(statistics.median(r[t] for r in rows) for t in ts)
+              cases.append((key[1],j,e,f))
+          def summarize(rows):
+              j,e,f=(sum(r[i] for r in rows) for i in (1,2,3))
+              return {"cases":len(rows),"joint_ns":j,"event_ns":e,"fused_ns":f,"speedup_vs_joint":j/f,"speedup_vs_event":e/f,"wins_vs_joint":sum(r[3]<r[1] for r in rows),"wins_vs_event":sum(r[3]<r[2] for r in rows)}
+          result={"all":summarize(cases),"families":{str(k):summarize([r for r in cases if r[0]==k]) for k in range(3)},"matched_trials":sum(map(len,groups.values()))}
+          print("BCD73_FUSED",json.dumps(result,sort_keys=True))
+          (out/"fused-bitset-audit.json").write_text(json.dumps(result,indent=2)+"\n")
+          PY
+      - name: Exact zero-mask specialization comparison
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/bcd-differential"
+          timeout 480s target/release/examples/boolean_causal_differential --zero-mask > "$out/zero-mask.csv"
+          python3 - "$out" <<'PY' | tee "$out/zero-mask-audit.txt"
+          import collections, csv, itertools, json, statistics, sys
+          from pathlib import Path
+          out=Path(sys.argv[1])
+          fields=("atoms","family","horizon","sources","pattern","codec","window")
+          groups=collections.defaultdict(list)
+          with (out/"zero-mask.csv").open(newline="") as stream:
+              for row in csv.DictReader(stream):
+                  row={k:int(v) for k,v in row.items()}
+                  groups[tuple(row[k] for k in fields)].append(row)
+          assert set(groups)==set(itertools.product((5,10,20),range(3),(24,80),(1,8),range(3),(1,2),range(2)))
+          cases=[]
+          for key,rows in sorted(groups.items()):
+              assert [(r["repeat"],r["first"]) for r in rows]==list(enumerate((0,1,2,0,1,2)))
+              ts=("fused_ns","event_ns","zero_ns")
+              assert all(r[t]>0 for r in rows for t in ts)
+              f,e,z=(statistics.median(r[t] for r in rows) for t in ts)
+              cases.append((key[1],key[4],f,e,z))
+          def summarize(rows):
+              f,e,z=(sum(r[i] for r in rows) for i in (2,3,4))
+              return {"cases":len(rows),"fused_ns":f,"event_ns":e,"zero_ns":z,"speedup_vs_fused":f/z,"speedup_vs_event":e/z,"wins_vs_fused":sum(r[4]<r[2] for r in rows),"wins_vs_event":sum(r[4]<r[3] for r in rows)}
+          result={"all":summarize(cases),"families":{str(k):summarize([r for r in cases if r[0]==k]) for k in range(3)},"patterns":{str(k):summarize([r for r in cases if r[1]==k]) for k in range(3)},"matched_trials":sum(map(len,groups.values()))}
+          print("BCD74_ZERO_MASK",json.dumps(result,sort_keys=True))
+          (out/"zero-mask-audit.json").write_text(json.dumps(result,indent=2)+"\n")
+          PY
+      - name: Word-local exact pruning comparison
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/bcd-differential"
+          timeout 480s target/release/examples/boolean_causal_differential --word-local > "$out/word-local.csv"
+          python3 - "$out" <<'PY' | tee "$out/word-local-audit.txt"
+          import collections, csv, itertools, json, statistics, sys
+          from pathlib import Path
+          out=Path(sys.argv[1])
+          fields=("atoms","family","horizon","sources","pattern","codec","window")
+          groups=collections.defaultdict(list)
+          with (out/"word-local.csv").open(newline="") as stream:
+              for row in csv.DictReader(stream):
+                  row={k:int(v) for k,v in row.items()}
+                  groups[tuple(row[k] for k in fields)].append(row)
+          assert set(groups)==set(itertools.product((5,10,20),range(3),(24,80,192),(1,8),range(3),(1,2),range(2)))
+          cases=[]
+          for key,rows in sorted(groups.items()):
+              assert [(r["repeat"],r["first"]) for r in rows]==list(enumerate((0,1,2,0,1,2)))
+              ts=("zero_ns","event_ns","word_ns")
+              assert all(r[t]>0 for r in rows for t in ts)
+              z,e,w=(statistics.median(r[t] for r in rows) for t in ts)
+              cases.append((key,z,e,w))
+          def summarize(rows):
+              z,e,w=(sum(r[i] for r in rows) for i in (1,2,3))
+              return {"cases":len(rows),"zero_ns":z,"event_ns":e,"word_ns":w,"speedup_vs_zero":z/w,"speedup_vs_event":e/w,"wins_vs_zero":sum(r[3]<r[1] for r in rows),"wins_vs_event":sum(r[3]<r[2] for r in rows)}
+          result={"all":summarize(cases),"horizons":{str(k):summarize([r for r in cases if r[0][2]==k]) for k in (24,80,192)},"families":{str(k):summarize([r for r in cases if r[0][1]==k]) for k in range(3)},"matched_trials":sum(map(len,groups.values()))}
+          print("BCD75_WORD_LOCAL",json.dumps(result,sort_keys=True))
+          (out/"word-local-audit.json").write_text(json.dumps(result,indent=2)+"\n")
+          PY
+      - name: Bit-population exact pruning comparison
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/bcd-differential"
+          timeout 480s target/release/examples/boolean_causal_differential --population > "$out/population.csv"
+          python3 - "$out" <<'PY' | tee "$out/population-audit.txt"
+          import collections, csv, itertools, json, statistics, sys
+          from pathlib import Path
+          out=Path(sys.argv[1])
+          fields=("atoms","family","horizon","sources","pattern","codec","window")
+          groups=collections.defaultdict(list)
+          with (out/"population.csv").open(newline="") as stream:
+              for row in csv.DictReader(stream):
+                  row={k:int(v) for k,v in row.items()}
+                  groups[tuple(row[k] for k in fields)].append(row)
+          assert set(groups)==set(itertools.product((5,10,20),range(3),(24,80,192),(1,8),range(3),(1,2),range(2)))
+          cases=[]
+          for key,rows in sorted(groups.items()):
+              assert [(r["repeat"],r["first"]) for r in rows]==list(enumerate((0,1,2,0,1,2)))
+              ts=("word_ns","event_ns","pop_ns")
+              assert all(r[t]>0 for r in rows for t in ts)
+              z,e,w=(statistics.median(r[t] for r in rows) for t in ts)
+              cases.append((key,z,e,w))
+          def summarize(rows):
+              z,e,w=(sum(r[i] for r in rows) for i in (1,2,3))
+              return {"cases":len(rows),"word_ns":z,"event_ns":e,"pop_ns":w,"speedup_vs_word":z/w,"speedup_vs_event":e/w,"wins_vs_word":sum(r[3]<r[1] for r in rows),"wins_vs_event":sum(r[3]<r[2] for r in rows)}
+          result={"all":summarize(cases),"horizons":{str(k):summarize([r for r in cases if r[0][2]==k]) for k in (24,80,192)},"families":{str(k):summarize([r for r in cases if r[0][1]==k]) for k in range(3)},"matched_trials":sum(map(len,groups.values()))}
+          print("BCD76_POPULATION",json.dumps(result,sort_keys=True))
+          (out/"population-audit.json").write_text(json.dumps(result,indent=2)+"\n")
+          PY
+      - name: Three-engine static calibration and frozen confirmation
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/bcd-differential"
+          timeout 480s target/release/examples/boolean_causal_differential --multi-backend > "$out/multi-dev.csv"
+          python3 - "$out" <<'PY' | tee "$out/multi-fit.txt"
+          import collections, csv, itertools, json, statistics, sys
+          from pathlib import Path
+          out=Path(sys.argv[1])
+          keys=("atoms","family","horizon","sources","pattern","codec","window")
+          fields=("sources","report_bytes","anchors","atoms","initial_terms","initial_factors","hessian_pair_words","active_words")
+          targets=("word_ns","pop_ns","event_ns")
+          groups=collections.defaultdict(list)
+          with (out/"multi-dev.csv").open(newline="") as stream:
+              for row in csv.DictReader(stream):
+                  row={k:int(v) for k,v in row.items()}
+                  groups[tuple(row[k] for k in keys)].append(row)
+          assert set(groups)==set(itertools.product((4,8,16),range(3),(16,64,128),(1,8),range(3),(1,2),range(2)))
+          rows=[]
+          for key,trials in sorted(groups.items()):
+              assert [(r["repeat"],r["first"]) for r in trials]==[(i,i%3) for i in range(6)]
+              assert all(r["selected_ns"]==0 and r["engine"]==3 for r in trials)
+              assert len({tuple(r[f] for f in fields) for r in trials})==1
+              assert all(r[t]>0 for r in trials for t in targets)
+              rows.append({**{f:trials[0][f] for f in fields},**{t:statistics.median(r[t] for r in trials) for t in targets}})
+          def fit(target):
+              scales=[max(1,max(r[f] for r in rows)) for f in fields]
+              y=statistics.median(r[target] for r in rows)
+              columns=list(zip(*[[y/r[target]]+[y*r[f]/s/r[target] for f,s in zip(fields,scales)] for r in rows]))
+              beta=[0.0]*len(columns)
+              residual=[1.0]*len(rows)
+              for _ in range(500):
+                  for j,col in enumerate(columns):
+                      old=beta[j]
+                      norm=sum(v*v for v in col)+1e-6
+                      beta[j]=max(0.0,old+(sum(v*e for v,e in zip(col,residual))-1e-6*old)/norm)
+                      residual=[e-(beta[j]-old)*v for e,v in zip(residual,col)]
+              return [beta[0]*y]+[b*y/s for b,s in zip(beta[1:],scales)]
+          models={t:fit(t) for t in targets}
+          (out/"multi-policy.txt").write_text(" ".join(str(c) for t in targets for c in models[t])+"\n")
+          model={"schema":"bcd77/v1","fields":fields,"targets":targets,"dev_cases":len(rows),"models":models,"margin_ns":0}
+          (out/"multi-model.json").write_text(json.dumps(model,indent=2)+"\n")
+          print("BCD77_FIT",json.dumps(model,sort_keys=True))
+          PY
+          sha256sum "$out/multi-policy.txt" > "$out/multi-policy.sha256"
+          timeout 480s target/release/examples/boolean_causal_differential --multi-backend "$out/multi-policy.txt" > "$out/multi-confirm.csv"
+          sha256sum -c "$out/multi-policy.sha256"
+          python3 - "$out" <<'PY' | tee "$out/multi-confirm-audit.txt"
+          import collections, csv, itertools, json, statistics, sys
+          from pathlib import Path
+          out=Path(sys.argv[1])
+          keys=("atoms","family","horizon","sources","pattern","codec","window")
+          targets=("word_ns","pop_ns","event_ns","selected_ns")
+          groups=collections.defaultdict(list)
+          with (out/"multi-confirm.csv").open(newline="") as stream:
+              for row in csv.DictReader(stream):
+                  row={k:int(v) for k,v in row.items()}
+                  groups[tuple(row[k] for k in keys)].append(row)
+          assert set(groups)==set(itertools.product((7,14,21),range(3),(48,144,224),(1,8),range(3),(1,2),range(2)))
+          totals=[0.0]*4
+          wins=[0]*3
+          correct=0
+          regrets=[]
+          for key,trials in sorted(groups.items()):
+              assert [(r["repeat"],r["first"]) for r in trials]==[(i,i%4) for i in range(8)]
+              assert len({r["engine"] for r in trials})==1
+              engine=trials[0]["engine"]
+              assert engine in range(3)
+              assert all(r[t]>0 for r in trials for t in targets)
+              times=[statistics.median(r[t] for r in trials) for t in targets]
+              totals=[a+b for a,b in zip(totals,times)]
+              wins[engine]+=1
+              best=min(times[:3])
+              correct+=times[engine]==best
+              regrets.append(times[3]/best)
+          result={"cases":len(groups),"matched_trials":sum(map(len,groups.values())),"totals_ns":dict(zip(targets,totals)),"selections":dict(zip(targets[:3],wins)),"winner_accuracy":correct/len(groups),"net_speedups":{t:v/totals[3] for t,v in zip(targets[:3],totals[:3])},"median_regret":statistics.median(regrets),"p95_regret":sorted(regrets)[(95*len(regrets)+99)//100-1],"beats_all":totals[3]<min(totals[:3])}
+          print("BCD77_CONFIRM",json.dumps(result,sort_keys=True))
+          (out/"multi-confirm-audit.json").write_text(json.dumps(result,indent=2)+"\n")
+          PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: success()
         with:
