@@ -103,6 +103,18 @@ jobs:
         shell: bash
         run: |
           printf 'CI_ROUTE runner=%s environment=%s os=%s architecture=%s\n' "$RUNNER_NAME" "$RUNNER_ENVIRONMENT" "$RUNNER_OS" "$RUNNER_ARCH"
+      - name: Free hosted runner disk for the workspace test build
+        # `cargo test --workspace` links ~320 debug binaries (~20 MB each);
+        # the stock ubuntu-24.04 image leaves too little free space for it.
+        # Hosted VMs are discarded after the job; never run this on the
+        # persistent self-hosted runner.
+        if: runner.environment == 'github-hosted'
+        shell: bash
+        run: |
+          set -euo pipefail
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
       - name: Admit bounded local compilation resources
         if: runner.environment == 'self-hosted'
         shell: bash
