@@ -9810,10 +9810,7 @@ mod tests {
                     &scratch.pairs,
                 ];
                 assert_eq!(arrays.iter().map(|v| v.len()).sum::<usize>(), expected);
-                assert_eq!(
-                    arrays.iter().map(|v| v.capacity()).sum::<usize>(),
-                    expected
-                );
+                assert_eq!(arrays.iter().map(|v| v.capacity()).sum::<usize>(), expected);
                 assert_eq!(scratch.pairs.len(), pairs);
             }
         }
