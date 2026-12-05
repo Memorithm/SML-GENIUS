@@ -1165,6 +1165,7 @@ enum JointBitsetMode {
     Fused,
     ZeroMasks,
     WordLocal,
+    PopulationMasks,
 }
 
 struct SensitivityScratch {
@@ -2105,6 +2106,72 @@ impl<'a> HessianScratch<'a> {
                         let pair = pair_offset(first, second);
                         self.pairs[self.layout.slot(pair)][w] ^= middle & suffix[l + 1];
                         middle &= gradient.atoms[second][w];
+                    }
+                }
+            }
+        }
+    }
+
+    // Track disjoint populations of anchors with exactly zero, one,
+    // or two missing factors. Anchors with more than two cannot
+    // contribute to either order of derivative.
+    fn accumulate_population_masks(
+        &mut self,
+        gradient: &mut SensitivityScratch,
+        monomials: &[u64],
+        window: [u64; DEPTH_WORDS],
+    ) {
+        self.pairs.fill([0; DEPTH_WORDS]);
+        gradient.derivatives.fill([0; DEPTH_WORDS]);
+        for (w, active) in window.into_iter().enumerate() {
+            if active == 0 {
+                continue;
+            }
+            for &term in monomials {
+                if term == 0 {
+                    continue;
+                }
+                let mut zero = active;
+                let mut one = 0;
+                let mut two = 0;
+                let mut bits = term;
+                while bits != 0 {
+                    let i = bits.trailing_zeros() as usize;
+                    bits &= bits - 1;
+                    let present = gradient.atoms[i][w];
+                    let missing = !present;
+                    two = (two & present) | (one & missing);
+                    one = (one & present) | (zero & missing);
+                    zero &= present;
+                    if zero | one | two == 0 {
+                        break;
+                    }
+                }
+                if zero | one | two == 0 {
+                    continue;
+                }
+                let mut left = term;
+                while left != 0 {
+                    let first = left.trailing_zeros() as usize;
+                    left &= left - 1;
+                    let a = !gradient.atoms[first][w];
+                    let grad = zero | (one & a);
+                    gradient.derivatives[first][w] ^= grad;
+                    // If neither a first-order population nor this
+                    // factor can participate, skip its entire row.
+                    if zero | one | (two & a) == 0 {
+                        continue;
+                    }
+                    let mut right = left;
+                    while right != 0 {
+                        let second = right.trailing_zeros() as usize;
+                        right &= right - 1;
+                        let b = !gradient.atoms[second][w];
+                        let mixed = grad | (one & b) | (two & a & b);
+                        if mixed != 0 {
+                            let slot = self.layout.slot(pair_offset(first, second));
+                            self.pairs[slot][w] ^= mixed;
+                        }
                     }
                 }
             }
@@ -3295,7 +3362,9 @@ impl SourceIndex<'_> {
             }
             self.positive_atom_masks(source, anf, &targets, (lo, hi), &mut gradient.atoms)?;
             let hessian = if let Some(scratch) = &mut workspace.scratch {
-                if mode == JointBitsetMode::WordLocal {
+                if mode == JointBitsetMode::PopulationMasks {
+                    scratch.accumulate_population_masks(&mut gradient, &anf.monomials, window);
+                } else if mode == JointBitsetMode::WordLocal {
                     scratch.accumulate_word_local(&mut gradient, &anf.monomials, window);
                 } else if mode != JointBitsetMode::Separate {
                     scratch.accumulate_fused(
@@ -4830,6 +4899,22 @@ impl InverseIndex<'_> {
     ) -> Result<TemporalDifferentials, CompactError> {
         self.source
             .temporal_differentials_joint_bitset(anf, lo, hi, JointBitsetMode::WordLocal)
+    }
+
+    /// Exact joint kernel using bit-parallel missing-factor populations.
+    /// No default dispatch change or admission relaxation.
+    pub fn temporal_differentials_population_bitset(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<TemporalDifferentials, CompactError> {
+        self.source.temporal_differentials_joint_bitset(
+            anf,
+            lo,
+            hi,
+            JointBitsetMode::PopulationMasks,
+        )
     }
 
     /// A zero first derivative does not imply zero mixed derivatives.
@@ -8500,6 +8585,12 @@ mod tests {
                             .unwrap(),
                         result
                     );
+                    assert_eq!(
+                        index
+                            .temporal_differentials_population_bitset(&anf, lo, hi)
+                            .unwrap(),
+                        result
+                    );
                     let compressed = index.temporal_differential_runs(&anf, lo, hi).unwrap();
                     let adaptive = index.temporal_differentials_adaptive(&anf, lo, hi).unwrap();
                     assert_eq!(adaptive.hessians, result.hessians);
@@ -9455,6 +9546,9 @@ mod tests {
                         }
                     }
                 }
+                assert_eq!(gradient.derivatives.as_slice(), &expected_gradient);
+                assert_eq!(scratch.pairs.as_slice(), &expected_pairs);
+                scratch.accumulate_population_masks(&mut gradient, polynomial, window);
                 assert_eq!(gradient.derivatives.as_slice(), &expected_gradient);
                 assert_eq!(scratch.pairs.as_slice(), &expected_pairs);
             }
