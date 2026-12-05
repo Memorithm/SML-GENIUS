@@ -1597,7 +1597,109 @@ fn word_local_panel() {
     }
 }
 
+fn population_panel() {
+    println!(
+        "atoms,family,horizon,sources,pattern,codec,window,repeat,first,word_ns,event_ns,pop_ns"
+    );
+    for n in [5, 10, 20] {
+        for family in 0..3 {
+            let (anf, terms) = formula(n, family);
+            let mut queries: Vec<_> = (0..n).map(|i| vec![i]).collect();
+            queries.extend(pairs(n));
+            for horizon in [24, 80, 192] {
+                for sources in [1, 8] {
+                    for pattern in 0..3 {
+                        let report = fixture(horizon, sources, pattern);
+                        for (codec, encoded) in [
+                            (1, CompactReport::encode(&report).unwrap()),
+                            (2, CompactReport::encode_adaptive(&report).unwrap()),
+                        ] {
+                            let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+                            for (window, lo, hi) in
+                                [(0, 1, horizon - 3), (1, horizon - 6, horizon - 3)]
+                            {
+                                let separate = || {
+                                    (
+                                        index.temporal_sensitivities(&anf, lo, hi).unwrap(),
+                                        index.temporal_hessians(&anf, lo, hi).unwrap(),
+                                    )
+                                };
+                                let event = || {
+                                    let result = index
+                                        .temporal_differentials_pair_transitions(&anf, lo, hi)
+                                        .unwrap();
+                                    (result.sensitivities, result.hessians)
+                                };
+                                let pop = || {
+                                    index
+                                        .temporal_differentials_population_bitset(&anf, lo, hi)
+                                        .unwrap()
+                                };
+                                let word = || {
+                                    let result = index
+                                        .temporal_differentials_word_local_bitset(&anf, lo, hi)
+                                        .unwrap();
+                                    (result.sensitivities, result.hessians)
+                                };
+                                let expected = separate();
+                                assert_eq!(word(), expected);
+                                assert_eq!(event(), expected);
+                                let mut hits = sensitivity_summaries(n, expected.0.clone());
+                                hits.extend(summaries(n, expected.1.clone()));
+                                assert_eq!(hits, oracle(&report, &anf, &terms, &queries, lo, hi));
+                                for (repeat, order) in [
+                                    [0, 1, 2],
+                                    [1, 2, 0],
+                                    [2, 0, 1],
+                                    [0, 2, 1],
+                                    [1, 0, 2],
+                                    [2, 1, 0],
+                                ]
+                                .into_iter()
+                                .enumerate()
+                                {
+                                    let mut ns = [0; 3];
+                                    for arm in order {
+                                        match arm {
+                                            0 => {
+                                                let (t, result) = timed(word);
+                                                ns[0] = t;
+                                                assert_eq!(result, expected);
+                                            }
+                                            1 => {
+                                                let (t, result) = timed(event);
+                                                ns[1] = t;
+                                                assert_eq!(result, expected);
+                                            }
+                                            _ => {
+                                                let (t, result) = timed(pop);
+                                                ns[2] = t;
+                                                assert_eq!(
+                                                    (result.sensitivities, result.hessians),
+                                                    expected
+                                                );
+                                            }
+                                        }
+                                    }
+                                    println!(
+                                        "{n},{family},{horizon},{sources},{pattern},{codec},{window},{repeat},{},{},{},{}",
+                                        order[0], ns[0], ns[1], ns[2]
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--population") {
+        population_panel();
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("--word-local") {
         word_local_panel();
         return;
