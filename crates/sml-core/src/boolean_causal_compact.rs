@@ -1176,10 +1176,14 @@ struct SensitivityScratch {
 
 impl SensitivityScratch {
     fn new(atom_count: usize) -> Self {
+        Self::new_with_prefix(atom_count, true)
+    }
+
+    fn new_with_prefix(atom_count: usize, needs_prefix: bool) -> Self {
         Self {
             atoms: vec![[0; DEPTH_WORDS]; atom_count],
             derivatives: vec![[0; DEPTH_WORDS]; atom_count],
-            prefix: vec![[0; DEPTH_WORDS]; atom_count + 1],
+            prefix: vec![[0; DEPTH_WORDS]; if needs_prefix { atom_count + 1 } else { 0 }],
         }
     }
 
@@ -1795,6 +1799,26 @@ impl<'a> TemporalHessianPlan<'a> {
         }
     }
 
+    // The chosen kernel owns only the arrays it actually reads.
+    // Quadratic-only plans still use the ordinary gradient prefix path.
+    fn joint_scratch(
+        &self,
+        mode: JointBitsetMode,
+    ) -> (SensitivityScratch, Option<HessianScratch<'_>>) {
+        let n = self.anf.atoms.len();
+        let needs_prefix = self.layout.is_none()
+            || !matches!(
+                mode,
+                JointBitsetMode::WordLocal | JointBitsetMode::PopulationMasks
+            );
+        (
+            SensitivityScratch::new_with_prefix(n, needs_prefix),
+            self.layout
+                .as_ref()
+                .map(|layout| HessianScratch::new_for_joint(n, layout, mode)),
+        )
+    }
+
     /// Number of temporal pair masks required by each execution.
     /// Constant-only plans need no pair masks.
     pub fn pair_mask_count(&self) -> usize {
@@ -1852,13 +1876,21 @@ struct HessianScratch<'a> {
 
 impl<'a> HessianScratch<'a> {
     fn new(atom_count: usize, layout: &'a HessianLayout) -> Self {
-        let pairs = vec![[0; DEPTH_WORDS]; layout.coordinates.len()];
+        Self::new_for_joint(atom_count, layout, JointBitsetMode::Separate)
+    }
+
+    fn new_for_joint(atom_count: usize, layout: &'a HessianLayout, mode: JointBitsetMode) -> Self {
+        let separate = mode == JointBitsetMode::Separate;
+        let needs_suffix = !matches!(
+            mode,
+            JointBitsetMode::WordLocal | JointBitsetMode::PopulationMasks
+        );
         Self {
             layout,
-            atoms: vec![[0; DEPTH_WORDS]; atom_count],
-            prefix: vec![[0; DEPTH_WORDS]; atom_count + 1],
-            suffix: vec![[0; DEPTH_WORDS]; atom_count + 1],
-            pairs,
+            atoms: vec![[0; DEPTH_WORDS]; if separate { atom_count } else { 0 }],
+            prefix: vec![[0; DEPTH_WORDS]; if separate { atom_count + 1 } else { 0 }],
+            suffix: vec![[0; DEPTH_WORDS]; if needs_suffix { atom_count + 1 } else { 0 }],
+            pairs: vec![[0; DEPTH_WORDS]; layout.coordinates.len()],
         }
     }
 
@@ -3376,12 +3408,11 @@ impl SourceIndex<'_> {
         let sources = self.header.count;
         admit_hessian(&anf.monomials, sources)?;
         let plan = TemporalHessianPlan::new(anf);
-        let mut workspace = TemporalHessianWorkspace::new(&plan);
-        let mut gradient = SensitivityScratch::new(anf.atoms.len());
+        let (mut gradient, mut scratch) = plan.joint_scratch(mode);
         let targets = AtomTargetIndex::new(anf, anf.support());
         let mut window = [0; DEPTH_WORDS];
         mark_depths(&mut window, lo, hi);
-        let constant = if workspace.scratch.is_none() {
+        let constant = if scratch.is_none() {
             plan.constant_pairs
                 .iter()
                 .map(|&(first_atom, second_atom)| TemporalInteraction {
@@ -3404,7 +3435,7 @@ impl SourceIndex<'_> {
                 continue;
             }
             self.positive_atom_masks(source, anf, &targets, (lo, hi), &mut gradient.atoms)?;
-            let hessian = if let Some(scratch) = &mut workspace.scratch {
+            let hessian = if let Some(scratch) = &mut scratch {
                 if mode == JointBitsetMode::PopulationMasks {
                     scratch.accumulate_population_masks(&mut gradient, &anf.monomials, window);
                 } else if mode == JointBitsetMode::WordLocal {
@@ -9735,6 +9766,73 @@ mod tests {
                 assert_eq!(gradient.derivatives.as_slice(), &expected_gradient);
                 assert_eq!(scratch.pairs.as_slice(), &expected_pairs);
             }
+        }
+    }
+
+    #[test]
+    fn joint_scratch_allocates_only_arrays_read_by_each_kernel() {
+        use TemporalGate::{And, Literal};
+        for n in [3, 8, 32, 64] {
+            let mut gates: Vec<_> = (0..n)
+                .map(|i| {
+                    Literal(SignedEffect::Present(ElasticEffect {
+                        target: EffectTarget::Coordinate(i),
+                        min_lag: 0,
+                        max_lag: 0,
+                    }))
+                })
+                .collect();
+            gates.push(And(0, 1));
+            let mut last = n;
+            for i in 2..n {
+                gates.push(And(last, i));
+                last = gates.len() - 1;
+            }
+            let anf = TemporalAnf::compile(&TemporalCircuit::compile(&gates).unwrap()).unwrap();
+            let plan = TemporalHessianPlan::new(&anf);
+            let pairs = pair_count(n);
+            for (mode, expected) in [
+                (JointBitsetMode::Separate, 6 * n + 3 + pairs),
+                (JointBitsetMode::Fused, 4 * n + 2 + pairs),
+                (JointBitsetMode::ZeroMasks, 4 * n + 2 + pairs),
+                (JointBitsetMode::WordLocal, 2 * n + pairs),
+                (JointBitsetMode::PopulationMasks, 2 * n + pairs),
+            ] {
+                let (gradient, scratch) = plan.joint_scratch(mode);
+                let scratch = scratch.unwrap();
+                let arrays = [
+                    &gradient.atoms,
+                    &gradient.derivatives,
+                    &gradient.prefix,
+                    &scratch.atoms,
+                    &scratch.prefix,
+                    &scratch.suffix,
+                    &scratch.pairs,
+                ];
+                assert_eq!(arrays.iter().map(|v| v.len()).sum::<usize>(), expected);
+                assert_eq!(
+                    arrays.iter().map(|v| v.capacity()).sum::<usize>(),
+                    expected
+                );
+                assert_eq!(scratch.pairs.len(), pairs);
+            }
+        }
+        let anf = TemporalAnf::compile(
+            &TemporalCircuit::compile(&[Literal(SignedEffect::Present(ElasticEffect {
+                target: EffectTarget::Coordinate(0),
+                min_lag: 0,
+                max_lag: 0,
+            }))])
+            .unwrap(),
+        )
+        .unwrap();
+        let plan = TemporalHessianPlan::new(&anf);
+        for mode in [JointBitsetMode::WordLocal, JointBitsetMode::PopulationMasks] {
+            let (mut gradient, scratch) = plan.joint_scratch(mode);
+            assert!(scratch.is_none());
+            assert_eq!(gradient.prefix.len(), 2);
+            gradient.accumulate(&anf.monomials, [1; DEPTH_WORDS]);
+            assert_eq!(gradient.derivatives[0], [1; DEPTH_WORDS]);
         }
     }
 
