@@ -1695,7 +1695,122 @@ fn population_panel() {
     }
 }
 
+// Train and confirmation are separate processes; the latter reads a
+// frozen policy and never contributes timing data to its coefficients.
+fn multi_backend_panel(policy_path: Option<&str>) {
+    use sml_core::boolean_causal_compact::{TemporalMultiEngine, TemporalMultiPolicy};
+    let policy = policy_path.map(|path| {
+        let raw = std::fs::read_to_string(path).unwrap();
+        let values: Vec<f64> = raw.split_whitespace().map(|v| v.parse().unwrap()).collect();
+        assert_eq!(values.len(), 27);
+        TemporalMultiPolicy {
+            costs: core::array::from_fn(|i| TemporalLinearCost {
+                intercept_ns: values[9 * i],
+                coefficients_ns: values[9 * i + 1..9 * i + 9].try_into().unwrap(),
+            }),
+            min_savings_ns: 0.0,
+        }
+    });
+    let (widths, horizons) = if policy.is_some() {
+        ([7, 14, 21], [48, 144, 224])
+    } else {
+        ([4, 8, 16], [16, 64, 128])
+    };
+    println!("atoms,family,horizon,sources,pattern,codec,window,repeat,first,report_bytes,anchors,initial_terms,initial_factors,hessian_pair_words,active_words,word_ns,pop_ns,event_ns,selected_ns,engine");
+    for n in widths {
+        for family in 0..3 {
+            let (anf, terms) = formula(n, family);
+            let mut queries: Vec<_> = (0..n).map(|i| vec![i]).collect();
+            queries.extend(pairs(n));
+            for horizon in horizons {
+                for sources in [1, 8] {
+                    for pattern in 0..3 {
+                        let report = fixture(horizon, sources, pattern);
+                        for (codec, encoded) in [
+                            (1, CompactReport::encode(&report).unwrap()),
+                            (2, CompactReport::encode_adaptive(&report).unwrap()),
+                        ] {
+                            let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+                            for (window, lo, hi) in
+                                [(0, 1, horizon - 3), (1, horizon - 6, horizon - 3)]
+                            {
+                                let features = index.temporal_multi_features(&anf, lo, hi).unwrap();
+                                let expected = index
+                                    .temporal_differentials_joint_bitset(&anf, lo, hi)
+                                    .unwrap();
+                                let mut hits =
+                                    sensitivity_summaries(n, expected.sensitivities.clone());
+                                hits.extend(summaries(n, expected.hessians.clone()));
+                                assert_eq!(hits, oracle(&report, &anf, &terms, &queries, lo, hi));
+                                let arms = if policy.is_some() { 4 } else { 3 };
+                                for repeat in 0..2 * arms {
+                                    let mut ns = [0; 4];
+                                    let mut engine = 3;
+                                    for k in 0..arms {
+                                        // Each arm occupies each position twice.
+                                        let arm = if repeat < arms {
+                                            (repeat + k) % arms
+                                        } else {
+                                            (repeat - arms + arms - k) % arms
+                                        };
+                                        let (t, result) = timed(|| match arm {
+                                            0 => index
+                                                .temporal_differentials_word_local_bitset(
+                                                    &anf, lo, hi,
+                                                )
+                                                .unwrap(),
+                                            1 => index
+                                                .temporal_differentials_population_bitset(
+                                                    &anf, lo, hi,
+                                                )
+                                                .unwrap(),
+                                            2 => index
+                                                .temporal_differentials_pair_transitions(
+                                                    &anf, lo, hi,
+                                                )
+                                                .unwrap(),
+                                            _ => {
+                                                let selected = index
+                                                    .temporal_differentials_multi(
+                                                        &anf,
+                                                        lo,
+                                                        hi,
+                                                        policy.as_ref().unwrap(),
+                                                    )
+                                                    .unwrap();
+                                                engine = match selected.engine {
+                                                    TemporalMultiEngine::WordLocal => 0,
+                                                    TemporalMultiEngine::Population => 1,
+                                                    TemporalMultiEngine::PairTransitions => 2,
+                                                };
+                                                selected.result
+                                            }
+                                        });
+                                        ns[arm] = t;
+                                        assert_eq!(result, expected);
+                                    }
+                                    println!(
+                                        "{n},{family},{horizon},{sources},{pattern},{codec},{window},{repeat},{},{},{},{},{},{},{},{},{},{},{},{engine}",
+                                        repeat % arms, features[1], features[2], features[4],
+                                        features[5], features[6], features[7], ns[0], ns[1],
+                                        ns[2], ns[3]
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--multi-backend") {
+        let path = std::env::args().nth(2);
+        multi_backend_panel(path.as_deref());
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("--population") {
         population_panel();
         return;

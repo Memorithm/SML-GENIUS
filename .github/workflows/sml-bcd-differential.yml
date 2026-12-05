@@ -930,6 +930,86 @@ jobs:
           print("BCD76_POPULATION",json.dumps(result,sort_keys=True))
           (out/"population-audit.json").write_text(json.dumps(result,indent=2)+"\n")
           PY
+      - name: Three-engine static calibration and frozen confirmation
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/bcd-differential"
+          timeout 480s target/release/examples/boolean_causal_differential --multi-backend > "$out/multi-dev.csv"
+          python3 - "$out" <<'PY' | tee "$out/multi-fit.txt"
+          import collections, csv, itertools, json, statistics, sys
+          from pathlib import Path
+          out=Path(sys.argv[1])
+          keys=("atoms","family","horizon","sources","pattern","codec","window")
+          fields=("sources","report_bytes","anchors","atoms","initial_terms","initial_factors","hessian_pair_words","active_words")
+          targets=("word_ns","pop_ns","event_ns")
+          groups=collections.defaultdict(list)
+          with (out/"multi-dev.csv").open(newline="") as stream:
+              for row in csv.DictReader(stream):
+                  row={k:int(v) for k,v in row.items()}
+                  groups[tuple(row[k] for k in keys)].append(row)
+          assert set(groups)==set(itertools.product((4,8,16),range(3),(16,64,128),(1,8),range(3),(1,2),range(2)))
+          rows=[]
+          for key,trials in sorted(groups.items()):
+              assert [(r["repeat"],r["first"]) for r in trials]==[(i,i%3) for i in range(6)]
+              assert all(r["selected_ns"]==0 and r["engine"]==3 for r in trials)
+              assert len({tuple(r[f] for f in fields) for r in trials})==1
+              assert all(r[t]>0 for r in trials for t in targets)
+              rows.append({**{f:trials[0][f] for f in fields},**{t:statistics.median(r[t] for r in trials) for t in targets}})
+          def fit(target):
+              scales=[max(1,max(r[f] for r in rows)) for f in fields]
+              y=statistics.median(r[target] for r in rows)
+              columns=list(zip(*[[y/r[target]]+[y*r[f]/s/r[target] for f,s in zip(fields,scales)] for r in rows]))
+              beta=[0.0]*len(columns)
+              residual=[1.0]*len(rows)
+              for _ in range(500):
+                  for j,col in enumerate(columns):
+                      old=beta[j]
+                      norm=sum(v*v for v in col)+1e-6
+                      beta[j]=max(0.0,old+(sum(v*e for v,e in zip(col,residual))-1e-6*old)/norm)
+                      residual=[e-(beta[j]-old)*v for e,v in zip(residual,col)]
+              return [beta[0]*y]+[b*y/s for b,s in zip(beta[1:],scales)]
+          models={t:fit(t) for t in targets}
+          (out/"multi-policy.txt").write_text(" ".join(str(c) for t in targets for c in models[t])+"\n")
+          model={"schema":"bcd77/v1","fields":fields,"targets":targets,"dev_cases":len(rows),"models":models,"margin_ns":0}
+          (out/"multi-model.json").write_text(json.dumps(model,indent=2)+"\n")
+          print("BCD77_FIT",json.dumps(model,sort_keys=True))
+          PY
+          sha256sum "$out/multi-policy.txt" > "$out/multi-policy.sha256"
+          timeout 480s target/release/examples/boolean_causal_differential --multi-backend "$out/multi-policy.txt" > "$out/multi-confirm.csv"
+          sha256sum -c "$out/multi-policy.sha256"
+          python3 - "$out" <<'PY' | tee "$out/multi-confirm-audit.txt"
+          import collections, csv, itertools, json, statistics, sys
+          from pathlib import Path
+          out=Path(sys.argv[1])
+          keys=("atoms","family","horizon","sources","pattern","codec","window")
+          targets=("word_ns","pop_ns","event_ns","selected_ns")
+          groups=collections.defaultdict(list)
+          with (out/"multi-confirm.csv").open(newline="") as stream:
+              for row in csv.DictReader(stream):
+                  row={k:int(v) for k,v in row.items()}
+                  groups[tuple(row[k] for k in keys)].append(row)
+          assert set(groups)==set(itertools.product((7,14,21),range(3),(48,144,224),(1,8),range(3),(1,2),range(2)))
+          totals=[0.0]*4
+          wins=[0]*3
+          correct=0
+          regrets=[]
+          for key,trials in sorted(groups.items()):
+              assert [(r["repeat"],r["first"]) for r in trials]==[(i,i%4) for i in range(8)]
+              assert len({r["engine"] for r in trials})==1
+              engine=trials[0]["engine"]
+              assert engine in range(3)
+              assert all(r[t]>0 for r in trials for t in targets)
+              times=[statistics.median(r[t] for r in trials) for t in targets]
+              totals=[a+b for a,b in zip(totals,times)]
+              wins[engine]+=1
+              best=min(times[:3])
+              correct+=times[engine]==best
+              regrets.append(times[3]/best)
+          result={"cases":len(groups),"matched_trials":sum(map(len,groups.values())),"totals_ns":dict(zip(targets,totals)),"selections":dict(zip(targets[:3],wins)),"winner_accuracy":correct/len(groups),"net_speedups":{t:v/totals[3] for t,v in zip(targets[:3],totals[:3])},"median_regret":statistics.median(regrets),"p95_regret":sorted(regrets)[(95*len(regrets)+99)//100-1],"beats_all":totals[3]<min(totals[:3])}
+          print("BCD77_CONFIRM",json.dumps(result,sort_keys=True))
+          (out/"multi-confirm-audit.json").write_text(json.dumps(result,indent=2)+"\n")
+          PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: success()
         with:

@@ -2569,6 +2569,49 @@ fn static_cost_features(
     ]
 }
 
+/// BCD-77 ordered features: the BCD-70 contract plus active word count
+/// across sources. No report mask extraction is needed for selection.
+pub const BCD_MULTI_COST_FIELDS: [&str; 8] = [
+    "sources",
+    "report_bytes",
+    "anchors",
+    "atoms",
+    "initial_terms",
+    "initial_factors",
+    "hessian_pair_words",
+    "active_words",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TemporalMultiEngine {
+    WordLocal,
+    Population,
+    PairTransitions,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TemporalMultiPolicy {
+    /// Ordered costs: word-local, population, pair transitions.
+    pub costs: [TemporalLinearCost<8>; 3],
+    pub min_savings_ns: f64,
+}
+
+impl TemporalMultiPolicy {
+    fn valid(&self) -> bool {
+        self.costs.iter().all(TemporalLinearCost::valid)
+            && self.min_savings_ns.is_finite()
+            && self.min_savings_ns >= 0.0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TemporalMultiSelection {
+    pub engine: TemporalMultiEngine,
+    /// None means the estimate was nonfinite or the engine not admitted.
+    pub estimates_ns: [Option<f64>; 3],
+    pub result: TemporalDifferentials,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TemporalEngine {
     Bitset,
@@ -4828,6 +4871,76 @@ impl InverseIndex<'_> {
         Ok(TemporalSelectedDifferentials {
             engine,
             reason,
+            estimates_ns,
+            result,
+        })
+    }
+
+    /// Cheap, validated feature vector for offline calibration.
+    pub fn temporal_multi_features(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+    ) -> Result<[u64; 8], CompactError> {
+        anf.validate(self.source.header, lo, hi)?;
+        let sources = self.source.header.count;
+        admit_hessian(&anf.monomials, sources)?;
+        let base = static_cost_features(anf, sources, self.source.bytes.len(), hi - lo + 1);
+        let mut features = [0; 8];
+        features[..7].copy_from_slice(&base);
+        features[7] = (((hi - 1) / 64 - (lo - 1) / 64 + 1) * sources) as u64;
+        Ok(features)
+    }
+
+    /// Explicit calibrated three-engine selection. Word-local is the
+    /// conservative fallback and wins ties. A nonfinite estimate is
+    /// never selected; the event engine must pass its own admission.
+    pub fn temporal_differentials_multi(
+        &self,
+        anf: &TemporalAnf,
+        lo: usize,
+        hi: usize,
+        policy: &TemporalMultiPolicy,
+    ) -> Result<TemporalMultiSelection, CompactError> {
+        let features = self.temporal_multi_features(anf, lo, hi)?;
+        if !policy.valid() {
+            return Err(CompactError::Step);
+        }
+        let event_admitted =
+            admit_incremental_temporal(anf, self.source.header.count, hi - lo + 1).is_ok();
+        let estimates_ns = core::array::from_fn(|i| {
+            let prediction = policy.costs[i].predict(features);
+            (prediction.is_finite() && (i != 2 || event_admitted)).then_some(prediction)
+        });
+        let mut chosen = 0;
+        if let Some(base) = estimates_ns[0] {
+            for i in 1..3 {
+                if let Some(cost) = estimates_ns[i] {
+                    if cost + policy.min_savings_ns < base
+                        && cost < estimates_ns[chosen].unwrap_or(f64::INFINITY)
+                    {
+                        chosen = i;
+                    }
+                }
+            }
+        }
+        let (engine, result) = match chosen {
+            1 => (
+                TemporalMultiEngine::Population,
+                self.temporal_differentials_population_bitset(anf, lo, hi)?,
+            ),
+            2 => (
+                TemporalMultiEngine::PairTransitions,
+                self.temporal_differentials_pair_transitions(anf, lo, hi)?,
+            ),
+            _ => (
+                TemporalMultiEngine::WordLocal,
+                self.temporal_differentials_word_local_bitset(anf, lo, hi)?,
+            ),
+        };
+        Ok(TemporalMultiSelection {
+            engine,
             estimates_ns,
             result,
         })
@@ -9393,6 +9506,76 @@ mod tests {
             .temporal_differentials_selected(&anf, 1, MAX_HORIZON, None)
             .unwrap();
         assert_eq!(selected.result, baseline.result);
+    }
+
+    #[test]
+    fn multi_dispatch_selects_each_engine_and_preserves_exact_output() {
+        use TemporalGate::{And, Literal};
+        let literal = |i| {
+            Literal(SignedEffect::Present(ElasticEffect {
+                target: EffectTarget::Coordinate(i),
+                min_lag: 0,
+                max_lag: 0,
+            }))
+        };
+        let anf = TemporalAnf::compile(
+            &TemporalCircuit::compile(&[literal(0), literal(1), literal(2), And(0, 1), And(3, 2)])
+                .unwrap(),
+        )
+        .unwrap();
+        let original = report(3, 130, vec![0, 1]);
+        for encoded in [
+            CompactReport::encode(&original).unwrap(),
+            CompactReport::encode_adaptive(&original).unwrap(),
+        ] {
+            let index = InverseIndex::new(encoded.as_bytes()).unwrap();
+            let features = index.temporal_multi_features(&anf, 63, 66).unwrap();
+            assert_eq!(features[2], 4);
+            assert_eq!(features[7], 2);
+            let expected = index
+                .temporal_differentials_joint_bitset(&anf, 63, 66)
+                .unwrap();
+            let mut policy = TemporalMultiPolicy {
+                costs: [TemporalLinearCost {
+                    intercept_ns: 100.0,
+                    coefficients_ns: [0.0; 8],
+                }; 3],
+                min_savings_ns: 0.0,
+            };
+            for (i, engine) in [
+                TemporalMultiEngine::WordLocal,
+                TemporalMultiEngine::Population,
+                TemporalMultiEngine::PairTransitions,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                policy.costs[i].intercept_ns = 10.0;
+                let result = index
+                    .temporal_differentials_multi(&anf, 63, 66, &policy)
+                    .unwrap();
+                assert_eq!(result.engine, engine);
+                assert_eq!(result.result, expected);
+                policy.costs[i].intercept_ns = 100.0;
+            }
+            policy.costs[1].intercept_ns = 10.0;
+            policy.min_savings_ns = 90.0;
+            let result = index
+                .temporal_differentials_multi(&anf, 63, 66, &policy)
+                .unwrap();
+            assert_eq!(result.engine, TemporalMultiEngine::WordLocal);
+            policy.costs[0].coefficients_ns[1] = f64::MAX;
+            let result = index
+                .temporal_differentials_multi(&anf, 63, 66, &policy)
+                .unwrap();
+            assert_eq!(result.estimates_ns[0], None);
+            assert_eq!(result.engine, TemporalMultiEngine::WordLocal);
+            policy.costs[1].coefficients_ns[0] = -1.0;
+            assert_eq!(
+                index.temporal_differentials_multi(&anf, 63, 66, &policy),
+                Err(CompactError::Step)
+            );
+        }
     }
 
     #[test]
