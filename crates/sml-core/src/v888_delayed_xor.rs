@@ -64,6 +64,18 @@ pub const V2_TRIAL_TICKS: usize = 12;
 pub const V2_TRAIN_TRIALS: u64 = 1024;
 pub const V2_TEST_SEED_BASE: u64 = 100_000;
 
+pub const PROTOCOL_ID_V3: &str = "sml.v888-delayed-xor/v3";
+/// v3: longer trials so that long delays fit; label read at the last tick.
+pub const V3_TRIAL_TICKS: usize = 32;
+pub const V3_DELAYS: [usize; 7] = [1, 2, 4, 8, 12, 16, 24];
+/// v3 readout budgets: prefixes of the port-distance readout order.
+pub const V3_BUDGETS: [usize; 5] = [4, 8, 16, 32, 64];
+pub const V3_TRIALS: u64 = 1024;
+pub const V3_TRAIN_SEED_BASE: u64 = 300_000;
+pub const V3_TEST_SEED_BASE: u64 = 400_000;
+/// v3 quadratic kernel ridge: `k(u, v) = (1 + <u, v> / K)^2` on `+-1` bits.
+pub const V3_KERNEL_LAMBDA: f64 = 0.1;
+
 /// Frozen protocol version.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Version {
@@ -73,6 +85,9 @@ pub enum Version {
     /// 1024 + 1024 trials of 12 ticks from reset, last tick sampled,
     /// readout nodes ranked by directed hop distance from the input ports.
     V2,
+    /// 1024 + 1024 trials of 32 ticks from reset, delays up to 24, readout
+    /// budgets 4..64, GF(2) affine and quadratic-kernel ridge readouts.
+    V3,
 }
 
 /// How the bounded readout nodes are chosen.
@@ -95,6 +110,10 @@ pub struct Params {
     pub train_seeds: Vec<u64>,
     pub test_seeds: Vec<u64>,
     pub readout: ReadoutPolicy,
+    pub delays: Vec<usize>,
+    /// Readout budgets (prefix lengths of the readout order) for reservoirs.
+    pub budgets: Vec<usize>,
+    pub readouts: Vec<Readout>,
 }
 
 impl Version {
@@ -108,6 +127,9 @@ impl Version {
                 train_seeds: TRAIN_SEEDS.to_vec(),
                 test_seeds: TEST_SEEDS.to_vec(),
                 readout: ReadoutPolicy::SeedRank,
+                delays: DELAYS.to_vec(),
+                budgets: vec![READOUT_BITS],
+                readouts: vec![Readout::Gf2Affine, Readout::RidgeThreshold],
             },
             Self::V2 => Params {
                 id: PROTOCOL_ID_V2,
@@ -118,6 +140,20 @@ impl Version {
                     .map(|k| V2_TEST_SEED_BASE + k)
                     .collect(),
                 readout: ReadoutPolicy::PortDistance,
+                delays: DELAYS.to_vec(),
+                budgets: vec![READOUT_BITS],
+                readouts: vec![Readout::Gf2Affine, Readout::RidgeThreshold],
+            },
+            Self::V3 => Params {
+                id: PROTOCOL_ID_V3,
+                episode_ticks: V3_TRIAL_TICKS,
+                first_sample: V3_TRIAL_TICKS - 1,
+                train_seeds: (1..=V3_TRIALS).map(|k| V3_TRAIN_SEED_BASE + k).collect(),
+                test_seeds: (1..=V3_TRIALS).map(|k| V3_TEST_SEED_BASE + k).collect(),
+                readout: ReadoutPolicy::PortDistance,
+                delays: V3_DELAYS.to_vec(),
+                budgets: V3_BUDGETS.to_vec(),
+                readouts: vec![Readout::Gf2Affine, Readout::KernelQuadratic],
             },
         }
     }
@@ -139,6 +175,24 @@ impl Version {
                  span_diagnostic=affine_rail,horizon=trial_ticks\n",
                 V2_TEST_SEED_BASE + 1,
                 V2_TEST_SEED_BASE + V2_TRAIN_TRIALS
+            ),
+            Self::V3 => format!(
+                "protocol={PROTOCOL_ID_V3}\ndelays={V3_DELAYS:?}\n\
+                 train_trials={}..={}\ntest_trials={}..={}\ntrial_ticks={V3_TRIAL_TICKS}\n\
+                 reset=before_every_trial\nsampled_tick=last\nreadout_budgets={V3_BUDGETS:?}\n\
+                 readout_policy=R,A,B,then_min_directed_hop_distance_from_A_or_B,unreachable_last,\
+                 tie_splitmix64(id^{FEATURE_SEED:#018x}),budget=prefix\n\
+                 readouts=gf2_affine,kernel_quadratic(k=(1+<u,v>/K)^2,u=2x-1,y=+-1,\
+                 lambda={V3_KERNEL_LAMBDA:e},sign)\n\
+                 integer=div{INTEGER_DIVISOR},thr{INTEGER_THRESHOLD},cap{INTEGER_CAP},\
+                 drive{INTEGER_DRIVE}\nlif=leak{LIF_LEAK},thr{LIF_THRESHOLD},drive{LIF_DRIVE}\n\
+                 weights=unit\ndelay_per_pair=1\ninputs=a->A,b->B,iid_bernoulli_half\n\
+                 controls=shift_register(delays),no_reservoir,matched_arms\n\
+                 span_diagnostic=affine_rail,horizon=trial_ticks,per_budget\n",
+                V3_TRAIN_SEED_BASE + 1,
+                V3_TRAIN_SEED_BASE + V3_TRIALS,
+                V3_TEST_SEED_BASE + 1,
+                V3_TEST_SEED_BASE + V3_TRIALS
             ),
         }
     }
@@ -566,20 +620,51 @@ impl<'g> Reservoir<'g> {
 pub struct Dataset {
     pub width: usize,
     pub rows: Vec<Vec<u64>>,
-    /// `labels[k][row]` for `DELAYS[k]`.
+    /// `labels[k][row]` for the k-th delay of the protocol.
     pub labels: Vec<Vec<bool>>,
 }
 
 impl Dataset {
-    fn new(width: usize) -> Self {
+    fn new(width: usize, delays: usize) -> Self {
         Self {
             width,
             rows: Vec::new(),
-            labels: vec![Vec::new(); DELAYS.len()],
+            labels: vec![Vec::new(); delays],
         }
     }
 
-    fn push(&mut self, features: impl Iterator<Item = bool>, a: &[bool], b: &[bool], t: usize) {
+    /// Keep the bias and the first `budget` features only.
+    #[must_use]
+    pub fn truncated(&self, budget: usize) -> Self {
+        let budget = budget.min(self.width);
+        let words = (budget + 1).div_ceil(64);
+        let rows = self
+            .rows
+            .iter()
+            .map(|r| {
+                let mut row = r[..words].to_vec();
+                let keep = (budget + 1) % 64;
+                if keep != 0 {
+                    row[words - 1] &= (1_u64 << keep) - 1;
+                }
+                row
+            })
+            .collect();
+        Self {
+            width: budget,
+            rows,
+            labels: self.labels.clone(),
+        }
+    }
+
+    fn push(
+        &mut self,
+        features: impl Iterator<Item = bool>,
+        a: &[bool],
+        b: &[bool],
+        t: usize,
+        delays: &[usize],
+    ) {
         let mut row = vec![0_u64; (self.width + 1).div_ceil(64)];
         row[0] = 1;
         let mut count = 0;
@@ -591,7 +676,7 @@ impl Dataset {
         }
         debug_assert_eq!(count, self.width);
         self.rows.push(row);
-        for (k, &d) in DELAYS.iter().enumerate() {
+        for (k, &d) in delays.iter().enumerate() {
             self.labels[k].push(a[t - d] ^ b[t]);
         }
     }
@@ -631,13 +716,15 @@ pub fn collect(
     seeds: &[u64],
     params: &Params,
 ) -> (Dataset, Accounting) {
-    let readout = graph.readout_for(params.readout);
+    let mut readout = graph.readout_for(params.readout);
+    readout.truncate(params.budgets.iter().copied().max().unwrap_or(READOUT_BITS));
+    let delays = &params.delays;
     let width = match source {
         Source::Reservoir(_) => readout.len(),
-        Source::ShiftRegister => DELAYS.len() + 1,
+        Source::ShiftRegister => delays.len() + 1,
         Source::NoReservoir => 2,
     };
-    let mut data = Dataset::new(width);
+    let mut data = Dataset::new(width, delays.len());
     let mut reservoir = match source {
         Source::Reservoir(rail) => Some(Reservoir::new(graph, rail)),
         _ => None,
@@ -658,15 +745,15 @@ pub fn collect(
             match (source, reservoir.as_ref()) {
                 (Source::Reservoir(_), Some(r)) => {
                     let s = r.state();
-                    data.push(readout.iter().map(|&i| s[i] == 1), &a, &b, t);
+                    data.push(readout.iter().map(|&i| s[i] == 1), &a, &b, t, delays);
                 }
                 (Source::ShiftRegister, _) => {
                     let feats: Vec<bool> = core::iter::once(b[t])
-                        .chain(DELAYS.iter().map(|&d| a[t - d]))
+                        .chain(delays.iter().map(|&d| a[t - d]))
                         .collect();
-                    data.push(feats.into_iter(), &a, &b, t);
+                    data.push(feats.into_iter(), &a, &b, t, delays);
                 }
-                _ => data.push([a[t], b[t]].into_iter(), &a, &b, t),
+                _ => data.push([a[t], b[t]].into_iter(), &a, &b, t, delays),
             }
         }
     }
@@ -808,10 +895,123 @@ pub fn predict_ridge(weights: &[f64], row: &[u64]) -> bool {
     score >= 0.5
 }
 
+/// In-place Cholesky of a symmetric positive definite `m x m` matrix
+/// (lower triangle), then solve for each right-hand side in `rhs`.
+fn cholesky_solve(gram: &mut [f64], m: usize, rhs: &mut [Vec<f64>]) -> Result<(), XorError> {
+    for j in 0..m {
+        let mut d = gram[j * m + j];
+        for k in 0..j {
+            d -= gram[j * m + k] * gram[j * m + k];
+        }
+        if d <= 0.0 || !d.is_finite() {
+            return Err(XorError::Readout("kernel system not positive definite"));
+        }
+        let d = d.sqrt();
+        gram[j * m + j] = d;
+        for i in (j + 1)..m {
+            let (row_i, row_j) = (&gram[i * m..i * m + j], &gram[j * m..j * m + j]);
+            let dot: f64 = row_i.iter().zip(row_j).map(|(x, y)| x * y).sum();
+            gram[i * m + j] = (gram[i * m + j] - dot) / d;
+        }
+    }
+    for z in rhs.iter_mut() {
+        for i in 0..m {
+            let dot: f64 = (0..i).map(|k| gram[i * m + k] * z[k]).sum();
+            z[i] = (z[i] - dot) / gram[i * m + i];
+        }
+        for i in (0..m).rev() {
+            let dot: f64 = ((i + 1)..m).map(|k| gram[k * m + i] * z[k]).sum();
+            z[i] = (z[i] - dot) / gram[i * m + i];
+        }
+    }
+    Ok(())
+}
+
+/// Number of equal feature bits (bias excluded) of two rows of `width` features.
+fn agreements(x: &[u64], y: &[u64], width: usize) -> u32 {
+    let mut diff = 0;
+    for (k, (a, b)) in x.iter().zip(y).enumerate() {
+        let mut w = a ^ b;
+        if k == 0 {
+            w &= !1;
+        }
+        diff += w.count_ones();
+    }
+    width as u32 - diff
+}
+
+/// Quadratic-kernel ridge readout (v3), fitted jointly for every delay.
+///
+/// Features `x` in `{0,1}^K` map to `u = 2x - 1`; the kernel
+/// `k(u, v) = (1 + <u, v> / K)^2` spans all constant, linear and pairwise
+/// product terms, so `a XOR b` is representable whenever both bits are
+/// readable. Labels are `+-1`, prediction is the sign of the dual score.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KernelReadout {
+    width: usize,
+    train: Vec<Vec<u64>>,
+    /// `alpha[k]` per delay.
+    pub alpha: Vec<Vec<f64>>,
+}
+
+fn quad_kernel(x: &[u64], y: &[u64], width: usize) -> f64 {
+    if width == 0 {
+        return 1.0;
+    }
+    let dot = 2.0 * f64::from(agreements(x, y, width)) - width as f64;
+    let v = 1.0 + dot / width as f64;
+    v * v
+}
+
+pub fn fit_kernel(data: &Dataset) -> Result<KernelReadout, XorError> {
+    let n = data.rows.len();
+    if n == 0 || data.labels.iter().any(|l| l.len() != n) {
+        return Err(XorError::Readout("empty or mismatched training set"));
+    }
+    let mut gram = vec![0.0_f64; n * n];
+    for i in 0..n {
+        for j in 0..=i {
+            let k = quad_kernel(&data.rows[i], &data.rows[j], data.width);
+            gram[i * n + j] = k;
+            gram[j * n + i] = k;
+        }
+        gram[i * n + i] += V3_KERNEL_LAMBDA;
+    }
+    let mut alpha: Vec<Vec<f64>> = data
+        .labels
+        .iter()
+        .map(|l| l.iter().map(|&y| if y { 1.0 } else { -1.0 }).collect())
+        .collect();
+    cholesky_solve(&mut gram, n, &mut alpha)?;
+    Ok(KernelReadout {
+        width: data.width,
+        train: data.rows.clone(),
+        alpha,
+    })
+}
+
+impl KernelReadout {
+    /// Predictions for every delay on one row.
+    #[must_use]
+    pub fn predict(&self, row: &[u64]) -> Vec<bool> {
+        let ks: Vec<f64> = self
+            .train
+            .iter()
+            .map(|t| quad_kernel(t, row, self.width))
+            .collect();
+        self.alpha
+            .iter()
+            .map(|a| a.iter().zip(&ks).map(|(x, k)| x * k).sum::<f64>() >= 0.0)
+            .collect()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Readout {
     Gf2Affine,
     RidgeThreshold,
+    /// v3 only: quadratic-kernel ridge ([`KernelReadout`]).
+    KernelQuadratic,
 }
 
 impl Readout {
@@ -822,6 +1022,7 @@ impl Readout {
         match self {
             Self::Gf2Affine => "gf2_affine",
             Self::RidgeThreshold => "ridge_threshold",
+            Self::KernelQuadratic => "kernel_quadratic",
         }
     }
 }
@@ -839,6 +1040,8 @@ pub struct XorScore {
     /// GF(2) only: skipped inconsistent training rows and accepted rank.
     pub gf2_conflicts: usize,
     pub gf2_rank: usize,
+    /// Number of readout features used (reservoir budget, or control width).
+    pub budget: usize,
 }
 
 /// Run the frozen protocol for one feature source on one graph.
@@ -854,52 +1057,82 @@ pub fn evaluate_version(
 ) -> Result<(Vec<XorScore>, Accounting), XorError> {
     protocol().validate().map_err(XorError::Protocol)?;
     let params = version.params();
-    if params.first_sample < DELAYS[DELAYS.len() - 1] || params.first_sample >= params.episode_ticks
-    {
+    let max_delay = params.delays.iter().copied().max().unwrap_or(0);
+    if params.first_sample < max_delay || params.first_sample >= params.episode_ticks {
         return Err(XorError::Readout(
             "first sampled tick does not cover the largest delay",
         ));
     }
-    let (train, mut acc) = collect(graph, source, &params.train_seeds, &params);
-    let (test, test_acc) = collect(graph, source, &params.test_seeds, &params);
+    let (train_all, mut acc) = collect(graph, source, &params.train_seeds, &params);
+    let (test_all, test_acc) = collect(graph, source, &params.test_seeds, &params);
     acc.ticks += test_acc.ticks;
     acc.edge_visits += test_acc.edge_visits;
     acc.arriving_events += test_acc.arriving_events;
     acc.active_node_ticks += test_acc.active_node_ticks;
     acc.clipped += test_acc.clipped;
+    let budgets: Vec<usize> = match source {
+        Source::Reservoir(_) => params.budgets.clone(),
+        _ => vec![train_all.width],
+    };
     let mut scores = Vec::new();
-    for (k, &delay) in DELAYS.iter().enumerate() {
-        for readout in Readout::ALL {
-            let count = |data: &Dataset, predict: &dyn Fn(&[u64]) -> bool| {
-                data.rows
-                    .iter()
-                    .zip(&data.labels[k])
-                    .filter(|(row, &y)| predict(row) == y)
-                    .count()
-            };
-            let (train_correct, test_correct, conflicts, rank) = match readout {
-                Readout::Gf2Affine => {
-                    let r = fit_gf2(&train.rows, &train.labels[k], train.width)?;
-                    let p = |row: &[u64]| r.predict(row);
-                    (count(&train, &p), count(&test, &p), r.conflicts, r.rank)
-                }
-                Readout::RidgeThreshold => {
-                    let w = fit_ridge(&train.rows, &train.labels[k], train.width)?;
-                    let p = |row: &[u64]| predict_ridge(&w, row);
-                    (count(&train, &p), count(&test, &p), 0, 0)
-                }
-            };
-            scores.push(XorScore {
-                source,
-                readout,
-                delay,
-                train_correct,
-                train_total: train.rows.len(),
-                test_correct,
-                test_total: test.rows.len(),
-                gf2_conflicts: conflicts,
-                gf2_rank: rank,
-            });
+    for budget in budgets {
+        let (train, test) = if budget >= train_all.width {
+            (train_all.clone(), test_all.clone())
+        } else {
+            (train_all.truncated(budget), test_all.truncated(budget))
+        };
+        let kernel = if params.readouts.contains(&Readout::KernelQuadratic) {
+            let r = fit_kernel(&train)?;
+            let preds = |d: &Dataset| d.rows.iter().map(|row| r.predict(row)).collect::<Vec<_>>();
+            Some((preds(&train), preds(&test)))
+        } else {
+            None
+        };
+        for (k, &delay) in params.delays.iter().enumerate() {
+            for &readout in &params.readouts {
+                let count = |data: &Dataset, predict: &dyn Fn(&[u64]) -> bool| {
+                    data.rows
+                        .iter()
+                        .zip(&data.labels[k])
+                        .filter(|(row, &y)| predict(row) == y)
+                        .count()
+                };
+                let (train_correct, test_correct, conflicts, rank) = match readout {
+                    Readout::Gf2Affine => {
+                        let r = fit_gf2(&train.rows, &train.labels[k], train.width)?;
+                        let p = |row: &[u64]| r.predict(row);
+                        (count(&train, &p), count(&test, &p), r.conflicts, r.rank)
+                    }
+                    Readout::RidgeThreshold => {
+                        let w = fit_ridge(&train.rows, &train.labels[k], train.width)?;
+                        let p = |row: &[u64]| predict_ridge(&w, row);
+                        (count(&train, &p), count(&test, &p), 0, 0)
+                    }
+                    Readout::KernelQuadratic => {
+                        let (tr, te) =
+                            kernel.as_ref().ok_or(XorError::Readout("kernel missing"))?;
+                        let hits = |p: &[Vec<bool>], d: &Dataset| {
+                            p.iter()
+                                .zip(&d.labels[k])
+                                .filter(|(q, &y)| q[k] == y)
+                                .count()
+                        };
+                        (hits(tr, &train), hits(te, &test), 0, 0)
+                    }
+                };
+                scores.push(XorScore {
+                    source,
+                    readout,
+                    delay,
+                    train_correct,
+                    train_total: train.rows.len(),
+                    test_correct,
+                    test_total: test.rows.len(),
+                    gf2_conflicts: conflicts,
+                    gf2_rank: rank,
+                    budget: train.width,
+                });
+            }
         }
     }
     Ok((scores, acc))
@@ -919,7 +1152,7 @@ pub struct AffineSpanReport {
     pub rank: usize,
     /// `b[t]` in span.
     pub b_now: bool,
-    /// Per `DELAYS[k]`: (`a[t-d]` in span, `a[t-d] XOR b[t]` in span).
+    /// Per protocol delay: (`a[t-d]` in span, `a[t-d] XOR b[t]` in span).
     pub delays: Vec<(bool, bool)>,
 }
 
@@ -932,6 +1165,23 @@ pub fn affine_span(graph: &XorGraph) -> AffineSpanReport {
 /// readout policy).
 #[must_use]
 pub fn affine_span_version(graph: &XorGraph, version: Version) -> AffineSpanReport {
+    let budget = version
+        .params()
+        .budgets
+        .iter()
+        .copied()
+        .max()
+        .unwrap_or(READOUT_BITS);
+    affine_span_budgets(graph, version, &[budget]).remove(0).1
+}
+
+/// Exact span report for each readout budget (prefix of the readout order).
+#[must_use]
+pub fn affine_span_budgets(
+    graph: &XorGraph,
+    version: Version,
+    budgets: &[usize],
+) -> Vec<(usize, AffineSpanReport)> {
     let params = version.params();
     let horizon = params.episode_ticks;
     let words = (2 * horizon).div_ceil(64);
@@ -971,28 +1221,47 @@ pub fn affine_span_version(graph: &XorGraph, version: Version) -> AffineSpanRepo
         }
         v
     };
-    for node in graph.readout_for(params.readout) {
-        let v = reduce(&basis, forms[node * words..(node + 1) * words].to_vec());
-        if let Some(pivot) = (0..2 * horizon).find(|&c| v[c / 64] >> (c % 64) & 1 == 1) {
-            basis.push((pivot, v));
-        }
-    }
     let t = horizon - 1;
-    let in_span = |bits: &[usize]| {
+    let in_span = |basis: &[(usize, Vec<u64>)], bits: &[usize]| {
         let mut v = vec![0_u64; words];
         for &b in bits {
             set(&mut v, b);
         }
-        reduce(&basis, v).iter().all(|&w| w == 0)
+        reduce(basis, v).iter().all(|&w| w == 0)
     };
-    AffineSpanReport {
-        rank: basis.len(),
-        b_now: in_span(&[horizon + t]),
-        delays: DELAYS
-            .iter()
-            .map(|&d| (in_span(&[t - d]), in_span(&[t - d, horizon + t])))
-            .collect(),
+    let order = graph.readout_for(params.readout);
+    let mut out = Vec::new();
+    let mut used = 0;
+    let mut sorted: Vec<usize> = budgets.to_vec();
+    sorted.sort_unstable();
+    for budget in sorted {
+        while used < budget.min(order.len()) {
+            let node = order[used];
+            used += 1;
+            let v = reduce(&basis, forms[node * words..(node + 1) * words].to_vec());
+            if let Some(pivot) = (0..2 * horizon).find(|&c| v[c / 64] >> (c % 64) & 1 == 1) {
+                basis.push((pivot, v));
+            }
+        }
+        out.push((
+            budget,
+            AffineSpanReport {
+                rank: basis.len(),
+                b_now: in_span(&basis, &[horizon + t]),
+                delays: params
+                    .delays
+                    .iter()
+                    .map(|&d| {
+                        (
+                            in_span(&basis, &[t - d]),
+                            in_span(&basis, &[t - d, horizon + t]),
+                        )
+                    })
+                    .collect(),
+            },
+        ));
     }
+    out
 }
 
 #[cfg(test)]
@@ -1226,6 +1495,78 @@ mod tests {
         for d in DELAYS {
             let n = acc(&none, Readout::Gf2Affine, d);
             assert!((0.43..0.57).contains(&n), "no-reservoir v2 delay {d}: {n}");
+        }
+    }
+
+    #[test]
+    fn v3_protocol_is_distinct_and_v1_v2_unchanged() {
+        assert_eq!(
+            Version::V1.sha256_hex(),
+            "5ea23395e345ecdef0368b423dce6707713c710ccb7dbe06a9f3851ec5cf290c"
+        );
+        assert_eq!(
+            Version::V2.sha256_hex(),
+            "6f829a661363233c02d88486f723f11805574e0cffe527884665fc041d00e7b5"
+        );
+        let p = Version::V3.params();
+        assert_ne!(Version::V3.sha256_hex(), Version::V2.sha256_hex());
+        assert!(p.first_sample >= *p.delays.iter().max().unwrap());
+        assert!(p.train_seeds.iter().all(|s| !p.test_seeds.contains(s)));
+        assert_eq!(p.train_seeds.len(), 1024);
+    }
+
+    #[test]
+    fn truncated_dataset_keeps_bias_and_prefix() {
+        let mut d = Dataset::new(70, 1);
+        let a = [true; 4];
+        let b = [false; 4];
+        d.push((0..70).map(|_| true), &a, &b, 3, &[1]);
+        let t = d.truncated(5);
+        assert_eq!(t.width, 5);
+        assert_eq!(t.rows[0], vec![0b11_1111]);
+        assert_eq!(d.truncated(63).rows[0], vec![u64::MAX]);
+        assert_eq!(d.truncated(64).rows[0].len(), 2);
+    }
+
+    #[test]
+    fn kernel_readout_solves_xor_on_the_shift_register_control() {
+        let g = chain();
+        let (scores, _) = evaluate_version(&g, Source::ShiftRegister, Version::V3).unwrap();
+        for s in scores
+            .iter()
+            .filter(|s| s.readout == Readout::KernelQuadratic)
+        {
+            let a = s.test_correct as f64 / s.test_total as f64;
+            assert!(a > 0.95, "delay {}: {a}", s.delay);
+        }
+        let (none, _) = evaluate_version(&g, Source::NoReservoir, Version::V3).unwrap();
+        for s in &none {
+            let a = s.test_correct as f64 / s.test_total as f64;
+            assert!(
+                (0.43..0.57).contains(&a),
+                "no reservoir {:?} {}: {a}",
+                s.readout,
+                s.delay
+            );
+        }
+    }
+
+    #[test]
+    fn v3_span_grows_with_budget_on_a_long_chain() {
+        // A -> 3 -> 4 -> ... -> 30 chain, B -> R: a[t-d] sits d-1 hops from A.
+        let ids: Vec<u64> = (1..=40).collect();
+        let mut edges = vec![(0_u32, 3_u32), (1, 2)];
+        edges.extend((3..30).map(|k| (k, k + 1)));
+        let g = XorGraph::new(ids, &edges, [0, 1, 2]).unwrap();
+        let spans = affine_span_budgets(&g, Version::V3, &V3_BUDGETS);
+        let delays = Version::V3.params().delays;
+        for (budget, rep) in &spans {
+            assert!(rep.b_now);
+            for (k, &d) in delays.iter().enumerate() {
+                // readout = R, A, B, then chain nodes by distance: node at hop h holds a[t-h].
+                let expected = d < *budget - 2;
+                assert_eq!(rep.delays[k].1, expected, "budget {budget} delay {d}");
+            }
         }
     }
 }
