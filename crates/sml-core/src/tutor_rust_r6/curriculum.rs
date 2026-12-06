@@ -1,6 +1,7 @@
 //! Bounded objectives built by composing certified R6a programs.
 use super::{compile_sources, memory, oracle as prior_oracle, restore, Expr, Program, Result};
 use super::{Temp, DEV, TASKS, TEACHER_OPERATIONS, TRAIN};
+use std::collections::BTreeSet;
 use std::fs;
 
 pub const TRAIN_MARKER: &str = "SML_TUTOR_R7G_TRAIN_V1";
@@ -242,8 +243,8 @@ fn compose_tables(first: &[u8], second: &[u8]) -> Vec<u8> {
         .collect()
 }
 
-fn two_call_closure(tables: &[Vec<u8>]) -> std::collections::BTreeSet<Vec<u8>> {
-    let mut closure: std::collections::BTreeSet<_> = tables.iter().cloned().collect();
+fn two_call_closure(tables: &[Vec<u8>]) -> BTreeSet<Vec<u8>> {
+    let mut closure: BTreeSet<_> = tables.iter().cloned().collect();
     for first in tables {
         for second in tables {
             closure.insert(compose_tables(first, second));
@@ -252,19 +253,13 @@ fn two_call_closure(tables: &[Vec<u8>]) -> std::collections::BTreeSet<Vec<u8>> {
     closure
 }
 
-/// Restore all seven canonical skills, verify their compiled and interpreted
-/// output against independent reference semantics, then enumerate each arm
-/// without consulting the target functions. Targets are all ordered triples
-/// of original R6 operations, deduplicated by exact full-domain output and
-/// excluding any single skill in either arm. No fitting or teacher labels.
-pub fn composition_transfer(
+// Restore and independently verify canonical skills before either audit.
+fn verified_tables(
     r2: &str,
     r3: &str,
     r6: &str,
     banks: [&str; 3],
-) -> Result<TransferReport> {
-    use std::collections::BTreeSet;
-
+) -> Result<Vec<Vec<u8>>> {
     let saved = memory(r2, r3)?;
     let prior = restore(r6)?;
     let learned: Vec<_> = Goal::ALL
@@ -309,13 +304,11 @@ pub fn composition_transfer(
         }
     }
 
-    // Build both hypothesis spaces before evaluating the target family.
-    let baseline = two_call_closure(&tables[..TASKS]);
-    let enriched = two_call_closure(&tables);
-    if !baseline.is_subset(&enriched) {
-        return Err("enriched closure lost baseline skills".into());
-    }
-    let singles: BTreeSet<_> = tables.into_iter().collect();
+    Ok(tables)
+}
+
+fn transfer_targets(tables: &[Vec<u8>]) -> BTreeSet<Vec<u8>> {
+    let singles: BTreeSet<_> = tables.iter().cloned().collect();
     let mut targets = BTreeSet::new();
     for first in 0..TASKS {
         for second in 0..TASKS {
@@ -334,6 +327,27 @@ pub fn composition_transfer(
             }
         }
     }
+    targets
+}
+
+/// Restore all seven canonical skills, verify their compiled and interpreted
+/// output against independent reference semantics, then enumerate each arm
+/// without consulting the target functions. Targets are all ordered triples
+/// of original R6 operations, deduplicated by exact full-domain output and
+/// excluding any single skill in either arm. No fitting or teacher labels.
+pub fn composition_transfer(
+    r2: &str,
+    r3: &str,
+    r6: &str,
+    banks: [&str; 3],
+) -> Result<TransferReport> {
+    let tables = verified_tables(r2, r3, r6, banks)?;
+    let baseline = two_call_closure(&tables[..TASKS]);
+    let enriched = two_call_closure(&tables);
+    if !baseline.is_subset(&enriched) {
+        return Err("enriched closure lost baseline skills".into());
+    }
+    let targets = transfer_targets(&tables);
     Ok(TransferReport {
         targets: targets.len(),
         baseline_reachable: baseline.len(),
@@ -343,10 +357,135 @@ pub fn composition_transfer(
     })
 }
 
+/// Counts of decisions on distinct functions, not individual input pairs.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct SelectionCounts {
+    pub exact: usize,
+    pub incorrect: usize,
+    pub ambiguous: usize,
+    pub no_match: usize,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SelectionPanel {
+    pub observations: usize,
+    pub baseline: SelectionCounts,
+    pub enriched: SelectionCounts,
+}
+
+const OBSERVATION_BUDGETS: [usize; 5] = [1, 4, 8, 16, 32];
+
+fn observation_coordinates() -> Vec<usize> {
+    // A fixed permutation, independent of target outputs and both arms.
+    // Avoid every earlier R6/R7g TRAIN and DEV coordinate.
+    (0..65_536usize)
+        .map(|i| (0x1234 + i * 40_503) & 65_535)
+        .filter(|&p| {
+            let pair = ((p / 256) as u8, (p % 256) as u8);
+            !TRAIN.contains(&pair) && !DEV.contains(&pair)
+        })
+        .take(32)
+        .collect()
+}
+
+enum Selection<'a> {
+    Unique(&'a [u8]),
+    Ambiguous,
+    NoMatch,
+}
+
+// No target identity, full reference table or protected labels enter this
+// selector. Distinct hypotheses are deduplicated by their own predictions.
+fn select_candidate<'a>(
+    hypotheses: &'a BTreeSet<Vec<u8>>,
+    observations: &[(usize, u8)],
+) -> Selection<'a> {
+    let mut matching = hypotheses.iter().filter(|table| {
+        observations
+            .iter()
+            .all(|&(index, value)| table[index] == value)
+    });
+    match matching.next() {
+        None => Selection::NoMatch,
+        Some(_) if matching.next().is_some() => Selection::Ambiguous,
+        Some(table) => Selection::Unique(table),
+    }
+}
+
+fn assess_selection(
+    hypotheses: &BTreeSet<Vec<u8>>,
+    targets: &BTreeSet<Vec<u8>>,
+    coordinates: &[usize],
+) -> SelectionCounts {
+    let mut counts = SelectionCounts::default();
+    for target in targets {
+        let observations: Vec<_> = coordinates.iter().map(|&p| (p, target[p])).collect();
+        match select_candidate(hypotheses, &observations) {
+            Selection::NoMatch => counts.no_match += 1,
+            Selection::Ambiguous => counts.ambiguous += 1,
+            // Selection is frozen before this exhaustive independent exam.
+            // Observed coordinates agree by construction; any mismatch is
+            // necessarily on a remaining, unobserved coordinate.
+            Selection::Unique(table) if table == target.as_slice() => counts.exact += 1,
+            Selection::Unique(_) => counts.incorrect += 1,
+        }
+    }
+    counts
+}
+
+/// Compare fixed observation budgets on R7h's synthetic transfer family.
+/// The evaluator supplies finite reference observations, not external
+/// teacher responses. This measures bounded identification, not zero-shot
+/// reasoning or generalization to unknown task families.
+pub fn composition_selection(
+    r2: &str,
+    r3: &str,
+    r6: &str,
+    banks: [&str; 3],
+) -> Result<Vec<SelectionPanel>> {
+    let tables = verified_tables(r2, r3, r6, banks)?;
+    let baseline = two_call_closure(&tables[..TASKS]);
+    let enriched = two_call_closure(&tables);
+    let targets = transfer_targets(&tables);
+    let coordinates = observation_coordinates();
+    Ok(OBSERVATION_BUDGETS
+        .into_iter()
+        .map(|observations| SelectionPanel {
+            observations,
+            baseline: assess_selection(&baseline, &targets, &coordinates[..observations]),
+            enriched: assess_selection(&enriched, &targets, &coordinates[..observations]),
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{tutor_rust_r2, tutor_rust_r3};
+
+    #[test]
+    fn selector_abstains_on_ambiguity_and_inconsistent_observations() {
+        let coordinates = observation_coordinates();
+        assert_eq!(coordinates.len(), 32);
+        assert_eq!(coordinates.iter().collect::<BTreeSet<_>>().len(), 32);
+        for &p in &coordinates {
+            let pair = ((p / 256) as u8, (p % 256) as u8);
+            assert!(!TRAIN.contains(&pair) && !DEV.contains(&pair));
+        }
+        let hypotheses = BTreeSet::from([vec![0, 1], vec![0, 2]]);
+        assert!(matches!(
+            select_candidate(&hypotheses, &[(0, 0)]),
+            Selection::Ambiguous
+        ));
+        assert!(matches!(
+            select_candidate(&hypotheses, &[(0, 1)]),
+            Selection::NoMatch
+        ));
+        assert!(matches!(
+            select_candidate(&hypotheses, &[(1, 2)]),
+            Selection::Unique(table) if table == [0, 2]
+        ));
+    }
 
     #[test]
     fn new_objectives_extend_r6_memory_and_pass_exhaustive_exams() {
@@ -386,6 +525,21 @@ mod tests {
                 enriched_hits: 15,
             }
         );
+        let panels = composition_selection(&r2, &r3, &r6, banks).unwrap();
+        let tuple = |c: SelectionCounts| [c.exact, c.incorrect, c.ambiguous, c.no_match];
+        let expected = [
+            (1, [0, 25, 21, 18], [2, 7, 40, 15]),
+            (4, [0, 2, 0, 62], [11, 2, 4, 47]),
+            (8, [0, 1, 0, 63], [13, 0, 2, 49]),
+            (16, [0, 0, 0, 64], [15, 0, 0, 49]),
+            (32, [0, 0, 0, 64], [15, 0, 0, 49]),
+        ];
+        assert_eq!(panels.len(), expected.len());
+        for (panel, (n, baseline, enriched)) in panels.iter().zip(expected) {
+            assert_eq!(panel.observations, n);
+            assert_eq!(tuple(panel.baseline), baseline);
+            assert_eq!(tuple(panel.enriched), enriched);
+        }
         assert!(composition_transfer(&r2, &r3, &r6, [banks[1], banks[0], banks[2]]).is_err());
         assert!(composition_transfer(&r2, &r3, &r6, [banks[0], banks[1], "invalid"]).is_err());
     }
