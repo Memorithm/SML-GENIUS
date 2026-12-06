@@ -286,7 +286,9 @@ pub fn composition_transfer(
         .collect();
     let temp = Temp::new()?;
     let native = compile_sources(&saved, &sources, &temp.0)?;
-    let mut tables = vec![Vec::with_capacity(65_536); sources.len()];
+    let mut tables: Vec<_> = (0..sources.len())
+        .map(|_| Vec::with_capacity(65_536))
+        .collect();
     for (index, row) in native.chunks_exact(sources.len()).enumerate() {
         let a = (index / 256) as u8;
         let b = (index % 256) as u8;
