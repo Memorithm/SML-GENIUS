@@ -222,6 +222,125 @@ pub fn examine(goal: Goal, r2: &str, r3: &str, r6: &str, raw: &str) -> Result<[u
     Ok(totals)
 }
 
+/// Exhaustive, teacher-free expressivity audit at a budget of at most two
+/// calls to stored skills. A stored skill is atomic for this budget, not for
+/// primitive-operation cost. Coverage is not a task-selection accuracy metric.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TransferReport {
+    pub targets: usize,
+    pub baseline_reachable: usize,
+    pub enriched_reachable: usize,
+    pub baseline_hits: usize,
+    pub enriched_hits: usize,
+}
+
+fn compose_tables(first: &[u8], second: &[u8]) -> Vec<u8> {
+    first
+        .iter()
+        .enumerate()
+        .map(|(index, &x)| second[usize::from(x) * 256 + index % 256])
+        .collect()
+}
+
+fn two_call_closure(tables: &[Vec<u8>]) -> std::collections::BTreeSet<Vec<u8>> {
+    let mut closure: std::collections::BTreeSet<_> = tables.iter().cloned().collect();
+    for first in tables {
+        for second in tables {
+            closure.insert(compose_tables(first, second));
+        }
+    }
+    closure
+}
+
+/// Restore all seven canonical skills, verify their compiled and interpreted
+/// output against independent reference semantics, then enumerate each arm
+/// without consulting the target functions. Targets are all ordered triples
+/// of original R6 operations, deduplicated by exact full-domain output and
+/// excluding any single skill in either arm. No fitting or teacher labels.
+pub fn composition_transfer(
+    r2: &str,
+    r3: &str,
+    r6: &str,
+    banks: [&str; 3],
+) -> Result<TransferReport> {
+    use std::collections::BTreeSet;
+
+    let saved = memory(r2, r3)?;
+    let prior = restore(r6)?;
+    let learned: Vec<_> = Goal::ALL
+        .into_iter()
+        .zip(banks)
+        .map(|(goal, raw)| {
+            if raw.len() > 128 {
+                return Err("curriculum bank exceeds the canonical size bound");
+            }
+            candidates()
+                .find(|candidate| raw == bank(goal, *candidate))
+                .ok_or("invalid curriculum bank")
+        })
+        .collect::<std::result::Result<_, _>>()?;
+    let sources: Vec<_> = prior
+        .iter()
+        .map(|program| program.source())
+        .chain(learned.iter().map(|candidate| candidate.source(&prior)))
+        .collect();
+    let temp = Temp::new()?;
+    let native = compile_sources(&saved, &sources, &temp.0)?;
+    let mut tables = vec![Vec::with_capacity(65_536); sources.len()];
+    for (index, row) in native.chunks_exact(sources.len()).enumerate() {
+        let a = (index / 256) as u8;
+        let b = (index % 256) as u8;
+        for (task, (&actual, table)) in row.iter().zip(&mut tables).enumerate() {
+            let (interpreted, expected) = if task < TASKS {
+                (prior[task].eval(&saved, a, b), prior_oracle(task, a, b))
+            } else {
+                let i = task - TASKS;
+                (
+                    learned[i].eval(&prior, &saved, a, b),
+                    Goal::ALL[i].expected(a, b),
+                )
+            };
+            if actual != expected || interpreted != expected {
+                return Err(format!("transfer parent mismatch task={task}, a={a}, b={b}").into());
+            }
+            table.push(actual);
+        }
+    }
+
+    // Build both hypothesis spaces before evaluating the target family.
+    let baseline = two_call_closure(&tables[..TASKS]);
+    let enriched = two_call_closure(&tables);
+    if !baseline.is_subset(&enriched) {
+        return Err("enriched closure lost baseline skills".into());
+    }
+    let singles: BTreeSet<_> = tables.into_iter().collect();
+    let mut targets = BTreeSet::new();
+    for first in 0..TASKS {
+        for second in 0..TASKS {
+            for third in 0..TASKS {
+                let mut target = Vec::with_capacity(65_536);
+                for a in 0..=u8::MAX {
+                    for b in 0..=u8::MAX {
+                        let x = prior_oracle(first, a, b);
+                        let y = prior_oracle(second, x, b);
+                        target.push(prior_oracle(third, y, b));
+                    }
+                }
+                if !singles.contains(&target) {
+                    targets.insert(target);
+                }
+            }
+        }
+    }
+    Ok(TransferReport {
+        targets: targets.len(),
+        baseline_reachable: baseline.len(),
+        enriched_reachable: enriched.len(),
+        baseline_hits: targets.intersection(&baseline).count(),
+        enriched_hits: targets.intersection(&enriched).count(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -232,6 +351,7 @@ mod tests {
         let r2 = tutor_rust_r2::induce(&tutor_rust_r2::fixture()).unwrap();
         let r3 = tutor_rust_r3::induce(&r2, &tutor_rust_r3::fixture()).unwrap();
         let r6 = super::super::induce(&r2, &r3, &super::super::fixture()).unwrap();
+        let mut banks = Vec::new();
         for goal in Goal::ALL {
             let mut train = format!("{TRAIN_MARKER}\n{}\n", goal.id());
             for (a, b) in TRAIN {
@@ -250,6 +370,21 @@ mod tests {
                 .admit_teacher_train(&(train.clone() + "extra\n"))
                 .is_err());
             assert_eq!(goal.teacher_request().lines().count(), 25);
+            banks.push(learned);
         }
+        let banks = [banks[0].as_str(), banks[1].as_str(), banks[2].as_str()];
+        let report = composition_transfer(&r2, &r3, &r6, banks).unwrap();
+        assert_eq!(
+            report,
+            TransferReport {
+                targets: 64,
+                baseline_reachable: 20,
+                enriched_reachable: 53,
+                baseline_hits: 0,
+                enriched_hits: 15,
+            }
+        );
+        assert!(composition_transfer(&r2, &r3, &r6, [banks[1], banks[0], banks[2]]).is_err());
+        assert!(composition_transfer(&r2, &r3, &r6, [banks[0], banks[1], "invalid"]).is_err());
     }
 }
