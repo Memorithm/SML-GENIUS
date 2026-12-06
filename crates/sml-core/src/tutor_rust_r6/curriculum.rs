@@ -254,12 +254,7 @@ fn two_call_closure(tables: &[Vec<u8>]) -> BTreeSet<Vec<u8>> {
 }
 
 // Restore and independently verify canonical skills before either audit.
-fn verified_tables(
-    r2: &str,
-    r3: &str,
-    r6: &str,
-    banks: [&str; 3],
-) -> Result<Vec<Vec<u8>>> {
+fn verified_tables(r2: &str, r3: &str, r6: &str, banks: [&str; 3]) -> Result<Vec<Vec<u8>>> {
     let saved = memory(r2, r3)?;
     let prior = restore(r6)?;
     let learned: Vec<_> = Goal::ALL
