@@ -23,14 +23,20 @@ concurrency:
   cancel-in-progress: true
 jobs:
   examples:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    runs-on: [self-hosted, Linux, X64, remoteops, ci-isolated]
+    timeout-minutes: 60
     env:
       RUSTFLAGS: "-D warnings"
       CARGO_INCREMENTAL: 0
     steps:
+      - name: Bound disposable VM Rust build parallelism
+        shell: bash
+        run: |
+          echo CARGO_BUILD_JOBS=1 >> "$GITHUB_ENV"
+          echo RUST_TEST_THREADS=1 >> "$GITHUB_ENV"
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88
         with:
