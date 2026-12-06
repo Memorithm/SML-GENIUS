@@ -725,6 +725,14 @@ fn evidence_counts(
             _ => return Err("exhaustive evidence verdict mismatch".into()),
         }
     }
+    if counts.missing + counts.ambiguous + counts.nominees != targets.len()
+        || counts.exact + counts.contradicted_final != counts.nominees
+        || counts.contradicted_final != counts.wrong_nominees
+        || counts.contradicted_8 > counts.contradicted_32
+        || counts.contradicted_32 + counts.wrong_provisional_32 != counts.wrong_nominees
+    {
+        return Err("evidence accounting mismatch".into());
+    }
     Ok(counts)
 }
 
@@ -803,6 +811,45 @@ mod tests {
             select_candidate(&hypotheses, &[(1, 2)]),
             Selection::Unique(table) if table == [0, 2]
         ));
+    }
+
+    #[test]
+    fn evidence_loop_rejects_a_single_hidden_final_coordinate_error() {
+        let selection = observation_coordinates();
+        let verification = verification_coordinates(&selection);
+        let hidden = 65_535;
+        assert!(!selection.contains(&hidden) && !verification.contains(&hidden));
+
+        let correct = vec![0u8; 65_536];
+        let mut alternative = correct.clone();
+        alternative[selection[0]] = 1;
+        let hypotheses = BTreeSet::from([correct.clone(), alternative]);
+        let mut false_target = correct.clone();
+        false_target[hidden] = 1;
+        let targets = BTreeSet::from([correct, false_target]);
+        for active in [false, true] {
+            let counts =
+                evidence_counts(&hypotheses, &targets, &selection, &verification, active).unwrap();
+            assert_eq!(
+                counts,
+                EvidenceCounts {
+                    nominees: 2,
+                    wrong_nominees: 1,
+                    wrong_provisional_32: 1,
+                    exact: 1,
+                    contradicted_final: 1,
+                    ..EvidenceCounts::default()
+                }
+            );
+        }
+
+        // Reusing an observation is an error, not additional evidence.
+        let mut invalid_verification = verification;
+        invalid_verification[0] = selection[0];
+        assert!(
+            evidence_counts(&hypotheses, &targets, &selection, &invalid_verification, false)
+                .is_err()
+        );
     }
 
     #[test]
