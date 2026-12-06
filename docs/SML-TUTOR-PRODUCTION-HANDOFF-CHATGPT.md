@@ -40,7 +40,7 @@ Colonnes : conçu / codé / testé en CI / fusionné / qualifié physiquement / 
 | Endurance 48 h | oui | oui | oui | oui | oui (simulation), sauf la restauration finale d'une archive (bug du script de test, corrigé) | sans objet | non | RemoteOps #2114, #2151 ; run 46127087149, relu par le run 46390246444 |
 | Endurance 1 h (validation de #2151) | oui | oui | oui | oui | oui (simulation), restauration d'archive comprise | sans objet | non | run 46653481173 (`wall_s=3603`) |
 | Endurance 72 h | oui | oui (`minutes=4320`) | oui | oui | oui (simulation), tous contrôles compris | sans objet | non | RemoteOps #2154 ; run 47063158664 (`wall_s=259236`) |
-| Endurance 7 j | oui | non (un job GitHub est limité à 5 jours ; il faut enchaîner plusieurs jobs) | oui | oui | **non exécutée** | non | non | — |
+| Endurance 7 j | — | — | — | — | **non exécutée, abandonnée** par décision du propriétaire (2026-12-06) : la campagne 72 h suffit | — | — | — |
 | Tableau de bord versionné JSON et Markdown | `health.json` seulement | partiel | oui (`health.json`) | oui | oui (`health.json`) | non | non | `SML_TUTORD_HEALTH_V1` |
 | Mémoire V9 de référence (9 compétences) | — | — | — | — | vérifiée inchangée avant et après chaque run cité | — | — | `SML_TUTOR_DURABLE_VERIFY=PASS head=1142ff9d94d363f27471bdcbe986df790a66c9bb344794694d03a315971eb3f2 depth=9` |
 
@@ -307,7 +307,11 @@ Totaux sur 48 h :
 
 **Disque : linéaire.** Environ 43 Mio/h, soit 3,06 Gio en 72 h. Ce sont les archives des cycles, c'est-à-dire la mémoire conservée.
 
-**Durée non exécutée :** 7 j. GitHub limite un job auto-hébergé à 5 jours, donc il faut une conception en plusieurs segments qui reprennent la même racine.
+**Vérification indépendante du log (propriétaire, 2026-12-06).** Une extraction séparée du texte du job physique ([job 144103546814](https://github.com/Memorithm/RemoteOps/actions/runs/47063158664/job/144103546814)) donne 864 échantillons strictement ordonnés dans le temps, de t=60 s à t=259235 s. L'écart maximal entre deux échantillons est de 301 s. La dernière RSS est de 13692 Kio. La pente de la RSS entre l'échantillon le plus proche de 24 h et le dernier est de 15,59 Kio/h, et la croissance du disque est de 43,45 Mio/h. C'est une vérification au niveau du log, pas un rejeu indépendant des archives.
+
+**Portée.** Le démon tournait en mode simulation. Le débit de certification ne mesure ni une connaissance sémantique indépendante, ni une généralisation à des tâches non vues.
+
+**Décision du propriétaire (2026-12-06).** La campagne 72 h sur le Dell suffit. Aucune endurance 168 h ni aucune campagne segmentée de 7 jours n'est à planifier ni à recommander. Les preuves historiques sont conservées.
 
 ---
 
@@ -328,7 +332,7 @@ Totaux sur 48 h :
 
 - Un cycle est synchrone : `stop` et `emergency` ne sont pris en compte qu'entre deux cycles.
 - Chaque cycle a son propre store (`cycles/<job>/store`, ou son archive). Il n'existe pas encore de store unifié entre cycles et aucun lien vers le store V9. La rétention est réexaminée pour les banques L1, mais pas encore pour les leçons ANF des cycles précédents.
-- La table des jobs est compactée au-delà des 256 derniers jobs réussis (#1071). Sur 72 h physiques, la RSS est en plateau entre 12 et 14 Mio. Le disque reste linéaire, environ 43 à 44 Mio/h à la cadence de test et environ 6 fois moins à celle de l'unité. Avant 72 h ou 7 j, il faudra une politique de rétention, ou une consolidation des archives dans un store unifié.
+- La table des jobs est compactée au-delà des 256 derniers jobs réussis (#1071). Sur 72 h physiques, la RSS est en plateau entre 12 et 14 Mio. Le disque reste linéaire, environ 43 à 44 Mio/h à la cadence de test et environ 6 fois moins à celle de l'unité. Pour un fonctionnement continu, il faudra une politique de rétention, ou une consolidation des archives dans un store unifié.
 - Le superviseur lance `anf-m2` et `l1-retention`. R1 et les jobs mixtes ne sont pas branchés, et le professeur LFM3 n'est pas appelé par le superviseur.
 - Les cohortes TRANSFER et ROBUSTNESS n'existent pas.
 - R1 et le curriculum mixte (#1059, #1060) n'ont pas de qualification physique connue.
@@ -340,13 +344,17 @@ Totaux sur 48 h :
 
 ## F. Prochaines étapes recommandées (par ordre)
 
-1. **Endurance 7 j.** Les runs de 48 h et 72 h sont faits (section précédente). Un job GitHub est limité à 5 jours, donc il faut enchaîner des segments (par exemple 3 × 56 h) qui reprennent la même racine persistante, hors `RUNNER_TEMP`, avec une vérification à chaque reprise. Ne rapporter que les durées réellement écoulées.
-2. **Croissance disque.** Consolider les archives de cycles dans un store cumulatif, ou définir une rétention explicite décidée par l'opérateur, sans jamais détruire de mémoire certifiée.
-3. **Store unifié et rétention ANF.** Consolider les cycles dans un store cumulatif par `commit_rebasing`. Ajouter des réexamens périodiques des leçons ANF déjà certifiées, comptés en `reexamined`.
-4. **R1 Rust.** Lancer d'abord une qualification physique isolée (bac à sable sans réseau, avec `ulimit` et `timeout`), avant tout branchement dans le superviseur.
-5. **Installation de l'unité systemd** en simulation sur le Dell, par une PR RemoteOps explicite, sur décision de l'opérateur.
-6. **Optimisation.** Pipeliner la consolidation avec la vague suivante et grouper les fsync du journal. Mesurer avec `sml-tutor-engine-bench-ab.yml` en changeant les épingles A et B.
-7. **Production.** Seulement après les étapes 1 à 5, et sur admission explicite de l'opérateur (`PRODUCTION_ADMITTED`).
+L'endurance s'arrête à 72 h par décision du propriétaire (2026-12-06). Il ne faut ni planifier ni recommander d'endurance 168 h ou 7 j. Les priorités sont, dans l'ordre :
+
+1. **Rejeu de preuves immuables.** Rejouer de façon indépendante les archives et le journal d'un run physique conservé, au lieu de relire seulement le log.
+2. **Rétention sans professeur.** Mesurer ce qui est retenu sans appel au professeur LFM3.
+3. **Généralisation et composition disjointes.** Évaluer sur des tâches disjointes de l'entraînement, à budget fixe.
+4. **Croissance disque.** Consolider les archives de cycles dans un store cumulatif, ou définir une rétention explicite décidée par l'opérateur, sans jamais détruire de mémoire certifiée.
+5. **Store unifié et rétention ANF.** Consolider les cycles dans un store cumulatif par `commit_rebasing`. Ajouter des réexamens périodiques des leçons ANF déjà certifiées, comptés en `reexamined`.
+6. **R1 Rust.** Lancer d'abord une qualification physique isolée (bac à sable sans réseau, avec `ulimit` et `timeout`), avant tout branchement dans le superviseur.
+7. **Installation de l'unité systemd** en simulation sur le Dell, par une PR RemoteOps explicite, sur décision de l'opérateur.
+8. **Optimisation.** Pipeliner la consolidation avec la vague suivante et grouper les fsync du journal. Mesurer avec `sml-tutor-engine-bench-ab.yml` en changeant les épingles A et B.
+9. **Production.** Seulement après les étapes 1 à 7, et sur admission explicite de l'opérateur (`PRODUCTION_ADMITTED`).
 
 ---
 
