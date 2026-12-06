@@ -1,6 +1,6 @@
 # SML-TUTOR — passation production vers ChatGPT
 
-Date : 2026-11-30 (première version le 2026-11-27). Rédigé par Claude à partir des dépôts `Memorithm/SML-GENIUS` et `Memorithm/RemoteOps` et des journaux GitHub Actions relus.
+Date : 2026-12-06 (première version le 2026-11-27). Rédigé par Claude à partir des dépôts `Memorithm/SML-GENIUS` et `Memorithm/RemoteOps` et des journaux GitHub Actions relus.
 
 Règles de lecture :
 - **PHYSIQUE** signifie qu'un job a tourné sur `dell-t430-remoteops-x64-01` via RemoteOps et que sa sortie a été relue.
@@ -38,11 +38,13 @@ Colonnes : conçu / codé / testé en CI / fusionné / qualifié physiquement / 
 | Endurance 1 h | oui | oui | oui | oui | oui (simulation) | sans objet | non | RemoteOps #2091 ; run 46004010532 (`wall_s=3605`) |
 | Endurance 6 h | oui | oui | oui | oui | oui (simulation) | sans objet | non | RemoteOps #2104 ; run 46049084161 (`wall_s=21611`, RSS en plateau) |
 | Endurance 48 h | oui | oui | oui | oui | oui (simulation), sauf la restauration finale d'une archive (bug du script de test, corrigé) | sans objet | non | RemoteOps #2114, #2151 ; run 46127087149, relu par le run 46390246444 |
-| Endurance 72 h, 7 j | oui | non (durées non proposées par le workflow) | oui | oui | **non exécutée** | non | non | — |
+| Endurance 1 h (validation de #2151) | oui | oui | oui | oui | oui (simulation), restauration d'archive comprise | sans objet | non | run 46653481173 (`wall_s=3603`) |
+| Endurance 72 h | oui | oui (`minutes=4320`) | oui | oui | oui (simulation), tous contrôles compris | sans objet | non | RemoteOps #2154 ; run 47063158664 (`wall_s=259236`) |
+| Endurance 7 j | oui | non (un job GitHub est limité à 5 jours ; il faut enchaîner plusieurs jobs) | oui | oui | **non exécutée** | non | non | — |
 | Tableau de bord versionné JSON et Markdown | `health.json` seulement | partiel | oui (`health.json`) | oui | oui (`health.json`) | non | non | `SML_TUTORD_HEALTH_V1` |
 | Mémoire V9 de référence (9 compétences) | — | — | — | — | vérifiée inchangée avant et après chaque run cité | — | — | `SML_TUTOR_DURABLE_VERIFY=PASS head=1142ff9d94d363f27471bdcbe986df790a66c9bb344794694d03a315971eb3f2 depth=9` |
 
-Conclusion : **rien n'est déployé ni actif en production.** Le superviseur est qualifié en simulation sur deux types de job (`anf-m2` et `l1-retention`), sous systemd (unité transitoire) et sur 48 h d'endurance physique. La bascule en production exige une admission explicite, matérialisée par le fichier `<root>/PRODUCTION_ADMITTED`, qui n'a jamais été créé.
+Conclusion : **rien n'est déployé ni actif en production.** Le superviseur est qualifié en simulation sur deux types de job (`anf-m2` et `l1-retention`), sous systemd (unité transitoire) et sur 72 h d'endurance physique. La bascule en production exige une admission explicite, matérialisée par le fichier `<root>/PRODUCTION_ADMITTED`, qui n'a jamais été créé.
 
 ### Jugement scientifique
 
@@ -278,7 +280,34 @@ Totaux sur 48 h :
 
 **Disque : linéaire.** Environ 43 Mio/h entre 24 h et 48 h, soit 2,04 Gio en 48 h à cette cadence de test. Avec 347 Gio libres sur le Dell, cela représente plusieurs mois à cette cadence. La consolidation ou la rétention reste nécessaire pour une exécution permanente.
 
-**Durées non exécutées :** 72 h et 7 j. Aucun chiffre n'existe pour ces durées.
+**Validation 1 h après #2151** (run 46653481173, 2026-12-01) : `SML_TUTORD_UNPACK=PASS files=75`, `SML_TUTORD_ENDURANCE=PASS wall_s=3603`, 298 cycles ANF et 33 réexamens L1, 331 archives (autant que de cycles), V9 inchangé. La restauration en fin de run fonctionne de nouveau.
+
+**Premier essai de 72 h, perdu** (run 46667486260, lancé le 2026-12-01 à 14 h 27 UTC) : à 21 h 11 UTC, après environ 6 h 40, GitHub a signalé « The self-hosted runner lost communication with the server ». Aucun log n'a été conservé. Le Dell n'a plus exécuté de job pendant environ 20 h, puis est revenu. La cause, redémarrage ou coupure réseau, n'est pas établie depuis GitHub ; seuls les journaux système du Dell le diraient. Rien n'indique que le démon soit en cause (RSS d'environ 12 Mio).
+
+**Endurance 72 h** (run 47063158664, SML-GENIUS `8ad4959`, `minutes=4320`, mêmes réglages, du 2026-12-03 à 08 h 04 UTC au 2026-12-06 à 08 h 05 UTC) :
+- vérification disque : `avail_kib=364281196 need_kib=19218432` ;
+- 131 tests `sml-tutor` passés sur le Dell ;
+- `wall_s=259236` mesuré ;
+- 21093 cycles ANF et 2343 réexamens L1 ;
+- `new_certified_total=1349952` et `reexamined_total=4686` ;
+- 0 échec et 0 refus du gate ;
+- 23436 archives, autant de fichiers que de cycles archivés ;
+- `unpack` de la dernière archive : `PASS files=74` ;
+- 23180 jobs compactés, `log_seq=70313`, chaîne contiguë ;
+- bases L1 parentes et V9 inchangées.
+
+| Temps | RSS (Kio) | Racine (Kio) |
+| --- | --- | --- |
+| 1 h | 11880 | 46092 |
+| 24 h | 12944 | 1069400 |
+| 48 h | 13292 | 2134608 |
+| 72 h | 13692 | 3204080 |
+
+**RSS : plateau.** Elle reste entre 12 et 14 Mio, avec une pente d'environ +16 Kio/h entre 24 h et 72 h.
+
+**Disque : linéaire.** Environ 43 Mio/h, soit 3,06 Gio en 72 h. Ce sont les archives des cycles, c'est-à-dire la mémoire conservée.
+
+**Durée non exécutée :** 7 j. GitHub limite un job auto-hébergé à 5 jours, donc il faut une conception en plusieurs segments qui reprennent la même racine.
 
 ---
 
@@ -299,7 +328,7 @@ Totaux sur 48 h :
 
 - Un cycle est synchrone : `stop` et `emergency` ne sont pris en compte qu'entre deux cycles.
 - Chaque cycle a son propre store (`cycles/<job>/store`, ou son archive). Il n'existe pas encore de store unifié entre cycles et aucun lien vers le store V9. La rétention est réexaminée pour les banques L1, mais pas encore pour les leçons ANF des cycles précédents.
-- La table des jobs est compactée au-delà des 256 derniers jobs réussis (#1071). Sur 48 h physiques, la RSS est en plateau à environ 12 à 13 Mio. Le disque reste linéaire, environ 43 à 44 Mio/h à la cadence de test et environ 6 fois moins à celle de l'unité. Avant 72 h ou 7 j, il faudra une politique de rétention, ou une consolidation des archives dans un store unifié.
+- La table des jobs est compactée au-delà des 256 derniers jobs réussis (#1071). Sur 72 h physiques, la RSS est en plateau entre 12 et 14 Mio. Le disque reste linéaire, environ 43 à 44 Mio/h à la cadence de test et environ 6 fois moins à celle de l'unité. Avant 72 h ou 7 j, il faudra une politique de rétention, ou une consolidation des archives dans un store unifié.
 - Le superviseur lance `anf-m2` et `l1-retention`. R1 et les jobs mixtes ne sont pas branchés, et le professeur LFM3 n'est pas appelé par le superviseur.
 - Les cohortes TRANSFER et ROBUSTNESS n'existent pas.
 - R1 et le curriculum mixte (#1059, #1060) n'ont pas de qualification physique connue.
@@ -311,7 +340,7 @@ Totaux sur 48 h :
 
 ## F. Prochaines étapes recommandées (par ordre)
 
-1. **Endurance longue.** 48 h est faite (section précédente). Pour 72 h et 7 j, ajouter ces durées au workflow, puis relancer, idéalement après le traitement du disque. Relancer aussi une courte durée pour valider le correctif #2151 de bout en bout (restauration d'archive comprise). Ne rapporter que les durées réellement écoulées.
+1. **Endurance 7 j.** Les runs de 48 h et 72 h sont faits (section précédente). Un job GitHub est limité à 5 jours, donc il faut enchaîner des segments (par exemple 3 × 56 h) qui reprennent la même racine persistante, hors `RUNNER_TEMP`, avec une vérification à chaque reprise. Ne rapporter que les durées réellement écoulées.
 2. **Croissance disque.** Consolider les archives de cycles dans un store cumulatif, ou définir une rétention explicite décidée par l'opérateur, sans jamais détruire de mémoire certifiée.
 3. **Store unifié et rétention ANF.** Consolider les cycles dans un store cumulatif par `commit_rebasing`. Ajouter des réexamens périodiques des leçons ANF déjà certifiées, comptés en `reexamined`.
 4. **R1 Rust.** Lancer d'abord une qualification physique isolée (bac à sable sans réseau, avec `ulimit` et `timeout`), avant tout branchement dans le superviseur.
@@ -361,4 +390,6 @@ target/release/sml-tutord unpack /tmp/tutord/archive/<job>.smlpack /tmp/cycle-re
 | RemoteOps | #2104 | durée d'endurance au choix (60, 360 ou 1440 min) | Claude |
 | RemoteOps | #2114 | endurance 48 h (2880 min) et vérification disque avant lancement | Claude |
 | RemoteOps | #2151 | contrôles de fin d'endurance avec 16 000 archives ; relecture du verdict depuis l'artefact | Claude |
+| RemoteOps | #2154 | endurance 72 h (4320 min) | Claude |
+| RemoteOps | #2210 | contrôle nocturne de dérive Agent Bridge : faux positif sur `FAIL_COUNT=0` corrigé | Claude |
 | SML-GENIUS | #1058, #1059, #1060 | L1 sur moteur, R1 Rust, curriculum mixte | automatisation ChatGPT |
