@@ -9,6 +9,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 pub mod curriculum;
+pub mod metacognition;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 type Example = (u8, u8, u8);
