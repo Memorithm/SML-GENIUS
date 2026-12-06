@@ -8,9 +8,14 @@ permissions:
   contents: read
 jobs:
   owner-admission:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    runs-on: [self-hosted, Linux, X64, remoteops, ci-isolated]
+    timeout-minutes: 60
     steps:
+      - name: Bound disposable VM Rust build parallelism
+        shell: bash
+        run: |
+          echo CARGO_BUILD_JOBS=1 >> "$GITHUB_ENV"
+          echo RUST_TEST_THREADS=1 >> "$GITHUB_ENV"
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}

@@ -4,7 +4,7 @@ name: G1 realtext smoke
 # hand-written in-repo fixture (crates/sml-store/tests/fixtures/g1_realtext/
 # smoke.{manifest,tsv}, sha256 6d8212da...5b65) and checks exit 0 plus meta
 # substrings. Printed timings/RSS/recall on a 5-segment fixture on a shared
-# GitHub-hosted VM are NOT measurements and must not be cited. Fixture smoke
+# disposable CI VM are NOT measurements and must not be cited. Fixture smoke
 # != validation; every real corpus remains NOT_MEASURED. No corpus download.
 
 on:
@@ -26,9 +26,14 @@ env:
 
 jobs:
   g1-realtext-smoke:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    runs-on: [self-hosted, Linux, X64, remoteops, ci-isolated]
+    timeout-minutes: 60
     steps:
+      - name: Bound disposable VM Rust build parallelism
+        shell: bash
+        run: |
+          echo CARGO_BUILD_JOBS=1 >> "$GITHUB_ENV"
+          echo RUST_TEST_THREADS=1 >> "$GITHUB_ENV"
       - name: Checkout exact source revision without persistent credentials
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
