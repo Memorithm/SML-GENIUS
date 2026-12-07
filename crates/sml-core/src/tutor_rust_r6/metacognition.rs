@@ -64,7 +64,10 @@ impl<'a> EvidenceSession<'a> {
     }
 
     fn admit_coordinate(&mut self, coordinate: usize) -> Result<(), &'static str> {
-        let seen = self.seen.get_mut(coordinate).ok_or("outside declared domain")?;
+        let seen = self
+            .seen
+            .get_mut(coordinate)
+            .ok_or("outside declared domain")?;
         if *seen {
             return Err("duplicate observation");
         }
