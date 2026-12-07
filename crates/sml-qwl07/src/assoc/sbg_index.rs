@@ -223,6 +223,20 @@ impl<const BITS: usize> SbgProjector<BITS> {
     pub const fn route_bits(&self) -> usize {
         self.route_bits
     }
+
+    /// Sign-flip vector of a Hadamard projector (empty otherwise). With
+    /// `BITS == input_dim` the Hadamard projection is orthonormal and can be
+    /// inverted exactly (used by QWL-07B2 reconstruction).
+    #[must_use]
+    pub fn hadamard_signs(&self) -> &[f64] {
+        &self.signs
+    }
+
+    /// Fitted centre (zero unless [`Self::fit`] was called).
+    #[must_use]
+    pub fn center(&self) -> &[f64] {
+        &self.center
+    }
 }
 
 /// Retrieval budget and abstention rule.
