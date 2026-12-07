@@ -14,4 +14,5 @@
 //!   result is never a physical Qwen4 result.
 
 pub mod assoc;
+pub mod boolean;
 pub mod codec;
