@@ -632,6 +632,26 @@ fn verification_coordinates(selection_pool: &[usize]) -> Vec<usize> {
         .collect()
 }
 
+// Validate both pools before observing any target, including an empty target
+// set or a run that never nominates a candidate. A malformed protocol must
+// not pass simply because its invalid coordinate was never reached.
+fn validate_evidence_pools(selection: &[usize], verification: &[usize]) -> Result<()> {
+    if selection.len() != 32 || verification.len() != 32 {
+        return Err("invalid evidence pool size".into());
+    }
+    let mut seen = BTreeSet::new();
+    for &coordinate in selection.iter().chain(verification) {
+        if coordinate >= 65_536 || !seen.insert(coordinate) {
+            return Err("invalid or reused evidence coordinate".into());
+        }
+        let pair = ((coordinate / 256) as u8, (coordinate % 256) as u8);
+        if TRAIN.contains(&pair) || DEV.contains(&pair) {
+            return Err("evidence pool overlaps parent training or development".into());
+        }
+    }
+    Ok(())
+}
+
 fn evidence_counts(
     hypotheses: &BTreeSet<Vec<u8>>,
     targets: &BTreeSet<Vec<u8>>,
@@ -641,6 +661,10 @@ fn evidence_counts(
 ) -> Result<EvidenceCounts> {
     use super::metacognition::{EvidenceSession, EvidenceState};
 
+    validate_evidence_pools(selection_pool, verification_pool)?;
+    if targets.iter().any(|target| target.len() != 65_536) {
+        return Err("invalid evidence target domain".into());
+    }
     let mut counts = EvidenceCounts::default();
     for target in targets {
         let mut session = EvidenceSession::new(65_536, hypotheses.iter().map(Vec::as_slice))?;
@@ -808,6 +832,32 @@ mod tests {
             select_candidate(&hypotheses, &[(1, 2)]),
             Selection::Unique(table) if table == [0, 2]
         ));
+    }
+
+    #[test]
+    fn evidence_protocol_rejects_invalid_pools_before_any_target() {
+        let selection = observation_coordinates();
+        let verification = verification_coordinates(&selection);
+        assert!(validate_evidence_pools(&selection, &verification).is_ok());
+        assert!(validate_evidence_pools(&selection[..31], &verification).is_err());
+        assert!(validate_evidence_pools(&selection, &verification[..31]).is_err());
+
+        let mut duplicate = verification.clone();
+        duplicate[31] = duplicate[0];
+        let mut overlap = verification.clone();
+        overlap[31] = selection[31];
+        let mut out_of_range = verification.clone();
+        out_of_range[31] = 65_536;
+        let mut train_overlap = verification.clone();
+        train_overlap[31] = usize::from(TRAIN[0].0) * 256 + usize::from(TRAIN[0].1);
+        let mut dev_overlap = verification.clone();
+        dev_overlap[31] = usize::from(DEV[0].0) * 256 + usize::from(DEV[0].1);
+        let empty = BTreeSet::new();
+        for invalid in [duplicate, overlap, out_of_range, train_overlap, dev_overlap] {
+            assert!(evidence_counts(&empty, &empty, &selection, &invalid, true).is_err());
+        }
+        let malformed = BTreeSet::from([vec![0u8; 1]]);
+        assert!(evidence_counts(&empty, &malformed, &selection, &verification, false).is_err());
     }
 
     #[test]
