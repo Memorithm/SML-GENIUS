@@ -453,6 +453,150 @@ pub fn composition_selection(
         .collect())
 }
 
+/// Compare active and fixed policies at identical observation budgets.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ActiveSelectionPanel {
+    pub observations: usize,
+    pub baseline_fixed: SelectionCounts,
+    pub baseline_active: SelectionCounts,
+    pub enriched_fixed: SelectionCounts,
+    pub enriched_active: SelectionCounts,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ActiveSelectionReport {
+    pub triple_targets: usize,
+    pub quadruple_targets: usize,
+    pub triple: Vec<ActiveSelectionPanel>,
+    pub quadruple: Vec<ActiveSelectionPanel>,
+}
+
+// A second synthetic family: all ordered R6 quadruples, excluding every
+// single stored skill and all R7h triples by exact extensional identity.
+fn quadruple_targets(tables: &[Vec<u8>], triples: &BTreeSet<Vec<u8>>) -> BTreeSet<Vec<u8>> {
+    let singles: BTreeSet<_> = tables.iter().cloned().collect();
+    let mut targets = BTreeSet::new();
+    for first in 0..TASKS {
+        for second in 0..TASKS {
+            for third in 0..TASKS {
+                for fourth in 0..TASKS {
+                    let mut target = Vec::with_capacity(65_536);
+                    for a in 0..=u8::MAX {
+                        for b in 0..=u8::MAX {
+                            let x = prior_oracle(first, a, b);
+                            let y = prior_oracle(second, x, b);
+                            let z = prior_oracle(third, y, b);
+                            target.push(prior_oracle(fourth, z, b));
+                        }
+                    }
+                    if !singles.contains(&target) && !triples.contains(&target) {
+                        targets.insert(target);
+                    }
+                }
+            }
+        }
+    }
+    targets
+}
+
+// No reference observations enter the query policy. Minimize the largest
+// surviving bucket, then sum of squared bucket sizes. Ties follow the
+// fixed pool order. With <=1 hypothesis, keep checking unused coordinates
+// instead of treating identification as proof of out-of-family validity.
+fn active_query_index(viable: &[&[u8]], remaining: &[usize]) -> usize {
+    if viable.len() <= 1 {
+        return 0;
+    }
+    remaining
+        .iter()
+        .enumerate()
+        .min_by_key(|&(position, &coordinate)| {
+            let mut buckets = [0usize; 256];
+            for table in viable {
+                buckets[usize::from(table[coordinate])] += 1;
+            }
+            let largest = buckets.iter().copied().max().unwrap_or(0);
+            let squares = buckets.iter().map(|&n| n * n).sum::<usize>();
+            (largest, squares, position)
+        })
+        .map_or(0, |(position, _)| position)
+}
+
+fn assess_active(
+    hypotheses: &BTreeSet<Vec<u8>>,
+    targets: &BTreeSet<Vec<u8>>,
+    coordinates: &[usize],
+) -> [SelectionCounts; 5] {
+    let mut panels = [SelectionCounts::default(); 5];
+    for target in targets {
+        let mut viable: Vec<_> = hypotheses.iter().map(Vec::as_slice).collect();
+        let mut remaining = coordinates.to_vec();
+        for n in 1..=coordinates.len() {
+            let index = active_query_index(&viable, &remaining);
+            let coordinate = remaining.remove(index);
+            // The evaluator reveals exactly this observation after the
+            // policy has chosen the coordinate. No hidden target access.
+            let value = target[coordinate];
+            viable.retain(|table| table[coordinate] == value);
+            if let Some(i) = OBSERVATION_BUDGETS.iter().position(|&budget| budget == n) {
+                let counts = &mut panels[i];
+                match viable.as_slice() {
+                    [] => counts.no_match += 1,
+                    [table] if *table == target.as_slice() => counts.exact += 1,
+                    [_] => counts.incorrect += 1,
+                    _ => counts.ambiguous += 1,
+                }
+            }
+        }
+    }
+    panels
+}
+
+fn compare_policies(
+    baseline: &BTreeSet<Vec<u8>>,
+    enriched: &BTreeSet<Vec<u8>>,
+    targets: &BTreeSet<Vec<u8>>,
+    coordinates: &[usize],
+) -> Vec<ActiveSelectionPanel> {
+    let baseline_active = assess_active(baseline, targets, coordinates);
+    let enriched_active = assess_active(enriched, targets, coordinates);
+    OBSERVATION_BUDGETS
+        .into_iter()
+        .enumerate()
+        .map(|(i, observations)| ActiveSelectionPanel {
+            observations,
+            baseline_fixed: assess_selection(baseline, targets, &coordinates[..observations]),
+            baseline_active: baseline_active[i],
+            enriched_fixed: assess_selection(enriched, targets, &coordinates[..observations]),
+            enriched_active: enriched_active[i],
+        })
+        .collect()
+}
+
+/// Bounded, read-only diagnostic, not a promotion or a confidence gate.
+/// Both policies use the same coordinate pool, budgets and frozen banks.
+/// Report wrong unique matches, including those outside the hypothesis
+/// closure. No new external teacher calls or knowledge publication.
+pub fn active_composition_selection(
+    r2: &str,
+    r3: &str,
+    r6: &str,
+    banks: [&str; 3],
+) -> Result<ActiveSelectionReport> {
+    let tables = verified_tables(r2, r3, r6, banks)?;
+    let baseline = two_call_closure(&tables[..TASKS]);
+    let enriched = two_call_closure(&tables);
+    let triples = transfer_targets(&tables);
+    let quadruples = quadruple_targets(&tables, &triples);
+    let coordinates = observation_coordinates();
+    Ok(ActiveSelectionReport {
+        triple_targets: triples.len(),
+        quadruple_targets: quadruples.len(),
+        triple: compare_policies(&baseline, &enriched, &triples, &coordinates),
+        quadruple: compare_policies(&baseline, &enriched, &quadruples, &coordinates),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -468,6 +612,8 @@ mod tests {
             assert!(!TRAIN.contains(&pair) && !DEV.contains(&pair));
         }
         let hypotheses = BTreeSet::from([vec![0, 1], vec![0, 2]]);
+        assert_eq!(active_query_index(&[&[0, 1], &[0, 2]], &[0, 1]), 1);
+        assert_eq!(active_query_index(&[&[0, 1]], &[0, 1]), 0);
         assert!(matches!(
             select_candidate(&hypotheses, &[(0, 0)]),
             Selection::Ambiguous
@@ -534,6 +680,64 @@ mod tests {
             assert_eq!(panel.observations, n);
             assert_eq!(tuple(panel.baseline), baseline);
             assert_eq!(tuple(panel.enriched), enriched);
+        }
+        let active = active_composition_selection(&r2, &r3, &r6, banks).unwrap();
+        assert_eq!((active.triple_targets, active.quadruple_targets), (64, 256));
+        // Retain every false unique selection: active query choice is not
+        // a reliable acceptance gate at small budgets.
+        let triple_active = [
+            ([0, 29, 2, 33], [5, 5, 31, 23]),
+            ([0, 2, 0, 62], [15, 7, 0, 42]),
+            ([0, 1, 0, 63], [15, 0, 0, 49]),
+            ([0, 0, 0, 64], [15, 0, 0, 49]),
+            ([0, 0, 0, 64], [15, 0, 0, 49]),
+        ];
+        let quadruple_expected = [
+            (
+                [0, 105, 80, 71],
+                [0, 116, 7, 133],
+                [0, 30, 165, 61],
+                [1, 33, 112, 110],
+            ),
+            (
+                [0, 10, 0, 246],
+                [0, 10, 0, 246],
+                [3, 13, 15, 225],
+                [4, 35, 0, 217],
+            ),
+            (
+                [0, 8, 0, 248],
+                [0, 8, 0, 248],
+                [4, 8, 9, 235],
+                [4, 16, 0, 236],
+            ),
+            (
+                [0, 0, 0, 256],
+                [0, 0, 0, 256],
+                [4, 3, 0, 249],
+                [4, 2, 0, 250],
+            ),
+            (
+                [0, 0, 0, 256],
+                [0, 0, 0, 256],
+                [4, 0, 0, 252],
+                [4, 0, 0, 252],
+            ),
+        ];
+        for (i, panel) in active.triple.iter().enumerate() {
+            assert_eq!(panel.observations, panels[i].observations);
+            assert_eq!(panel.baseline_fixed, panels[i].baseline);
+            assert_eq!(panel.enriched_fixed, panels[i].enriched);
+            assert_eq!(tuple(panel.baseline_active), triple_active[i].0);
+            assert_eq!(tuple(panel.enriched_active), triple_active[i].1);
+        }
+        for (i, panel) in active.quadruple.iter().enumerate() {
+            let (bf, ba, ef, ea) = quadruple_expected[i];
+            assert_eq!(panel.observations, OBSERVATION_BUDGETS[i]);
+            assert_eq!(tuple(panel.baseline_fixed), bf);
+            assert_eq!(tuple(panel.baseline_active), ba);
+            assert_eq!(tuple(panel.enriched_fixed), ef);
+            assert_eq!(tuple(panel.enriched_active), ea);
         }
         assert!(composition_transfer(&r2, &r3, &r6, [banks[1], banks[0], banks[2]]).is_err());
         assert!(composition_transfer(&r2, &r3, &r6, [banks[0], banks[1], "invalid"]).is_err());
