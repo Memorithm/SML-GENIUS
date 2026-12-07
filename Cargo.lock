@@ -1144,6 +1144,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "sml-qwl07"
+version = "0.1.0"
+dependencies = [
+ "sml-core",
+]
+
+[[package]]
 name = "sml-rsi"
 version = "0.1.0"
 dependencies = [
