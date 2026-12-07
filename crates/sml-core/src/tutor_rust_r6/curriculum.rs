@@ -473,10 +473,7 @@ pub struct ActiveSelectionReport {
 
 // A second synthetic family: all ordered R6 quadruples, excluding every
 // single stored skill and all R7h triples by exact extensional identity.
-fn quadruple_targets(
-    tables: &[Vec<u8>],
-    triples: &BTreeSet<Vec<u8>>,
-) -> BTreeSet<Vec<u8>> {
+fn quadruple_targets(tables: &[Vec<u8>], triples: &BTreeSet<Vec<u8>>) -> BTreeSet<Vec<u8>> {
     let singles: BTreeSet<_> = tables.iter().cloned().collect();
     let mut targets = BTreeSet::new();
     for first in 0..TASKS {
@@ -917,11 +914,36 @@ mod tests {
             ([0, 0, 0, 64], [15, 0, 0, 49]),
         ];
         let quadruple_expected = [
-            ([0, 105, 80, 71], [0, 116, 7, 133], [0, 30, 165, 61], [1, 33, 112, 110]),
-            ([0, 10, 0, 246], [0, 10, 0, 246], [3, 13, 15, 225], [4, 35, 0, 217]),
-            ([0, 8, 0, 248], [0, 8, 0, 248], [4, 8, 9, 235], [4, 16, 0, 236]),
-            ([0, 0, 0, 256], [0, 0, 0, 256], [4, 3, 0, 249], [4, 2, 0, 250]),
-            ([0, 0, 0, 256], [0, 0, 0, 256], [4, 0, 0, 252], [4, 0, 0, 252]),
+            (
+                [0, 105, 80, 71],
+                [0, 116, 7, 133],
+                [0, 30, 165, 61],
+                [1, 33, 112, 110],
+            ),
+            (
+                [0, 10, 0, 246],
+                [0, 10, 0, 246],
+                [3, 13, 15, 225],
+                [4, 35, 0, 217],
+            ),
+            (
+                [0, 8, 0, 248],
+                [0, 8, 0, 248],
+                [4, 8, 9, 235],
+                [4, 16, 0, 236],
+            ),
+            (
+                [0, 0, 0, 256],
+                [0, 0, 0, 256],
+                [4, 3, 0, 249],
+                [4, 2, 0, 250],
+            ),
+            (
+                [0, 0, 0, 256],
+                [0, 0, 0, 256],
+                [4, 0, 0, 252],
+                [4, 0, 0, 252],
+            ),
         ];
         for (i, panel) in active.triple.iter().enumerate() {
             assert_eq!(panel.observations, panels[i].observations);
