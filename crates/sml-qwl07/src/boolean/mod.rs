@@ -12,6 +12,7 @@
 //! model is modified.
 
 pub mod correction;
+pub mod packed_retrieval;
 pub mod projection;
 pub mod residual;
 pub mod selector;
