@@ -597,6 +597,199 @@ pub fn active_composition_selection(
     })
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct EvidenceCounts {
+    pub missing: usize,
+    pub ambiguous: usize,
+    pub nominees: usize,
+    pub wrong_nominees: usize,
+    pub contradicted_8: usize,
+    pub contradicted_32: usize,
+    pub wrong_provisional_32: usize,
+    pub exact: usize,
+    pub contradicted_final: usize,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EvidencePanel {
+    pub targets: usize,
+    pub baseline_fixed: EvidenceCounts,
+    pub baseline_active: EvidenceCounts,
+    pub enriched_fixed: EvidenceCounts,
+    pub enriched_active: EvidenceCounts,
+}
+
+fn verification_coordinates(selection_pool: &[usize]) -> Vec<usize> {
+    (0..65_536usize)
+        .map(|i| (0xabcd + i * 32_645) & 65_535)
+        .filter(|&p| {
+            let pair = ((p / 256) as u8, (p % 256) as u8);
+            !selection_pool.contains(&p) && !TRAIN.contains(&pair) && !DEV.contains(&pair)
+        })
+        .take(32)
+        .collect()
+}
+
+fn validate_evidence_pools(selection: &[usize], verification: &[usize]) -> Result<()> {
+    if selection.len() != 32 || verification.len() != 32 {
+        return Err("invalid evidence pool size".into());
+    }
+    let mut seen = BTreeSet::new();
+    for &coordinate in selection.iter().chain(verification) {
+        if coordinate >= 65_536 || !seen.insert(coordinate) {
+            return Err("invalid or repeated evidence coordinate".into());
+        }
+        let pair = ((coordinate / 256) as u8, (coordinate % 256) as u8);
+        if TRAIN.contains(&pair) || DEV.contains(&pair) {
+            return Err("evidence coordinate belongs to TRAIN or DEV".into());
+        }
+    }
+    Ok(())
+}
+
+fn evidence_counts(
+    hypotheses: &BTreeSet<Vec<u8>>,
+    targets: &BTreeSet<Vec<u8>>,
+    selection_pool: &[usize],
+    verification_pool: &[usize],
+    active: bool,
+) -> Result<EvidenceCounts> {
+    use super::metacognition::{EvidenceSession, EvidenceState};
+
+    validate_evidence_pools(selection_pool, verification_pool)?;
+    if targets.iter().any(|target| target.len() != 65_536) {
+        return Err("invalid exhaustive target domain".into());
+    }
+    let mut counts = EvidenceCounts::default();
+    for target in targets {
+        let mut session = EvidenceSession::new(65_536, hypotheses.iter().map(Vec::as_slice))?;
+        let mut viable: Vec<_> = hypotheses.iter().map(Vec::as_slice).collect();
+        let mut remaining = selection_pool.to_vec();
+        let mut seen = vec![false; 65_536];
+        for _ in 0..4 {
+            let index = if active {
+                active_query_index(&viable, &remaining)
+            } else {
+                0
+            };
+            let coordinate = remaining.remove(index);
+            let value = target[coordinate];
+            session.observe(coordinate, value)?;
+            seen[coordinate] = true;
+            viable.retain(|table| table[coordinate] == value);
+        }
+        let nominee = match (session.state(), viable.as_slice()) {
+            (EvidenceState::Missing, []) => {
+                counts.missing += 1;
+                continue;
+            }
+            (EvidenceState::Ambiguous { remaining }, tables) if remaining == tables.len() => {
+                counts.ambiguous += 1;
+                continue;
+            }
+            (EvidenceState::Provisional { .. }, [table]) => *table,
+            _ => return Err("evidence state disagrees with selection".into()),
+        };
+        session.nominate()?;
+        counts.nominees += 1;
+        // Offline evaluator metric only. This flag cannot select another
+        // candidate or determine the verification order.
+        let wrong = nominee != target.as_slice();
+        counts.wrong_nominees += usize::from(wrong);
+        let mut contradicted = false;
+        for (i, &coordinate) in verification_pool.iter().enumerate() {
+            session.verify(coordinate, target[coordinate])?;
+            seen[coordinate] = true;
+            if session.state() == EvidenceState::Contradicted {
+                counts.contradicted_8 += usize::from(i < 8);
+                counts.contradicted_32 += 1;
+                counts.contradicted_final += 1;
+                contradicted = true;
+                break;
+            }
+        }
+        if contradicted {
+            if !wrong {
+                return Err("correct nominee contradicted".into());
+            }
+            continue;
+        }
+        if !matches!(
+            session.state(),
+            EvidenceState::Provisional {
+                selection_observations: 4,
+                verification_observations: 32,
+                unobserved: 65_500,
+            }
+        ) {
+            return Err("partial evidence was not provisional".into());
+        }
+        counts.wrong_provisional_32 += usize::from(wrong);
+
+        // Independent exhaustive exam, not a cheap inference-time claim.
+        for (coordinate, &value) in target.iter().enumerate() {
+            if !seen[coordinate] {
+                session.verify(coordinate, value)?;
+                if session.state() == EvidenceState::Contradicted {
+                    break;
+                }
+            }
+        }
+        match (session.state(), wrong) {
+            (EvidenceState::ExactOnDeclaredDomain, false) => counts.exact += 1,
+            (EvidenceState::Contradicted, true) => counts.contradicted_final += 1,
+            _ => return Err("exhaustive evidence verdict mismatch".into()),
+        }
+    }
+    if counts.missing + counts.ambiguous + counts.nominees != targets.len()
+        || counts.exact + counts.contradicted_final != counts.nominees
+        || counts.contradicted_final != counts.wrong_nominees
+        || counts.contradicted_8 > counts.contradicted_32
+        || counts.contradicted_32 + counts.wrong_provisional_32 != counts.wrong_nominees
+    {
+        return Err("evidence accounting mismatch".into());
+    }
+    Ok(counts)
+}
+
+fn evidence_panel(
+    baseline: &BTreeSet<Vec<u8>>,
+    enriched: &BTreeSet<Vec<u8>>,
+    targets: &BTreeSet<Vec<u8>>,
+    selection: &[usize],
+    verification: &[usize],
+) -> Result<EvidencePanel> {
+    Ok(EvidencePanel {
+        targets: targets.len(),
+        baseline_fixed: evidence_counts(baseline, targets, selection, verification, false)?,
+        baseline_active: evidence_counts(baseline, targets, selection, verification, true)?,
+        enriched_fixed: evidence_counts(enriched, targets, selection, verification, false)?,
+        enriched_active: evidence_counts(enriched, targets, selection, verification, true)?,
+    })
+}
+
+/// R7l synthetic evidence loop: compare fixed and active selection with
+/// a common disjoint verification pool, then exhaustively examine the
+/// remaining coordinates of every surviving immutable nominee.
+pub fn composition_evidence_loop(
+    r2: &str,
+    r3: &str,
+    r6: &str,
+    banks: [&str; 3],
+) -> Result<[EvidencePanel; 2]> {
+    let tables = verified_tables(r2, r3, r6, banks)?;
+    let baseline = two_call_closure(&tables[..TASKS]);
+    let enriched = two_call_closure(&tables);
+    let triples = transfer_targets(&tables);
+    let quadruples = quadruple_targets(&tables, &triples);
+    let selection = observation_coordinates();
+    let verification = verification_coordinates(&selection);
+    Ok([
+        evidence_panel(&baseline, &enriched, &triples, &selection, &verification)?,
+        evidence_panel(&baseline, &enriched, &quadruples, &selection, &verification)?,
+    ])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -626,6 +819,68 @@ mod tests {
             select_candidate(&hypotheses, &[(1, 2)]),
             Selection::Unique(table) if table == [0, 2]
         ));
+    }
+
+    #[test]
+    fn evidence_loop_rejects_a_single_hidden_final_coordinate_error() {
+        let selection = observation_coordinates();
+        let verification = verification_coordinates(&selection);
+        let hidden = 65_535;
+        assert!(!selection.contains(&hidden) && !verification.contains(&hidden));
+
+        let correct = vec![0u8; 65_536];
+        let mut alternative = correct.clone();
+        alternative[selection[0]] = 1;
+        let hypotheses = BTreeSet::from([correct.clone(), alternative]);
+        let mut false_target = correct.clone();
+        false_target[hidden] = 1;
+        let targets = BTreeSet::from([correct, false_target]);
+        for active in [false, true] {
+            let counts =
+                evidence_counts(&hypotheses, &targets, &selection, &verification, active).unwrap();
+            assert_eq!(
+                counts,
+                EvidenceCounts {
+                    nominees: 2,
+                    wrong_nominees: 1,
+                    wrong_provisional_32: 1,
+                    exact: 1,
+                    contradicted_final: 1,
+                    ..EvidenceCounts::default()
+                }
+            );
+        }
+
+        // Reusing an observation is an error, not additional evidence.
+        let mut invalid_verification = verification;
+        invalid_verification[0] = selection[0];
+        assert!(evidence_counts(
+            &hypotheses,
+            &targets,
+            &selection,
+            &invalid_verification,
+            false
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn rejects_bad_evidence_schedules_before_any_nomination() {
+        let selection = observation_coordinates();
+        let verification = verification_coordinates(&selection);
+        let empty = BTreeSet::new();
+        assert!(evidence_counts(&empty, &empty, &selection, &verification, false).is_ok());
+        assert!(evidence_counts(&empty, &empty, &selection, &verification[..31], false).is_err());
+        let mut bad = verification.clone();
+        bad[31] = 65_536;
+        assert!(evidence_counts(&empty, &empty, &selection, &bad, false).is_err());
+        bad[31] = selection[31];
+        assert!(evidence_counts(&empty, &empty, &selection, &bad, false).is_err());
+        bad[31] = verification[0];
+        assert!(evidence_counts(&empty, &empty, &selection, &bad, false).is_err());
+        let (x, y) = TRAIN[0];
+        bad[31] = usize::from(x) * 256 + usize::from(y);
+        assert!(evidence_counts(&empty, &empty, &selection, &bad, false).is_err());
     }
 
     #[test]
@@ -738,6 +993,43 @@ mod tests {
             assert_eq!(tuple(panel.baseline_active), ba);
             assert_eq!(tuple(panel.enriched_fixed), ef);
             assert_eq!(tuple(panel.enriched_active), ea);
+        }
+        assert!(composition_transfer(&r2, &r3, &r6, [banks[1], banks[0], banks[2]]).is_err());
+        assert!(composition_transfer(&r2, &r3, &r6, [banks[0], banks[1], "invalid"]).is_err());
+        let evidence = composition_evidence_loop(&r2, &r3, &r6, banks).unwrap();
+        let tuple = |c: EvidenceCounts| {
+            [
+                c.missing,
+                c.ambiguous,
+                c.nominees,
+                c.wrong_nominees,
+                c.contradicted_8,
+                c.contradicted_32,
+                c.wrong_provisional_32,
+                c.exact,
+                c.contradicted_final,
+            ]
+        };
+        assert_eq!((evidence[0].targets, evidence[1].targets), (64, 256));
+        let expected = [
+            [
+                [62, 0, 2, 2, 2, 2, 0, 0, 2],
+                [62, 0, 2, 2, 2, 2, 0, 0, 2],
+                [47, 4, 13, 2, 2, 2, 0, 11, 2],
+                [42, 0, 22, 7, 7, 7, 0, 15, 7],
+            ],
+            [
+                [246, 0, 10, 10, 9, 10, 0, 0, 10],
+                [246, 0, 10, 10, 9, 10, 0, 0, 10],
+                [225, 15, 16, 13, 12, 12, 1, 3, 13],
+                [217, 0, 39, 35, 27, 34, 1, 4, 35],
+            ],
+        ];
+        for (panel, rows) in evidence.iter().zip(expected) {
+            assert_eq!(tuple(panel.baseline_fixed), rows[0]);
+            assert_eq!(tuple(panel.baseline_active), rows[1]);
+            assert_eq!(tuple(panel.enriched_fixed), rows[2]);
+            assert_eq!(tuple(panel.enriched_active), rows[3]);
         }
         assert!(composition_transfer(&r2, &r3, &r6, [banks[1], banks[0], banks[2]]).is_err());
         assert!(composition_transfer(&r2, &r3, &r6, [banks[0], banks[1], "invalid"]).is_err());
