@@ -90,8 +90,7 @@ pub struct Metrics {
 }
 
 fn validate(e: &Episode) -> Result<()> {
-    if e.rows.len() < 2 || e.rows.len() > MAX_TOKENS ||
-        e.rows.iter().any(|r| r.len() != WIDTH) {
+    if e.rows.len() < 2 || e.rows.len() > MAX_TOKENS || e.rows.iter().any(|r| r.len() != WIDTH) {
         return Err(MemoryError::Geometry);
     }
     if e.rows.iter().flatten().any(|x| !x.is_finite()) {
@@ -110,10 +109,14 @@ fn softmax(scores: &[Option<f64>]) -> Vec<f64> {
     let Some(max) = scores.iter().flatten().copied().reduce(f64::max) else {
         return identity(scores.len());
     };
-    let mut w: Vec<f64> = scores.iter().map(|s| s.map_or(0.0, |v|
-        (TEMPERATURE * (v - max)).exp())).collect();
+    let mut w: Vec<f64> = scores
+        .iter()
+        .map(|s| s.map_or(0.0, |v| (TEMPERATURE * (v - max)).exp()))
+        .collect();
     let sum: f64 = w.iter().sum();
-    for x in &mut w { *x /= sum; }
+    for x in &mut w {
+        *x /= sum;
+    }
     w
 }
 
@@ -130,7 +133,11 @@ fn teacher_score(a: &[f32], b: &[f32]) -> f64 {
 }
 
 fn teacher(rows: &[Vec<f32>], q: usize) -> Vec<f64> {
-    softmax(&(0..=q).map(|k| Some(teacher_score(&rows[q], &rows[k]))).collect::<Vec<_>>())
+    softmax(
+        &(0..=q)
+            .map(|k| Some(teacher_score(&rows[q], &rows[k])))
+            .collect::<Vec<_>>(),
+    )
 }
 
 fn masked<const N: usize>(a: &SemanticState<N>, b: &SemanticState<N>, minimum: u64) -> Option<f64> {
@@ -146,12 +153,16 @@ fn brier(a: &[f64], b: &[f64]) -> f64 {
 
 fn output(rows: &[Vec<f32>], q: usize, w: &[f64]) -> Vec<f32> {
     // Preserve signed zero and every original bit on the neutral path.
-    if w[..q].iter().all(|&x| x == 0.0) { return rows[q].clone(); }
-    (0..WIDTH).map(|j| {
-        let v: f64 = w.iter().zip(rows).map(|(p, r)| p * f64::from(r[j])).sum();
-        let h = f64::from(rows[q][j]);
-        ((1.0 - MIX) * h + MIX * v) as f32
-    }).collect()
+    if w[..q].iter().all(|&x| x == 0.0) {
+        return rows[q].clone();
+    }
+    (0..WIDTH)
+        .map(|j| {
+            let v: f64 = w.iter().zip(rows).map(|(p, r)| p * f64::from(r[j])).sum();
+            let h = f64::from(rows[q][j]);
+            ((1.0 - MIX) * h + MIX * v) as f32
+        })
+        .collect()
 }
 
 fn candidate(j: usize, kind: usize) -> Result<Rule> {
@@ -167,9 +178,7 @@ fn candidate(j: usize, kind: usize) -> Result<Rule> {
         6 => (32, vec![vec![0, 9, 17], vec![3, 14, 31], vec![7, 23]]),
         _ => (64, vec![vec![0, 19, 37, 63], vec![3, 23, 44], vec![7, 53]]),
     };
-    let coords = (0..fan_in)
-        .map(|k| (31 * j + 683 * k) % WIDTH)
-        .collect();
+    let coords = (0..fan_in).map(|k| (31 * j + 683 * k) % WIDTH).collect();
     let gate = WideAnfGate::from_monomials(
         (0..fan_in).collect(),
         terms,
@@ -187,10 +196,16 @@ fn base(row: &[f32], thresholds: &[f32], bands: &[f64]) -> Result<SemanticState<
         let known = delta.abs() > bands[i];
         let positive = delta > 0.0;
         s.value.set(i, positive).map_err(|_| MemoryError::Native)?;
-        s.meaning_mask.set(i, known).map_err(|_| MemoryError::Native)?;
-        s.ambiguity.set(i, !known).map_err(|_| MemoryError::Native)?;
+        s.meaning_mask
+            .set(i, known)
+            .map_err(|_| MemoryError::Native)?;
+        s.ambiguity
+            .set(i, !known)
+            .map_err(|_| MemoryError::Native)?;
         if i < ROUTE_BITS {
-            s.routing.set(i, known && positive).map_err(|_| MemoryError::Native)?;
+            s.routing
+                .set(i, known && positive)
+                .map_err(|_| MemoryError::Native)?;
         }
     }
     Ok(s)
@@ -214,14 +229,22 @@ impl<const N: usize> DenseMemory<N> {
     /// Distinct episodes for feature fitting and MOR calibration. The caller
     /// must establish corpus independence; IDs alone are not a provenance proof.
     pub fn fit(train: &[Episode], route_cal: &[Episode]) -> Result<Self> {
-        if N < 64 || N > MAX_INTERACTIONS || N % 64 != 0 || train.is_empty() || route_cal.is_empty() ||
-            train.len() > MAX_EPISODES || route_cal.len() > MAX_EPISODES {
+        if N < 64
+            || N > MAX_INTERACTIONS
+            || N % 64 != 0
+            || train.is_empty()
+            || route_cal.is_empty()
+            || train.len() > MAX_EPISODES
+            || route_cal.len() > MAX_EPISODES
+        {
             return Err(MemoryError::Geometry);
         }
         let mut ids = BTreeSet::new();
         for e in train.iter().chain(route_cal) {
             validate(e)?;
-            if !ids.insert(e.id) { return Err(MemoryError::DuplicateEpisode); }
+            if !ids.insert(e.id) {
+                return Err(MemoryError::DuplicateEpisode);
+            }
         }
         let rows: Vec<_> = train.iter().flat_map(|e| e.rows.iter()).collect();
         let mut thresholds = Vec::with_capacity(WIDTH);
@@ -230,14 +253,22 @@ impl<const N: usize> DenseMemory<N> {
             let mut col: Vec<_> = rows.iter().map(|r| r[j]).collect();
             col.sort_by(f32::total_cmp);
             let center = col[col.len() / 2];
-            let mut deviation: Vec<_> = col.iter().map(|&x|
-                (f64::from(x) - f64::from(center)).abs()).collect();
+            let mut deviation: Vec<_> = col
+                .iter()
+                .map(|&x| (f64::from(x) - f64::from(center)).abs())
+                .collect();
             deviation.sort_by(f64::total_cmp);
             thresholds.push(center);
             bands.push(deviation[deviation.len() / 10]);
         }
-        let states: Vec<Vec<_>> = train.iter().map(|e| e.rows.iter()
-            .map(|r| base(r, &thresholds, &bands)).collect::<Result<Vec<_>>>())
+        let states: Vec<Vec<_>> = train
+            .iter()
+            .map(|e| {
+                e.rows
+                    .iter()
+                    .map(|r| base(r, &thresholds, &bands))
+                    .collect::<Result<Vec<_>>>()
+            })
             .collect::<Result<_>>()?;
 
         // Deterministic bounded calibration pairs: causal pairs at several
@@ -274,13 +305,19 @@ impl<const N: usize> DenseMemory<N> {
             rules.push(best.ok_or(MemoryError::Native)?.1);
         }
         let mut model = Self {
-            thresholds, bands, rules, interaction_weight: 0.0,
+            thresholds,
+            bands,
+            rules,
+            interaction_weight: 0.0,
             router: MechanismSelector::new(3, ROUTE_BITS).map_err(|_| MemoryError::Native)?,
             fit_ids: ids,
         };
         // Choose interaction strength on TRAIN by full causal distribution
         // distillation, allowing zero weight if ANF does not help.
-        let encoded: Vec<_> = train.iter().map(|e| model.encode(e)).collect::<Result<_>>()?;
+        let encoded: Vec<_> = train
+            .iter()
+            .map(|e| model.encode(e))
+            .collect::<Result<_>>()?;
         let mut best = (f64::INFINITY, 0.0);
         for alpha in [0.0, 0.125, 0.25, 0.5] {
             model.interaction_weight = alpha;
@@ -290,7 +327,9 @@ impl<const N: usize> DenseMemory<N> {
                     loss += brier(&model.weights(keys, q, Arm::AnfSbg), &teacher(&e.rows, q));
                 }
             }
-            if loss < best.0 { best = (loss, alpha); }
+            if loss < best.0 {
+                best = (loss, alpha);
+            }
         }
         model.interaction_weight = best.1;
         // A separate calibration split learns which mechanism to invoke.
@@ -300,11 +339,18 @@ impl<const N: usize> DenseMemory<N> {
             for q in 1..keys.len() {
                 let target = teacher(&e.rows, q);
                 let mut best = (f64::INFINITY, 0);
-                for (page, arm) in [Arm::Off, Arm::Sign, Arm::Sbg, Arm::AnfSbg].into_iter().enumerate() {
+                for (page, arm) in [Arm::Off, Arm::Sign, Arm::Sbg, Arm::AnfSbg]
+                    .into_iter()
+                    .enumerate()
+                {
                     let loss = brier(&model.weights(&keys, q, arm), &target);
-                    if loss < best.0 { best = (loss, page); }
+                    if loss < best.0 {
+                        best = (loss, page);
+                    }
                 }
-                model.router.observe(&keys[q].sbg, PageId(best.1 as u32))
+                model
+                    .router
+                    .observe(&keys[q].sbg, PageId(best.1 as u32))
                     .map_err(|_| MemoryError::Native)?;
             }
         }
@@ -312,34 +358,53 @@ impl<const N: usize> DenseMemory<N> {
     }
 
     fn encode(&self, e: &Episode) -> Result<Vec<Encoded<N>>> {
-        e.rows.iter().map(|row| {
-            let raw = PackedSignature::sign(row).map_err(|_| MemoryError::Native)?;
-            let sbg = base(row, &self.thresholds, &self.bands)?;
-            let mut anf = SemanticState::zeroed().map_err(|_| MemoryError::Native)?;
-            for (i, rule) in self.rules.iter().enumerate() {
-                let f = feature(rule, &sbg)?;
-                anf.value.set(i, f.unwrap_or(false)).map_err(|_| MemoryError::Native)?;
-                anf.meaning_mask.set(i, f.is_some()).map_err(|_| MemoryError::Native)?;
-                anf.ambiguity.set(i, f.is_none()).map_err(|_| MemoryError::Native)?;
-            }
-            Ok(Encoded { raw, sbg, anf })
-        }).collect()
+        e.rows
+            .iter()
+            .map(|row| {
+                let raw = PackedSignature::sign(row).map_err(|_| MemoryError::Native)?;
+                let sbg = base(row, &self.thresholds, &self.bands)?;
+                let mut anf = SemanticState::zeroed().map_err(|_| MemoryError::Native)?;
+                for (i, rule) in self.rules.iter().enumerate() {
+                    let f = feature(rule, &sbg)?;
+                    anf.value
+                        .set(i, f.unwrap_or(false))
+                        .map_err(|_| MemoryError::Native)?;
+                    anf.meaning_mask
+                        .set(i, f.is_some())
+                        .map_err(|_| MemoryError::Native)?;
+                    anf.ambiguity
+                        .set(i, f.is_none())
+                        .map_err(|_| MemoryError::Native)?;
+                }
+                Ok(Encoded { raw, sbg, anf })
+            })
+            .collect()
     }
 
     fn weights(&self, keys: &[Encoded<N>], q: usize, arm: Arm) -> Vec<f64> {
-        if matches!(arm, Arm::Off | Arm::Mor) { return identity(q + 1); }
+        if matches!(arm, Arm::Off | Arm::Mor) {
+            return identity(q + 1);
+        }
         let a = &keys[q];
-        softmax(&(0..=q).map(|k| {
-            let b = &keys[k];
-            if arm == Arm::Sign { return Some(a.raw.similarity(&b.raw)); }
-            let s = masked(&a.sbg, &b.sbg, MIN_SHARED)?;
-            if arm == Arm::AnfSbg {
-                if let Some(t) = masked(&a.anf, &b.anf, (N / 8) as u64) {
-                    return Some((1.0 - self.interaction_weight) * s + self.interaction_weight * t);
-                }
-            }
-            Some(s)
-        }).collect::<Vec<_>>())
+        softmax(
+            &(0..=q)
+                .map(|k| {
+                    let b = &keys[k];
+                    if arm == Arm::Sign {
+                        return Some(a.raw.similarity(&b.raw));
+                    }
+                    let s = masked(&a.sbg, &b.sbg, MIN_SHARED)?;
+                    if arm == Arm::AnfSbg {
+                        if let Some(t) = masked(&a.anf, &b.anf, (N / 8) as u64) {
+                            return Some(
+                                (1.0 - self.interaction_weight) * s + self.interaction_weight * t,
+                            );
+                        }
+                    }
+                    Some(s)
+                })
+                .collect::<Vec<_>>(),
+        )
     }
 
     /// Causal inference with floating values; only packed keys are compared.
@@ -347,9 +412,16 @@ impl<const N: usize> DenseMemory<N> {
     pub fn infer(&self, e: &Episode, arm: Arm) -> Result<Vec<Prediction>> {
         validate(e)?;
         if arm == Arm::Off {
-            return Ok(e.rows.iter().enumerate().map(|(q, row)| Prediction {
-                selected: Arm::Off, weights: identity(q + 1), output: row.clone(),
-            }).collect());
+            return Ok(e
+                .rows
+                .iter()
+                .enumerate()
+                .map(|(q, row)| Prediction {
+                    selected: Arm::Off,
+                    weights: identity(q + 1),
+                    output: row.clone(),
+                })
+                .collect());
         }
         let keys = self.encode(e)?;
         let mut router = self.router.clone();
@@ -358,16 +430,26 @@ impl<const N: usize> DenseMemory<N> {
             let selected = if arm == Arm::Mor {
                 // Reset per query: no accidental cross-sequence hysteresis.
                 router.reset_sequence();
-                match router.select(&keys[q].sbg).map_err(|_| MemoryError::Native)?.0 {
+                match router
+                    .select(&keys[q].sbg)
+                    .map_err(|_| MemoryError::Native)?
+                    .0
+                {
                     1 => Arm::Sign,
                     2 => Arm::Sbg,
                     3 => Arm::AnfSbg,
                     _ => Arm::Off,
                 }
-            } else { arm };
+            } else {
+                arm
+            };
             let weights = self.weights(&keys, q, selected);
             let value = output(&e.rows, q, &weights);
-            out.push(Prediction { selected, weights, output: value });
+            out.push(Prediction {
+                selected,
+                weights,
+                output: value,
+            });
         }
         Ok(out)
     }
@@ -379,19 +461,36 @@ impl<const N: usize> DenseMemory<N> {
             return Err(MemoryError::Geometry);
         }
         let mut seen = self.fit_ids.clone();
-        let mut m = Metrics { queries: 0, distribution_brier: 0.0, residual_mse: 0.0, routes: [0; 4] };
+        let mut m = Metrics {
+            queries: 0,
+            distribution_brier: 0.0,
+            residual_mse: 0.0,
+            routes: [0; 4],
+        };
         for e in episodes {
-            if !seen.insert(e.id) { return Err(MemoryError::DuplicateEpisode); }
+            if !seen.insert(e.id) {
+                return Err(MemoryError::DuplicateEpisode);
+            }
             let predicted = self.infer(e, arm)?;
             for (q, p) in predicted.iter().enumerate().skip(1) {
                 let target = teacher(&e.rows, q);
                 let value = output(&e.rows, q, &target);
                 m.queries += 1;
                 m.distribution_brier += brier(&p.weights, &target);
-                m.residual_mse += p.output.iter().zip(value).map(|(&a, b)|
-                    (f64::from(a) - f64::from(b)).powi(2)).sum::<f64>() / WIDTH as f64;
-                let page = match p.selected { Arm::Off => 0, Arm::Sign => 1,
-                    Arm::Sbg => 2, Arm::AnfSbg => 3, Arm::Mor => return Err(MemoryError::Native) };
+                m.residual_mse += p
+                    .output
+                    .iter()
+                    .zip(value)
+                    .map(|(&a, b)| (f64::from(a) - f64::from(b)).powi(2))
+                    .sum::<f64>()
+                    / WIDTH as f64;
+                let page = match p.selected {
+                    Arm::Off => 0,
+                    Arm::Sign => 1,
+                    Arm::Sbg => 2,
+                    Arm::AnfSbg => 3,
+                    Arm::Mor => return Err(MemoryError::Native),
+                };
                 m.routes[page] += 1;
             }
         }
@@ -401,7 +500,9 @@ impl<const N: usize> DenseMemory<N> {
     }
 
     #[must_use]
-    pub fn interaction_weight(&self) -> f64 { self.interaction_weight }
+    pub fn interaction_weight(&self) -> f64 {
+        self.interaction_weight
+    }
 }
 
 #[cfg(test)]
@@ -409,10 +510,16 @@ mod tests {
     use super::*;
 
     fn episode(id: u64, n: usize) -> Episode {
-        let rows = (0..n).map(|t| (0..WIDTH).map(|j| {
-            let v = ((j * (t + 3) + t * 7 + id as usize * 13) % 31) as f32;
-            4.0 + (v - 15.0) / 8.0
-        }).collect()).collect();
+        let rows = (0..n)
+            .map(|t| {
+                (0..WIDTH)
+                    .map(|j| {
+                        let v = ((j * (t + 3) + t * 7 + id as usize * 13) % 31) as f32;
+                        4.0 + (v - 15.0) / 8.0
+                    })
+                    .collect()
+            })
+            .collect();
         Episode { id, rows }
     }
 
@@ -430,11 +537,22 @@ mod tests {
             assert_eq!(report.queries, 14);
             assert_eq!(report.routes.iter().sum::<usize>(), 14);
             assert!(report.distribution_brier.is_finite() && report.residual_mse.is_finite());
-            println!("QWL_DENSE_BOOLEAN_SYNTHETIC arm={arm:?} alpha={} brier={} mse={} routes={:?}",
-                m.interaction_weight(), report.distribution_brier, report.residual_mse, report.routes);
+            println!(
+                "QWL_DENSE_BOOLEAN_SYNTHETIC arm={arm:?} alpha={} brier={} mse={} routes={:?}",
+                m.interaction_weight(),
+                report.distribution_brier,
+                report.residual_mse,
+                report.routes
+            );
         }
-        assert_eq!(m.evaluate(&train, Arm::Mor).unwrap_err(), MemoryError::DuplicateEpisode);
-        assert_eq!(LearnedMemory::fit(&train, &train).unwrap_err(), MemoryError::DuplicateEpisode);
+        assert_eq!(
+            m.evaluate(&train, Arm::Mor).unwrap_err(),
+            MemoryError::DuplicateEpisode
+        );
+        assert_eq!(
+            LearnedMemory::fit(&train, &train).unwrap_err(),
+            MemoryError::DuplicateEpisode
+        );
     }
 
     #[test]
@@ -447,7 +565,10 @@ mod tests {
             let report = model.evaluate(&[episode(3, 4)], Arm::AnfSbg).unwrap();
             assert_eq!(report.queries, 3);
             assert!(report.distribution_brier.is_finite());
-            println!("QWL_ELASTIC_ANF_SYNTHETIC capacity={N} brier={}", report.distribution_brier);
+            println!(
+                "QWL_ELASTIC_ANF_SYNTHETIC capacity={N} brier={}",
+                report.distribution_brier
+            );
         }
         qualify::<64>();
         qualify::<256>();
@@ -478,12 +599,17 @@ mod tests {
                 assert_eq!(x.weights, y.weights);
                 assert_eq!(x.weights.len(), q + 1);
                 assert!((x.weights.iter().sum::<f64>() - 1.0).abs() < 1e-12);
-                assert_eq!(x.output.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
-                           y.output.iter().map(|v| v.to_bits()).collect::<Vec<_>>());
+                assert_eq!(
+                    x.output.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                    y.output.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
+                );
             }
             assert_eq!(a[0].output[0].to_bits(), (-0.0_f32).to_bits());
         }
         full.rows[0][0] = f32::NAN;
-        assert_eq!(m.infer(&full, Arm::Mor).unwrap_err(), MemoryError::NonFinite);
+        assert_eq!(
+            m.infer(&full, Arm::Mor).unwrap_err(),
+            MemoryError::NonFinite
+        );
     }
 }
