@@ -38,6 +38,18 @@ unprivileged and do not claim a green check before execution completes.
 
 Reproduce: cargo test --locked -p sml-core --lib boolean_causal_guided_learning
 
+Mechanism panel: `cargo run --release -p sml-core --example
+boolean_causal_guided_panel` compares the BCD-9 fixed prefix with BCD-10
+guided search at identical pool (2, 3) and trial cap, eight seeds, on
+parity, masked feedback, toggle and a two-step delayed copy, with a
+two-bit fixture (12 coefficients). TEST is read only after selection;
+total work includes ranking. First local run (2026-12-10, unattested):
+guided differs only on parity at pool 2 (8/8 accepted vs 1/8, TEST errors
+1305 vs 1572 summed over 8 x 64 episodes), identical elsewhere, including
+the delayed task where neither arm helps; ranking adds 4608 gate
+evaluations per trial (about 11 to 17 percent). The shuffled-order arm is
+not in this panel because `learn_ordered_once` is crate-private.
+
 Next: compare fixed, shuffled and guided pools on delayed effects,
 multi-coefficient plateaus and independent larger networks, matching
 total work including ranking. Add rotating exploration only with a

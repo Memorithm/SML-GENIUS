@@ -1,0 +1,85 @@
+name: SML-BCD search panels (BCD-2 support search, BCD-10 guided)
+on:
+  pull_request:
+    branches:
+      - main
+      - 'research/sml-bcd-*'
+    paths:
+      - 'crates/sml-core/examples/boolean_causal_support_search.rs'
+      - 'crates/sml-core/examples/boolean_causal_guided_panel.rs'
+      - 'crates/sml-core/src/boolean_causal_search.rs'
+      - 'crates/sml-core/src/boolean_causal_lag.rs'
+      - 'crates/sml-core/src/boolean_causal_guided_learning.rs'
+      - 'crates/sml-core/src/boolean_causal_joint_learning.rs'
+      - 'crates/sml-core/src/boolean_causal_learning.rs'
+      - '.github/workflows/sml-bcd-search-panels.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: bcd-search-panels-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  bcd-search-panels:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CARGO_INCREMENTAL: 0
+      RUSTFLAGS: "-D warnings"
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88
+        with:
+          toolchain: 1.89.0
+      - name: Unit tests of the searched modules
+        run: cargo test --locked --release -p sml-core --lib -- boolean_causal_search boolean_causal_guided_learning boolean_causal_joint_learning
+      - name: Build panels
+        run: cargo build --locked --release -p sml-core --example boolean_causal_support_search --example boolean_causal_guided_panel
+      - name: Run and validate panels
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/bcd-search"
+          mkdir -p "$out"
+          { git rev-parse HEAD; rustc --version; uname -smr; } > "$out/provenance.txt"
+          timeout 300s target/release/examples/boolean_causal_support_search > "$out/bcd2.csv"
+          timeout 300s target/release/examples/boolean_causal_guided_panel > "$out/bcd10.csv"
+          python3 - "$out" <<'PY' | tee "$out/audit.txt"
+          import collections, csv, sys
+          from pathlib import Path
+          out = Path(sys.argv[1])
+          bcd2 = list(csv.DictReader((out / "bcd2.csv").open(newline="")))
+          assert len(bcd2) == 16, len(bcd2)
+          for r in bcd2:
+              t = r["task"]
+              if t in ("a_lagged_xor", "b_triple_parity"):
+                  assert r["complete"] == "true" and r["true_support_found"] == "true" and r["true_confirmed"] == "true", r
+              elif t == "c_null_noise":
+                  assert r["complete"] == "true" and r["candidates"] == "0", r
+              elif t == "d_short_budget":
+                  assert r["complete"] == "false", r
+              else:
+                  raise AssertionError(t)
+          print("BCD2_ROWS", len(bcd2), "ALL_EXPECTATIONS_MET")
+          bcd10 = list(csv.DictReader((out / "bcd10.csv").open(newline="")))
+          assert len(bcd10) == 128, len(bcd10)
+          agg = collections.defaultdict(lambda: [0, 0, 0, 0])
+          for r in bcd10:
+              a = agg[(r["task"], r["pool"], r["arm"])]
+              a[0] += 1
+              a[1] += r["accepted"] == "true"
+              a[2] += int(r["test_errors"])
+              a[3] += int(r["total_gate_evaluations"])
+          print("task,pool,arm,trials,accepted,test_errors,total_gate_evaluations")
+          for key, v in sorted(agg.items()):
+              print(*key, *v, sep=",")
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: success()
+        with:
+          name: bcd-search-panels-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/bcd-search/
+          if-no-files-found: error
+          retention-days: 7
