@@ -4,15 +4,17 @@
 use std::collections::BTreeSet;
 
 use sml_core::{
-    anf::{AnfMonomial, AnfPolynomial},
+    anf_wide_sparse::{WideAnfGate, WideAnfLimits},
     semantic::{masked_score, SemanticState},
-    ExecutionCounters, PageId,
+    PageId,
 };
 
 use super::{packed_retrieval::PackedSignature, selector::MechanismSelector};
 
 pub const WIDTH: usize = 2048;
-const INTERACTIONS: usize = 64;
+pub const DEFAULT_INTERACTIONS: usize = 256;
+pub const MAX_INTERACTIONS: usize = WIDTH;
+const MAX_FAN_IN: usize = 64;
 const MAX_TOKENS: usize = 64;
 const MAX_EPISODES: usize = 16;
 const ROUTE_BITS: usize = 4;
@@ -47,19 +49,19 @@ pub enum Arm {
 
 #[derive(Debug, Clone)]
 struct Rule {
-    coords: [usize; 3],
-    polynomial: AnfPolynomial,
+    coords: Vec<usize>,
+    gate: WideAnfGate,
 }
 
 #[derive(Debug, Clone)]
-struct Encoded {
+struct Encoded<const N: usize> {
     raw: PackedSignature,
     sbg: SemanticState<WIDTH>,
-    anf: SemanticState<INTERACTIONS>,
+    anf: SemanticState<N>,
 }
 
 #[derive(Debug, Clone)]
-pub struct LearnedMemory {
+pub struct DenseMemory<const N: usize> {
     thresholds: Vec<f32>,
     bands: Vec<f64>,
     rules: Vec<Rule>,
@@ -67,6 +69,9 @@ pub struct LearnedMemory {
     router: MechanismSelector<WIDTH>,
     fit_ids: BTreeSet<u64>,
 }
+
+/// Default experimental capacity, not an architectural ceiling.
+pub type LearnedMemory = DenseMemory<DEFAULT_INTERACTIONS>;
 
 #[derive(Debug, Clone)]
 pub struct Prediction {
@@ -149,17 +154,30 @@ fn output(rows: &[Vec<f32>], q: usize, w: &[f64]) -> Vec<f32> {
     }).collect()
 }
 
-fn polynomial(kind: usize) -> Result<AnfPolynomial> {
-    // Each family has a nonlinear term, with deterministic canonical supports.
-    let supports = match kind {
-        0 => vec![vec![0, 1]],
-        1 => vec![vec![0], vec![1, 2]],
-        2 => vec![vec![0, 1], vec![0, 2]],
-        _ => vec![vec![0, 1, 2]],
+fn candidate(j: usize, kind: usize) -> Result<Rule> {
+    // Broad deterministic support search. This is bounded family selection,
+    // not arbitrary high-degree system identification.
+    let (fan_in, terms) = match kind {
+        0 => (3, vec![vec![0, 1]]),
+        1 => (3, vec![vec![0], vec![1, 2]]),
+        2 => (3, vec![vec![0, 1], vec![0, 2]]),
+        3 => (3, vec![vec![0, 1, 2]]),
+        4 => (8, vec![vec![0, 3], vec![1, 6], vec![2, 4, 7]]),
+        5 => (16, vec![vec![0, 9], vec![1, 7, 15], vec![4, 10]]),
+        6 => (32, vec![vec![0, 9, 17], vec![3, 14, 31], vec![7, 23]]),
+        _ => (64, vec![vec![0, 19, 37, 63], vec![3, 23, 44], vec![7, 53]]),
     };
-    let monomials = supports.into_iter().map(AnfMonomial::new)
-        .collect::<std::result::Result<Vec<_>, _>>().map_err(|_| MemoryError::Native)?;
-    AnfPolynomial::new(3, false, monomials).map_err(|_| MemoryError::Native)
+    let coords = (0..fan_in)
+        .map(|k| (31 * j + 683 * k) % WIDTH)
+        .collect();
+    let gate = WideAnfGate::from_monomials(
+        (0..fan_in).collect(),
+        terms,
+        fan_in,
+        WideAnfLimits::new(MAX_FAN_IN, 4, 16, 4, 16),
+    )
+    .map_err(|_| MemoryError::Native)?;
+    Ok(Rule { coords, gate })
 }
 
 fn base(row: &[f32], thresholds: &[f32], bands: &[f64]) -> Result<SemanticState<WIDTH>> {
@@ -178,20 +196,25 @@ fn base(row: &[f32], thresholds: &[f32], bands: &[f64]) -> Result<SemanticState<
     Ok(s)
 }
 
-fn feature(rule: &Rule, s: &SemanticState<WIDTH>, counters: &mut ExecutionCounters) -> Result<Option<bool>> {
-    let mut bits = [false; 3];
+fn feature(rule: &Rule, s: &SemanticState<WIDTH>) -> Result<Option<bool>> {
+    let mut bits = [false; MAX_FAN_IN];
     for (j, &i) in rule.coords.iter().enumerate() {
-        if !s.meaning_mask.get(i).map_err(|_| MemoryError::Native)? { return Ok(None); }
+        if !s.meaning_mask.get(i).map_err(|_| MemoryError::Native)? {
+            return Ok(None);
+        }
         bits[j] = s.value.get(i).map_err(|_| MemoryError::Native)?;
     }
-    rule.polynomial.evaluate(&bits, counters).map(Some).map_err(|_| MemoryError::Native)
+    rule.gate
+        .evaluate_scalar(&bits[..rule.coords.len()])
+        .map(Some)
+        .map_err(|_| MemoryError::Native)
 }
 
-impl LearnedMemory {
+impl<const N: usize> DenseMemory<N> {
     /// Distinct episodes for feature fitting and MOR calibration. The caller
     /// must establish corpus independence; IDs alone are not a provenance proof.
     pub fn fit(train: &[Episode], route_cal: &[Episode]) -> Result<Self> {
-        if train.is_empty() || route_cal.is_empty() ||
+        if N < 64 || N > MAX_INTERACTIONS || N % 64 != 0 || train.is_empty() || route_cal.is_empty() ||
             train.len() > MAX_EPISODES || route_cal.len() > MAX_EPISODES {
             return Err(MemoryError::Geometry);
         }
@@ -229,18 +252,15 @@ impl LearnedMemory {
                 }
             }
         }
-        let mut rules = Vec::with_capacity(INTERACTIONS);
-        let mut counters = ExecutionCounters::default();
-        for j in 0..INTERACTIONS {
-            let a = (31 * j) % WIDTH;
-            let coords = [a, (a + 683) % WIDTH, (a + 1367) % WIDTH];
+        let mut rules = Vec::with_capacity(N);
+        for j in 0..N {
             let mut best: Option<(f64, Rule)> = None;
-            for kind in 0..4 {
-                let rule = Rule { coords, polynomial: polynomial(kind)? };
+            for kind in 0..8 {
+                let rule = candidate(j, kind)?;
                 let mut loss = 0.0;
                 for &(i, q, k, s, target) in &pairs {
-                    let x = feature(&rule, &states[i][q], &mut counters)?;
-                    let y = feature(&rule, &states[i][k], &mut counters)?;
+                    let x = feature(&rule, &states[i][q])?;
+                    let y = feature(&rule, &states[i][k])?;
                     let estimate = match (x, y) {
                         (Some(x), Some(y)) => 0.75 * s + 0.25 * if x == y { 1.0 } else { -1.0 },
                         _ => s,
@@ -291,14 +311,13 @@ impl LearnedMemory {
         Ok(model)
     }
 
-    fn encode(&self, e: &Episode) -> Result<Vec<Encoded>> {
-        let mut counters = ExecutionCounters::default();
+    fn encode(&self, e: &Episode) -> Result<Vec<Encoded<N>>> {
         e.rows.iter().map(|row| {
             let raw = PackedSignature::sign(row).map_err(|_| MemoryError::Native)?;
             let sbg = base(row, &self.thresholds, &self.bands)?;
             let mut anf = SemanticState::zeroed().map_err(|_| MemoryError::Native)?;
             for (i, rule) in self.rules.iter().enumerate() {
-                let f = feature(rule, &sbg, &mut counters)?;
+                let f = feature(rule, &sbg)?;
                 anf.value.set(i, f.unwrap_or(false)).map_err(|_| MemoryError::Native)?;
                 anf.meaning_mask.set(i, f.is_some()).map_err(|_| MemoryError::Native)?;
                 anf.ambiguity.set(i, f.is_none()).map_err(|_| MemoryError::Native)?;
@@ -307,7 +326,7 @@ impl LearnedMemory {
         }).collect()
     }
 
-    fn weights(&self, keys: &[Encoded], q: usize, arm: Arm) -> Vec<f64> {
+    fn weights(&self, keys: &[Encoded<N>], q: usize, arm: Arm) -> Vec<f64> {
         if matches!(arm, Arm::Off | Arm::Mor) { return identity(q + 1); }
         let a = &keys[q];
         softmax(&(0..=q).map(|k| {
@@ -315,7 +334,7 @@ impl LearnedMemory {
             if arm == Arm::Sign { return Some(a.raw.similarity(&b.raw)); }
             let s = masked(&a.sbg, &b.sbg, MIN_SHARED)?;
             if arm == Arm::AnfSbg {
-                if let Some(t) = masked(&a.anf, &b.anf, 8) {
+                if let Some(t) = masked(&a.anf, &b.anf, (N / 8) as u64) {
                     return Some((1.0 - self.interaction_weight) * s + self.interaction_weight * t);
                 }
             }
@@ -402,7 +421,7 @@ mod tests {
         let train = [episode(1, 8), episode(2, 8)];
         let calibration = [episode(3, 8)];
         let m = LearnedMemory::fit(&train, &calibration).unwrap();
-        assert_eq!(m.rules.len(), INTERACTIONS);
+        assert_eq!(m.rules.len(), DEFAULT_INTERACTIONS);
         assert!(m.thresholds.iter().all(|&x| x > 0.0));
         assert!([0.0, 0.125, 0.25, 0.5].contains(&m.interaction_weight()));
         let test = [episode(5, 8), episode(6, 8)];
@@ -416,6 +435,32 @@ mod tests {
         }
         assert_eq!(m.evaluate(&train, Arm::Mor).unwrap_err(), MemoryError::DuplicateEpisode);
         assert_eq!(LearnedMemory::fit(&train, &train).unwrap_err(), MemoryError::DuplicateEpisode);
+    }
+
+    #[test]
+    fn elastic_capacity_and_native_wide_candidates() {
+        fn qualify<const N: usize>() {
+            let train = [episode(1, 4)];
+            let cal = [episode(2, 4)];
+            let model = DenseMemory::<N>::fit(&train, &cal).unwrap();
+            assert_eq!(model.rules.len(), N);
+            let report = model.evaluate(&[episode(3, 4)], Arm::AnfSbg).unwrap();
+            assert_eq!(report.queries, 3);
+            assert!(report.distribution_brier.is_finite());
+            println!("QWL_ELASTIC_ANF_SYNTHETIC capacity={N} brier={}", report.distribution_brier);
+        }
+        qualify::<64>();
+        qualify::<256>();
+        qualify::<1024>();
+        qualify::<2048>();
+        assert_eq!(
+            DenseMemory::<32>::fit(&[episode(1, 4)], &[episode(2, 4)]).unwrap_err(),
+            MemoryError::Geometry
+        );
+        let wide = candidate(0, 7).unwrap();
+        assert_eq!(wide.gate.fan_in(), 64);
+        assert!(wide.gate.evaluate_scalar(&[true; 64]).unwrap());
+        assert!(!wide.gate.evaluate_scalar(&[false; 64]).unwrap());
     }
 
     #[test]
