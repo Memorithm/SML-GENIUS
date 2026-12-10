@@ -327,6 +327,11 @@ impl LearnedMemory {
     /// No teacher scores, new fitting, or persistent mutation.
     pub fn infer(&self, e: &Episode, arm: Arm) -> Result<Vec<Prediction>> {
         validate(e)?;
+        if arm == Arm::Off {
+            return Ok(e.rows.iter().enumerate().map(|(q, row)| Prediction {
+                selected: Arm::Off, weights: identity(q + 1), output: row.clone(),
+            }).collect());
+        }
         let keys = self.encode(e)?;
         let mut router = self.router.clone();
         let mut out = Vec::with_capacity(keys.len());
