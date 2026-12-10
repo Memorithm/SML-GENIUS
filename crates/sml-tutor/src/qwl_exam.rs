@@ -115,11 +115,7 @@ fn score(
     Ok(result)
 }
 
-fn load(
-    runtime: &mut impl ExaminerRuntime,
-    phase: Load,
-    artifact: Artifact,
-) -> Result<(), String> {
+fn load(runtime: &mut impl ExaminerRuntime, phase: Load, artifact: Artifact) -> Result<(), String> {
     if runtime.load(phase, artifact)? != artifact {
         return Err("runtime identity mismatch".into());
     }
@@ -353,11 +349,24 @@ mod tests {
     fn rejects_no_gain_regression_and_reload_failure() {
         let (parent, candidate) = artifacts();
         for mut rt in [
-            Mock { already_perfect: true, ..runtime() },
-            Mock { bad_retention: true, ..runtime() },
-            Mock { bad_reload: true, ..runtime() },
+            Mock {
+                already_perfect: true,
+                ..runtime()
+            },
+            Mock {
+                bad_retention: true,
+                ..runtime()
+            },
+            Mock {
+                bad_reload: true,
+                ..runtime()
+            },
         ] {
-            assert!(!qualify(&panel(), parent, candidate, &mut rt).unwrap().eligible);
+            assert!(
+                !qualify(&panel(), parent, candidate, &mut rt)
+                    .unwrap()
+                    .eligible
+            );
         }
     }
 
