@@ -31,7 +31,9 @@ permissions:
   contents: read
 jobs:
   panel:
-    runs-on: [self-hosted, Linux, X64, remoteops, ci-isolated]
+    # Default: disposable Dell VM. Repository variable SML_BCD_RUNS_ON (JSON label
+    # list, e.g. ["self-hosted","Linux","ARM64","sml-pr-thor"]) routes to Thor.
+    runs-on: ${{ fromJSON(vars.SML_BCD_RUNS_ON || '["self-hosted","Linux","X64","remoteops","ci-isolated"]') }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
     env:
       CARGO_INCREMENTAL: 0

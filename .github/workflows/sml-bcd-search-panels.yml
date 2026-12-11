@@ -27,7 +27,9 @@ concurrency:
   cancel-in-progress: true
 jobs:
   bcd-search-panels:
-    runs-on: [self-hosted, Linux, X64, remoteops, ci-isolated]
+    # Default: disposable Dell VM. Repository variable SML_BCD_RUNS_ON (JSON label
+    # list, e.g. ["self-hosted","Linux","ARM64","sml-pr-thor"]) routes to Thor.
+    runs-on: ${{ fromJSON(vars.SML_BCD_RUNS_ON || '["self-hosted","Linux","X64","remoteops","ci-isolated"]') }}
     timeout-minutes: 20
     env:
       CARGO_INCREMENTAL: 0
@@ -92,7 +94,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   bcd14-signature-transfer:
-    runs-on: [self-hosted, Linux, X64, remoteops, ci-isolated]
+    # Default: disposable Dell VM. Repository variable SML_BCD_RUNS_ON (JSON label
+    # list, e.g. ["self-hosted","Linux","ARM64","sml-pr-thor"]) routes to Thor.
+    runs-on: ${{ fromJSON(vars.SML_BCD_RUNS_ON || '["self-hosted","Linux","X64","remoteops","ci-isolated"]') }}
     timeout-minutes: 20
     env:
       CARGO_INCREMENTAL: 0
