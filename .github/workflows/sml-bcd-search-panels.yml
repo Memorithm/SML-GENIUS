@@ -1,4 +1,4 @@
-name: SML-BCD search panels (BCD-2 support search, BCD-10 guided)
+name: SML-BCD search panels (BCD-2 support search, BCD-10 guided, BCD-14 transfer)
 on:
   pull_request:
     branches:
@@ -12,6 +12,10 @@ on:
       - 'crates/sml-core/src/boolean_causal_guided_learning.rs'
       - 'crates/sml-core/src/boolean_causal_joint_learning.rs'
       - 'crates/sml-core/src/boolean_causal_learning.rs'
+      - 'crates/sml-core/examples/boolean_causal_signature_transfer.rs'
+      - 'crates/sml-core/src/boolean_causal_signature.rs'
+      - 'crates/sml-core/src/boolean_causal_packed.rs'
+      - 'crates/sml-core/src/boolean_causal_intervention.rs'
       - '.github/workflows/sml-bcd-search-panels.yml'
   workflow_dispatch:
 permissions:
@@ -81,5 +85,54 @@ jobs:
         with:
           name: bcd-search-panels-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/bcd-search/
+          if-no-files-found: error
+          retention-days: 7
+  bcd14-signature-transfer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CARGO_INCREMENTAL: 0
+      RUSTFLAGS: "-D warnings"
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88
+        with:
+          toolchain: 1.89.0
+      - name: Unit tests
+        run: cargo test --locked --release -p sml-core --lib -- boolean_causal_signature
+      - name: Compile separately from timing
+        run: cargo build --locked --release -p sml-core --example boolean_causal_signature_transfer
+      - name: Run and validate panel (structure only, no performance assertion)
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/bcd14"
+          mkdir -p "$out"
+          { git rev-parse HEAD; rustc --version; uname -smr; lscpu; } > "$out/provenance.txt"
+          /usr/bin/time -v -o "$out/resources.txt" timeout 600s target/release/examples/boolean_causal_signature_transfer > "$out/panel.csv"
+          python3 - "$out" <<'PY' | tee "$out/audit.txt"
+          import csv, sys
+          from pathlib import Path
+          lines = (Path(sys.argv[1]) / "panel.csv").read_text().splitlines()
+          rows = list(csv.DictReader(l for l in lines if not l.startswith("#")))
+          reports = list(csv.DictReader(l[1:] for l in lines if l.startswith("#")))
+          assert len(rows) == 192, len(rows)
+          assert {r["kind"] for r in rows} == {"local", "shuffled", "clustered", "hub"}
+          assert all(int(r["median_scalar_ns"]) > 0 and int(r["median_packed_ns"]) > 0 for r in rows)
+          assert len(reports) == 9, len(reports)
+          for r in reports:
+              n = int(r["n"])
+              assert int(r["packed_recommended"]) + int(r["abstentions"]) == n, r
+              print(",".join(r[k] for k in ("split", "held_out", "n", "eligible", "packed_recommended", "false_admissions", "missed_opportunities", "abstentions")))
+          print("BCD14_SAMPLES", len(rows), "PACKED_MARGIN_PASS", sum(int(r["wins_of_7"]) >= 6 for r in rows))
+          PY
+          cat "$out/resources.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: success()
+        with:
+          name: bcd14-signature-transfer-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/bcd14/
           if-no-files-found: error
           retention-days: 7
