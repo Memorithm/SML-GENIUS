@@ -352,6 +352,128 @@ pub fn composition_transfer(
     })
 }
 
+/// Maximum additive number of R3 macro calls, not CPU instructions or latency.
+pub const R3_CALL_BUDGET_MAX: usize = 6;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MatchedBudgetPanel {
+    pub budget: usize,
+    pub baseline_reachable: usize,
+    pub enriched_reachable: usize,
+    pub baseline_hits: usize,
+    pub enriched_hits: usize,
+    pub redundant_only_reachable: usize,
+    pub branch_only_reachable: usize,
+}
+
+fn r3_call_costs(r6: &str, banks: [&str; 3]) -> Result<Vec<usize>> {
+    let mut costs: Vec<_> = restore(r6)?
+        .iter()
+        .map(|program| match *program {
+            Program::Branch(..) => 1,
+            Program::Repeat(n, _) => usize::from(n),
+            Program::Sequence(..) => 2,
+        })
+        .collect();
+    for (goal, raw) in Goal::ALL.into_iter().zip(banks) {
+        let candidate = candidates()
+            .find(|candidate| raw == bank(goal, *candidate))
+            .ok_or("invalid curriculum bank")?;
+        let cost = match candidate {
+            Candidate::Branch(i, j) => costs[i].max(costs[j]),
+            Candidate::Compose(i, j) => costs[i] + costs[j],
+            Candidate::Repeat(i, n) => costs[i] * usize::from(n),
+        };
+        costs.push(cost);
+    }
+    Ok(costs)
+}
+
+// Exact extensional keys: retaining only the cheapest prefix is sound
+// because subsequent composition depends only on its output table.
+fn cost_layers(tables: &[&Vec<u8>], costs: &[usize]) -> Vec<BTreeSet<Vec<u8>>> {
+    let mut layers = vec![BTreeSet::new(); R3_CALL_BUDGET_MAX + 1];
+    let mut seen = BTreeSet::new();
+    for budget in 1..=R3_CALL_BUDGET_MAX {
+        let mut next = BTreeSet::new();
+        for (&table, &cost) in tables.iter().zip(costs) {
+            if cost == budget {
+                next.insert(table.clone());
+            } else if cost < budget {
+                for prefix in &layers[budget - cost] {
+                    next.insert(compose_tables(prefix, table));
+                }
+            }
+        }
+        next.retain(|table| seen.insert(table.clone()));
+        layers[budget] = next;
+    }
+    layers
+}
+
+/// Compare both memories with unrestricted composition under the same
+/// additive worst-case R3 macro-call budget. Branch overhead and primitive
+/// instruction costs are not measured. The target family is the known R7h
+/// diagnostic, not prospective unseen-family evidence.
+pub fn matched_r3_budget(
+    r2: &str,
+    r3: &str,
+    r6: &str,
+    banks: [&str; 3],
+) -> Result<Vec<MatchedBudgetPanel>> {
+    let tables = verified_tables(r2, r3, r6, banks)?;
+    let costs = r3_call_costs(r6, banks)?;
+    let refs: Vec<_> = tables.iter().collect();
+    let targets = transfer_targets(&tables);
+    let baseline = cost_layers(&refs[..TASKS], &costs[..TASKS]);
+    let enriched = cost_layers(&refs, &costs);
+    let redundant_refs: Vec<_> = refs[..TASKS]
+        .iter()
+        .chain(&refs[TASKS + 1..])
+        .copied()
+        .collect();
+    let redundant_costs: Vec<_> = costs[..TASKS]
+        .iter()
+        .chain(&costs[TASKS + 1..])
+        .copied()
+        .collect();
+    let redundant = cost_layers(&redundant_refs, &redundant_costs);
+    let branch = cost_layers(&refs[..TASKS + 1], &costs[..TASKS + 1]);
+    let mut panels = Vec::new();
+    let mut base_seen = BTreeSet::new();
+    let mut enriched_seen = BTreeSet::new();
+    let mut redundant_seen = BTreeSet::new();
+    let mut branch_seen = BTreeSet::new();
+    for budget in 1..=R3_CALL_BUDGET_MAX {
+        base_seen.extend(baseline[budget].iter());
+        enriched_seen.extend(enriched[budget].iter());
+        redundant_seen.extend(redundant[budget].iter());
+        branch_seen.extend(branch[budget].iter());
+        if !base_seen.is_subset(&enriched_seen) {
+            return Err("matched budget lost baseline".into());
+        }
+        panels.push(MatchedBudgetPanel {
+            budget,
+            baseline_reachable: base_seen.len(),
+            enriched_reachable: enriched_seen.len(),
+            baseline_hits: base_seen
+                .iter()
+                .filter(|table| targets.contains(**table))
+                .count(),
+            enriched_hits: enriched_seen
+                .iter()
+                .filter(|table| targets.contains(**table))
+                .count(),
+            redundant_only_reachable: redundant_seen.len(),
+            branch_only_reachable: branch_seen.len(),
+        });
+        if base_seen != redundant_seen || enriched_seen != branch_seen {
+            return Err("matched-budget ablation differs on the declared curriculum".into());
+        }
+    }
+    Ok(panels)
+}
+
 /// Counts of decisions on distinct functions, not individual input pairs.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct SelectionCounts {
@@ -921,6 +1043,26 @@ mod tests {
                 enriched_hits: 15,
             }
         );
+        assert_eq!(r3_call_costs(&r6, banks).unwrap(), [1, 1, 3, 2, 3, 3, 2]);
+        let matched = matched_r3_budget(&r2, &r3, &r6, banks).unwrap();
+        let expected = [
+            (2, 2, 0),
+            (7, 7, 0),
+            (20, 21, 8),
+            (53, 58, 20),
+            (137, 156, 38),
+            (351, 417, 51),
+        ];
+        assert_eq!(matched.len(), expected.len());
+        for (i, (panel, (baseline, enriched, hits))) in matched.iter().zip(expected).enumerate() {
+            assert_eq!(panel.budget, i + 1);
+            assert_eq!(panel.baseline_reachable, baseline);
+            assert_eq!(panel.enriched_reachable, enriched);
+            assert_eq!(panel.baseline_hits, hits);
+            assert_eq!(panel.enriched_hits, hits);
+            assert_eq!(panel.redundant_only_reachable, baseline);
+            assert_eq!(panel.branch_only_reachable, enriched);
+        }
         let panels = composition_selection(&r2, &r3, &r6, banks).unwrap();
         let tuple = |c: SelectionCounts| [c.exact, c.incorrect, c.ambiguous, c.no_match];
         let expected = [
