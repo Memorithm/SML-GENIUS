@@ -11,6 +11,7 @@ on:
       - '.github/workflows/sml-bcd-temporal-index.yml'
       - '.github/workflows/_sml-bcd-panel.yml'
       - 'scripts/bcd/temporal-index.sh'
+      - 'scripts/bcd/timev.*'
 permissions:
   contents: read
 concurrency:

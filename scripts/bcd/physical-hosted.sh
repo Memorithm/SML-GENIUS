@@ -3,7 +3,7 @@
 # Expects target/release/examples/boolean_causal_physical to be built.
 set -euo pipefail
 out="$1"
-/usr/bin/time -v -o "$out/process-resource.txt" timeout 480s target/release/examples/boolean_causal_physical > "$out/pairs.csv"
+bash scripts/bcd/timev.sh "$out/process-resource.txt" timeout 480s target/release/examples/boolean_causal_physical > "$out/pairs.csv"
 test "$(wc -l < "$out/pairs.csv")" -eq 673
 cat "$out/pairs.csv"
 cat "$out/process-resource.txt"

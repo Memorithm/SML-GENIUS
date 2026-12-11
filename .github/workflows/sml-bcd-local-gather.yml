@@ -11,6 +11,7 @@ on:
       - '.github/workflows/sml-bcd-local-gather.yml'
       - '.github/workflows/_sml-bcd-panel.yml'
       - 'scripts/bcd/local-gather.sh'
+      - 'scripts/bcd/timev.*'
 permissions:
   contents: read
 concurrency:

@@ -11,6 +11,7 @@ on:
       - '.github/workflows/sml-bcd-frozen.yml'
       - '.github/workflows/_sml-bcd-panel.yml'
       - 'scripts/bcd/frozen.sh'
+      - 'scripts/bcd/timev.*'
 permissions:
   contents: read
 concurrency:

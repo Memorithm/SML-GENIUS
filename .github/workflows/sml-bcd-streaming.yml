@@ -12,6 +12,7 @@ on:
       - '.github/workflows/sml-bcd-streaming.yml'
       - '.github/workflows/_sml-bcd-panel.yml'
       - 'scripts/bcd/streaming.sh'
+      - 'scripts/bcd/timev.*'
 permissions:
   contents: read
 concurrency:

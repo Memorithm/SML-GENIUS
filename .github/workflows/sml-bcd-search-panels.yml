@@ -5,6 +5,7 @@ on:
       - main
       - 'research/sml-bcd-*'
     paths:
+      - 'scripts/bcd/timev.*'
       - 'crates/sml-bcd/Cargo.toml'
       - 'crates/sml-bcd/examples/boolean_causal_support_search.rs'
       - 'crates/sml-bcd/examples/boolean_causal_guided_panel.rs'
@@ -116,7 +117,7 @@ jobs:
           out="$RUNNER_TEMP/bcd14"
           mkdir -p "$out"
           { git rev-parse HEAD; rustc --version; uname -smr; lscpu; } > "$out/provenance.txt"
-          /usr/bin/time -v -o "$out/resources.txt" timeout 600s target/release/examples/boolean_causal_signature_transfer > "$out/panel.csv"
+          bash scripts/bcd/timev.sh "$out/resources.txt" timeout 600s target/release/examples/boolean_causal_signature_transfer > "$out/panel.csv"
           python3 - "$out" <<'PY' | tee "$out/audit.txt"
           import csv, sys
           from pathlib import Path

@@ -3,7 +3,7 @@
 # Expects target/release/examples/boolean_causal_four_backends and target/release/examples/boolean_causal_multiregime to be built.
 set -euo pipefail
 out="$1"
-/usr/bin/time -v -o "$out/resources.txt" timeout 480s target/release/examples/boolean_causal_four_backends > "$out/panel.csv"
+bash scripts/bcd/timev.sh "$out/resources.txt" timeout 480s target/release/examples/boolean_causal_four_backends > "$out/panel.csv"
 python3 - "$out/panel.csv" <<'PY'
 import collections, csv, itertools, statistics, sys
 cases = collections.defaultdict(list)

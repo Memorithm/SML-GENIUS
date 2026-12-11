@@ -3,7 +3,7 @@
 # Expects target/release/examples/boolean_causal_selective to be built.
 set -euo pipefail
 out="$1"
-/usr/bin/time -v -o "$out/resources.txt" timeout 480s target/release/examples/boolean_causal_selective > "$out/panel.csv"
+bash scripts/bcd/timev.sh "$out/resources.txt" timeout 480s target/release/examples/boolean_causal_selective > "$out/panel.csv"
 python3 - "$out" <<'PY' | tee "$out/audit.txt"
 import collections, csv, itertools, statistics, sys
 from pathlib import Path

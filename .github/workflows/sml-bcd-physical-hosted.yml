@@ -10,6 +10,7 @@ on:
       - '.github/workflows/sml-bcd-physical-hosted.yml'
       - '.github/workflows/_sml-bcd-panel.yml'
       - 'scripts/bcd/physical-hosted.sh'
+      - 'scripts/bcd/timev.*'
 permissions:
   contents: read
 concurrency:

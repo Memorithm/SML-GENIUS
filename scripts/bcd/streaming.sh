@@ -8,7 +8,7 @@ timeout 480s "$exe" > "$out/panel.csv"
 for repeat in 0 1 2; do
   if ((repeat % 2 == 0)); then arms=(full direct); else arms=(direct full); fi
   for arm in "${arms[@]}"; do
-    /usr/bin/time -v -o "$out/$arm-$repeat.resources.txt" timeout 120s "$exe" "$arm" "$out/$arm-$repeat.bcd"
+    bash scripts/bcd/timev.sh "$out/$arm-$repeat.resources.txt" timeout 120s "$exe" "$arm" "$out/$arm-$repeat.bcd"
   done
   cmp "$out/full-$repeat.bcd" "$out/direct-$repeat.bcd"
   cmp "$out/full-0.bcd" "$out/full-$repeat.bcd"
