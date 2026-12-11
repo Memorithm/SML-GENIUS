@@ -9,6 +9,8 @@ on:
       - 'crates/sml-bcd/examples/boolean_causal_compact.rs'
       - 'crates/sml-bcd/src/boolean_causal_compact.rs'
       - '.github/workflows/sml-bcd-compact.yml'
+      - '.github/workflows/_sml-bcd-panel.yml'
+      - 'scripts/bcd/compact.sh'
 permissions:
   contents: read
 concurrency:
@@ -16,59 +18,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   bcd-compact:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    env:
-      CARGO_INCREMENTAL: 0
-      RUSTFLAGS: "-D warnings"
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-        with:
-          repository: ${{ github.event.pull_request.head.repo.full_name }}
-          ref: ${{ github.event.pull_request.head.sha }}
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88
-        with:
-          toolchain: 1.89.0
-      - name: Compile separately from timing
-        run: cargo build --locked --release -p sml-bcd --example boolean_causal_compact
-      - name: Run and validate codec panel
-        shell: bash
-        run: |
-          set -euo pipefail
-          out="$RUNNER_TEMP/bcd-compact"
-          mkdir -p "$out"
-          { git rev-parse HEAD; rustc --version; uname -smr; lscpu; } > "$out/provenance.txt"
-          /usr/bin/time -v -o "$out/resources.txt" timeout 480s target/release/examples/boolean_causal_compact > "$out/panel.csv"
-          python3 - "$out" <<'PY' | tee "$out/audit.txt"
-          import collections, csv, itertools, statistics, sys
-          from pathlib import Path
-          out=Path(sys.argv[1])
-          cases=collections.defaultdict(list)
-          with (out/"panel.csv").open(newline="") as stream:
-              for row in csv.DictReader(stream):
-                  r={k:int(v) for k,v in row.items()}
-                  cases[tuple(r[k] for k in ("width","horizon","sources","pattern"))].append(r)
-          assert set(cases)==set(itertools.product((32,128,256),(16,128),(1,16),range(4)))
-          print("width,horizon,sources,pattern,raw_bytes,compact_bytes,owned_bytes,retained_bytes,encode_median_ns,decode_median_ns")
-          wins=0
-          for key,rows in sorted(cases.items()):
-              assert len(rows)==7
-              assert {r["repeat"] for r in rows}==set(range(7))
-              sizes={tuple(r[k] for k in ("raw_bytes","compact_bytes","owned_bytes","retained_bytes")) for r in rows}
-              assert len(sizes)==1
-              raw,compact,owned,retained=next(iter(sizes))
-              assert 0<compact<=retained and raw>0 and owned>0
-              assert all(r["encode_ns"]>0 and r["decode_ns"]>0 for r in rows)
-              wins+=compact<raw
-              print(*key,raw,compact,owned,retained,statistics.median(r["encode_ns"] for r in rows),statistics.median(r["decode_ns"] for r in rows),sep=",")
-          print("BCD27_CASES",len(cases),"ROUNDTRIPS",sum(map(len,cases.values())),"SMALLER_PAYLOAD_CASES",wins)
-          PY
-          cat "$out/resources.txt"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: success()
-        with:
-          name: bcd-compact-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/bcd-compact/
-          if-no-files-found: error
-          retention-days: 7
+    uses: ./.github/workflows/_sml-bcd-panel.yml
+    with:
+      name: bcd-compact
+      build: --example boolean_causal_compact
+      script: scripts/bcd/compact.sh

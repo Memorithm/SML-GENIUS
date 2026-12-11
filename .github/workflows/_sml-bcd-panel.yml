@@ -1,0 +1,79 @@
+# Reusable hosted, unprivileged runner for SML-BCD mechanism panels.
+# Callers keep their own triggers and path filters; the panel-specific
+# execution and audit live in scripts/bcd/<name>.sh, which receives the
+# evidence directory as $1 and can be run locally the same way.
+name: SML-BCD panel (reusable)
+on:
+  workflow_call:
+    inputs:
+      name:
+        description: Evidence directory and artifact prefix.
+        required: true
+        type: string
+      build:
+        description: Arguments appended to `cargo build --locked --release -p sml-bcd`.
+        required: true
+        type: string
+      prepare:
+        description: Optional shell commands run before the build (tests, clippy).
+        required: false
+        type: string
+        default: ""
+      script:
+        description: Panel script under scripts/bcd/, called with the evidence directory.
+        required: true
+        type: string
+      timeout-minutes:
+        required: false
+        type: number
+        default: 15
+permissions:
+  contents: read
+jobs:
+  panel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    env:
+      CARGO_INCREMENTAL: 0
+      RUSTFLAGS: "-D warnings"
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88
+        with:
+          toolchain: 1.89.0
+      - name: Prepare
+        if: inputs.prepare != ''
+        shell: bash
+        env:
+          PREPARE: ${{ inputs.prepare }}
+        run: bash -euo pipefail -c "$PREPARE"
+      - name: Compile separately from timing
+        shell: bash
+        env:
+          BUILD: ${{ inputs.build }}
+        run: |
+          read -ra args <<< "$BUILD"
+          cargo build --locked --release -p sml-bcd "${args[@]}"
+      - name: Run and validate panel
+        shell: bash
+        env:
+          NAME: ${{ inputs.name }}
+          SCRIPT: ${{ inputs.script }}
+        run: |
+          set -euo pipefail
+          case "$SCRIPT" in scripts/bcd/*.sh) ;; *) echo "panel script must be under scripts/bcd/" >&2; exit 1 ;; esac
+          out="$RUNNER_TEMP/$NAME"
+          mkdir -p "$out"
+          { git rev-parse HEAD; rustc --version; uname -smr; lscpu; } > "$out/provenance.txt"
+          bash "$SCRIPT" "$out"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: success()
+        with:
+          name: ${{ inputs.name }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/${{ inputs.name }}/
+          if-no-files-found: error
+          retention-days: 7
