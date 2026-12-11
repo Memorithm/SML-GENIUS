@@ -35,4 +35,4 @@ Next: qualify on independently frozen recurrent networks and compare
 bit-sliced and scalar execution, physical allocation and runtime before
 introducing a routing or training integration.
 
-Reproduce: cargo test --locked -p sml-core --lib boolean_causal_pruning
+Reproduce: cargo test --locked -p sml-bcd --lib boolean_causal_pruning

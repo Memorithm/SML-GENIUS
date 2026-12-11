@@ -33,7 +33,7 @@ and equality against the scalar oracle across lane boundaries and
 topologies at thresholds 1, 50 and 100. No live routing change.
 The complete report and original admission limit remain mandatory.
 
-Reproduce: cargo test --locked -p sml-core --lib boolean_causal_sparse_packed
+Reproduce: cargo test --locked -p sml-bcd --lib boolean_causal_sparse_packed
 
 Next: preregister a threshold sweep using fresh topology instances,
 measure selection overhead and elapsed time against fixed engines,

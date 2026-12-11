@@ -11,6 +11,7 @@ members = [
     "crates/sml-publication",
     "crates/sml-tutor",
     "crates/sml-qwl07",
+    "crates/sml-bcd",
 ]
 resolver = "2"
 

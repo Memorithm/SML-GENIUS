@@ -5,17 +5,18 @@ on:
       - main
       - 'research/sml-bcd-*'
     paths:
-      - 'crates/sml-core/examples/boolean_causal_support_search.rs'
-      - 'crates/sml-core/examples/boolean_causal_guided_panel.rs'
-      - 'crates/sml-core/src/boolean_causal_search.rs'
-      - 'crates/sml-core/src/boolean_causal_lag.rs'
-      - 'crates/sml-core/src/boolean_causal_guided_learning.rs'
-      - 'crates/sml-core/src/boolean_causal_joint_learning.rs'
-      - 'crates/sml-core/src/boolean_causal_learning.rs'
-      - 'crates/sml-core/examples/boolean_causal_signature_transfer.rs'
-      - 'crates/sml-core/src/boolean_causal_signature.rs'
-      - 'crates/sml-core/src/boolean_causal_packed.rs'
-      - 'crates/sml-core/src/boolean_causal_intervention.rs'
+      - 'crates/sml-bcd/Cargo.toml'
+      - 'crates/sml-bcd/examples/boolean_causal_support_search.rs'
+      - 'crates/sml-bcd/examples/boolean_causal_guided_panel.rs'
+      - 'crates/sml-bcd/src/boolean_causal_search.rs'
+      - 'crates/sml-bcd/src/boolean_causal_lag.rs'
+      - 'crates/sml-bcd/src/boolean_causal_guided_learning.rs'
+      - 'crates/sml-bcd/src/boolean_causal_joint_learning.rs'
+      - 'crates/sml-bcd/src/boolean_causal_learning.rs'
+      - 'crates/sml-bcd/examples/boolean_causal_signature_transfer.rs'
+      - 'crates/sml-bcd/src/boolean_causal_signature.rs'
+      - 'crates/sml-bcd/src/boolean_causal_packed.rs'
+      - 'crates/sml-bcd/src/boolean_causal_intervention.rs'
       - '.github/workflows/sml-bcd-search-panels.yml'
   workflow_dispatch:
 permissions:
@@ -38,9 +39,9 @@ jobs:
         with:
           toolchain: 1.89.0
       - name: Unit tests of the searched modules
-        run: cargo test --locked --release -p sml-core --lib -- boolean_causal_search boolean_causal_guided_learning boolean_causal_joint_learning
+        run: cargo test --locked --release -p sml-bcd --lib -- boolean_causal_search boolean_causal_guided_learning boolean_causal_joint_learning
       - name: Build panels
-        run: cargo build --locked --release -p sml-core --example boolean_causal_support_search --example boolean_causal_guided_panel
+        run: cargo build --locked --release -p sml-bcd --example boolean_causal_support_search --example boolean_causal_guided_panel
       - name: Run and validate panels
         shell: bash
         run: |
@@ -101,9 +102,9 @@ jobs:
         with:
           toolchain: 1.89.0
       - name: Unit tests
-        run: cargo test --locked --release -p sml-core --lib -- boolean_causal_signature
+        run: cargo test --locked --release -p sml-bcd --lib -- boolean_causal_signature
       - name: Compile separately from timing
-        run: cargo build --locked --release -p sml-core --example boolean_causal_signature_transfer
+        run: cargo build --locked --release -p sml-bcd --example boolean_causal_signature_transfer
       - name: Run and validate panel (structure only, no performance assertion)
         shell: bash
         run: |

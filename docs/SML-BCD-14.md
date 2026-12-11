@@ -38,11 +38,11 @@ and measure coverage and failure rate. The BCD-12 ring panel alone is
 not sufficient for this purpose. No automatic transfer or live dispatch
 change before physical qualification.
 
-Reproduce: cargo test --locked -p sml-core --lib boolean_causal_signature
+Reproduce: cargo test --locked -p sml-bcd --lib boolean_causal_signature
 
 ## Frozen transfer panel (2026-12-11)
 
-`cargo run --release -p sml-core --example boolean_causal_signature_transfer`
+`cargo run --release -p sml-bcd --example boolean_causal_signature_transfer`
 fixes families and splits in source before any timing: four topology kinds
 (local ring, seeded shuffled, clustered blocks of 8, four seeded hubs) x four
 seeded instances = 16 families; grid width {64, 256} x horizon {16, 64} x

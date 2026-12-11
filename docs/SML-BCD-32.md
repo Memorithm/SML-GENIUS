@@ -47,8 +47,8 @@ aggregation of the original report on every trial. No speed threshold.
 The workload is controlled synthetic report data, not SML inference.
 
 Run:
-    cargo test --locked -p sml-core --lib boolean_causal_compact
-    cargo run --locked --release -p sml-core --example boolean_causal_temporal_index
+    cargo test --locked -p sml-bcd --lib boolean_causal_compact
+    cargo run --locked --release -p sml-bcd --example boolean_causal_temporal_index
 
 No production default or physical target-host change. Associative
 coordinate-to-source lookup remains a separate next phase. Any SBG/MOR

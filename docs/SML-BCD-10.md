@@ -36,9 +36,9 @@ This complements, never substitutes for, the required fmt/rust gates on
 protected main. No self-hosted runner or secrets. Keep the workflow
 unprivileged and do not claim a green check before execution completes.
 
-Reproduce: cargo test --locked -p sml-core --lib boolean_causal_guided_learning
+Reproduce: cargo test --locked -p sml-bcd --lib boolean_causal_guided_learning
 
-Mechanism panel: `cargo run --release -p sml-core --example
+Mechanism panel: `cargo run --release -p sml-bcd --example
 boolean_causal_guided_panel` compares three arms at identical pool (2, 3)
 and trial cap, eight seeds, on parity, masked feedback, toggle and a
 two-step delayed copy, with a two-bit fixture (12 coefficients): the BCD-9

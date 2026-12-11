@@ -26,7 +26,7 @@ provenance, process RSS and full CSV; target-host measurements must
 use RemoteOps after main admission. RSS is combined-process only.
 
 Run:
-    cargo build --locked --release -p sml-core --example boolean_causal_four_backends
+    cargo build --locked --release -p sml-bcd --example boolean_causal_four_backends
     /usr/bin/time -v target/release/examples/boolean_causal_four_backends > bcd17.csv
 
 The workflow checks complete case coverage, repeat/backend/position

@@ -34,8 +34,8 @@ counter identities and complete coverage. Use the same frozen
 family-held-out 10% margin and fallback separately for both arms.
 
 Reproduce:
-    cargo test --locked -p sml-core --lib boolean_causal_sparse_packed
-    cargo run --locked --release -p sml-core --example boolean_causal_thresholds -- --unique-comparison
+    cargo test --locked -p sml-bcd --lib boolean_causal_sparse_packed
+    cargo run --locked --release -p sml-bcd --example boolean_causal_thresholds -- --unique-comparison
 
 This remains hosted synthetic qualification. No default activated,
 no production change, no target-host dispatch. If no threshold

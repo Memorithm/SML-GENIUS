@@ -5,8 +5,9 @@ on:
       - main
       - 'research/sml-bcd-*'
     paths:
-      - 'crates/sml-core/examples/boolean_causal_selective.rs'
-      - 'crates/sml-core/src/boolean_causal_compact.rs'
+      - 'crates/sml-bcd/Cargo.toml'
+      - 'crates/sml-bcd/examples/boolean_causal_selective.rs'
+      - 'crates/sml-bcd/src/boolean_causal_compact.rs'
       - '.github/workflows/sml-bcd-selective.yml'
 permissions:
   contents: read
@@ -30,7 +31,7 @@ jobs:
         with:
           toolchain: 1.89.0
       - name: Compile separately from timing
-        run: cargo build --locked --release -p sml-core --example boolean_causal_selective
+        run: cargo build --locked --release -p sml-bcd --example boolean_causal_selective
       - name: Run and validate codec panel
         shell: bash
         run: |

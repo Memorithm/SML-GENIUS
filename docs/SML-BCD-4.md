@@ -51,4 +51,4 @@ inputs using complete local truth tables before any SBG/MOR or runtime
 integration. Compare full native trajectories, traffic and work; do not
 infer globally safe pruning from a finite intervention panel.
 
-Reproduce: cargo test --locked -p sml-core --lib boolean_causal_topology
+Reproduce: cargo test --locked -p sml-bcd --lib boolean_causal_topology

@@ -33,7 +33,7 @@ packed and scalar sparse engines, including widths 1, 8, 63, 64, 65,
 128 and 256, three wiring families, mixed inputs, XOR cancellation,
 and budget refusal. These are assertions pending execution.
 
-Reproduce: cargo test --locked -p sml-core --lib boolean_causal_sparse_packed
+Reproduce: cargo test --locked -p sml-bcd --lib boolean_causal_sparse_packed
 
 Next: run a four-backend paired physical benchmark with explicit sparse
 and dense families, different fan-in and horizons, matched full report

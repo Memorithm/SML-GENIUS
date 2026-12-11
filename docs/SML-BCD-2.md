@@ -34,9 +34,9 @@ including ambiguous observational fits and sparse high-dimensional parity.
 Then perform interventions on cloned recurrent states in BCD-3.
 No claim of general causal identification or scalability to SML-25B.
 
-Reproduce: cargo test --locked -p sml-core --lib boolean_causal_search
+Reproduce: cargo test --locked -p sml-bcd --lib boolean_causal_search
 
-Mechanism panel (no timing): `cargo run --release -p sml-core --example
+Mechanism panel (no timing): `cargo run --release -p sml-bcd --example
 boolean_causal_support_search` prints one CSV row per (seed, task) over
 four seeds: lagged XOR with distractors, triple parity, a pure-noise null
 and a deliberately short budget. Discovery and confirmation use disjoint

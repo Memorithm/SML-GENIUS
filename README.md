@@ -130,6 +130,7 @@ The raw packed weights would therefore require exactly **3,906,250,000 bytes** b
 - **sml-publication**: optional external weight admission, signed production publication and trusted promotion review; the model/runtime does not depend on it.
 - **sml-tutor**: SML-TUTOR continual-learning engine (lesson registry, dependency graph, parallel scheduler, transactional knowledge store, journal/archive) and the `sml-tutord` supervisor. See `docs/SML-TUTOR-ENGINE-P1.md` and `docs/SML-TUTORD-SUPERVISOR.md`.
 - **sml-qwl07**: QWL-07 research adapters placing SML associative memories and Boolean mechanisms next to an external LLM (Qwen4) as bounded, reversible companions; software-only, no model weights. See `docs/QWL-07A-ASSOCIATIVE-MEMORY.md`, `docs/QWL-07B-BOOLEAN-HYBRID.md` and `docs/QWL-07.3L-PACKED-RETRIEVAL.md`.
+- **sml-bcd**: SML-BCD Boolean causal discovery research family (discovery, intervention, joint/guided learning, packed and compact dispatch, signature transfer) over `sml-core` local ANF networks; offline research, not part of the model runtime. See `docs/SML-BCD-*.md`.
 - **sml-native-kernels**: the only crate allowed to use `unsafe`: isolated CPU assembly, opt-in CUDA driver adapter and vendor-neutral `wgpu` kernels.
 - **sml-elastic-bench**: EL-NG1 qualification of the ElasticXxx representation-transition control plane; not part of the model runtime.
 - **docs/SML-0-SPEC.md**: executable SML-0 architecture boundary.

@@ -41,8 +41,8 @@ Verify 2048-byte offset tables and complete source payload coverage.
 No speed threshold in CI. Combined process RSS is not per-arm memory.
 
 Run:
-    cargo test --locked -p sml-core --lib boolean_causal_compact
-    cargo run --locked --release -p sml-core --example boolean_causal_indexed
+    cargo test --locked -p sml-bcd --lib boolean_causal_compact
+    cargo run --locked --release -p sml-bcd --example boolean_causal_indexed
 
 No production default or physical target-host change. Future work
 should use the observed cold/warm crossover before adding finer
