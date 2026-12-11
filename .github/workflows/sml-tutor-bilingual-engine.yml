@@ -22,11 +22,13 @@ permissions:
   contents: read
 jobs:
   integration:
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, Linux, X64, remoteops, ci-isolated]
     timeout-minutes: 20
     env:
       RUSTFLAGS: "-D warnings"
       CARGO_INCREMENTAL: 0
+      CARGO_BUILD_JOBS: 1
+      RUST_TEST_THREADS: 1
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
