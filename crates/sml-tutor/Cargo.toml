@@ -30,3 +30,7 @@ test = true
 [[example]]
 name = "sml_tutor_r7_store"
 test = true
+
+[[example]]
+name = "sml_tutor_r7g_replay"
+test = true
