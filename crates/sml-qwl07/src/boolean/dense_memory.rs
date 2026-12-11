@@ -73,6 +73,9 @@ pub struct DenseMemory<const N: usize> {
 /// Default experimental capacity, not an architectural ceiling.
 pub type LearnedMemory = DenseMemory<DEFAULT_INTERACTIONS>;
 
+/// Offline diagnostic bounds; not an inference policy.
+pub mod oracle;
+
 #[derive(Debug, Clone)]
 pub struct Prediction {
     pub selected: Arm,
