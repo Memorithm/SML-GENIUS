@@ -107,7 +107,9 @@ fn replay(root: &Path) -> Result<TransferReport> {
 
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
-    let root = args.next().ok_or("usage: sml_tutor_r7g_replay EXTRACTED_ARCHIVE")?;
+    let root = args
+        .next()
+        .ok_or("usage: sml_tutor_r7g_replay EXTRACTED_ARCHIVE")?;
     if args.next().is_some() {
         return Err("unexpected arguments".into());
     }
