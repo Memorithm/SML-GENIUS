@@ -14,5 +14,6 @@ pub mod bench;
 pub mod delta;
 pub mod exact;
 pub mod hierarchy;
+pub mod layer11_capture;
 pub mod reference;
 pub mod sbg_index;
