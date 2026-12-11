@@ -3,6 +3,8 @@ use super::{
     brier, output, teacher, validate, Arm, DenseMemory, Episode, MemoryError, MAX_EPISODES, WIDTH,
 };
 
+pub mod mixture;
+
 const ARMS: [Arm; 4] = [Arm::Off, Arm::Sign, Arm::Sbg, Arm::AnfSbg];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
