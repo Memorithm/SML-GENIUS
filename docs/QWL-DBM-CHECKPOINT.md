@@ -28,7 +28,7 @@ mastery certificate. This format is specifically versioned for the
 current catalogue and selector; changes in semantics require explicit
 compatibility qualification or a new format.
 
-For N=2048 the maximum length from these fields is 27353 bytes:
+For N=2048 the maximum length from these fields is 27329 bytes:
 16 header + 136 binding + 1 alpha + 24576 thresholds/bands + 2048
 family IDs + 4+256 fitted IDs + 4+288 calibration. This bounds
 persistent experimental parameters, not live inference memory.
