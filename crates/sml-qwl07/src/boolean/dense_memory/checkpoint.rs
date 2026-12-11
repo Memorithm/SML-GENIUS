@@ -7,7 +7,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use sml_core::elastic_ngram_paged_sha::sha256;
 
-use super::{candidate, DenseMemory, MAX_EPISODES, MAX_INTERACTIONS, MAX_TOKENS, ROUTE_BITS, WIDTH};
+use super::{
+    candidate, DenseMemory, MAX_EPISODES, MAX_INTERACTIONS, MAX_TOKENS, ROUTE_BITS, WIDTH,
+};
 use crate::boolean::selector::MechanismSelector;
 
 const MAGIC: &[u8; 8] = b"QWLDBP01";
@@ -62,7 +64,9 @@ pub enum CheckpointError {
 }
 
 fn take<'a>(input: &mut &'a [u8], n: usize) -> Result<&'a [u8], CheckpointError> {
-    let (a, b) = input.split_at_checked(n).ok_or(CheckpointError::Truncated)?;
+    let (a, b) = input
+        .split_at_checked(n)
+        .ok_or(CheckpointError::Truncated)?;
     *input = b;
     Ok(a)
 }
@@ -231,7 +235,9 @@ impl<const N: usize> DenseMemory<N> {
         for _ in 0..count {
             let bucket = u16::from_le_bytes(array(&mut input)?);
             if usize::from(bucket) >= MAX_BUCKETS
-                || table.last_key_value().is_some_and(|(&last, _)| last >= bucket)
+                || table
+                    .last_key_value()
+                    .is_some_and(|(&last, _)| last >= bucket)
             {
                 return Err(CheckpointError::Calibration);
             }
