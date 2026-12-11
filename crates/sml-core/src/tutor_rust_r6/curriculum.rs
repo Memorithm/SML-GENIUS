@@ -392,7 +392,7 @@ fn r3_call_costs(r6: &str, banks: [&str; 3]) -> Result<Vec<usize>> {
 // Exact extensional keys: retaining only the cheapest prefix is sound
 // because subsequent composition depends only on its output table.
 fn cost_layers(tables: &[&Vec<u8>], costs: &[usize]) -> Vec<BTreeSet<Vec<u8>>> {
-    let mut layers = vec![BTreeSet::new(); R3_CALL_BUDGET_MAX + 1];
+    let mut layers = vec![BTreeSet::<Vec<u8>>::new(); R3_CALL_BUDGET_MAX + 1];
     let mut seen = BTreeSet::new();
     for budget in 1..=R3_CALL_BUDGET_MAX {
         let mut next = BTreeSet::new();
@@ -440,10 +440,10 @@ pub fn matched_r3_budget(
     let redundant = cost_layers(&redundant_refs, &redundant_costs);
     let branch = cost_layers(&refs[..TASKS + 1], &costs[..TASKS + 1]);
     let mut panels = Vec::new();
-    let mut base_seen = BTreeSet::new();
-    let mut enriched_seen = BTreeSet::new();
-    let mut redundant_seen = BTreeSet::new();
-    let mut branch_seen = BTreeSet::new();
+    let mut base_seen = BTreeSet::<&Vec<u8>>::new();
+    let mut enriched_seen = BTreeSet::<&Vec<u8>>::new();
+    let mut redundant_seen = BTreeSet::<&Vec<u8>>::new();
+    let mut branch_seen = BTreeSet::<&Vec<u8>>::new();
     for budget in 1..=R3_CALL_BUDGET_MAX {
         base_seen.extend(baseline[budget].iter());
         enriched_seen.extend(enriched[budget].iter());
@@ -458,11 +458,11 @@ pub fn matched_r3_budget(
             enriched_reachable: enriched_seen.len(),
             baseline_hits: base_seen
                 .iter()
-                .filter(|table| targets.contains(**table))
+                .filter(|table| targets.contains(table.as_slice()))
                 .count(),
             enriched_hits: enriched_seen
                 .iter()
-                .filter(|table| targets.contains(**table))
+                .filter(|table| targets.contains(table.as_slice()))
                 .count(),
             redundant_only_reachable: redundant_seen.len(),
             branch_only_reachable: branch_seen.len(),
