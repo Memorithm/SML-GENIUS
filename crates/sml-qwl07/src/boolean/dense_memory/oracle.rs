@@ -1,5 +1,7 @@
 //! Offline per-query residual oracle. Never use teacher-informed choices in inference.
-use super::{brier, output, teacher, validate, Arm, DenseMemory, Episode, MemoryError, MAX_EPISODES, WIDTH};
+use super::{
+    brier, output, teacher, validate, Arm, DenseMemory, Episode, MemoryError, MAX_EPISODES, WIDTH,
+};
 
 const ARMS: [Arm; 4] = [Arm::Off, Arm::Sign, Arm::Sbg, Arm::AnfSbg];
 
@@ -56,9 +58,7 @@ fn page(arm: Arm) -> Result<usize, MemoryError> {
 fn best_route(losses: &[Loss; 4], baseline: usize, constrained: bool) -> usize {
     let mut best = baseline;
     for (i, loss) in losses.iter().enumerate() {
-        if (!constrained || loss.brier <= losses[baseline].brier)
-            && loss.mse < losses[best].mse
-        {
+        if (!constrained || loss.brier <= losses[baseline].brier) && loss.mse < losses[best].mse {
             best = i;
         }
     }
@@ -127,7 +127,9 @@ impl<const N: usize> DenseMemory<N> {
                 r.mor_routes[base] += 1;
                 r.mse_routes[best] += 1;
                 r.constrained_routes[safe] += 1;
-                r.strictly_improved_queries += usize::from(losses[best].mse < measured.mse);
+                if losses[best].mse < measured.mse {
+                    r.strictly_improved_queries += 1;
+                }
             }
         }
         r.fixed = r.fixed.map(|x| x.mean(r.queries));
@@ -158,10 +160,22 @@ mod tests {
     #[test]
     fn exact_choice_and_brier_constraint() {
         let losses = [
-            Loss { brier: 0.1, mse: 0.5 },
-            Loss { brier: 0.4, mse: 0.1 },
-            Loss { brier: 0.1, mse: 0.2 },
-            Loss { brier: 0.2, mse: 0.3 },
+            Loss {
+                brier: 0.1,
+                mse: 0.5,
+            },
+            Loss {
+                brier: 0.4,
+                mse: 0.1,
+            },
+            Loss {
+                brier: 0.1,
+                mse: 0.2,
+            },
+            Loss {
+                brier: 0.2,
+                mse: 0.3,
+            },
         ];
         assert_eq!(best_route(&losses, 3, false), 1);
         assert_eq!(best_route(&losses, 3, true), 2);
@@ -191,12 +205,27 @@ mod tests {
         assert!(r.constrained_oracle.brier <= r.mor.brier);
         assert_eq!(r.mse_routes.iter().sum::<usize>(), r.queries);
         assert_eq!(r.constrained_routes.iter().sum::<usize>(), r.queries);
-        assert!(matches!(model.residual_oracle(&train), Err(MemoryError::DuplicateEpisode)));
-        assert!(matches!(model.residual_oracle(&cal), Err(MemoryError::DuplicateEpisode)));
-        assert!(matches!(model.residual_oracle(&[episode(3), episode(3)]), Err(MemoryError::DuplicateEpisode)));
-        assert!(matches!(model.residual_oracle(&[]), Err(MemoryError::Geometry)));
+        assert!(matches!(
+            model.residual_oracle(&train),
+            Err(MemoryError::DuplicateEpisode)
+        ));
+        assert!(matches!(
+            model.residual_oracle(&cal),
+            Err(MemoryError::DuplicateEpisode)
+        ));
+        assert!(matches!(
+            model.residual_oracle(&[episode(3), episode(3)]),
+            Err(MemoryError::DuplicateEpisode)
+        ));
+        assert!(matches!(
+            model.residual_oracle(&[]),
+            Err(MemoryError::Geometry)
+        ));
         let mut invalid = episode(5);
         invalid.rows[0][0] = f32::NAN;
-        assert!(matches!(model.residual_oracle(&[invalid]), Err(MemoryError::NonFinite)));
+        assert!(matches!(
+            model.residual_oracle(&[invalid]),
+            Err(MemoryError::NonFinite)
+        ));
     }
 }
