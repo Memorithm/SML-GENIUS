@@ -39,16 +39,24 @@ unprivileged and do not claim a green check before execution completes.
 Reproduce: cargo test --locked -p sml-core --lib boolean_causal_guided_learning
 
 Mechanism panel: `cargo run --release -p sml-core --example
-boolean_causal_guided_panel` compares the BCD-9 fixed prefix with BCD-10
-guided search at identical pool (2, 3) and trial cap, eight seeds, on
-parity, masked feedback, toggle and a two-step delayed copy, with a
-two-bit fixture (12 coefficients). TEST is read only after selection;
-total work includes ranking. First local run (2026-12-10, unattested):
-guided differs only on parity at pool 2 (8/8 accepted vs 1/8, TEST errors
-1305 vs 1572 summed over 8 x 64 episodes), identical elsewhere, including
-the delayed task where neither arm helps; ranking adds 4608 gate
-evaluations per trial (about 11 to 17 percent). The shuffled-order arm is
-not in this panel because `learn_ordered_once` is crate-private.
+boolean_causal_guided_panel` compares three arms at identical pool (2, 3)
+and trial cap, eight seeds, on parity, masked feedback, toggle and a
+two-step delayed copy, with a two-bit fixture (12 coefficients): the BCD-9
+fixed canonical prefix, a seeded shuffled pool (through the public
+`learn_ordered_once`) and BCD-10 guided search. TEST is read only after
+selection; total work includes ranking.
+
+First local run (2026-12-11, unattested), sums over 8 seeds x 64 TEST
+episodes. The canonical prefix happens to start with the useful hold-gate
+coefficients of this fixture, so it is a favourable baseline, not a
+neutral one; the shuffled pool is the fair control.
+- Guided vs shuffled: guided is never accepted less often and has fewer
+  TEST errors on 7 of 8 (task, pool) cells; the exception is parity at
+  pool 2 (guided 1305, shuffled 1037).
+- Guided vs fixed prefix: identical except parity at pool 2 (8/8 accepted
+  vs 1/8, TEST errors 1305 vs 1572).
+- The delayed task is solved by no arm.
+- Ranking adds 4608 gate evaluations per trial (about 11 to 17 percent).
 
 Next: compare fixed, shuffled and guided pools on delayed effects,
 multi-coefficient plateaus and independent larger networks, matching

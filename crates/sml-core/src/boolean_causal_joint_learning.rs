@@ -48,8 +48,11 @@ pub fn learn_joint_once(
     learn_ordered_once(state, train, dev, limits, None)
 }
 
-/// Internal ordered pool, independently validated before any evaluation.
-pub(super) fn learn_ordered_once(
+/// Caller-ordered pool, independently validated before any evaluation:
+/// exactly `min(pool, learned_bits)` distinct in-range mutations, otherwise
+/// `LearningError::Shape` without mutation. Used by BCD-10 guided ranking and
+/// by seeded shuffled-order controls.
+pub fn learn_ordered_once(
     state: &mut PlasticityState,
     train: &[Lesson<'_>],
     dev: &[Lesson<'_>],
@@ -264,5 +267,50 @@ mod tests {
         let result = learn_joint_once(&mut state, &train, &dev, limits()).unwrap();
         assert_eq!(result.decision, Decision::DevNotImproved);
         assert_eq!(state, before);
+    }
+
+    #[test]
+    fn public_ordered_pool_matches_canonical_and_rejects_bad_pools() {
+        let train = [Lesson {
+            initial: &[false],
+            inputs: &[false, true, true, false],
+            targets: &[false, true, true, false],
+        }];
+        let dev = [Lesson {
+            initial: &[false],
+            inputs: &[true, false, false, true],
+            targets: &[true, false, false, true],
+        }];
+        let canonical: Vec<_> = (0..4)
+            .map(|monomial| Mutation { gate: 0, monomial })
+            .chain((0..2).map(|monomial| Mutation { gate: 1, monomial }))
+            .collect();
+        let mut implicit = initial();
+        let mut explicit = initial();
+        let a = learn_joint_once(&mut implicit, &train, &dev, limits()).unwrap();
+        let b =
+            learn_ordered_once(&mut explicit, &train, &dev, limits(), Some(&canonical)).unwrap();
+        assert_eq!(a, b);
+        assert_eq!(implicit, explicit);
+
+        let mut state = initial();
+        let before = state.clone();
+        let mut duplicate = canonical.clone();
+        duplicate[5] = duplicate[0];
+        let out_of_range = {
+            let mut v = canonical.clone();
+            v[5] = Mutation {
+                gate: 1,
+                monomial: 2,
+            };
+            v
+        };
+        for bad in [&canonical[..5], &duplicate[..], &out_of_range[..]] {
+            assert_eq!(
+                learn_ordered_once(&mut state, &train, &dev, limits(), Some(bad)),
+                Err(LearningError::Shape)
+            );
+            assert_eq!(state, before);
+        }
     }
 }

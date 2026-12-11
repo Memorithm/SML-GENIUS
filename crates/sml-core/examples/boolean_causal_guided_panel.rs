@@ -1,13 +1,15 @@
-//! Fixed synthetic SML-BCD/10 panel: fixed-prefix joint search (BCD-9)
-//! versus intervention-ranked guided search (BCD-10) at the same pool and
-//! trial cap. Identical TRAIN/DEV/TEST episodes per (seed, task); TEST is
+//! Fixed synthetic SML-BCD/10 panel: fixed-prefix joint search (BCD-9),
+//! a seeded shuffled-order pool and intervention-ranked guided search
+//! (BCD-10) at the same pool and trial cap. Identical TRAIN/DEV/TEST episodes per (seed, task); TEST is
 //! read only after selection. Work counts include ranking for the guided arm.
 //! Mechanism panel only: no wall-clock timing, no superiority claim. The
 //! delayed task is included on purpose: a one-step ranking can miss it.
 use sml_core::anf_local::{LocalAnfGate, LocalAnfNetwork};
 use sml_core::boolean_causal_guided_learning::learn_guided_once;
-use sml_core::boolean_causal_joint_learning::{learn_joint_once, JointLimits, JointReport};
-use sml_core::boolean_causal_learning::{Decision, Lesson, MAX_GATE_EVALUATIONS};
+use sml_core::boolean_causal_joint_learning::{
+    learn_joint_once, learn_ordered_once, JointLimits, JointReport,
+};
+use sml_core::boolean_causal_learning::{Decision, Lesson, Mutation, MAX_GATE_EVALUATIONS};
 use sml_core::boolean_causal_plasticity::PlasticityState;
 
 const SEEDS: [u64; 8] = [1, 7, 19, 41, 73, 101, 149, 211];
@@ -100,6 +102,27 @@ fn initial_network() -> LocalAnfNetwork {
     LocalAnfNetwork::new(2, vec![hold, last], readout).expect("fixed fixture network")
 }
 
+/// Every coefficient in canonical order, permuted by a seeded Fisher-Yates
+/// shuffle independent of TRAIN/DEV/TEST content, truncated to the pool.
+fn shuffled_pool(network: &LocalAnfNetwork, pool: usize, seed: u64) -> Vec<Mutation> {
+    let mut all: Vec<_> = network
+        .gates()
+        .iter()
+        .chain(core::iter::once(network.readout()))
+        .enumerate()
+        .flat_map(|(gate, native)| {
+            (0..native.monomial_count()).map(move |monomial| Mutation { gate, monomial })
+        })
+        .collect();
+    let mut state = seed ^ 0x5bd1_e995_0000_0b10;
+    for i in (1..all.len()).rev() {
+        let j = (rng(&mut state) % (i as u64 + 1)) as usize;
+        all.swap(i, j);
+    }
+    all.truncate(pool);
+    all
+}
+
 fn test_errors(network: &LocalAnfNetwork, panel: &[Episode]) -> usize {
     let mut errors = 0;
     for episode in panel {
@@ -166,6 +189,19 @@ fn main() {
                     &report,
                     0,
                     test_errors(fixed.serving(), test),
+                );
+                let mut shuffled = initial.clone();
+                let order = shuffled_pool(shuffled.training(), pool, seed);
+                let report = learn_ordered_once(&mut shuffled, &train, &dev, limits, Some(&order))
+                    .expect("fixed shuffled-order panel");
+                row(
+                    seed,
+                    task,
+                    pool,
+                    "shuffled",
+                    &report,
+                    0,
+                    test_errors(shuffled.serving(), test),
                 );
                 let mut guided = initial;
                 let report = learn_guided_once(&mut guided, &train, &dev, limits, EXPLORATION)

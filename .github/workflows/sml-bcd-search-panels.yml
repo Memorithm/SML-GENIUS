@@ -64,7 +64,7 @@ jobs:
                   raise AssertionError(t)
           print("BCD2_ROWS", len(bcd2), "ALL_EXPECTATIONS_MET")
           bcd10 = list(csv.DictReader((out / "bcd10.csv").open(newline="")))
-          assert len(bcd10) == 128, len(bcd10)
+          assert len(bcd10) == 192, len(bcd10)
           agg = collections.defaultdict(lambda: [0, 0, 0, 0])
           for r in bcd10:
               a = agg[(r["task"], r["pool"], r["arm"])]
