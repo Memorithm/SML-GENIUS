@@ -26,10 +26,12 @@ concurrency:
   cancel-in-progress: true
 jobs:
   bcd-search-panels:
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, Linux, X64, remoteops, ci-isolated]
     timeout-minutes: 20
     env:
       CARGO_INCREMENTAL: 0
+      CARGO_BUILD_JOBS: 1
+      RUST_TEST_THREADS: 1
       RUSTFLAGS: "-D warnings"
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
@@ -89,10 +91,12 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   bcd14-signature-transfer:
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, Linux, X64, remoteops, ci-isolated]
     timeout-minutes: 20
     env:
       CARGO_INCREMENTAL: 0
+      CARGO_BUILD_JOBS: 1
+      RUST_TEST_THREADS: 1
       RUSTFLAGS: "-D warnings"
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5

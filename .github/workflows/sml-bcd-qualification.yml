@@ -35,10 +35,12 @@ concurrency:
 
 jobs:
   bcd-focused:
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, Linux, X64, remoteops, ci-isolated]
     timeout-minutes: 15
     env:
       CARGO_INCREMENTAL: 0
+      CARGO_BUILD_JOBS: 1
+      RUST_TEST_THREADS: 1
       RUSTFLAGS: "-D warnings"
     steps:
       - name: Checkout exact PR head without persistent credentials
