@@ -4,8 +4,13 @@
 //! This is an illustrative deterministic SBG/MOR experiment with synthetic
 //! signatures, not a workload benchmark or measured KV/DRAM traffic. MOR
 //! executes on EVERY cycle, including a stable R field with zero dirty words.
+//!
+//! A shadow `async_sparse::causal_bridge::SbgCausalEventBridge` receives the
+//! same R point writes. Its agenda must reproduce exactly the rising/falling
+//! edges seen by the native trace; it never replaces or skips MOR work.
 
 use sml_core::{
+    async_sparse::{causal_bridge::SbgCausalEventBridge, SparseEventKind, SparseEventTarget},
     mor::{MixtureOfRouters, MorPolicy, PreviousRoute, RouterId},
     mor_registry::{MorRegistryPolicy, MorRouterRegistry, RouterSpecialization},
     semantic::{
@@ -79,6 +84,9 @@ fn execute() -> Result<(), Box<dyn std::error::Error>> {
     })?;
     let baseline = SemanticState::<BITS>::zeroed()?;
     let mut trace = SbgRaeNativeTrace::new(&baseline, 0, 2)?;
+    let mut shadow = SbgCausalEventBridge::<BITS>::new(zero.clone(), 0, 64, 1)
+        .map_err(|e| format!("shadow agenda: {e:?}"))?;
+    let mut shadow_events = 0_usize;
     let mut journal = SbgRoutingDirtyJournal::new(zero, 0);
     let mut reconstructed = vec![0_u64; BITS.div_ceil(64)];
     let mut total_visited_dirty_words = 0_usize;
@@ -91,6 +99,7 @@ fn execute() -> Result<(), Box<dyn std::error::Error>> {
         // One point mutation in a 64-word native R field. No need to
         // compare the other 63 packed words to create the dirty notice.
         journal.set(0, high)?;
+        shadow.set(0, high)?;
         let mut notices = Vec::<SbgDirtyRoutingWord>::new();
         let evidence = journal.flush(tick, |dirty| {
             for word in dirty {
@@ -126,6 +135,30 @@ fn execute() -> Result<(), Box<dyn std::error::Error>> {
         )?;
         actual_mor_routes += 1;
 
+        // Shadow causal agenda: same R writes, exact edges, MOR still ran.
+        let shadow_flush = shadow
+            .flush(tick)
+            .map_err(|e| format!("shadow flush: {e:?}"))?;
+        assert_eq!(shadow.routing(), journal.routing());
+        assert_eq!(shadow_flush.journal.dirty_words, evidence.dirty_words);
+        assert_eq!(
+            shadow_flush.ingress.rising as u64,
+            frame.rising_routing_bits
+        );
+        assert_eq!(
+            shadow_flush.ingress.falling as u64,
+            frame.falling_routing_bits
+        );
+        while let Some(event) = shadow
+            .poll_next(|_| Ok::<(), std::convert::Infallible>(()))
+            .map_err(|e| format!("shadow poll: {e:?}"))?
+        {
+            assert_eq!(event.target, SparseEventTarget::Feature(0));
+            let rising = matches!(event.kind, SparseEventKind::Rising);
+            assert_eq!(rising, high);
+            shadow_events += 1;
+        }
+
         let expected = if high {
             vec![PageId(1)]
         } else {
@@ -152,6 +185,8 @@ fn execute() -> Result<(), Box<dyn std::error::Error>> {
 
     assert_eq!(actual_mor_routes, pattern.len());
     assert_eq!(total_visited_dirty_words, pattern.len() - 1);
+    assert_eq!(shadow_events, total_visited_dirty_words);
+    assert_eq!(shadow.agenda_evidence().committed as usize, shadow_events);
     assert_eq!(trace.frames()[7].rising_routing_bits, 0);
     assert_eq!(trace.frames()[7].selected_experts, vec![PageId(1)]);
 
@@ -184,9 +219,10 @@ fn execute() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(persistent.totals.missed_required_pages, 0);
 
     println!(
-        "summary,source_total_words={},visited_dirty_words={},native_mor_routes={},rising_only_missed={},persistent_missed={},persistent_selected={}",
+        "summary,source_total_words={},visited_dirty_words={},shadow_agenda_events={},native_mor_routes={},rising_only_missed={},persistent_missed={},persistent_selected={}",
         BITS.div_ceil(64),
         total_visited_dirty_words,
+        shadow_events,
         actual_mor_routes,
         rising.totals.missed_required_pages,
         persistent.totals.missed_required_pages,
