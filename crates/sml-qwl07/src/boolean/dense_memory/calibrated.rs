@@ -178,7 +178,11 @@ impl<const N: usize> CalibratedMemory<N> {
                 }
             }
         }
-        if losses.iter().flatten().any(|l| !l.brier.is_finite() || !l.mse.is_finite()) {
+        if losses
+            .iter()
+            .flatten()
+            .any(|l| !l.brier.is_finite() || !l.mse.is_finite())
+        {
             return Err(MemoryError::NonFinite);
         }
         let groups = std::array::from_fn(|i| {
@@ -301,7 +305,10 @@ mod tests {
             brier,
             mse,
         };
-        assert_eq!(select(&[loss(0.2, 0.3), loss(0.3, 0.1), loss(0.1, 0.2)]), 2);
+        assert_eq!(
+            select(&[loss(0.2, 0.3), loss(0.3, 0.1), loss(0.1, 0.2)]),
+            2
+        );
         assert_eq!(select(&[loss(0.2, 0.3), loss(0.3, 0.1)]), 0);
         assert_eq!(select(&[CalibrationLoss::default(); 2]), 0);
     }
@@ -327,17 +334,34 @@ mod tests {
                 assert_eq!(x.selected, y.selected);
                 assert_eq!(x.weights, y.weights);
                 assert_eq!(x.weights.len(), q + 1);
-                assert!(x.output.iter().zip(&y.output).all(|(a, b)| a.to_bits() == b.to_bits()));
+                assert!(x
+                    .output
+                    .iter()
+                    .zip(&y.output)
+                    .all(|(a, b)| a.to_bits() == b.to_bits()));
                 if !enabled {
-                    assert!(x.output.iter().zip(&full.rows[q]).all(|(a, b)| a.to_bits() == b.to_bits()));
+                    assert!(x
+                        .output
+                        .iter()
+                        .zip(&full.rows[q])
+                        .all(|(a, b)| a.to_bits() == b.to_bits()));
                 }
             }
         }
         let m = model.evaluate(&[full]).unwrap();
         assert_eq!(m.queries, 7);
         assert_eq!(m.routes.iter().sum::<usize>(), 7);
-        assert!(matches!(model.evaluate(&train), Err(MemoryError::DuplicateEpisode)));
-        assert!(matches!(model.evaluate(&cal), Err(MemoryError::DuplicateEpisode)));
-        assert!(matches!(model.evaluate(&[episode(3), episode(3)]), Err(MemoryError::DuplicateEpisode)));
+        assert!(matches!(
+            model.evaluate(&train),
+            Err(MemoryError::DuplicateEpisode)
+        ));
+        assert!(matches!(
+            model.evaluate(&cal),
+            Err(MemoryError::DuplicateEpisode)
+        ));
+        assert!(matches!(
+            model.evaluate(&[episode(3), episode(3)]),
+            Err(MemoryError::DuplicateEpisode)
+        ));
     }
 }
