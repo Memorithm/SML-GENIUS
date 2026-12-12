@@ -3,6 +3,7 @@
 //! Native SBG fields, ANF evaluation and MOR mechanism selection.
 use std::collections::BTreeSet;
 
+pub mod calibrated;
 pub mod checkpoint;
 
 use sml_core::{
