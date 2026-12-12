@@ -36,4 +36,4 @@ Next: preregister multi-seed held-out comparisons against unpruned
 native coefficient search and budget-matched random mutations; measure
 physical runtime and storage separately before SML-TUTOR integration.
 
-Reproduce: cargo test --locked -p sml-core --lib boolean_causal_learning
+Reproduce: cargo test --locked -p sml-bcd --lib boolean_causal_learning

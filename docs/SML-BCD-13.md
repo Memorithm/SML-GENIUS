@@ -29,7 +29,7 @@ threshold to a different workload without new evidence.
 Tests exercise margin boundaries, exact report parity, invalid timing,
 changed coefficients and contexts, absent profile, and logical budget.
 
-Reproduce: cargo test --locked -p sml-core --lib boolean_causal_dispatch
+Reproduce: cargo test --locked -p sml-bcd --lib boolean_causal_dispatch
 
 Next: connect the BCD-12 offline paired benchmark to profile construction,
 measure dispatch overhead separately, validate on approved physical hosts

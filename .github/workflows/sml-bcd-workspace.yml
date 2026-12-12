@@ -5,9 +5,13 @@ on:
       - main
       - 'research/sml-bcd-*'
     paths:
-      - 'crates/sml-core/examples/boolean_causal_workspace.rs'
-      - 'crates/sml-core/src/boolean_causal_sparse_packed.rs'
+      - 'crates/sml-bcd/Cargo.toml'
+      - 'crates/sml-bcd/examples/boolean_causal_workspace.rs'
+      - 'crates/sml-bcd/src/boolean_causal_sparse_packed.rs'
       - '.github/workflows/sml-bcd-workspace.yml'
+      - '.github/workflows/_sml-bcd-panel.yml'
+      - 'scripts/bcd/workspace.sh'
+      - 'scripts/bcd/timev.*'
 permissions:
   contents: read
 concurrency:
@@ -15,61 +19,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   bcd-workspace:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    env:
-      CARGO_INCREMENTAL: 0
-      RUSTFLAGS: "-D warnings"
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-        with:
-          repository: ${{ github.event.pull_request.head.repo.full_name }}
-          ref: ${{ github.event.pull_request.head.sha }}
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88
-        with:
-          toolchain: 1.89.0
-      - name: Compile separately from timing
-        run: cargo build --locked --release -p sml-core --example boolean_causal_workspace
-      - name: Execute and validate repeated-panel benchmark
-        shell: bash
-        run: |
-          set -euo pipefail
-          out="$RUNNER_TEMP/bcd-workspace"
-          mkdir -p "$out"
-          { git rev-parse HEAD; rustc --version; uname -smr; lscpu; } > "$out/provenance.txt"
-          /usr/bin/time -v -o "$out/resources.txt" timeout 480s target/release/examples/boolean_causal_workspace > "$out/panel.csv"
-          python3 - "$out" <<'PY' | tee "$out/audit.txt"
-          import collections, csv, itertools, statistics, sys
-          from pathlib import Path
-          out=Path(sys.argv[1])
-          cases=collections.defaultdict(list)
-          with (out/"panel.csv").open(newline="") as stream:
-              for r in csv.DictReader(stream):
-                  key=(*(int(r[x]) for x in ("width","fan_in","horizon","sources")),r["mode"])
-                  cases[key].append(r)
-          assert set(cases)==set(itertools.product((32,128),(3,8),(4,16),(1,16),("full","local")))
-          print("width,fan_in,horizon,sources,mode,fresh_median_ns,reused_median_ns,paired_speedup")
-          wins=0
-          for key,rows in sorted(cases.items()):
-              assert len(rows)==7
-              assert {int(r["repeat"]) for r in rows}==set(range(7))
-              for r in rows:
-                  assert int(r["panels"])==8
-                  assert r["first"]==("fresh" if int(r["repeat"])%2==0 else "reused")
-                  assert all(int(r[x])>0 for x in ("fresh_ns","reused_ns"))
-              fresh=[int(r["fresh_ns"]) for r in rows]
-              reused=[int(r["reused_ns"]) for r in rows]
-              ratio=statistics.median(a/b for a,b in zip(fresh,reused))
-              wins+=ratio>1
-              print(*key,statistics.median(fresh),statistics.median(reused),ratio,sep=",")
-          print("BCD25_CASES",len(cases),"PAIRED_TRIALS",sum(map(len,cases.values())),"REUSE_WINS",wins)
-          PY
-          cat "$out/resources.txt"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: success()
-        with:
-          name: bcd-workspace-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/bcd-workspace/
-          if-no-files-found: error
-          retention-days: 7
+    uses: ./.github/workflows/_sml-bcd-panel.yml
+    with:
+      name: bcd-workspace
+      build: --example boolean_causal_workspace
+      script: scripts/bcd/workspace.sh

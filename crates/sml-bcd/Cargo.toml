@@ -1,0 +1,15 @@
+[package]
+name = "sml-bcd"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish = false
+description = "SML-BCD: offline Boolean causal discovery, intervention, learning and dispatch research over sml-core local ANF networks. Not part of the model runtime."
+
+[dependencies]
+sml-core = { path = "../sml-core" }
+
+[lints]
+workspace = true

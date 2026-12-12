@@ -32,8 +32,8 @@ full six-trial search solves all three known tasks. These requirements
 are test assertions, not measured results until actually executed.
 
 Run:
-    cargo test --locked -p sml-core --lib boolean_causal_qualification
-    cargo run --locked --release -p sml-core --example boolean_causal_panel > bcd8.csv
+    cargo test --locked -p sml-bcd --lib boolean_causal_qualification
+    cargo run --locked --release -p sml-bcd --example boolean_causal_panel > bcd8.csv
 
 The example emits 144 arm rows plus header. This is a deliberately small
 mechanism control; it cannot establish a 25B-scale benefit, inferential

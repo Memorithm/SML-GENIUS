@@ -37,8 +37,8 @@ No latency, throughput or memory conclusion beyond this synthetic
 hosted workload is justified.
 
 Run:
-    cargo test --locked -p sml-core --doc PreparedHybrid
-    cargo run --locked --release -p sml-core --example boolean_causal_prepared
+    cargo test --locked -p sml-bcd --doc PreparedHybrid
+    cargo run --locked --release -p sml-bcd --example boolean_causal_prepared
 
 Next: quantify setup amortization, then investigate local gate input
 gathering instead of full-width gathering, with matched parity and

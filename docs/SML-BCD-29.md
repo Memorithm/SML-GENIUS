@@ -36,8 +36,8 @@ BCD1 encoding. Decode timing includes full report reconstruction.
 No physical-host measurement or automatic format change.
 
 Run:
-    cargo test --locked -p sml-core --lib boolean_causal_compact
-    cargo run --locked --release -p sml-core --example boolean_causal_adaptive
+    cargo test --locked -p sml-bcd --lib boolean_causal_compact
+    cargo run --locked --release -p sml-bcd --example boolean_causal_adaptive
 
 Next: direct BCD2 streaming and a bounded reader for consumers that
 need only selected source/depth summaries. Qualify separately.
