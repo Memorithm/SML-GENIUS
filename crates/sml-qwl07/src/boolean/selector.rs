@@ -139,6 +139,28 @@ impl<const BITS: usize> MechanismSelector<BITS> {
         Ok(page)
     }
 
+    // Frozen calibration table only; transient route history is excluded.
+    pub(super) fn calibration_table(&self) -> &BTreeMap<u16, Vec<u32>> {
+        &self.table
+    }
+
+    pub(super) fn restore_calibration(
+        mechanisms: u32,
+        route_bits: usize,
+        table: BTreeMap<u16, Vec<u32>>,
+    ) -> Result<Self, SelectorError> {
+        let mut selector = Self::new(mechanisms, route_bits)?;
+        if table.iter().any(|(&bucket, counts)| {
+            u32::from(bucket) >= (1_u32 << route_bits)
+                || counts.len() != mechanisms as usize + 1
+                || counts.iter().all(|&count| count == 0)
+        }) {
+            return Err(SelectorError::Geometry);
+        }
+        selector.table = table;
+        Ok(selector)
+    }
+
     /// Forgets the recurrent hysteresis state (e.g. between sequences).
     pub fn reset_sequence(&mut self) {
         self.previous = PreviousRoute::default();
