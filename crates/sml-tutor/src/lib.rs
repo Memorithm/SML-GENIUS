@@ -24,6 +24,7 @@ pub mod archive;
 pub mod domain;
 pub mod engine;
 pub mod executor;
+pub mod g25;
 pub mod gap;
 pub mod graph;
 pub mod hash;
