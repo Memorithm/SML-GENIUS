@@ -1,8 +1,10 @@
 //! Offline four-arm convex mixture search. No teacher-based inference policy.
 //! The simplex grid and analytic pair proposals use rounded arm residuals
 //! as a surrogate; all reported candidates are replayed through output().
-use super::{brier, mse, output, page, teacher, validate, Arm, DenseMemory, Episode, Loss,
-    MemoryError, ARMS, MAX_EPISODES};
+use super::{
+    brier, mse, output, page, teacher, validate, Arm, DenseMemory, Episode, Loss, MemoryError,
+    ARMS, MAX_EPISODES,
+};
 const GRID: usize = 16;
 type Mix = [f64; 4];
 type Gram = [[f64; 4]; 4];
@@ -32,7 +34,9 @@ fn gram(v: &[Vec<f64>; 4]) -> Gram {
 }
 
 fn quadratic(g: &Gram, x: &Mix) -> f64 {
-    (0..4).map(|i| (0..4).map(|j| x[i] * g[i][j] * x[j]).sum::<f64>()).sum()
+    (0..4)
+        .map(|i| (0..4).map(|j| x[i] * g[i][j] * x[j]).sum::<f64>())
+        .sum()
 }
 
 fn pair_min(g: &Gram, i: usize, j: usize) -> f64 {
@@ -59,10 +63,19 @@ fn mixed_weights(weights: &[Vec<f64>; 4], x: &Mix) -> Vec<f64> {
         .collect()
 }
 
-fn actual_loss(rows: &[Vec<f32>], q: usize, weights: &[Vec<f64>; 4],
-               x: &Mix, target: &[f64], reference: &[f32]) -> Result<Loss, MemoryError> {
+fn actual_loss(
+    rows: &[Vec<f32>],
+    q: usize,
+    weights: &[Vec<f64>; 4],
+    x: &Mix,
+    target: &[f64],
+    reference: &[f32],
+) -> Result<Loss, MemoryError> {
     let w = mixed_weights(weights, x);
-    let loss = Loss { brier: brier(&w, target), mse: mse(&output(rows, q, &w), reference) };
+    let loss = Loss {
+        brier: brier(&w, target),
+        mse: mse(&output(rows, q, &w), reference),
+    };
     if !loss.brier.is_finite() || !loss.mse.is_finite() {
         return Err(MemoryError::NonFinite);
     }
@@ -75,9 +88,9 @@ fn grid_candidates(g: &Gram, b: &Gram, cap: f64, start: Mix) -> (Mix, Mix) {
     let mut best_score = quadratic(g, &start);
     let mut safe_score = best_score;
     for a in 0..=GRID {
-        for c in 0..=GRID-a {
-            for d in 0..=GRID-a-c {
-                let x = [a, c, d, GRID-a-c-d].map(|v| v as f64 / GRID as f64);
+        for c in 0..=GRID - a {
+            for d in 0..=GRID - a - c {
+                let x = [a, c, d, GRID - a - c - d].map(|v| v as f64 / GRID as f64);
                 let score = quadratic(g, &x);
                 if score < best_score {
                     best_score = score;
@@ -135,7 +148,10 @@ impl<const N: usize> DenseMemory<N> {
                 let reference = output(&e.rows, q, &target);
                 let weights = ARMS.map(|a| self.weights(&keys, q, a));
                 let base = page(pred.selected)?;
-                let baseline = Loss { brier: brier(&pred.weights, &target), mse: mse(&pred.output, &reference) };
+                let baseline = Loss {
+                    brier: brier(&pred.weights, &target),
+                    mse: mse(&pred.output, &reference),
+                };
                 let mut best = baseline;
                 let mut safe = baseline;
                 for i in 0..4 {
@@ -149,29 +165,40 @@ impl<const N: usize> DenseMemory<N> {
                 r.discrete_safe.add(safe);
                 // Surrogate Gram matrices in value and probability space.
                 let residuals = std::array::from_fn(|i| {
-                    output(&e.rows, q, &weights[i]).iter().zip(&reference)
-                        .map(|(&a, &b)| f64::from(a) - f64::from(b)).collect()
+                    output(&e.rows, q, &weights[i])
+                        .iter()
+                        .zip(&reference)
+                        .map(|(&a, &b)| f64::from(a) - f64::from(b))
+                        .collect()
                 });
                 let errors = std::array::from_fn(|i| {
-                    weights[i].iter().zip(&target).map(|(a,b)| a-b).collect()
+                    weights[i].iter().zip(&target).map(|(a, b)| a - b).collect()
                 });
                 let g = gram(&residuals);
                 let b = gram(&errors);
                 let (x, y) = grid_candidates(&g, &b, baseline.brier, unit(base));
                 for mix in [x, y] {
-                    consider(&mut best, &mut safe,
-                        actual_loss(&e.rows, q, &weights, &mix, &target, &reference)?, baseline.brier);
+                    consider(
+                        &mut best,
+                        &mut safe,
+                        actual_loss(&e.rows, q, &weights, &mix, &target, &reference)?,
+                        baseline.brier,
+                    );
                 }
                 for i in 0..4 {
-                    for j in i+1..4 {
+                    for j in i + 1..4 {
                         // Continuous proposal for MSE; also propose the Brier
                         // minimizer and midpoint. Replay guards every candidate.
                         let t = pair_min(&g, i, j);
                         let u = pair_min(&b, i, j);
-                        for v in [t, u, (t+u)*0.5] {
+                        for v in [t, u, (t + u) * 0.5] {
                             let mix = pair(i, j, v);
-                            consider(&mut best, &mut safe,
-                                actual_loss(&e.rows, q, &weights, &mix, &target, &reference)?, baseline.brier);
+                            consider(
+                                &mut best,
+                                &mut safe,
+                                actual_loss(&e.rows, q, &weights, &mix, &target, &reference)?,
+                                baseline.brier,
+                            );
                         }
                     }
                 }
@@ -179,8 +206,12 @@ impl<const N: usize> DenseMemory<N> {
                 r.mor.add(baseline);
                 r.mixture.add(best);
                 r.mixture_safe.add(safe);
-                if best.mse < baseline.mse { r.improved_queries += 1; }
-                if safe.mse < baseline.mse { r.safe_improved_queries += 1; }
+                if best.mse < baseline.mse {
+                    r.improved_queries += 1;
+                }
+                if safe.mse < baseline.mse {
+                    r.safe_improved_queries += 1;
+                }
             }
         }
         r.mor = r.mor.mean(r.queries);
@@ -194,8 +225,8 @@ impl<const N: usize> DenseMemory<N> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::super::WIDTH;
+    use super::*;
 
     #[test]
     fn cancellation_and_simplex() {
@@ -215,9 +246,13 @@ mod tests {
     fn episode(id: u64) -> Episode {
         Episode {
             id,
-            rows: (0..8).map(|q| (0..WIDTH)
-                .map(|j| ((j*17+q*31+id as usize*13)%97) as f32/48.0-1.0)
-                .collect()).collect(),
+            rows: (0..8)
+                .map(|q| {
+                    (0..WIDTH)
+                        .map(|j| ((j * 17 + q * 31 + id as usize * 13) % 97) as f32 / 48.0 - 1.0)
+                        .collect()
+                })
+                .collect(),
         }
     }
 
@@ -236,9 +271,21 @@ mod tests {
         assert!(m.mixture.mse <= m.discrete.mse);
         assert!(m.mixture_safe.mse <= m.discrete_safe.mse);
         assert!(m.mixture_safe.brier <= m.mor.brier);
-        assert!(matches!(model.residual_mixture(&train), Err(MemoryError::DuplicateEpisode)));
-        assert!(matches!(model.residual_mixture(&cal), Err(MemoryError::DuplicateEpisode)));
-        assert!(matches!(model.residual_mixture(&[episode(3), episode(3)]), Err(MemoryError::DuplicateEpisode)));
-        assert!(matches!(model.residual_mixture(&[]), Err(MemoryError::Geometry)));
+        assert!(matches!(
+            model.residual_mixture(&train),
+            Err(MemoryError::DuplicateEpisode)
+        ));
+        assert!(matches!(
+            model.residual_mixture(&cal),
+            Err(MemoryError::DuplicateEpisode)
+        ));
+        assert!(matches!(
+            model.residual_mixture(&[episode(3), episode(3)]),
+            Err(MemoryError::DuplicateEpisode)
+        ));
+        assert!(matches!(
+            model.residual_mixture(&[]),
+            Err(MemoryError::Geometry)
+        ));
     }
 }
