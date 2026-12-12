@@ -38,8 +38,8 @@ report construction and per-execution admission. No claim for contexts
 whose initial states or input sequences vary.
 
 Run:
-    cargo test --locked -p sml-core --lib boolean_causal_sparse_packed
-    cargo run --locked --release -p sml-core --example boolean_causal_frozen
+    cargo test --locked -p sml-bcd --lib boolean_causal_sparse_packed
+    cargo run --locked --release -p sml-bcd --example boolean_causal_frozen
 
 No dependency or production routing change; no target-host dispatch.
 Compact lossless intervention reports remain a separate future phase.

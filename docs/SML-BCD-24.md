@@ -42,8 +42,8 @@ counters, host provenance and combined-process RSS. No timing pass
 threshold; report losses as well as wins.
 
 Reproduce:
-    cargo test --locked -p sml-core --lib boolean_causal_sparse_packed
-    cargo run --locked --release -p sml-core --example boolean_causal_local_gather
+    cargo test --locked -p sml-bcd --lib boolean_causal_sparse_packed
+    cargo run --locked --release -p sml-bcd --example boolean_causal_local_gather
 
 No target-host or model inference speed claim. Do not activate Local
 automatically before fresh held-out and target-host measurement.

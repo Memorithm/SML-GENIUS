@@ -30,4 +30,4 @@ Next: attach an independent train/validation acceptance gate and bounded
 native learning experiments, compare against the original unpruned
 learner, qualify persistent publication, then consider SML-TUTOR.
 
-Reproduce: cargo test --locked -p sml-core --lib boolean_causal_plasticity
+Reproduce: cargo test --locked -p sml-bcd --lib boolean_causal_plasticity

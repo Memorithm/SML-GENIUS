@@ -42,8 +42,8 @@ losses, wins and per-case ratios. Combined process RSS is not separate
 arm memory. No timing threshold in CI.
 
 Run:
-    cargo test --locked -p sml-core --lib boolean_causal_sparse_packed
-    cargo run --locked --release -p sml-core --example boolean_causal_workspace
+    cargo test --locked -p sml-bcd --lib boolean_causal_sparse_packed
+    cargo run --locked --release -p sml-bcd --example boolean_causal_workspace
 
 No new dependency, no production activation, no target-host dispatch.
 The next step should be driven by measured allocation and timing

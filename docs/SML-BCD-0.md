@@ -67,6 +67,6 @@ no cross-repository dependency or automatic propagation is introduced here.
 ## Reproduction
 
 ```bash
-cargo test --locked -p sml-core --lib boolean_causal_discovery
+cargo test --locked -p sml-bcd --lib boolean_causal_discovery
 cargo fmt --all -- --check
 ```

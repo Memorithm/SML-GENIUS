@@ -5,10 +5,14 @@ on:
       - main
       - 'research/sml-bcd-*'
     paths:
-      - 'crates/sml-core/examples/boolean_causal_streaming.rs'
-      - 'crates/sml-core/src/boolean_causal_compact.rs'
-      - 'crates/sml-core/src/boolean_causal_sparse_packed.rs'
+      - 'crates/sml-bcd/Cargo.toml'
+      - 'crates/sml-bcd/examples/boolean_causal_streaming.rs'
+      - 'crates/sml-bcd/src/boolean_causal_compact.rs'
+      - 'crates/sml-bcd/src/boolean_causal_sparse_packed.rs'
       - '.github/workflows/sml-bcd-streaming.yml'
+      - '.github/workflows/_sml-bcd-panel.yml'
+      - 'scripts/bcd/streaming.sh'
+      - 'scripts/bcd/timev.*'
 permissions:
   contents: read
 concurrency:
@@ -16,79 +20,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   bcd-streaming:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    env:
-      CARGO_INCREMENTAL: 0
-      RUSTFLAGS: "-D warnings"
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-        with:
-          repository: ${{ github.event.pull_request.head.repo.full_name }}
-          ref: ${{ github.event.pull_request.head.sha }}
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88
-        with:
-          toolchain: 1.89.0
-      - name: Compile separately from timing
-        run: cargo build --locked --release -p sml-core --example boolean_causal_streaming
-      - name: Run paired timing and isolated memory arms
-        shell: bash
-        run: |
-          set -euo pipefail
-          out="$RUNNER_TEMP/bcd-streaming"
-          mkdir -p "$out"
-          { git rev-parse HEAD; rustc --version; uname -smr; lscpu; } > "$out/provenance.txt"
-          exe=target/release/examples/boolean_causal_streaming
-          timeout 480s "$exe" > "$out/panel.csv"
-          for repeat in 0 1 2; do
-            if ((repeat % 2 == 0)); then arms=(full direct); else arms=(direct full); fi
-            for arm in "${arms[@]}"; do
-              /usr/bin/time -v -o "$out/$arm-$repeat.resources.txt" timeout 120s "$exe" "$arm" "$out/$arm-$repeat.bcd"
-            done
-            cmp "$out/full-$repeat.bcd" "$out/direct-$repeat.bcd"
-            cmp "$out/full-0.bcd" "$out/full-$repeat.bcd"
-          done
-          python3 - "$out" <<'PY' | tee "$out/audit.txt"
-          import collections, csv, itertools, statistics, sys, re
-          from pathlib import Path
-          out=Path(sys.argv[1])
-          cases=collections.defaultdict(list)
-          with (out/"panel.csv").open(newline="") as stream:
-              for r in csv.DictReader(stream):
-                  key=tuple(int(r[k]) for k in ("modular","width","fan_in","horizon","sources"))
-                  cases[key].append(r)
-          assert set(cases)=={k for k in itertools.product((0,1),(32,128,256),(3,8),(8,32),(1,16,65)) if k[4]<=k[1]}
-          print("modular,width,fan_in,horizon,sources,full_median_ns,direct_median_ns,paired_speedup,bytes")
-          wins=0
-          for key,rows in sorted(cases.items()):
-              assert len(rows)==7
-              assert {int(r["repeat"]) for r in rows}==set(range(7))
-              for r in rows:
-                  assert r["first"]==("full" if int(r["repeat"])%2==0 else "direct")
-                  assert int(r["full_ns"])>0 and int(r["direct_ns"])>0
-              sizes={int(r["bytes"]) for r in rows}
-              assert len(sizes)==1 and min(sizes)>0
-              a=[int(r["full_ns"]) for r in rows]
-              b=[int(r["direct_ns"]) for r in rows]
-              ratio=statistics.median(x/y for x,y in zip(a,b))
-              wins+=ratio>1
-              print(*key,statistics.median(a),statistics.median(b),ratio,next(iter(sizes)),sep=",")
-          print("BCD28_CASES",len(cases),"PAIRED_TRIALS",sum(map(len,cases.values())),"DIRECT_WINS",wins)
-          for arm in ("full","direct"):
-              rss=[]
-              for repeat in range(3):
-                  s=(out/f"{arm}-{repeat}.resources.txt").read_text()
-                  m=re.search(r"Maximum resident set size \(kbytes\):\s*(\d+)",s)
-                  assert m
-                  rss.append(int(m[1]))
-              print("BCD28_RSS",arm,*rss,"MEDIAN_KIB",statistics.median(rss))
-          print("BCD28_ISOLATED_BYTES",(out/"full-0.bcd").stat().st_size)
-          PY
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: success()
-        with:
-          name: bcd-streaming-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/bcd-streaming/
-          if-no-files-found: error
-          retention-days: 7
+    uses: ./.github/workflows/_sml-bcd-panel.yml
+    with:
+      name: bcd-streaming
+      build: --example boolean_causal_streaming
+      script: scripts/bcd/streaming.sh

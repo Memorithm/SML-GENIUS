@@ -22,7 +22,7 @@ and single-bit parity at widths 1, 2, 63, 64, 65, 126, 127, 128 and 256,
 with reversed source ordering and mixed shared inputs. Test identical
 invalid source and budget errors. No extra dependency.
 
-Reproduce: cargo test --locked -p sml-core --lib boolean_causal_packed
+Reproduce: cargo test --locked -p sml-bcd --lib boolean_causal_packed
 
 Next: physical qualification with fixed scalar/packed pairs, repeated
 timings, workload dimensions, output digest and peak RSS. Use RemoteOps

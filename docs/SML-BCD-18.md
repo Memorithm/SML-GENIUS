@@ -32,7 +32,7 @@ a genuinely fresh independent panel. Measure dispatch overhead and
 calibration provenance before any production activation.
 
 Reproduce:
-    cargo run --locked --release -p sml-core --example boolean_causal_multiregime -- bcd17.csv
+    cargo run --locked --release -p sml-bcd --example boolean_causal_multiregime -- bcd17.csv
 
 No new dependency, no runtime integration, no physical target-host
 dispatch. The previous RemoteOps workflow only accepts approved main

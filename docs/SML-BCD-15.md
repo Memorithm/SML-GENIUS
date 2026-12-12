@@ -33,7 +33,7 @@ cancellation and extinction (27 actual gate calls versus 48 scalar
 calls in the small fixture), and preserve logical budget rejection.
 Those counts are test expectations until the CI executes them.
 
-Reproduce: cargo test --locked -p sml-core --lib boolean_causal_sparse
+Reproduce: cargo test --locked -p sml-bcd --lib boolean_causal_sparse
 
 Next: paired three-backend physical comparison with the same full report
 semantics, topology families held out from dispatch calibration, and

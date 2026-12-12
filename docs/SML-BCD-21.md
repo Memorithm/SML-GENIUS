@@ -38,8 +38,8 @@ minimize worst training-family ratio, then smaller threshold. Record
 all held-out results including failures. No tuning after collection.
 
 Reproduce:
-    cargo test --locked -p sml-core --lib boolean_causal_sparse_packed
-    cargo run --locked --release -p sml-core --example boolean_causal_thresholds -- --weighted-comparison
+    cargo test --locked -p sml-bcd --lib boolean_causal_sparse_packed
+    cargo run --locked --release -p sml-bcd --example boolean_causal_thresholds -- --weighted-comparison
 
 Hosted evidence is not target-host qualification. No production policy
 activation, no measured speed claim before execution. If weighting does

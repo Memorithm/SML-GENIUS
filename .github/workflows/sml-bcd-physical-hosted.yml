@@ -5,8 +5,12 @@ on:
       - main
       - 'research/sml-bcd-*'
     paths:
-      - 'crates/sml-core/examples/boolean_causal_physical.rs'
+      - 'crates/sml-bcd/Cargo.toml'
+      - 'crates/sml-bcd/examples/boolean_causal_physical.rs'
       - '.github/workflows/sml-bcd-physical-hosted.yml'
+      - '.github/workflows/_sml-bcd-panel.yml'
+      - 'scripts/bcd/physical-hosted.sh'
+      - 'scripts/bcd/timev.*'
 permissions:
   contents: read
 concurrency:
@@ -14,37 +18,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   bcd-physical-hosted:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    env:
-      CARGO_INCREMENTAL: 0
-      RUSTFLAGS: "-D warnings"
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-        with:
-          repository: ${{ github.event.pull_request.head.repo.full_name }}
-          ref: ${{ github.event.pull_request.head.sha }}
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88
-        with:
-          toolchain: 1.89.0
-      - name: Compile separately from timing
-        run: cargo build --locked --release -p sml-core --example boolean_causal_physical
-      - name: Execute bounded paired panel
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/bcd-physical"
-          out="$RUNNER_TEMP/bcd-physical"
-          { git rev-parse HEAD; rustc --version; uname -smr; lscpu; } > "$out/provenance.txt"
-          /usr/bin/time -v -o "$out/process-resource.txt" timeout 480s target/release/examples/boolean_causal_physical > "$out/pairs.csv"
-          test "$(wc -l < "$out/pairs.csv")" -eq 673
-          cat "$out/pairs.csv"
-          cat "$out/process-resource.txt"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: success()
-        with:
-          name: bcd-physical-hosted-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/bcd-physical/
-          if-no-files-found: error
-          retention-days: 7
+    uses: ./.github/workflows/_sml-bcd-panel.yml
+    with:
+      name: bcd-physical
+      build: --example boolean_causal_physical
+      script: scripts/bcd/physical-hosted.sh

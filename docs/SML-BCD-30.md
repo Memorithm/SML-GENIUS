@@ -42,8 +42,8 @@ encoding and parity comparisons. Report wins and losses and process
 RSS; RSS is combined, not a separate memory-arm measurement.
 
 Run:
-    cargo test --locked -p sml-core --lib boolean_causal_compact
-    cargo run --locked --release -p sml-core --example boolean_causal_selective
+    cargo test --locked -p sml-bcd --lib boolean_causal_compact
+    cargo run --locked --release -p sml-bcd --example boolean_causal_selective
 
 No format change, no production routing or target-host dispatch.
 The next phase can study a validated source-offset index for repeated

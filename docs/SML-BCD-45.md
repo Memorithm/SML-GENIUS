@@ -27,7 +27,7 @@ Hosted CPU results are synthetic warm-index measurements only, not a
 claim of improvement on SML-25B inference or learning.
 
 Run:
-    cargo run --locked --release -p sml-core --example boolean_causal_differential
+    cargo run --locked --release -p sml-bcd --example boolean_causal_differential
 
 Any physical qualification on Dell or Thor must use RemoteOps, exact
 admitted revision, resource limits and matched conditions. No production

@@ -38,8 +38,8 @@ losses. RSS covers the combined benchmark process, not either arm.
 No memory or throughput claim until measurement.
 
 Run:
-    cargo test --locked -p sml-core --lib boolean_causal_compact
-    cargo run --locked --release -p sml-core --example boolean_causal_compact
+    cargo test --locked -p sml-bcd --lib boolean_causal_compact
+    cargo run --locked --release -p sml-bcd --example boolean_causal_compact
 
 Existing execution still returns full owned reports. Post-hoc encoding
 does not eliminate their transient allocations. No default change,
