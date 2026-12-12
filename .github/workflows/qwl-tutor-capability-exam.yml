@@ -11,9 +11,27 @@ permissions:
   contents: read
 jobs:
   exam:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # Same disposable Dell build plane as ordinary CI.
+    runs-on: [self-hosted, Linux, X64, remoteops, ci-isolated]
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_JOBS: "1"
+      RUST_TEST_THREADS: "1"
+      CARGO_INCREMENTAL: "0"
     steps:
+      - name: Admit bounded isolated guest
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$RUNNER_NAME" in checkupauto-dell-ci-isolated-*) ;; *) exit 2 ;; esac
+          case "$(systemd-detect-virt --vm)" in kvm|qemu) ;; *) exit 2 ;; esac
+          read -r available swap < <(awk '/^MemAvailable:/ {a=$2} /^SwapFree:/ {s=$2} END {print a,s}' /proc/meminfo)
+          disk="$(df -Pk . | awk 'NR==2 {print $4}')"
+          if (( available < 2621440 || swap < 3145728 || disk < 20971520 )); then
+            echo '::error::QWL_EXAM_GUEST_ADMISSION=BLOCKED'
+            exit 1
+          fi
+          echo QWL_EXAM_GUEST_ADMISSION=PASS
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
