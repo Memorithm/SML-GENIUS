@@ -35,4 +35,4 @@ reachability, compared to the intervention panel without treating
 structural paths as guaranteed nonzero effects. Use exhaustive small
 networks and independent held-out contexts before topology proposals.
 
-Reproduce: cargo test --locked -p sml-core --lib boolean_causal_intervention
+Reproduce: cargo test --locked -p sml-bcd --lib boolean_causal_intervention

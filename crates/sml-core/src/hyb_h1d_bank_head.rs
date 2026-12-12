@@ -751,7 +751,7 @@ mod tests {
 
     /// Timing sketch of the H-1d evaluation loop (not a result).
     #[test]
-    #[ignore]
+    #[ignore = "timing sketch, not a result; run manually in release mode"]
     fn timing_sketch() {
         use std::time::Instant;
         let records = replay_bank_records(400_000);

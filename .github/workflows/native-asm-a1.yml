@@ -20,7 +20,7 @@ permissions:
 
 jobs:
   cpu-and-gpu-contract:
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, Linux, X64, remoteops, ci-isolated]
     env:
       CARGO_INCREMENTAL: "0"
       RUSTFLAGS: "-D warnings"

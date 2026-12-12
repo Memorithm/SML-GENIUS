@@ -34,4 +34,4 @@ supports that cannot be found by marginal screening. Compare on frozen
 lagged XOR, nonlinear conjunction, common-cause and hidden-state panels
 before proposing any SML topology mutation. No automatic pruning.
 
-Reproduce: cargo test --locked -p sml-core --lib boolean_causal_lag
+Reproduce: cargo test --locked -p sml-bcd --lib boolean_causal_lag

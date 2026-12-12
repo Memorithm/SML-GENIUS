@@ -29,7 +29,7 @@ priority tutor campaigns. No autonomous launch or production routing
 change is authorized by this example.
 
 Reproduce:
-    cargo build --locked --release -p sml-core --example boolean_causal_physical
+    cargo build --locked --release -p sml-bcd --example boolean_causal_physical
     /usr/bin/time -v target/release/examples/boolean_causal_physical > bcd12.csv
 
 Next: determine the crossover with the actual measured cost, then test

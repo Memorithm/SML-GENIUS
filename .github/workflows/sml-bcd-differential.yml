@@ -5,8 +5,10 @@ on:
       - main
       - 'research/sml-bcd-*'
     paths:
-      - 'crates/sml-core/examples/boolean_causal_differential.rs'
-      - 'crates/sml-core/src/boolean_causal_compact.rs'
+      - 'scripts/bcd/timev.*'
+      - 'crates/sml-bcd/Cargo.toml'
+      - 'crates/sml-bcd/examples/boolean_causal_differential.rs'
+      - 'crates/sml-bcd/src/boolean_causal_compact.rs'
       - '.github/workflows/sml-bcd-differential.yml'
 permissions:
   contents: read
@@ -15,10 +17,14 @@ concurrency:
   cancel-in-progress: true
 jobs:
   bcd-differential:
-    runs-on: ubuntu-24.04
+    # Default: disposable Dell VM. Repository variable SML_BCD_RUNS_ON (JSON label
+    # list, e.g. ["self-hosted","Linux","ARM64","sml-pr-thor"]) routes to Thor.
+    runs-on: ${{ fromJSON(vars.SML_BCD_RUNS_ON || '["self-hosted","Linux","X64","remoteops","ci-isolated"]') }}
     timeout-minutes: 15
     env:
       CARGO_INCREMENTAL: 0
+      CARGO_BUILD_JOBS: 1
+      RUST_TEST_THREADS: 1
       RUSTFLAGS: "-D warnings"
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
@@ -33,9 +39,9 @@ jobs:
       - name: Validate formatting and lint
         run: |
           cargo fmt --all -- --check
-          cargo clippy --locked -p sml-core --example boolean_causal_differential -- -D warnings
+          cargo clippy --locked -p sml-bcd --example boolean_causal_differential -- -D warnings
       - name: Compile separately from timing
-        run: cargo build --locked --release -p sml-core --example boolean_causal_differential
+        run: cargo build --locked --release -p sml-bcd --example boolean_causal_differential
       - name: Paired timing and exact parity audit
         shell: bash
         run: |
@@ -43,7 +49,7 @@ jobs:
           out="$RUNNER_TEMP/bcd-differential"
           mkdir -p "$out"
           { git rev-parse HEAD; rustc --version; uname -smr; lscpu; } > "$out/provenance.txt"
-          /usr/bin/time -v -o "$out/resources.txt" timeout 480s target/release/examples/boolean_causal_differential > "$out/panel.csv"
+          bash scripts/bcd/timev.sh "$out/resources.txt" timeout 480s target/release/examples/boolean_causal_differential > "$out/panel.csv"
           python3 - "$out" <<'PY' | tee "$out/audit.txt"
           import collections, csv, itertools, statistics, sys
           from pathlib import Path
@@ -83,7 +89,7 @@ jobs:
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/bcd-differential"
-          /usr/bin/time -v -o "$out/prepared-resources.txt" timeout 480s target/release/examples/boolean_causal_differential --prepared > "$out/prepared.csv"
+          bash scripts/bcd/timev.sh "$out/prepared-resources.txt" timeout 480s target/release/examples/boolean_causal_differential --prepared > "$out/prepared.csv"
           python3 - "$out" <<'PY' | tee "$out/prepared-audit.txt"
           import collections, csv, itertools, statistics, sys
           from pathlib import Path
@@ -125,7 +131,7 @@ jobs:
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/bcd-differential"
-          /usr/bin/time -v -o "$out/workspace-resources.txt" timeout 480s target/release/examples/boolean_causal_differential --workspace > "$out/workspace.csv"
+          bash scripts/bcd/timev.sh "$out/workspace-resources.txt" timeout 480s target/release/examples/boolean_causal_differential --workspace > "$out/workspace.csv"
           python3 - "$out" <<'PY' | tee "$out/workspace-audit.txt"
           import collections, csv, itertools, statistics, sys
           from pathlib import Path
@@ -168,7 +174,7 @@ jobs:
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/bcd-differential"
-          timeout 480s cargo test --locked --release -p sml-core --lib bcd54_routing_calibration_panel -- --ignored --nocapture > "$out/routing-raw.txt"
+          timeout 480s cargo test --locked --release -p sml-bcd --lib bcd54_routing_calibration_panel -- --ignored --nocapture > "$out/routing-raw.txt"
           python3 - "$out" <<'PY' | tee "$out/routing-audit.txt"
           import collections, csv, itertools, statistics, sys
           from pathlib import Path
@@ -215,7 +221,7 @@ jobs:
           export BCD54_SPARSE="$(awk '$1=="BCD54_GROUP" && $2==0 && $3=="DEV" {print $5}' "$out/routing-audit.txt")"
           export BCD54_BITMAP="$(awk '$1=="BCD54_GROUP" && $2==1 && $3=="DEV" {print $5}' "$out/routing-audit.txt")"
           [[ "$BCD54_SPARSE" =~ ^[0-5]$ && "$BCD54_BITMAP" =~ ^[0-5]$ ]]
-          timeout 480s cargo test --locked --release -p sml-core --lib bcd55_report_routing_holdout -- --ignored --nocapture > "$out/report-routing-raw.txt"
+          timeout 480s cargo test --locked --release -p sml-bcd --lib bcd55_report_routing_holdout -- --ignored --nocapture > "$out/report-routing-raw.txt"
           python3 - "$out" <<'PY' | tee "$out/report-routing-audit.txt"
           import collections, itertools, statistics, sys, os
           from pathlib import Path
@@ -250,7 +256,7 @@ jobs:
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/bcd-differential"
-          /usr/bin/time -v -o "$out/incremental-resources.txt" timeout 480s target/release/examples/boolean_causal_differential --incremental > "$out/incremental.csv"
+          bash scripts/bcd/timev.sh "$out/incremental-resources.txt" timeout 480s target/release/examples/boolean_causal_differential --incremental > "$out/incremental.csv"
           python3 - "$out" <<'PY' | tee "$out/incremental-audit.txt"
           import collections, csv, itertools, statistics, sys
           from pathlib import Path
@@ -286,7 +292,7 @@ jobs:
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/bcd-differential"
-          /usr/bin/time -v -o "$out/stable-resources.txt" timeout 480s target/release/examples/boolean_causal_differential --stable-intervals > "$out/stable.csv"
+          bash scripts/bcd/timev.sh "$out/stable-resources.txt" timeout 480s target/release/examples/boolean_causal_differential --stable-intervals > "$out/stable.csv"
           python3 - "$out" <<'PY' | tee "$out/stable-audit.txt"
           import collections, csv, itertools, statistics, sys
           from pathlib import Path
@@ -326,7 +332,7 @@ jobs:
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/bcd-differential"
-          /usr/bin/time -v -o "$out/events-resources.txt" timeout 480s target/release/examples/boolean_causal_differential --events > "$out/events.csv"
+          bash scripts/bcd/timev.sh "$out/events-resources.txt" timeout 480s target/release/examples/boolean_causal_differential --events > "$out/events.csv"
           python3 - "$out" <<'PY' | tee "$out/events-audit.txt"
           import collections, csv, itertools, statistics, sys
           from pathlib import Path
@@ -366,7 +372,7 @@ jobs:
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/bcd-differential"
-          /usr/bin/time -v -o "$out/streamed-resources.txt" timeout 480s target/release/examples/boolean_causal_differential --streamed-events > "$out/streamed.csv"
+          bash scripts/bcd/timev.sh "$out/streamed-resources.txt" timeout 480s target/release/examples/boolean_causal_differential --streamed-events > "$out/streamed.csv"
           python3 - "$out" <<'PY' | tee "$out/streamed-audit.txt"
           import collections, csv, itertools, statistics, sys
           from pathlib import Path
@@ -406,7 +412,7 @@ jobs:
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/bcd-differential"
-          /usr/bin/time -v -o "$out/pair-transitions-resources.txt" timeout 480s target/release/examples/boolean_causal_differential --pair-transitions > "$out/pair-transitions.csv"
+          bash scripts/bcd/timev.sh "$out/pair-transitions-resources.txt" timeout 480s target/release/examples/boolean_causal_differential --pair-transitions > "$out/pair-transitions.csv"
           python3 - "$out" <<'PY' | tee "$out/pair-transitions-audit.txt"
           import collections, csv, itertools, statistics, sys
           from pathlib import Path
@@ -446,7 +452,7 @@ jobs:
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/bcd-differential"
-          /usr/bin/time -v -o "$out/gradient-runs-resources.txt" timeout 480s target/release/examples/boolean_causal_differential --gradient-runs > "$out/gradient-runs.csv"
+          bash scripts/bcd/timev.sh "$out/gradient-runs-resources.txt" timeout 480s target/release/examples/boolean_causal_differential --gradient-runs > "$out/gradient-runs.csv"
           python3 - "$out" <<'PY' | tee "$out/gradient-runs-audit.txt"
           import collections, csv, itertools, statistics, sys
           from pathlib import Path
@@ -482,7 +488,7 @@ jobs:
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/bcd-differential"
-          /usr/bin/time -v -o "$out/adaptive-gradient-resources.txt" timeout 480s target/release/examples/boolean_causal_differential --adaptive-gradient > "$out/adaptive-gradient.csv"
+          bash scripts/bcd/timev.sh "$out/adaptive-gradient-resources.txt" timeout 480s target/release/examples/boolean_causal_differential --adaptive-gradient > "$out/adaptive-gradient.csv"
           python3 - "$out" <<'PY' | tee "$out/adaptive-gradient-audit.txt"
           import collections, csv, itertools, statistics, sys
           from pathlib import Path
@@ -520,7 +526,7 @@ jobs:
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/bcd-differential"
-          /usr/bin/time -v -o "$out/gradient-consumption-resources.txt" timeout 480s target/release/examples/boolean_causal_differential --gradient-consumption > "$out/gradient-consumption.csv"
+          bash scripts/bcd/timev.sh "$out/gradient-consumption-resources.txt" timeout 480s target/release/examples/boolean_causal_differential --gradient-consumption > "$out/gradient-consumption.csv"
           python3 - "$out" <<'PY' | tee "$out/gradient-consumption-audit.txt"
           import collections, csv, itertools, statistics, sys
           from pathlib import Path

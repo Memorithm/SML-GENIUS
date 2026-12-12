@@ -6,23 +6,24 @@ on:
       - main
       - 'research/sml-bcd-*'
     paths:
-      - 'crates/sml-core/src/boolean_causal_*.rs'
+      - 'crates/sml-bcd/Cargo.toml'
+      - 'crates/sml-bcd/src/boolean_causal_*.rs'
       - 'crates/sml-core/src/anf_local.rs'
-      - 'crates/sml-core/examples/boolean_causal_panel.rs'
-      - 'crates/sml-core/examples/boolean_causal_physical.rs'
-      - 'crates/sml-core/examples/boolean_causal_four_backends.rs'
-      - 'crates/sml-core/examples/boolean_causal_thresholds.rs'
-      - 'crates/sml-core/examples/boolean_causal_prepared.rs'
-      - 'crates/sml-core/examples/boolean_causal_local_gather.rs'
-      - 'crates/sml-core/examples/boolean_causal_workspace.rs'
-      - 'crates/sml-core/examples/boolean_causal_frozen.rs'
-      - 'crates/sml-core/examples/boolean_causal_compact.rs'
-      - 'crates/sml-core/examples/boolean_causal_streaming.rs'
-      - 'crates/sml-core/examples/boolean_causal_adaptive.rs'
-      - 'crates/sml-core/examples/boolean_causal_selective.rs'
-      - 'crates/sml-core/examples/boolean_causal_indexed.rs'
-      - 'crates/sml-core/examples/boolean_causal_temporal_index.rs'
-      - 'crates/sml-core/examples/boolean_causal_inverse_index.rs'
+      - 'crates/sml-bcd/examples/boolean_causal_panel.rs'
+      - 'crates/sml-bcd/examples/boolean_causal_physical.rs'
+      - 'crates/sml-bcd/examples/boolean_causal_four_backends.rs'
+      - 'crates/sml-bcd/examples/boolean_causal_thresholds.rs'
+      - 'crates/sml-bcd/examples/boolean_causal_prepared.rs'
+      - 'crates/sml-bcd/examples/boolean_causal_local_gather.rs'
+      - 'crates/sml-bcd/examples/boolean_causal_workspace.rs'
+      - 'crates/sml-bcd/examples/boolean_causal_frozen.rs'
+      - 'crates/sml-bcd/examples/boolean_causal_compact.rs'
+      - 'crates/sml-bcd/examples/boolean_causal_streaming.rs'
+      - 'crates/sml-bcd/examples/boolean_causal_adaptive.rs'
+      - 'crates/sml-bcd/examples/boolean_causal_selective.rs'
+      - 'crates/sml-bcd/examples/boolean_causal_indexed.rs'
+      - 'crates/sml-bcd/examples/boolean_causal_temporal_index.rs'
+      - 'crates/sml-bcd/examples/boolean_causal_inverse_index.rs'
       - '.github/workflows/sml-bcd-qualification.yml'
 
 permissions:
@@ -34,10 +35,14 @@ concurrency:
 
 jobs:
   bcd-focused:
-    runs-on: ubuntu-24.04
+    # Default: disposable Dell VM. Repository variable SML_BCD_RUNS_ON (JSON label
+    # list, e.g. ["self-hosted","Linux","ARM64","sml-pr-thor"]) routes to Thor.
+    runs-on: ${{ fromJSON(vars.SML_BCD_RUNS_ON || '["self-hosted","Linux","X64","remoteops","ci-isolated"]') }}
     timeout-minutes: 15
     env:
       CARGO_INCREMENTAL: 0
+      CARGO_BUILD_JOBS: 1
+      RUST_TEST_THREADS: 1
       RUSTFLAGS: "-D warnings"
     steps:
       - name: Checkout exact PR head without persistent credentials
@@ -52,8 +57,8 @@ jobs:
           toolchain: 1.89.0
           components: rustfmt
       - name: Run BCD mechanism tests
-        run: cargo test --locked --release -p sml-core --lib boolean_causal_ -- --nocapture
+        run: cargo test --locked --release -p sml-bcd --lib boolean_causal_ -- --nocapture
       - name: Emit reproducible BCD comparison
-        run: cargo run --locked --release -p sml-core --example boolean_causal_panel
+        run: cargo run --locked --release -p sml-bcd --example boolean_causal_panel
       - name: Format
         run: cargo fmt --all -- --check

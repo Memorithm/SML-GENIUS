@@ -42,8 +42,8 @@ it is not a direct measurement of report heap allocation. No memory
 or speed threshold in CI, no physical-host or production claim.
 
 Run:
-    cargo test --locked -p sml-core --lib boolean_causal_
-    cargo run --locked --release -p sml-core --example boolean_causal_streaming
+    cargo test --locked -p sml-bcd --lib boolean_causal_
+    cargo run --locked --release -p sml-bcd --example boolean_causal_streaming
 
 No change to the BCD1 external format. No new dependency. Cross-project
 trace reuse requires separate qualification. Next: if direct capture

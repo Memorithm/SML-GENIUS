@@ -33,7 +33,7 @@ These are test expectations pending execution.
 Gate work excludes cloning, certification and TEST; no physical cost
 or real-model benefit is established. No runtime or tutor changes.
 
-Reproduce: cargo test --locked -p sml-core --lib boolean_causal_joint_learning
+Reproduce: cargo test --locked -p sml-bcd --lib boolean_causal_joint_learning
 
 Next: compare budget-matched candidate ordering using local functional
 support and paired intervention evidence, without excluding dormant

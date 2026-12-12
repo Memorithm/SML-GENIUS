@@ -47,8 +47,8 @@ must equal the independently aggregated original report.
 No speed threshold. Combined process RSS is not isolated arm memory.
 
 Run:
-    cargo test --locked -p sml-core --lib boolean_causal_compact
-    cargo run --locked --release -p sml-core --example boolean_causal_inverse_index
+    cargo test --locked -p sml-bcd --lib boolean_causal_compact
+    cargo run --locked --release -p sml-bcd --example boolean_causal_inverse_index
 
 No default change, physical-host dispatch or wire-format change.
 This is a candidate building block for SBG/MOR associative memory,

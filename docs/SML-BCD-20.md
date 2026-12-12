@@ -26,7 +26,7 @@ not independent physical-host validation. Aggregate savings are not
 application throughput. No timing-based pass threshold in CI.
 
 Run:
-    cargo build --locked --release -p sml-core --example boolean_causal_thresholds
+    cargo build --locked --release -p sml-bcd --example boolean_causal_thresholds
     /usr/bin/time -v target/release/examples/boolean_causal_thresholds > bcd20.csv
 
 Hosted workflow validates coverage, order, work counters and report
