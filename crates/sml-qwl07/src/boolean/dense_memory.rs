@@ -3,6 +3,8 @@
 //! Native SBG fields, ANF evaluation and MOR mechanism selection.
 use std::collections::BTreeSet;
 
+pub mod checkpoint;
+
 use sml_core::{
     anf_wide_sparse::{WideAnfGate, WideAnfLimits},
     semantic::{masked_score, SemanticState},
@@ -49,6 +51,7 @@ pub enum Arm {
 
 #[derive(Debug, Clone)]
 struct Rule {
+    kind: u8,
     coords: Vec<usize>,
     gate: WideAnfGate,
 }
@@ -189,7 +192,11 @@ fn candidate(j: usize, kind: usize) -> Result<Rule> {
         WideAnfLimits::new(MAX_FAN_IN, 4, 16, 4, 16),
     )
     .map_err(|_| MemoryError::Native)?;
-    Ok(Rule { coords, gate })
+    Ok(Rule {
+        kind: kind as u8,
+        coords,
+        gate,
+    })
 }
 
 fn base(row: &[f32], thresholds: &[f32], bands: &[f64]) -> Result<SemanticState<WIDTH>> {
