@@ -1,21 +1,43 @@
 //! R7s. Learn a guarded affine predicate with membership queries only.
+//! R7t adds an opt-in quadratic extension in the adaptive module.
 //! The selector never receives the final examiner's table or counterexamples.
 use super::{verified_tables, Result, DEV, TASKS, TRAIN};
 
+pub mod adaptive;
+
 const DOMAIN: usize = 1 << 16;
 const LIMIT: usize = 64;
-const BIAS: u32 = 1 << 16;
-const RHS: u32 = 1 << 17;
+const BIAS: u128 = 1 << 16;
+const LINEAR: usize = 17;
+const QUADRATIC: usize = LINEAR + 15 * 14 / 2;
+const RHS: u128 = 1 << 127;
 
-#[derive(Default)]
 struct System {
     // Each nonzero row has its lowest set coefficient at its array index.
-    rows: [u32; 17],
+    rows: Vec<u128>,
     rank: usize,
 }
 
+impl Default for System {
+    fn default() -> Self {
+        Self::new(LINEAR)
+    }
+}
+
 impl System {
-    fn reduce(&self, mut row: u32) -> u32 {
+    fn new(width: usize) -> Self {
+        Self {
+            rows: vec![0; width],
+            rank: 0,
+        }
+    }
+
+    fn complete(&self) -> bool {
+        // The guard coefficient stays zero in both feature spaces.
+        self.rank + 1 == self.rows.len()
+    }
+
+    fn reduce(&self, mut row: u128) -> u128 {
         while row & (RHS - 1) != 0 {
             let pivot = self.rows[row.trailing_zeros() as usize];
             if pivot == 0 {
@@ -26,7 +48,7 @@ impl System {
         row
     }
 
-    fn observe(&mut self, features: u32, yes: bool) -> bool {
+    fn observe(&mut self, features: u128, yes: bool) -> bool {
         let row = self.reduce(features | if yes { RHS } else { 0 });
         if row & (RHS - 1) == 0 {
             return row == 0;
@@ -37,7 +59,7 @@ impl System {
     }
 
     // A nonzero residual has a free variable, so both answers are possible.
-    fn forced(&self, features: u32) -> Option<bool> {
+    fn forced(&self, features: u128) -> Option<bool> {
         match self.reduce(features) {
             0 => Some(false),
             RHS => Some(true),
@@ -45,8 +67,8 @@ impl System {
         }
     }
 
-    fn solution(&self) -> u32 {
-        let mut bits = 0u32;
+    fn solution(&self) -> u128 {
+        let mut bits = 0u128;
         for (i, &row) in self.rows.iter().enumerate().rev() {
             if (row & bits).count_ones() % 2 != u32::from(row & RHS != 0) {
                 bits |= 1 << i;
@@ -68,8 +90,13 @@ impl Guard {
     }
 
     // The guard bit is constant within the inner branch. Absorb it into bias.
-    fn features(self, p: u16) -> u32 {
-        u32::from(p & !self.bit) | BIAS
+    fn features(self, p: u16, quadratic: bool) -> u128 {
+        let linear = u128::from(p & !self.bit) | BIAS;
+        if quadratic {
+            linear | self.products(p)
+        } else {
+            linear
+        }
     }
 }
 
@@ -77,11 +104,11 @@ impl Guard {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Predicate {
     guard: Guard,
-    weights: u32,
+    weights: u128,
 }
 
 impl Predicate {
-    /// Packed input is (a << 8) | b. The intercept is separate from the mask.
+    /// Mask of linear terms on (a << 8) | b, excluding intercept and products.
     pub fn mask(self) -> u16 {
         self.weights as u16
     }
@@ -105,7 +132,8 @@ impl Predicate {
         if self.guard.outer(p) {
             2
         } else {
-            ((self.guard.features(p) & self.weights).count_ones() % 2) as usize
+            ((self.guard.features(p, self.weights >> LINEAR != 0) & self.weights).count_ones() % 2)
+                as usize
         }
     }
 }
@@ -126,16 +154,26 @@ struct Candidate {
     guard: Guard,
     leaves: [usize; 3],
     system: System,
+    // A prescribed product can be subtracted from the right-hand side
+    // without enlarging the affine system. Zero means no prescribed pair.
+    pair: u16,
 }
 
 impl Candidate {
+    fn flip(&self, p: u16) -> bool {
+        self.pair != 0 && p & self.pair == self.pair
+    }
+
     fn outputs(&self, p: u16, row: &[u8; TASKS]) -> [u8; 2] {
         let [i, j, k] = self.leaves;
         if self.guard.outer(p) {
             return [row[k]; 2];
         }
-        match self.system.forced(self.guard.features(p)) {
-            Some(yes) => [row[if yes { j } else { i }]; 2],
+        match self
+            .system
+            .forced(self.guard.features(p, self.system.rows.len() == QUADRATIC))
+        {
+            Some(yes) => [row[if yes ^ self.flip(p) { j } else { i }]; 2],
             None => [row[i], row[j]],
         }
     }
@@ -148,14 +186,17 @@ impl Candidate {
         match (row[i] == y, row[j] == y) {
             (false, false) => false,
             (true, true) => true,
-            (_, yes) => self.system.observe(self.guard.features(p), yes),
+            (_, yes) => self.system.observe(
+                self.guard.features(p, self.system.rows.len() == QUADRATIC),
+                yes ^ self.flip(p),
+            ),
         }
     }
 
     fn predicate(&self) -> Predicate {
         Predicate {
             guard: self.guard,
-            weights: self.system.solution(),
+            weights: self.system.solution() | self.guard.products(self.pair),
         }
     }
 }
@@ -176,11 +217,15 @@ fn candidates(prior: Option<Predicate>) -> Vec<Candidate> {
                         continue;
                     }
                     for k in 0..TASKS {
-                        let mut system = System::default();
+                        let mut system = if prior.is_some_and(|p| p.weights >> LINEAR != 0) {
+                            System::new(QUADRATIC)
+                        } else {
+                            System::default()
+                        };
                         if let Some(predicate) = prior {
-                            for n in 0..17 {
-                                let key = 1u32 << n;
-                                if key != u32::from(guard.bit) {
+                            for n in 0..system.rows.len() {
+                                let key = 1u128 << n;
+                                if key != u128::from(guard.bit) {
                                     system.observe(key, predicate.weights & key != 0);
                                 }
                             }
@@ -189,6 +234,7 @@ fn candidates(prior: Option<Predicate>) -> Vec<Candidate> {
                             guard,
                             leaves: [i, j, k],
                             system,
+                            pair: 0,
                         });
                     }
                 }
@@ -217,9 +263,12 @@ fn select(
     counts: &mut Counts,
 ) -> Selection {
     counts.initial_systems = pool.len();
+    if pool.is_empty() {
+        return Selection::Outside;
+    }
     let mut withheld = Vec::new();
     for n in 0..=u16::MAX {
-        if pool.len() == 1 && pool[0].system.rank == 16 {
+        if pool.len() == 1 && pool[0].system.complete() {
             break;
         }
         let p = n.wrapping_mul(40503).wrapping_add(0x1234);
@@ -243,7 +292,7 @@ fn select(
             return Selection::Outside;
         }
     }
-    if pool.len() != 1 || pool[0].system.rank != 16 {
+    if pool.len() != 1 || !pool[0].system.complete() {
         for p in withheld {
             counts.coordinates_inspected += 1;
             let row = std::array::from_fn(|i| tables[i][usize::from(p)]);
@@ -331,6 +380,16 @@ impl Bank {
             |p| reference[usize::from(p)],
             &mut counts,
         );
+        Ok(self.examine(reference, selection, prepared, counts))
+    }
+
+    fn examine(
+        &self,
+        reference: &[u8],
+        selection: Selection,
+        prepared: Option<&Prepared>,
+        mut counts: Counts,
+    ) -> Report<'_> {
         let outcome = match selection {
             Selection::Outside => Outcome::Outside,
             Selection::Unresolved => Outcome::Unresolved,
@@ -357,7 +416,7 @@ impl Bank {
                 }
             }
         };
-        Ok(Report { counts, outcome })
+        Report { counts, outcome }
     }
 }
 

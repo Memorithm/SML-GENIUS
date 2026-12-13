@@ -3,7 +3,7 @@ use super::*;
 use crate::{tutor_rust_r2 as r2, tutor_rust_r3 as r3, tutor_rust_r6 as r6};
 use std::collections::BTreeSet;
 
-fn domain(f: impl Fn(u8, u8) -> u8) -> Vec<u8> {
+pub(super) fn domain(f: impl Fn(u8, u8) -> u8) -> Vec<u8> {
     (0..=u16::MAX)
         .map(|p| {
             let [a, b] = p.to_be_bytes();
@@ -12,7 +12,7 @@ fn domain(f: impl Fn(u8, u8) -> u8) -> Vec<u8> {
         .collect()
 }
 
-fn verified_fixture() -> Bank {
+pub(super) fn verified_fixture() -> Bank {
     let r2 = r2::induce(&r2::fixture()).unwrap();
     let r3 = r3::induce(&r2, &r3::fixture()).unwrap();
     let r6 = r6::induce(&r2, &r3, &r6::fixture()).unwrap();
@@ -31,7 +31,7 @@ fn verified_fixture() -> Bank {
 #[test]
 fn partial_linear_systems_match_brute_force_including_contradictions() {
     // All partial labelings of a three-bit domain, with 16 affine functions.
-    let predict = |w: u32, x: u32| (w & (8 | x)).count_ones() % 2 == 1;
+    let predict = |w: u128, x: u128| (w & (8 | x)).count_ones() % 2 == 1;
     for mut id in 0..3u32.pow(8) {
         let mut s = System::default();
         let mut solutions: Vec<_> = (0..16).collect();
@@ -63,6 +63,7 @@ fn partial_linear_systems_match_brute_force_including_contradictions() {
 #[test]
 fn coincident_outputs_do_not_invent_constraints() {
     let mut c = Candidate {
+        pair: 0,
         guard: Guard { bit: 1, set: true },
         leaves: [0, 1, 2],
         system: System::default(),
@@ -120,7 +121,10 @@ fn no_hidden_labels_no_retries_and_no_acceptance_after_a_hidden_error() {
     assert_eq!(bad.counts.exam_comparisons, hidden + 1);
 }
 
-fn branches(inner: impl Fn(u8, u8) -> bool, outer: impl Fn(u8, u8) -> bool) -> Vec<Vec<u8>> {
+pub(super) fn branches(
+    inner: impl Fn(u8, u8) -> bool,
+    outer: impl Fn(u8, u8) -> bool,
+) -> Vec<Vec<u8>> {
     let mut targets = Vec::new();
     for i in 0..TASKS {
         for j in 0..TASKS {
