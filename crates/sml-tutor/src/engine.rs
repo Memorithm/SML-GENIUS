@@ -40,6 +40,9 @@ use crate::teacher::{
 };
 use crate::telemetry::Telemetry;
 
+#[path = "g25_backend.rs"]
+mod g25_backend;
+
 #[path = "linguistic_backend.rs"]
 mod linguistic;
 pub use linguistic::{linguistic_l1_identity, linguistic_l1_key, reexamine_l1, L1Input};
@@ -577,6 +580,23 @@ impl Engine {
             params,
         };
         Self::open_with(root, curriculum.specs, Box::new(backend), cfg)
+    }
+
+    /// Software-only G25 fixture, not a production training entry point.
+    /// The caller must independently obtain physical resource admission.
+    pub fn open_g25_synthetic(
+        root: &Path,
+        unit: u32,
+        cfg: EngineConfig,
+    ) -> Result<(Self, ResumeReport), EngineError> {
+        if cfg.workers != 1 || cfg.wave != 1 || cfg.max_attempts != 1 || cfg.teacher_lie_every > 1 {
+            return Err(EngineError::Curriculum(
+                "invalid G25 software bounds".into(),
+            ));
+        }
+        let (spec, backend) = g25_backend::G25Backend::new(unit, cfg.teacher_lie_every == 1)
+            .map_err(EngineError::Curriculum)?;
+        Self::open_with(root, vec![spec], Box::new(backend), cfg)
     }
 
     /// One real Rust R1 bank, learned from independently admitted TRAIN labels.
