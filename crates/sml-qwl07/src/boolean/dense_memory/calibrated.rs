@@ -305,10 +305,7 @@ mod tests {
             brier,
             mse,
         };
-        assert_eq!(
-            select(&[loss(0.2, 0.3), loss(0.3, 0.1), loss(0.1, 0.2)]),
-            2
-        );
+        assert_eq!(select(&[loss(0.2, 0.3), loss(0.3, 0.1), loss(0.1, 0.2)]), 2);
         assert_eq!(select(&[loss(0.2, 0.3), loss(0.3, 0.1)]), 0);
         assert_eq!(select(&[CalibrationLoss::default(); 2]), 0);
     }
