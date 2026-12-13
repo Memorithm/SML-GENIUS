@@ -4,6 +4,8 @@ use super::{Temp, DEV, TASKS, TEACHER_OPERATIONS, TRAIN};
 use std::collections::BTreeSet;
 use std::fs;
 
+pub mod control;
+
 pub const TRAIN_MARKER: &str = "SML_TUTOR_R7G_TRAIN_V1";
 const BANK_MARKER: &str = "SML_TUTOR_R7G_BANK_V1";
 
@@ -423,6 +425,20 @@ pub fn matched_r3_budget(
     r6: &str,
     banks: [&str; 3],
 ) -> Result<Vec<MatchedBudgetPanel>> {
+    Ok(matched_search(r2, r3, r6, banks)?.panels)
+}
+
+// Freeze the exact cost layers before scoring any additional target family.
+struct MatchedSearch {
+    costs: Vec<usize>,
+    tables: Vec<Vec<u8>>,
+    triples: BTreeSet<Vec<u8>>,
+    baseline: Vec<BTreeSet<Vec<u8>>>,
+    enriched: Vec<BTreeSet<Vec<u8>>>,
+    panels: Vec<MatchedBudgetPanel>,
+}
+
+fn matched_search(r2: &str, r3: &str, r6: &str, banks: [&str; 3]) -> Result<MatchedSearch> {
     let tables = verified_tables(r2, r3, r6, banks)?;
     let costs = r3_call_costs(r6, banks)?;
     let refs: Vec<_> = tables.iter().collect();
@@ -473,7 +489,14 @@ pub fn matched_r3_budget(
             return Err("matched-budget ablation differs on the declared curriculum".into());
         }
     }
-    Ok(panels)
+    Ok(MatchedSearch {
+        costs,
+        tables,
+        triples: targets,
+        baseline,
+        enriched,
+        panels,
+    })
 }
 
 /// Counts of decisions on distinct functions, not individual input pairs.
@@ -1047,6 +1070,58 @@ mod tests {
         );
         assert_eq!(r3_call_costs(&r6, banks).unwrap(), [1, 1, 3, 2, 3, 3, 2]);
         let matched = matched_r3_budget(&r2, &r3, &r6, banks).unwrap();
+        let report = control::control_transfer(&r2, &r3, &r6, banks).unwrap();
+        assert_eq!(report.matched, matched);
+        let none = [0; 6];
+        let double = [0, 0, 2, 3, 4, 4];
+        let expected_groups = [
+            ("operand", 48, 48, 44, none, [0, 0, 0, 2, 3, 4]),
+            ("state", 40, 40, 36, double, double),
+            ("early_stop", 4, 4, 4, none, none),
+            ("nested", 48, 47, 36, none, none),
+        ];
+        for (g, (name, raw, all, strict, base, plus)) in report.families.iter().zip(expected_groups)
+        {
+            assert_eq!((g.name, g.distinct_before_exclusions), (name, raw));
+            assert_eq!(
+                (g.all.targets, g.all.baseline, g.all.enriched),
+                (all, base, plus)
+            );
+            assert_eq!(
+                (g.strict.targets, g.strict.baseline, g.strict.enriched),
+                (strict, none, none)
+            );
+        }
+        assert_eq!(report.selection.len(), 15);
+        for (panels, (arm, candidates, exact)) in report.selection.chunks_exact(5).zip([
+            ("frozen", 417, [0, 0, 0, 0]),
+            ("operand", 461, [44, 0, 0, 0]),
+            ("operand_state", 497, [44, 36, 0, 0]),
+        ]) {
+            for (p, n) in panels.iter().zip(OBSERVATION_BUDGETS) {
+                assert_eq!((p.arm, p.candidates, p.observations), (arm, candidates, n));
+                for counts in [p.fixed, p.active] {
+                    for (c, size) in counts.into_iter().zip([44, 36, 4, 36]) {
+                        assert_eq!(c.exact + c.incorrect + c.ambiguous + c.no_match, size);
+                    }
+                }
+            }
+            let full = &panels[4];
+            assert_eq!(full.fixed, full.active);
+            assert_eq!(full.fixed.map(|c| c.exact), exact);
+            assert!(full.fixed.iter().all(|c| c.incorrect + c.ambiguous == 0));
+        }
+        // Early unique matches outside the grammar can be wrong.
+        assert_eq!(report.selection[6].fixed[1].incorrect, 36);
+        assert_eq!(report.selection[12].fixed[1].ambiguous, 12);
+        // Four active probes identify every representable target but also
+        // select wrong programs for 11 nested conditions. Eight resolve them.
+        assert_eq!(report.selection[11].active[3].incorrect, 11);
+        let eight = &report.selection[12];
+        assert_eq!(eight.fixed.map(|c| c.exact), [33, 24, 0, 0]);
+        assert_eq!(eight.active.map(|c| c.exact), [44, 36, 0, 0]);
+        assert_eq!(eight.active.map(|c| c.no_match), [0, 0, 4, 36]);
+        assert!(control::control_transfer(&r2, &r3, &r6, [banks[1], banks[0], banks[2]]).is_err());
         let expected = [
             (2, 2, 0),
             (7, 7, 0),

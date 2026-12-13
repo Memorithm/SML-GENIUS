@@ -20,4 +20,20 @@ Use only a disposable isolated CPU environment with Rust 1.89.0 and an authentic
 cargo +1.89.0 run --locked -p sml-tutor --release --example sml_tutor_r7g_replay -- /path/to/verified/extracted-copy
 ```
 
-Native replay status: **NOT_RUN** at authoring; CI compilation and synthetic digest test are distinct from running the physical archive. Require the exact PASS marker and immutable input inventory before elevating the verdict.
+## Native result, 2026-12-13
+
+The unmodified examiner at `3598caf0a3a1e8823c336471e0b45ec22b444532`
+passed both locally and on the isolated Dell CPU runner using Rust 1.89.0.
+[RemoteOps 49135394954, attempt 1](https://github.com/Memorithm/RemoteOps/actions/runs/49135394954/job/151147939432)
+ran revision `513c28fa721d99142596a1709e6ef3f2b2a1dd08`.
+Both contract and replay succeeded. The archive verifier checked 299 files
+before and after execution. No teacher was called. With at most two stored
+calls, R6 reaches 20 functions and hits 0/64 triples. R7g reaches 53 and
+hits 15/64. These are the original known targets.
+
+The [verdict artifact](https://github.com/Memorithm/RemoteOps/actions/runs/49135394954/artifacts/16684509395)
+has ZIP SHA-256 `4ebf4a855d71370573da278d75f150ec8dae92f7f361f4bccc6b20579b9462ff`.
+Its only member `native.txt` is byte-identical to the local 211-byte verdict,
+SHA-256 `67f54bd5e74d5225e648f7a569b4ae698839e948ad65d1e431ba770dfb8e65fb`.
+The [extended native measurements](SML-TUTOR-R7N-CONTROL.md) were run
+separately on a local disposable copy. The Dell job covers R7h only.
