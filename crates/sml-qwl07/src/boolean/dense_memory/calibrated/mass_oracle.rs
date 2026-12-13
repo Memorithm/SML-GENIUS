@@ -3,8 +3,8 @@
 //! teacher substitutions are diagnostics, never a source of model choices.
 use super::super::MIX;
 use super::{
-    group, output, reweight, select, teacher, validate, CalibratedMemory, CalibrationLoss,
-    Episode, MemoryError, Prediction, Result, GROUPS, MAX_EPISODES,
+    group, output, reweight, select, teacher, validate, CalibratedMemory, CalibrationLoss, Episode,
+    MemoryError, Prediction, Result, GROUPS, MAX_EPISODES,
 };
 
 const BINS: usize = 4;
@@ -104,7 +104,11 @@ fn project(rows: &[Vec<f32>], r: &[f64], reference: &[f32]) -> Option<f64> {
         dot += d * (f64::from(y) - h);
         norm += d * d;
     }
-    (norm > 0.0).then(|| (dot / norm).clamp(0.0, 1.0))
+    if norm > 0.0 {
+        Some((dot / norm).clamp(0.0, 1.0))
+    } else {
+        None
+    }
 }
 
 // Brier(t) is a quadratic centered at c. Its sublevel interval at t0
@@ -190,7 +194,10 @@ impl<const N: usize> MassMemory<N> {
         }
         let mut biases = [0.0; CELLS];
         for (bias, bin) in biases.iter_mut().zip(losses) {
-            if bin.iter().any(|x| !x.brier.is_finite() || !x.mse.is_finite()) {
+            if bin
+                .iter()
+                .any(|x| !x.brier.is_finite() || !x.mse.is_finite())
+            {
                 return Err(MemoryError::NonFinite);
             }
             if bin[0].queries >= MIN_OBSERVATIONS {
