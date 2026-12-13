@@ -8,6 +8,7 @@ use super::{
 use std::collections::BTreeSet;
 
 pub mod mass_oracle;
+pub mod planes;
 
 const ARMS: [Arm; 3] = [Arm::Sign, Arm::Sbg, Arm::AnfSbg];
 const GAMMAS: [f64; 6] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
