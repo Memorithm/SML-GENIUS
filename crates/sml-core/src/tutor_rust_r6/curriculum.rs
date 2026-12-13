@@ -4,6 +4,7 @@ use super::{Temp, DEV, TASKS, TEACHER_OPERATIONS, TRAIN};
 use std::collections::BTreeSet;
 use std::fs;
 
+pub mod affine;
 pub mod control;
 
 pub const TRAIN_MARKER: &str = "SML_TUTOR_R7G_TRAIN_V1";
