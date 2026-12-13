@@ -7,6 +7,8 @@ use super::{
 };
 use std::collections::BTreeSet;
 
+pub mod mass_oracle;
+
 const ARMS: [Arm; 3] = [Arm::Sign, Arm::Sbg, Arm::AnfSbg];
 const GAMMAS: [f64; 6] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 const BIASES: [f64; 5] = [-2.0, -1.0, 0.0, 1.0, 2.0];
@@ -201,10 +203,83 @@ impl<const N: usize> CalibratedMemory<N> {
         &self.groups
     }
 
-    /// The frozen policy uses only packed native similarities, prefix length
-    /// and fixed calibration coefficients. Values stay float, teacher absent.
-    /// Disabling the policy preserves the original exact OFF path.
+    // Fixed Sign/SBG policies never consult an ANF field. Leave those fields
+    // empty while reusing the exact dense-memory similarity and softmax code.
+    // A later MOR or ANF query may need *all* prior keys, so in that case
+    // encode the entire episode once, even for its earlier fixed groups.
+    fn inference_keys(&self, e: &Episode) -> Result<Vec<super::Encoded<N>>> {
+        let needs_anf = |q| match self.groups[group(q)].policy {
+            Policy::Mor => true,
+            Policy::Fixed { arm, .. } => arm == Arm::AnfSbg,
+        };
+        if (1..e.rows.len()).any(needs_anf) {
+            return self.base.encode(e);
+        }
+        e.rows
+            .iter()
+            .map(|row| {
+                let raw = super::PackedSignature::sign(row).map_err(|_| MemoryError::Native)?;
+                let sbg = super::base(row, &self.base.thresholds, &self.base.bands)?;
+                let anf = super::SemanticState::zeroed().map_err(|_| MemoryError::Native)?;
+                Ok(super::Encoded { raw, sbg, anf })
+            })
+            .collect()
+    }
+
+    /// Evaluate only the chosen causal policy. MOR is reset per query, so
+    /// skipping an overwritten decision cannot influence any later selection.
+    /// The first position keeps its original MOR route and singleton weights.
     pub fn infer(&self, e: &Episode, enabled: bool) -> Result<Vec<Prediction>> {
+        if !enabled {
+            return self.base.infer(e, Arm::Off);
+        }
+        validate(e)?;
+        let keys = self.inference_keys(e)?;
+        let mut router = self.base.router.clone();
+        let mut out = Vec::with_capacity(keys.len());
+        for (q, key) in keys.iter().enumerate() {
+            let policy = if q == 0 {
+                Policy::Mor
+            } else {
+                self.groups[group(q)].policy
+            };
+            let (selected, weights) = match policy {
+                Policy::Mor => {
+                    router.reset_sequence();
+                    let id = router.select(&key.sbg).map_err(|_| MemoryError::Native)?;
+                    let arm = match id.0 {
+                        1 => Arm::Sign,
+                        2 => Arm::Sbg,
+                        3 => Arm::AnfSbg,
+                        _ => Arm::Off,
+                    };
+                    let weights = if q == 0 {
+                        vec![1.0]
+                    } else {
+                        self.base.weights(&keys, q, arm)
+                    };
+                    (arm, weights)
+                }
+                Policy::Fixed {
+                    arm,
+                    gamma,
+                    self_bias,
+                } => {
+                    let w = self.base.weights(&keys, q, arm);
+                    (arm, reweight(&w, gamma, self_bias))
+                }
+            };
+            out.push(Prediction {
+                selected,
+                output: output(&e.rows, q, &weights),
+                weights,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Original DBM-04C two-pass evaluation for bitwise parity checks.
+    pub fn infer_reference(&self, e: &Episode, enabled: bool) -> Result<Vec<Prediction>> {
         if !enabled {
             return self.base.infer(e, Arm::Off);
         }
@@ -279,6 +354,78 @@ mod tests {
                         .collect()
                 })
                 .collect(),
+        }
+    }
+
+    fn assert_bits(a: &[Prediction], b: &[Prediction]) {
+        assert_eq!(a.len(), b.len());
+        for (p, r) in a.iter().zip(b) {
+            assert_eq!(p.selected, r.selected);
+            assert_eq!(p.weights.len(), r.weights.len());
+            assert_eq!(p.output.len(), r.output.len());
+            for (x, y) in p.weights.iter().zip(&r.weights) {
+                assert_eq!(x.to_bits(), y.to_bits());
+            }
+            for (x, y) in p.output.iter().zip(&r.output) {
+                assert_eq!(x.to_bits(), y.to_bits());
+            }
+        }
+    }
+
+    #[test]
+    fn direct_matches_reference_across_fixed_and_routed_groups() {
+        let mut model = CalibratedMemory::<64>::fit(&[episode(1)], &[episode(2)]).unwrap();
+        let mut full = episode(3);
+        for id in 4..8 {
+            full.rows.extend(episode(id).rows);
+        }
+        full.rows[0][0] = -0.0;
+        full.rows[17].copy_from_slice(&model.base.thresholds);
+        let mut prefix = full.clone();
+        prefix.rows.truncate(17);
+        let fixed = |arm, gamma, self_bias| Policy::Fixed {
+            arm,
+            gamma,
+            self_bias,
+        };
+        let sign = fixed(Arm::Sign, 1.0, -1.0);
+        let sign_mid = fixed(Arm::Sign, 1.0, -2.0);
+        let sign_late = fixed(Arm::Sign, 0.75, 0.0);
+        let sbg = fixed(Arm::Sbg, 0.75, -1.0);
+        let anf = fixed(Arm::AnfSbg, 1.5, 2.0);
+        for policies in [
+            [sign, sign_mid, sbg, sign_late],
+            [sign, sbg, anf, Policy::Mor],
+            [Policy::Mor, anf, Policy::Mor, sbg],
+            [Policy::Mor; GROUPS],
+        ] {
+            for (group, policy) in model.groups.iter_mut().zip(policies) {
+                group.policy = policy;
+            }
+            for enabled in [true, false] {
+                let actual = model.infer(&full, enabled).unwrap();
+                let reference = model.infer_reference(&full, enabled).unwrap();
+                assert_bits(&actual, &reference);
+                let start = model.infer(&prefix, enabled).unwrap();
+                assert_bits(&start, &actual[..prefix.rows.len()]);
+            }
+        }
+    }
+
+    #[test]
+    fn direct_rejects_invalid_episodes_like_reference() {
+        let model = CalibratedMemory::<64>::fit(&[episode(1)], &[episode(2)]).unwrap();
+        let mut bad = episode(3);
+        bad.rows[2][4] = f32::NAN;
+        let mut short = episode(4);
+        short.rows.truncate(1);
+        for e in [&bad, &short] {
+            for enabled in [true, false] {
+                assert_eq!(
+                    model.infer(e, enabled).unwrap_err(),
+                    model.infer_reference(e, enabled).unwrap_err()
+                );
+            }
         }
     }
 
