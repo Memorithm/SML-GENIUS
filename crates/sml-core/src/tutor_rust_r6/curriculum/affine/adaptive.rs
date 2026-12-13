@@ -90,6 +90,8 @@ struct Lesson<'a, Q> {
     bank: &'a Bank,
     query: Q,
     targeted: bool,
+    cubic: bool,
+    dense_checks: bool,
     pending: Option<Expansion>,
     history: Vec<(u16, u8)>,
     counts: Counts,
@@ -101,6 +103,8 @@ impl<'a, Q: FnMut(u16) -> u8> Lesson<'a, Q> {
             bank,
             query,
             targeted: true,
+            cubic: false,
+            dense_checks: true,
             pending: None,
             history: Vec::with_capacity(TOTAL_LIMIT),
             counts: Counts::default(),
@@ -140,7 +144,7 @@ impl<'a, Q: FnMut(u16) -> u8> Lesson<'a, Q> {
                     let mut single = Candidate {
                         guard: c.guard,
                         leaves: c.leaves,
-                        pair,
+                        product: pair,
                         system: System::default(),
                     };
                     if self.consistent(&mut single) {
@@ -200,7 +204,7 @@ impl<'a, Q: FnMut(u16) -> u8> Lesson<'a, Q> {
                 // Try to distinguish a provisional affine rule from compatible
                 // single products. The observations need not identify the
                 // guard, its polarity or the leaves, so reopen all assignments.
-                if self.targeted && c.pair == 0 && challenges > 0 {
+                if self.targeted && c.product == 0 && challenges > 0 {
                     self.pending = Some(self.expand());
                 }
                 let mut empty = Vec::new();
@@ -208,11 +212,25 @@ impl<'a, Q: FnMut(u16) -> u8> Lesson<'a, Q> {
                 // Prefer a disagreement in either branch. If all single
                 // products have been ruled out, still probe the inner branch
                 // for more complex functions using the original control.
-                for n in 0..=u16::MAX {
+                // Dense inputs can expose a product even when a whole
+                // branch has appeared constant. Probe both polarities.
+                let dense = [u16::MAX, !c.guard.bit];
+                let probes = dense.into_iter().filter(|_| {
+                    self.cubic
+                        && self.dense_checks
+                        && predicate.mask() == 0
+                        && challenges == CHALLENGES
+                });
+                let permutation =
+                    (0..=u16::MAX).map(|n| n.wrapping_mul(22933).wrapping_add(0x05a3));
+                for (p, forced) in probes
+                    .map(|p| (p, true))
+                    .chain(permutation.map(|p| (p, false)))
+                {
                     if stage.challenge_labels == challenges {
                         break;
                     }
-                    let p = n.wrapping_mul(22933).wrapping_add(0x05a3);
+
                     let [a, b] = p.to_be_bytes();
                     if TRAIN.contains(&(a, b))
                         || DEV.contains(&(a, b))
@@ -222,14 +240,16 @@ impl<'a, Q: FnMut(u16) -> u8> Lesson<'a, Q> {
                     }
                     self.counts.coordinates_inspected += 1;
                     let at = usize::from(p);
-                    if alternatives.is_empty()
+                    if !forced
+                        && alternatives.is_empty()
                         && (c.guard.outer(p) || self.bank.tables[i][at] == self.bank.tables[j][at])
                     {
                         continue;
                     }
                     let predicted = self.bank.tables[c.leaves[predicate.region(a, b)]][at];
                     let row = std::array::from_fn(|i| self.bank.tables[i][at]);
-                    if !alternatives.is_empty()
+                    if !forced
+                        && !alternatives.is_empty()
                         && alternatives
                             .iter()
                             .all(|other| other.outputs(p, &row) == [predicted; 2])
@@ -263,10 +283,13 @@ impl<'a, Q: FnMut(u16) -> u8> Lesson<'a, Q> {
         if matches!(choice, Selection::Outside) {
             // Reuse the competitors, including their challenge equations.
             let Expansion {
-                single,
+                mut single,
                 mut full,
                 full_replayed,
             } = self.pending.take().unwrap_or_else(|| self.expand());
+            if self.cubic && !self.add_triples(&mut single) {
+                return (Selection::Unresolved, trace, self.counts);
+            }
             let (selected, stage) = self.stage(single, TOTAL_LIMIT, CHALLENGES / 2);
             trace.single = Some(stage);
             choice = selected;
@@ -302,6 +325,8 @@ impl Bank {
         })
     }
 }
+
+mod cubic;
 
 #[cfg(test)]
 mod tests;

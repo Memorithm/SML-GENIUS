@@ -63,7 +63,7 @@ fn partial_linear_systems_match_brute_force_including_contradictions() {
 #[test]
 fn coincident_outputs_do_not_invent_constraints() {
     let mut c = Candidate {
-        pair: 0,
+        product: 0,
         guard: Guard { bit: 1, set: true },
         leaves: [0, 1, 2],
         system: System::default(),

@@ -26,7 +26,12 @@ fn product_layout_matches_all_original_pairs_and_guard_positions() {
                 assert_eq!(weights.count_ones(), 1);
                 assert_eq!(weights, g.products(p | g.bit));
                 assert_eq!(
-                    Predicate { guard: g, weights }.interactions(),
+                    Predicate {
+                        guard: g,
+                        weights,
+                        triple: 0
+                    }
+                    .interactions(),
                     vec![(low, high)]
                 );
                 assert!(codes.insert(weights));

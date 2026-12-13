@@ -105,9 +105,15 @@ impl Guard {
 pub struct Predicate {
     guard: Guard,
     weights: u128,
+    triple: u16,
 }
 
 impl Predicate {
+    /// Original bit positions as a mask. Zero means no cubic product.
+    pub fn triple_mask(self) -> u16 {
+        self.triple
+    }
+
     /// Mask of linear terms on (a << 8) | b, excluding intercept and products.
     pub fn mask(self) -> u16 {
         self.weights as u16
@@ -134,6 +140,7 @@ impl Predicate {
         } else {
             ((self.guard.features(p, self.weights >> LINEAR != 0) & self.weights).count_ones() % 2)
                 as usize
+                ^ usize::from(self.triple != 0 && p & self.triple == self.triple)
         }
     }
 }
@@ -155,13 +162,13 @@ struct Candidate {
     leaves: [usize; 3],
     system: System,
     // A prescribed product can be subtracted from the right-hand side
-    // without enlarging the affine system. Zero means no prescribed pair.
-    pair: u16,
+    // without enlarging the affine system. Zero means no prescribed product.
+    product: u16,
 }
 
 impl Candidate {
     fn flip(&self, p: u16) -> bool {
-        self.pair != 0 && p & self.pair == self.pair
+        self.product != 0 && p & self.product == self.product
     }
 
     fn outputs(&self, p: u16, row: &[u8; TASKS]) -> [u8; 2] {
@@ -196,7 +203,17 @@ impl Candidate {
     fn predicate(&self) -> Predicate {
         Predicate {
             guard: self.guard,
-            weights: self.system.solution() | self.guard.products(self.pair),
+            weights: self.system.solution()
+                | if self.product.count_ones() == 2 {
+                    self.guard.products(self.product)
+                } else {
+                    0
+                },
+            triple: if self.product.count_ones() == 3 {
+                self.product
+            } else {
+                0
+            },
         }
     }
 }
@@ -234,7 +251,7 @@ fn candidates(prior: Option<Predicate>) -> Vec<Candidate> {
                             guard,
                             leaves: [i, j, k],
                             system,
-                            pair: 0,
+                            product: prior.map_or(0, |p| p.triple),
                         });
                     }
                 }
