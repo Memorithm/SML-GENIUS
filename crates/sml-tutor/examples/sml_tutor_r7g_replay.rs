@@ -1,5 +1,7 @@
 //! Read-only native R7h replay of the exact archived physical R7g curriculum.
 //! The caller verifies the ZIP digest before extracting to a disposable root.
+//! Append --control for matched R3 costs (R7m) and control-flow tests (R7n, R7o).
+use sml_core::tutor_rust_r6::curriculum::control::{control_transfer, ControlReport};
 use sml_core::tutor_rust_r6::curriculum::{composition_transfer, Goal, TransferReport};
 use sml_tutor::{hash::Digest, store::KnowledgeStore};
 use std::error::Error;
@@ -66,7 +68,7 @@ fn evidence_bank<'a>(root: &Path, goal: Goal, evidence: &'a str) -> Result<&'a s
     Ok(bank)
 }
 
-fn replay(root: &Path) -> Result<TransferReport> {
+fn replay(root: &Path, control: bool) -> Result<(TransferReport, Option<ControlReport>)> {
     let shared = root.join("shared");
     let expected_head = format!("SML_TUTOR_HEAD_V1\n6 {HEAD}\n");
     if bounded_read(&shared.join("HEAD"))? != expected_head.as_bytes()
@@ -99,21 +101,61 @@ fn replay(root: &Path) -> Result<TransferReport> {
         evidence_bank(root, Goal::ALL[2], &repeat)?,
     ];
     let report = composition_transfer(&r2, &r3, &r6, banks)?;
+    let extra = control
+        .then(|| control_transfer(&r2, &r3, &r6, banks))
+        .transpose()?;
     if store.snapshot()? != before || store.audit_stats()? != stats {
         return Err("store changed during replay".into());
     }
-    Ok(report)
+    Ok((report, extra))
+}
+
+fn print_control(report: ControlReport) {
+    for p in report.matched {
+        println!(
+            "SML_TUTOR_R7M budget={} baseline={} enriched={} baseline_hits={} enriched_hits={} without_branch={} branch_only={}",
+            p.budget,
+            p.baseline_reachable,
+            p.enriched_reachable,
+            p.baseline_hits,
+            p.enriched_hits,
+            p.redundant_only_reachable,
+            p.branch_only_reachable
+        );
+    }
+    for g in report.families {
+        for (subset, c) in [("all", g.all), ("strict", g.strict)] {
+            println!(
+                "SML_TUTOR_R7N family={} subset={} targets={} baseline={:?} enriched={:?}",
+                g.name, subset, c.targets, c.baseline, c.enriched
+            );
+        }
+    }
+    for p in report.selection {
+        for (policy, counts) in [("fixed", p.fixed), ("active", p.active)] {
+            let outcomes = counts.map(|c| [c.exact, c.incorrect, c.ambiguous, c.no_match]);
+            println!(
+                "SML_TUTOR_R7O arm={} candidates={} policy={} observations={} outcomes={:?}",
+                p.arm, p.candidates, policy, p.observations, outcomes
+            );
+        }
+    }
 }
 
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     let root = args
         .next()
-        .ok_or("usage: sml_tutor_r7g_replay EXTRACTED_ARCHIVE")?;
+        .ok_or("usage: sml_tutor_r7g_replay EXTRACTED_ARCHIVE [--control]")?;
+    let control = match args.next() {
+        None => false,
+        Some(flag) if flag == "--control" => true,
+        _ => return Err("expected --control".into()),
+    };
     if args.next().is_some() {
         return Err("unexpected arguments".into());
     }
-    let report = replay(Path::new(&root))?;
+    let (report, extra) = replay(Path::new(&root), control)?;
     if report
         != (TransferReport {
             targets: 64,
@@ -133,6 +175,9 @@ fn main() -> Result<()> {
         report.baseline_hits,
         report.enriched_hits,
     );
+    if let Some(extra) = extra {
+        print_control(extra);
+    }
     Ok(())
 }
 

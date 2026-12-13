@@ -13,4 +13,6 @@ Cost model: R6 skills cost 1,1,3,2 R3 macro invocations respectively; R7g branch
 | 5 | 137 | 156 | 38 | 38 |
 | 6 | 351 | 417 | 51 | 51 |
 
-Ablation: adding only compose/repeat preserves the exact baseline set and minimal costs; adding only the branch produces the exact enriched set and minimal costs at every tested budget. Gain at 6: 66 functions (+18.80%), zero additional known triple targets. The earlier 20 vs 53 result counted stored calls, not underlying R3 calls. No CPU timing, new acquisition, teacher invocation or production admission. Rust regression uses synthetic fixture banks; native replay of the archive remains a separate qualification (#1236).
+Ablation: adding only compose/repeat preserves the exact baseline set and minimal costs; adding only the branch produces the exact enriched set and minimal costs at every tested budget. Gain at 6: 66 functions (+18.80%), zero additional known triple targets. The earlier 20 vs 53 result counted stored calls, not underlying R3 calls. No CPU timing, new acquisition, teacher invocation or production admission. Rust regression uses synthetic fixture banks.
+
+The [local native replay of 2026-12-13](SML-TUTOR-R7N-CONTROL.md) reproduced every row and both ablations.
