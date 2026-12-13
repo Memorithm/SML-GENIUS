@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use std::fs;
 
 pub mod control;
+pub mod recurrence;
 
 pub const TRAIN_MARKER: &str = "SML_TUTOR_R7G_TRAIN_V1";
 const BANK_MARKER: &str = "SML_TUTOR_R7G_BANK_V1";
