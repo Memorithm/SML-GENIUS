@@ -4,6 +4,7 @@ use super::*;
 use automatic::{Observation, Route};
 pub mod batch;
 pub mod continuous;
+pub mod shared;
 
 #[derive(Default, Debug)]
 pub struct Consolidation {
@@ -98,32 +99,44 @@ impl<'a> Notebook<'a> {
                 plan.insert(leaves, Binding::encode(ordinal, ops));
             }
 
-            // Complete all fallible work before publishing this generation.
-            let mut staged = Memory::new(pages.first.bank);
-            staged.remember(skill)?;
-            let replacement = staged
-                .entries
-                .pop()
-                .expect("empty staging page accepted skill");
-            for b in self.history.values_mut().flatten() {
-                if b.ordinal() == ordinal {
-                    *b = plan[&b.operations()];
-                    stats.moved += 1;
-                }
-            }
-            if ordinal < CAPACITY {
-                self.pages.first.entries[ordinal] = replacement;
-            } else {
-                self.pages.second.entries[ordinal - CAPACITY] = replacement;
-            }
-            self.history
-                .entry(key)
-                .or_default()
-                .push(Binding::encode(ordinal, skill.leaves));
-            self.revisions += 1;
+            self.publish(key, skill, ordinal, plan, stats)?;
             return Ok(true);
         }
         Ok(false)
+    }
+
+    fn publish(
+        &mut self,
+        key: u64,
+        skill: &Skill<'a>,
+        ordinal: usize,
+        plan: BTreeMap<[usize; 3], Binding>,
+        stats: &mut Consolidation,
+    ) -> Result<()> {
+        // Complete all fallible work before publishing this generation.
+        let mut staged = Memory::new(self.pages.first.bank);
+        staged.remember(skill)?;
+        let replacement = staged
+            .entries
+            .pop()
+            .expect("empty staging page accepted skill");
+        for b in self.history.values_mut().flatten() {
+            if b.ordinal() == ordinal {
+                *b = plan[&b.operations()];
+                stats.moved += 1;
+            }
+        }
+        if ordinal < CAPACITY {
+            self.pages.first.entries[ordinal] = replacement;
+        } else {
+            self.pages.second.entries[ordinal - CAPACITY] = replacement;
+        }
+        self.history
+            .entry(key)
+            .or_default()
+            .push(Binding::encode(ordinal, skill.leaves));
+        self.revisions += 1;
+        Ok(())
     }
 }
 

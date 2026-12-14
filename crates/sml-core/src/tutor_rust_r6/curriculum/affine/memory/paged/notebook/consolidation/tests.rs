@@ -276,3 +276,86 @@ fn continuous_cycles() {
     }
     assert_eq!(saved.len(), 186);
 }
+
+#[test]
+fn shared_route() {
+    let bank = Bank {
+        tables: vec![
+            vec![0; DOMAIN],
+            domain(|a, _| u8::from(a < 128)),
+            domain(|a, _| 2 * u8::from(a >= 128)),
+            vec![3; DOMAIN],
+        ],
+    };
+    let mut m = Notebook::new(&bank);
+    let left = domain(|a, b| {
+        if b & 1 != 0 {
+            3
+        } else {
+            u8::from(a < 128 && (a & 7).count_ones() % 2 == 1)
+        }
+    });
+    let right = domain(|a, b| {
+        if b & 1 != 0 {
+            3
+        } else {
+            2 * u8::from(a >= 128 && (a & 28).count_ones() % 2 == 1)
+        }
+    });
+    let mut saved = vec![left.clone(), left];
+    for mask in (7u8..=255).filter(|m| m.count_ones() >= 3).take(127) {
+        saved.push(domain(
+            |a, b| if b & 1 != 0 || a & mask == mask { 3 } else { 0 },
+        ));
+    }
+    for (rev, t) in saved.iter().enumerate() {
+        let r = m.study(0, rev, t).unwrap();
+        assert!(
+            matches!(r.decision.action, Action::Learned | Action::Reused),
+            "{rev} {:?}",
+            r.decision.action
+        );
+    }
+    assert_eq!(m.rule_count(), 128);
+    let before = m.snapshot();
+    let (control, _) = m.observe_continuous(0, saved.len(), &right).unwrap();
+    assert_eq!(control.route, Route::Study(Action::Full));
+    assert_eq!(m.snapshot(), before);
+    // Another key needs the original parity on both halves.
+    let mut blocked = Notebook::restore(&bank, &before.0, before.1).unwrap();
+    let strict = domain(|a, b| {
+        if b & 1 != 0 || (a & 7).count_ones() % 2 == 1 {
+            3
+        } else {
+            0
+        }
+    });
+    assert_eq!(
+        blocked.study(42, 0, &strict).unwrap().decision.action,
+        Action::Reused
+    );
+    let frozen = blocked.snapshot();
+    let (refused, attempt) = blocked.observe_sharing(0, saved.len(), &right).unwrap();
+    assert_eq!(refused.route, Route::Study(Action::Full));
+    assert!(attempt.synthesis.comparisons > 0 && !attempt.limited);
+    assert_eq!(blocked.snapshot(), frozen);
+    let (obs, work) = m.observe_sharing(0, saved.len(), &right).unwrap();
+    println!("{work:?}");
+    assert_eq!(obs.route, Route::Study(Action::Learned));
+    assert_eq!(obs.result.counts.labels, control.result.counts.labels);
+    assert_eq!(obs.result.counts.exam_comparisons, DOMAIN);
+    assert_eq!(work.synthesis.moved, 2);
+    assert!(!work.limited);
+    saved.push(right);
+    let (data, pin) = m.snapshot();
+    let restored = Notebook::restore(&bank, &data, pin).unwrap();
+    assert_eq!(restored.rule_count(), 128);
+    assert_eq!(
+        restored.pages.first.entries[0]
+            .predicate
+            .interactions()
+            .len(),
+        4
+    );
+    replay(&restored, &saved);
+}

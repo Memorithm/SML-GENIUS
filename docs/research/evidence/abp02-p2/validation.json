@@ -1,6 +1,6 @@
 {
   "schema": "sml.abp02.p2-publication-validation/v1",
-  "publication_base_commit": "8fb20ffca21b1f001603201b1333637864b882c3",
+  "publication_base_commit": "27eac26c904eb9d55f5a3a093f02a06af684e1ad",
   "capture_source_base_commit": "56504766f7a54b58bb7bf6a55b9328e83bd8e5b3",
   "roadmap_blob": "9caecf798e05e12ca27de580724577bf4c1336bf",
   "pre_push_hook_executed": true,
@@ -12,7 +12,7 @@
   ],
   "compiler": "rustc 1.89.0 (29483883e 2025-08-04)",
   "environment": {
-    "CARGO_BUILD_JOBS": "2",
+    "CARGO_BUILD_JOBS": "4",
     "RUST_TEST_THREADS": "2",
     "CARGO_INCREMENTAL": "0",
     "RUSTFLAGS": "-D warnings",
@@ -22,12 +22,12 @@
   "debug_strip_scope": "Debug symbols removed at link; repository profile, optimization, debug assertions and overflow checks unchanged.",
   "test_summary": {
     "cargo_targets": 370,
-    "passed": 3319,
+    "passed": 3321,
     "failed": 0,
     "ignored": 17,
     "additional_child_replay_summaries": 4,
     "additional_child_replays_passed": 4,
-    "all_successful_test_executions_including_child_replays": 3323
+    "all_successful_test_executions_including_child_replays": 3325
   },
   "counting_rule": "One final zero-filter summary per Cargo Running/Doc-tests target. Four one-test filtered child replays under sml-core are reported separately, not counted again in primary totals.",
   "suites": [
@@ -39,7 +39,7 @@
       "ignored": 2,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.18s"
+      "duration": "0.17s"
     },
     {
       "target": "Running unittests src/main.rs (target/debug/deps/sml_cli-fa253f45c880a2a5)",
@@ -54,12 +54,12 @@
     {
       "target": "Running unittests src/lib.rs (target/debug/deps/sml_core-e4387d36ff68fe19)",
       "status": "ok",
-      "passed": 989,
+      "passed": 991,
       "failed": 0,
       "ignored": 12,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "56.74s"
+      "duration": "56.98s"
     },
     {
       "target": "Running unittests src/bin/sml-a6e5-flaubert-bench.rs (target/debug/deps/sml_a6e5_flaubert_bench-c15517ff83704805)",
@@ -69,7 +69,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "48.67s"
+      "duration": "47.81s"
     },
     {
       "target": "Running unittests src/bin/sml-alpha-validation-bench.rs (target/debug/deps/sml_alpha_validation_bench-f791ab8ebdaeda9d)",
@@ -149,7 +149,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.24s"
+      "duration": "0.22s"
     },
     {
       "target": "Running unittests src/bin/sml-bool-codec.rs (target/debug/deps/sml_bool_codec-2d933520e657c48e)",
@@ -159,7 +159,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "15.00s"
+      "duration": "15.80s"
     },
     {
       "target": "Running unittests src/bin/sml-boolean-large-corpus-fit.rs (target/debug/deps/sml_boolean_large_corpus_fit-8cdf713a6c9ab56c)",
@@ -179,7 +179,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.01s"
+      "duration": "0.00s"
     },
     {
       "target": "Running unittests src/bin/sml-c12gh-phase-report-audit.rs (target/debug/deps/sml_c12gh_phase_report_audit-47be34802c94cb74)",
@@ -269,7 +269,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.09s"
+      "duration": "0.08s"
     },
     {
       "target": "Running unittests src/bin/sml-eac-trace.rs (target/debug/deps/sml_eac_trace-7fbb242a4656e5ae)",
@@ -309,7 +309,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "2.18s"
+      "duration": "1.77s"
     },
     {
       "target": "Running unittests src/bin/sml-eng1c-cap2-external.rs (target/debug/deps/sml_eng1c_cap2_external-63b8805ef4294d60)",
@@ -319,7 +319,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.13s"
+      "duration": "0.12s"
     },
     {
       "target": "Running unittests src/bin/sml-eng1c-cap2b-paged.rs (target/debug/deps/sml_eng1c_cap2b_paged-272e55fa65d645dd)",
@@ -339,7 +339,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.03s"
+      "duration": "0.02s"
     },
     {
       "target": "Running unittests src/bin/sml-eng1c-testtest.rs (target/debug/deps/sml_eng1c_testtest-a83d5901381e765c)",
@@ -349,7 +349,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "10.88s"
+      "duration": "9.57s"
     },
     {
       "target": "Running unittests src/bin/sml-eng1c-val1.rs (target/debug/deps/sml_eng1c_val1-81ea55120a4e4358)",
@@ -359,7 +359,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.69s"
+      "duration": "0.62s"
     },
     {
       "target": "Running unittests src/bin/sml-eng1e-confirm.rs (target/debug/deps/sml_eng1e_confirm-abe3f13a567cdb09)",
@@ -369,7 +369,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "5.91s"
+      "duration": "5.69s"
     },
     {
       "target": "Running unittests src/bin/sml-epistemic-intuition-bench.rs (target/debug/deps/sml_epistemic_intuition_bench-4084b274aed0ab87)",
@@ -429,7 +429,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "16.42s"
+      "duration": "15.00s"
     },
     {
       "target": "Running unittests src/bin/sml-gb11-relaxed-anf.rs (target/debug/deps/sml_gb11_relaxed_anf-0f20953fd5c14ae6)",
@@ -469,7 +469,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.06s"
+      "duration": "0.09s"
     },
     {
       "target": "Running unittests src/bin/sml-gb9-pvp6-bitslice.rs (target/debug/deps/sml_gb9_pvp6_bitslice-5d9dc3d645ff659a)",
@@ -499,7 +499,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.01s"
+      "duration": "0.00s"
     },
     {
       "target": "Running unittests src/bin/sml-hyb-alt2-s5h.rs (target/debug/deps/sml_hyb_alt2_s5h-b6577b76311c2c62)",
@@ -519,7 +519,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.28s"
+      "duration": "0.27s"
     },
     {
       "target": "Running unittests src/bin/sml-hyb-h1b-s5h.rs (target/debug/deps/sml_hyb_h1b_s5h-499d41c5f1aa26c5)",
@@ -529,7 +529,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.78s"
+      "duration": "0.90s"
     },
     {
       "target": "Running unittests src/bin/sml-hyb-h1c-s5h.rs (target/debug/deps/sml_hyb_h1c_s5h-e00221c1089d57ec)",
@@ -539,7 +539,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "1.46s"
+      "duration": "1.50s"
     },
     {
       "target": "Running unittests src/bin/sml-hyb-h1d-s5h.rs (target/debug/deps/sml_hyb_h1d_s5h-fd9d5d61ee7f4dca)",
@@ -549,7 +549,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "3.71s"
+      "duration": "3.36s"
     },
     {
       "target": "Running unittests src/bin/sml-hyb-h2-s5h.rs (target/debug/deps/sml_hyb_h2_s5h-b0c6eb8e59efb1f2)",
@@ -559,7 +559,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "7.85s"
+      "duration": "7.83s"
     },
     {
       "target": "Running unittests src/bin/sml-hyb-h4-baf-s5h.rs (target/debug/deps/sml_hyb_h4_baf_s5h-4be306bea37c8364)",
@@ -579,7 +579,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.04s"
+      "duration": "0.03s"
     },
     {
       "target": "Running unittests src/bin/sml-intermediate-credit-bench.rs (target/debug/deps/sml_intermediate_credit_bench-35fac6e6768cd4d3)",
@@ -589,7 +589,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.04s"
+      "duration": "0.03s"
     },
     {
       "target": "Running unittests src/bin/sml-joint-nonlinear-id-bench.rs (target/debug/deps/sml_joint_nonlinear_id_bench-8c7a9da7a6e0b77a)",
@@ -649,7 +649,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.01s"
+      "duration": "0.02s"
     },
     {
       "target": "Running unittests src/bin/sml-msb-transfer-bench.rs (target/debug/deps/sml_msb_transfer_bench-71b9b15c39aa6531)",
@@ -699,7 +699,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.91s"
+      "duration": "0.94s"
     },
     {
       "target": "Running unittests src/bin/sml-passive-committee-bench.rs (target/debug/deps/sml_passive_committee_bench-a81ff8c493759bb2)",
@@ -799,7 +799,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.02s"
+      "duration": "0.01s"
     },
     {
       "target": "Running unittests src/bin/sml-rtlr-anf-delay-oracle-bench.rs (target/debug/deps/sml_rtlr_anf_delay_oracle_bench-c57cf225fba5ca83)",
@@ -1089,7 +1089,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.04s"
+      "duration": "0.03s"
     },
     {
       "target": "Running tests/abp01.rs (target/debug/deps/abp01-ba2678a2aeefe8a6)",
@@ -1099,7 +1099,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.15s"
+      "duration": "0.17s"
     },
     {
       "target": "Running tests/abp01_word.rs (target/debug/deps/abp01_word-eaa219eb9e9cb846)",
@@ -1109,7 +1109,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.65s"
+      "duration": "0.67s"
     },
     {
       "target": "Running tests/abp02_posit.rs (target/debug/deps/abp02_posit-4890c6c7e73bef35)",
@@ -1119,7 +1119,7 @@
       "ignored": 1,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.87s"
+      "duration": "0.90s"
     },
     {
       "target": "Running tests/active_bit_indices.rs (target/debug/deps/active_bit_indices-984998194723a62a)",
@@ -1139,7 +1139,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.50s"
+      "duration": "0.44s"
     },
     {
       "target": "Running tests/dkv_0b_panel.rs (target/debug/deps/dkv_0b_panel-4b2a0d30c433c212)",
@@ -1199,7 +1199,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.05s"
+      "duration": "0.04s"
     },
     {
       "target": "Running tests/dkv_4_dimension_retained.rs (target/debug/deps/dkv_4_dimension_retained-1479a7f63b49ed32)",
@@ -1209,7 +1209,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.03s"
+      "duration": "0.02s"
     },
     {
       "target": "Running tests/dkv_4_dynamic_mor.rs (target/debug/deps/dkv_4_dynamic_mor-a21d7b22bfb40c29)",
@@ -1289,7 +1289,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.04s"
+      "duration": "0.02s"
     },
     {
       "target": "Running tests/dkv_counterpart_b.rs (target/debug/deps/dkv_counterpart_b-2f4c1e427d87ed10)",
@@ -1299,7 +1299,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.03s"
+      "duration": "0.02s"
     },
     {
       "target": "Running tests/large_anf_boundary_cases.rs (target/debug/deps/large_anf_boundary_cases-f0230bc2f7668834)",
@@ -1689,7 +1689,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.22s"
+      "duration": "0.19s"
     },
     {
       "target": "Running tests/next_byte_eval_checkpoint.rs (target/debug/deps/next_byte_eval_checkpoint-f502fe1c39a1003b)",
@@ -1699,7 +1699,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.11s"
+      "duration": "0.13s"
     },
     {
       "target": "Running tests/next_byte_eval_mixture.rs (target/debug/deps/next_byte_eval_mixture-c342f12f7e10870b)",
@@ -1709,7 +1709,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.29s"
+      "duration": "0.26s"
     },
     {
       "target": "Running tests/oracle.rs (target/debug/deps/oracle-319ac2c695d3e1ba)",
@@ -1789,7 +1789,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.97s"
+      "duration": "0.93s"
     },
     {
       "target": "Running tests/sbg012.rs (target/debug/deps/sbg012-6dfa01e75ae09800)",
@@ -1869,7 +1869,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.01s"
+      "duration": "0.05s"
     },
     {
       "target": "Running tests/sml05.rs (target/debug/deps/sml05-fec40d805c9af67d)",
@@ -2209,7 +2209,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.05s"
+      "duration": "0.06s"
     },
     {
       "target": "Running tests/sml10_candidate_rejection_matrix.rs (target/debug/deps/sml10_candidate_rejection_matrix-2f0ae79a8c71cfc9)",
@@ -2229,7 +2229,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.16s"
+      "duration": "0.13s"
     },
     {
       "target": "Running tests/sml11_task_loss_rejection_matrix.rs (target/debug/deps/sml11_task_loss_rejection_matrix-1fbd445c970307ac)",
@@ -2239,7 +2239,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.01s"
+      "duration": "0.02s"
     },
     {
       "target": "Running tests/sml12.rs (target/debug/deps/sml12-7a0a2a81211e1e66)",
@@ -2249,7 +2249,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.13s"
+      "duration": "0.15s"
     },
     {
       "target": "Running tests/sml12_elastic_weights_rejection_matrix.rs (target/debug/deps/sml12_elastic_weights_rejection_matrix-39e21bd108c57391)",
@@ -2269,7 +2269,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.10s"
+      "duration": "0.08s"
     },
     {
       "target": "Running tests/sml14.rs (target/debug/deps/sml14-27dc2922bd8b266e)",
@@ -2319,7 +2319,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.38s"
+      "duration": "0.35s"
     },
     {
       "target": "Running unittests examples/grok_icm_real_pages.rs (target/debug/examples/grok_icm_real_pages-0a7d8219a5eaee24)",
@@ -2329,7 +2329,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "3.25s"
+      "duration": "3.26s"
     },
     {
       "target": "Running unittests examples/grok_icm_stream_recall.rs (target/debug/examples/grok_icm_stream_recall-ab5e0e0466e232be)",
@@ -2339,7 +2339,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.22s"
+      "duration": "0.23s"
     },
     {
       "target": "Running unittests examples/grok_icm_syndrome.rs (target/debug/examples/grok_icm_syndrome-642ef9dbf4b1e93f)",
@@ -2349,7 +2349,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.66s"
+      "duration": "0.77s"
     },
     {
       "target": "Running unittests examples/sbg_rae_dirty_mor.rs (target/debug/examples/sbg_rae_dirty_mor-53efbbe3e9ab6c81)",
@@ -2369,7 +2369,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.00s"
+      "duration": "0.01s"
     },
     {
       "target": "Running unittests examples/skyrmion_intrasector_panel.rs (target/debug/examples/skyrmion_intrasector_panel-837b44f1afeb3e13)",
@@ -2379,7 +2379,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.00s"
+      "duration": "0.01s"
     },
     {
       "target": "Running unittests examples/skyrmion_observability.rs (target/debug/examples/skyrmion_observability-0d2c9ce486a05549)",
@@ -2479,7 +2479,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.07s"
+      "duration": "0.12s"
     },
     {
       "target": "Running tests/dec14_anchor.rs (target/debug/deps/dec14_anchor-d776bbe057f79906)",
@@ -2489,7 +2489,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.09s"
+      "duration": "0.14s"
     },
     {
       "target": "Running tests/dec15_polarity.rs (target/debug/deps/dec15_polarity-5a91d764eef1df68)",
@@ -2499,7 +2499,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.15s"
+      "duration": "0.28s"
     },
     {
       "target": "Running tests/dec16_loso.rs (target/debug/deps/dec16_loso-703fa9fbfd2c21e2)",
@@ -2509,7 +2509,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.14s"
+      "duration": "0.17s"
     },
     {
       "target": "Running tests/dec2_text.rs (target/debug/deps/dec2_text-872611675bb4322d)",
@@ -2519,7 +2519,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.22s"
+      "duration": "0.30s"
     },
     {
       "target": "Running tests/dec3_lm.rs (target/debug/deps/dec3_lm-a276f50f2baa2a2d)",
@@ -2529,7 +2529,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.39s"
+      "duration": "0.53s"
     },
     {
       "target": "Running tests/dec4_instr.rs (target/debug/deps/dec4_instr-9326ea5b7a14f121)",
@@ -2539,7 +2539,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.80s"
+      "duration": "1.01s"
     },
     {
       "target": "Running tests/dec5_meaning.rs (target/debug/deps/dec5_meaning-3c9a232c81b08972)",
@@ -2629,7 +2629,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.00s"
+      "duration": "0.01s"
     },
     {
       "target": "Running tests/dkv_4_learned_applicability_retained.rs (target/debug/deps/dkv_4_learned_applicability_retained-41312a5effde3f83)",
@@ -2689,7 +2689,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "1.51s"
+      "duration": "2.01s"
     },
     {
       "target": "Running unittests src/main.rs (target/debug/deps/sml_elastic_bench-c358416b8f2ff615)",
@@ -2709,7 +2709,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.00s"
+      "duration": "0.01s"
     },
     {
       "target": "Running unittests src/lib.rs (target/debug/deps/sml_publication-1beb4a866faa88b6)",
@@ -2779,7 +2779,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "1.20s"
+      "duration": "1.82s"
     },
     {
       "target": "Running unittests src/bin/sml-qwl07a-bench.rs (target/debug/deps/sml_qwl07a_bench-0b320cded64efe22)",
@@ -2839,7 +2839,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.80s"
+      "duration": "1.36s"
     },
     {
       "target": "Running tests/manifest.rs (target/debug/deps/manifest-1757f70db013d902)",
@@ -2849,7 +2849,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.00s"
+      "duration": "0.01s"
     },
     {
       "target": "Running tests/matched_training.rs (target/debug/deps/matched_training-c6fa9c36a29acaf6)",
@@ -2859,7 +2859,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.07s"
+      "duration": "0.14s"
     },
     {
       "target": "Running tests/multi_task_training.rs (target/debug/deps/multi_task_training-3f9a552b2096cae3)",
@@ -2869,7 +2869,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.08s"
+      "duration": "0.14s"
     },
     {
       "target": "Running tests/portfolio.rs (target/debug/deps/portfolio-c25faa42952392b8)",
@@ -2879,7 +2879,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.21s"
+      "duration": "0.30s"
     },
     {
       "target": "Running tests/post_selection.rs (target/debug/deps/post_selection-9749889108c5711a)",
@@ -2889,7 +2889,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.61s"
+      "duration": "0.97s"
     },
     {
       "target": "Running tests/promotion.rs (target/debug/deps/promotion-e97843f49e5eded4)",
@@ -2939,7 +2939,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.01s"
+      "duration": "0.00s"
     },
     {
       "target": "Running tests/context_ingest.rs (target/debug/deps/context_ingest-92b6051ec40f0099)",
@@ -2959,7 +2959,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.51s"
+      "duration": "0.78s"
     },
     {
       "target": "Running tests/context_retrieve_cap_sweep.rs (target/debug/deps/context_retrieve_cap_sweep-c6c935e8a123ebfd)",
@@ -2969,7 +2969,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.82s"
+      "duration": "0.79s"
     },
     {
       "target": "Running tests/context_retrieve_latency.rs (target/debug/deps/context_retrieve_latency-f25e026be6e53ef0)",
@@ -2989,7 +2989,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.55s"
+      "duration": "0.72s"
     },
     {
       "target": "Running tests/context_retrieve_oracle.rs (target/debug/deps/context_retrieve_oracle-d0d9f2fc1315f46b)",
@@ -2999,7 +2999,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.03s"
+      "duration": "0.04s"
     },
     {
       "target": "Running tests/context_retrieve_recall_k.rs (target/debug/deps/context_retrieve_recall_k-c43aa3a4f10e27f9)",
@@ -3009,7 +3009,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.53s"
+      "duration": "0.85s"
     },
     {
       "target": "Running tests/context_retrieve_two_level.rs (target/debug/deps/context_retrieve_two_level-de0e3ffae86a822d)",
@@ -3019,7 +3019,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "1.84s"
+      "duration": "2.54s"
     },
     {
       "target": "Running tests/context_semantic_ingest.rs (target/debug/deps/context_semantic_ingest-203616a131af3cf1)",
@@ -3039,7 +3039,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.69s"
+      "duration": "0.83s"
     },
     {
       "target": "Running tests/dkv_a2_retained_evidence.rs (target/debug/deps/dkv_a2_retained_evidence-b827a6c174cd0640)",
@@ -3049,7 +3049,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.14s"
+      "duration": "0.15s"
     },
     {
       "target": "Running tests/dkv_a3_retained_evidence.rs (target/debug/deps/dkv_a3_retained_evidence-013087daa064f906)",
@@ -3059,7 +3059,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.18s"
+      "duration": "0.25s"
     },
     {
       "target": "Running tests/dkv_b_comparison.rs (target/debug/deps/dkv_b_comparison-7a9893e3924712fb)",
@@ -3069,7 +3069,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.19s"
+      "duration": "0.20s"
     },
     {
       "target": "Running tests/dkv_b_fixtures.rs (target/debug/deps/dkv_b_fixtures-5a2370767b64f303)",
@@ -3089,7 +3089,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.11s"
+      "duration": "0.13s"
     },
     {
       "target": "Running tests/dkv_b_subject_binding.rs (target/debug/deps/dkv_b_subject_binding-216e006dbcd80a61)",
@@ -3119,7 +3119,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.05s"
+      "duration": "0.04s"
     },
     {
       "target": "Running tests/dkv_c_fixtures.rs (target/debug/deps/dkv_c_fixtures-5ff0b19f56c7a9ff)",
@@ -3159,7 +3159,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.04s"
+      "duration": "0.05s"
     },
     {
       "target": "Running tests/dkv_c_subject_completeness.rs (target/debug/deps/dkv_c_subject_completeness-edce11717bf2ae27)",
@@ -3199,7 +3199,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.32s"
+      "duration": "0.34s"
     },
     {
       "target": "Running tests/dkv_projected_recurrence_a.rs (target/debug/deps/dkv_projected_recurrence_a-d75a08f70a4e0a4e)",
@@ -3209,7 +3209,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.04s"
+      "duration": "0.05s"
     },
     {
       "target": "Running tests/dkv_projection_contrast_a2.rs (target/debug/deps/dkv_projection_contrast_a2-1b76c6cb353b657d)",
@@ -3219,7 +3219,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.24s"
+      "duration": "0.29s"
     },
     {
       "target": "Running tests/g1_latency_aggregate.rs (target/debug/deps/g1_latency_aggregate-72e00d1692b788ad)",
@@ -3399,7 +3399,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "2.07s"
+      "duration": "2.11s"
     },
     {
       "target": "Running tests/working_context_anchor_g21_triple_mutations.rs (target/debug/deps/working_context_anchor_g21_triple_mutations-afc1c3229573f144)",
@@ -3409,7 +3409,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "4.94s"
+      "duration": "5.12s"
     },
     {
       "target": "Running tests/working_context_anchor_g22_fourth_mutations.rs (target/debug/deps/working_context_anchor_g22_fourth_mutations-27a71ef54991386e)",
@@ -3419,7 +3419,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "7.99s"
+      "duration": "7.98s"
     },
     {
       "target": "Running tests/working_context_anchor_g23_fifth_mutations.rs (target/debug/deps/working_context_anchor_g23_fifth_mutations-0f1193401a6293da)",
@@ -3429,7 +3429,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "26.65s"
+      "duration": "29.82s"
     },
     {
       "target": "Running tests/working_context_anchor_mutation_sensitivity.rs (target/debug/deps/working_context_anchor_mutation_sensitivity-d6b9a7559d7346d3)",
@@ -3449,7 +3449,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.04s"
+      "duration": "0.05s"
     },
     {
       "target": "Running tests/working_context_anchor_permutation_invariance.rs (target/debug/deps/working_context_anchor_permutation_invariance-e2eab6b5bcaa1f9d)",
@@ -3489,7 +3489,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.05s"
+      "duration": "0.06s"
     },
     {
       "target": "Running tests/working_context_envelope_oracle.rs (target/debug/deps/working_context_envelope_oracle-08dee75b0fbbd969)",
@@ -3499,7 +3499,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.03s"
+      "duration": "0.02s"
     },
     {
       "target": "Running tests/working_context_restart_rollback.rs (target/debug/deps/working_context_restart_rollback-b03f09c4a784e2f7)",
@@ -3559,7 +3559,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "21.55s"
+      "duration": "22.07s"
     },
     {
       "target": "Running unittests src/bin/sml-tutord.rs (target/debug/deps/sml_tutord-732cd48e80ab2e6a)",
@@ -3589,7 +3589,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "10.89s"
+      "duration": "11.27s"
     },
     {
       "target": "Running unittests examples/sml_tutor_r7g_replay.rs (target/debug/examples/sml_tutor_r7g_replay-bcfcf563d5437008)",
@@ -3609,7 +3609,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "1.35s"
+      "duration": "1.62s"
     },
     {
       "target": "Running unittests examples/sml_tutor_rust_transaction.rs (target/debug/examples/sml_tutor_rust_transaction-d669edb9012854f2)",
@@ -3619,7 +3619,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "1.88s"
+      "duration": "2.08s"
     },
     {
       "target": "Doc-tests sml_bcd",
@@ -3719,7 +3719,7 @@
       "ignored": 0,
       "measured": 0,
       "filtered_out": 0,
-      "duration": "0.12s"
+      "duration": "0.14s"
     },
     {
       "target": "Doc-tests sml_tutor",
@@ -3740,7 +3740,7 @@
       "failed": 0,
       "ignored": 0,
       "measured": 0,
-      "filtered_out": 1000,
+      "filtered_out": 1002,
       "duration": "0.01s"
     },
     {
@@ -3750,7 +3750,7 @@
       "failed": 0,
       "ignored": 0,
       "measured": 0,
-      "filtered_out": 1000,
+      "filtered_out": 1002,
       "duration": "0.01s"
     },
     {
@@ -3760,7 +3760,7 @@
       "failed": 0,
       "ignored": 0,
       "measured": 0,
-      "filtered_out": 1000,
+      "filtered_out": 1002,
       "duration": "0.01s"
     },
     {
@@ -3770,13 +3770,13 @@
       "failed": 0,
       "ignored": 0,
       "measured": 0,
-      "filtered_out": 1000,
+      "filtered_out": 1002,
       "duration": "0.01s"
     }
   ],
-  "raw_gate_log_sha256": "9a54e99354653c179cba13b9fd84c8289b755fa2e9ac6d963cd99ba6beea84bb",
+  "raw_gate_log_sha256": "5bf6ca5ea8ca1acbad21026c70a19c6fbc565e5c690609d06e482aa26a5a066e",
   "retained_gate_log": "validation-log.txt.gz",
-  "retained_gzip_sha256": "64924517971822c7b16a691ccb0f1f3dec894d5d1673fd14bb3b2e513430ac00",
+  "retained_gzip_sha256": "55280c428b74e8b49f624a5f41ce5e7274cfd50af8020e68694e07599cc481e6",
   "measured_sources_unchanged_after_main_integration": true,
   "earlier_nonfinal_gate_attempts": [
     {
@@ -3788,5 +3788,30 @@
       "exit": 130,
       "outcome": "intentionally interrupted after main advanced; integrated8fb20ffc and reran the complete hook"
     }
-  ]
+  ],
+  "integration_commit_parents": [
+    "9e3cbbf1ba322bb759548560511ad7b5cf5fbaa2",
+    "27eac26c904eb9d55f5a3a093f02a06af684e1ad"
+  ],
+  "earlier_successful_publication_gates": [
+    {
+      "publication_base_commit": "8fb20ffca21b1f001603201b1333637864b882c3",
+      "feature_commit": "9e3cbbf1ba322bb759548560511ad7b5cf5fbaa2",
+      "hook_exit": 0,
+      "test_summary": {
+        "cargo_targets": 370,
+        "passed": 3319,
+        "failed": 0,
+        "ignored": 17,
+        "additional_child_replay_summaries": 4,
+        "additional_child_replays_passed": 4,
+        "all_successful_test_executions_including_child_replays": 3323
+      },
+      "raw_gate_log_sha256": "9a54e99354653c179cba13b9fd84c8289b755fa2e9ac6d963cd99ba6beea84bb",
+      "retained_gzip_sha256": "64924517971822c7b16a691ccb0f1f3dec894d5d1673fd14bb3b2e513430ac00",
+      "validation_url": "https://github.com/Memorithm/SML-GENIUS/blob/9e3cbbf1ba322bb759548560511ad7b5cf5fbaa2/docs/research/evidence/abp02-p2/validation.json",
+      "reason_for_requalification": "Integrated SML-TUTOR R8h from current main before updating the PR branch."
+    }
+  ],
+  "validation_scope": "Complete hook executed on the combined ABP02-P2 and R8h Rust tree. Only non-executable validation metadata and compressed logs were assembled after the hook completed."
 }
