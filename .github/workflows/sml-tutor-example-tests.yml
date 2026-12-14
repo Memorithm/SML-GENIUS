@@ -23,7 +23,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   examples:
-    runs-on: [self-hosted, Linux, X64, remoteops, ci-isolated]
+    runs-on: ${{ fromJSON(toJSON(github.event.repository.private) == 'false' && '["ubuntu-24.04"]' || '["self-hosted","Linux","X64","remoteops","ci-isolated"]') }}
     timeout-minutes: 60
     env:
       RUSTFLAGS: "-D warnings"

@@ -2,9 +2,9 @@ name: CI
 
 on:
   # Plain `pull_request`: PR code runs with a read-only token and without base
-  # repository secrets (no `pull_request_target`). PR runs always use a fresh
-  # one-job private Dell VM (RemoteOps ci-isolated); the persistent trusted-main
-  # runner is only selected by an explicit main-branch qualification dispatch.
+  # repository secrets (no `pull_request_target`). Public software checks use
+  # standard GitHub-hosted Ubuntu VMs. Private checks use the RemoteOps
+  # ci-isolated pool. The trusted-main path remains an explicit dispatch.
   pull_request:
     branches: [main]
   push:
@@ -27,12 +27,14 @@ env:
   RUST_BACKTRACE: 1
   CARGO_INCREMENTAL: 0
   RUSTFLAGS: "-D warnings"
+  CARGO_BUILD_JOBS: 2
+  RUST_TEST_THREADS: 2
 
 jobs:
   fmt:
-    # Fast, isolated formatting gate: a rustfmt failure is reported in ~1 min
-    # under its own check name, before any build/clippy/test work starts.
-    runs-on: [self-hosted, Linux, X64, remoteops, ci-isolated]
+    # The private RemoteOps pool does not admit public repositories.
+    # toJSON requires an explicit boolean false before selecting hosted compute.
+    runs-on: ${{ fromJSON(toJSON(github.event.repository.private) == 'false' && '["ubuntu-24.04"]' || '["self-hosted","Linux","X64","remoteops","ci-isolated"]') }}
     steps:
       - name: Checkout exact source revision without persistent credentials
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -90,10 +92,9 @@ jobs:
 
   rust:
     needs: fmt
-    # Normal PR and push CI uses a disposable private x86-64 VM, never the
-    # persistent trusted-main fleet. Optional main-only physical qualification
-    # retains its existing admission and operator override. No paid fallback.
-    runs-on: ${{ fromJSON(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.local == true && vars.SML_CI_MAIN_HOSTED != 'true' && '["self-hosted","Linux","memorithm-ci","ci-heavy","trusted-main"]' || '["self-hosted","Linux","X64","remoteops","ci-isolated"]') }}
+    # Standard hosted compute is selected only for an explicitly public repo.
+    # Explicit physical qualification keeps its existing admission and override.
+    runs-on: ${{ fromJSON(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.local == true && vars.SML_CI_MAIN_HOSTED != 'true' && '["self-hosted","Linux","memorithm-ci","ci-heavy","trusted-main"]' || toJSON(github.event.repository.private) == 'false' && '["ubuntu-24.04"]' || '["self-hosted","Linux","X64","remoteops","ci-isolated"]') }}
     timeout-minutes: 180
     steps:
       - name: Record actual CI routing
@@ -144,7 +145,7 @@ jobs:
             fi
             sleep 10
           done
-          echo '::error::CI_RESOURCE_ADMISSION=BLOCKED: insufficient physical or committed-memory headroom for optional trusted-main qualification; normal CI uses disposable private VMs'
+          echo '::error::CI_RESOURCE_ADMISSION=BLOCKED: insufficient physical or committed-memory headroom for optional trusted-main qualification; normal software CI uses isolated VMs selected by repository visibility'
           exit 1
       - name: Checkout exact source revision without persistent credentials
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
