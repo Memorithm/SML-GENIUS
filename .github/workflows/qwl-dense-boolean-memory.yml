@@ -12,7 +12,8 @@ permissions:
   contents: read
 jobs:
   memory:
-    runs-on: [self-hosted, Linux, X64, remoteops, ci-isolated]
+    # Match the ordinary software CI route; the private pool excludes public repos.
+    runs-on: ${{ fromJSON(toJSON(github.event.repository.private) == 'false' && '["ubuntu-24.04"]' || '["self-hosted","Linux","X64","remoteops","ci-isolated"]') }}
     timeout-minutes: 20
     env:
       CARGO_BUILD_JOBS: 1

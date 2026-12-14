@@ -11,9 +11,9 @@ de SML doit respecter ce périmètre.
 
 ## Sélection du runner
 
-Les six workflows logiciels `ci`, `grok-icm`, `g1-realtext-smoke`,
-`weight-publication`, `trusted-promotion-review` et `sml-tutor-example-tests`
-appliquent les choix suivants.
+Les sept workflows logiciels `ci`, `grok-icm`, `g1-realtext-smoke`,
+`weight-publication`, `trusted-promotion-review`, `sml-tutor-example-tests`
+et `qwl-dense-boolean-memory` appliquent les choix suivants.
 
 | Contexte | Runner des contrôles ordinaires |
 |---|---|
@@ -31,7 +31,9 @@ Les commandes Rust, versions épinglées, contrôles obligatoires, permissions
 en lecture et révisions extraites sont conservés. Le job Rust ordinaire est
 limité à deux compilations et deux threads de test. L’admission des VM privées
 conserve sa limite d’un compilateur et d’un thread. Les autres workflows
-conservent leurs limites existantes.
+conservent leurs limites existantes. Le contrat logiciel QWL conserve son
+plafond de 20 minutes, un compilateur et un thread de test ; il ne lance
+aucune qualification physique.
 
 ## Coût et portée
 
