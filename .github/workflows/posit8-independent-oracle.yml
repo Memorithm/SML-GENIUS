@@ -5,6 +5,7 @@ on:
     paths:
       - 'research/boolean-posit/posit8_independent_oracle.rs'
       - 'research/boolean-posit/posit8_circuit_synth.rs'
+      - 'research/boolean-posit/posit8_signed_decode_oracle.rs'
       - 'research/boolean-posit/POSIT8_INDEPENDENT_ORACLE_PROTOCOL_20261112.md'
       - '.github/workflows/posit8-independent-oracle.yml'
   push:
@@ -12,6 +13,7 @@ on:
     paths:
       - 'research/boolean-posit/posit8_independent_oracle.rs'
       - 'research/boolean-posit/posit8_circuit_synth.rs'
+      - 'research/boolean-posit/posit8_signed_decode_oracle.rs'
       - 'research/boolean-posit/POSIT8_INDEPENDENT_ORACLE_PROTOCOL_20261112.md'
       - '.github/workflows/posit8-independent-oracle.yml'
   workflow_dispatch:
@@ -45,6 +47,7 @@ jobs:
           rustc --edition 2021 -D warnings -O --test research/boolean-posit/posit8_independent_oracle.rs -o "$RUNNER_TEMP/posit8-independent-tests"
           "$RUNNER_TEMP/posit8-independent-tests" --nocapture | tee "$RUNNER_TEMP/posit8-independent-tests.txt"
           grep -Fq 'test tests::independent_decoder_agrees_on_all_256_encodings ... ok' "$RUNNER_TEMP/posit8-independent-tests.txt"
+          grep -Fq 'test tests::signed_field_oracle_agrees_with_both_decoders_on_all_256_encodings ... ok' "$RUNNER_TEMP/posit8-independent-tests.txt"
           grep -Fq 'test tests::independent_addition_matches_all_65536_pairs ... ok' "$RUNNER_TEMP/posit8-independent-tests.txt"
           grep -Fq 'test tests::independent_multiplication_matches_all_65536_pairs ... ok' "$RUNNER_TEMP/posit8-independent-tests.txt"
           grep -Eq 'test result: ok[.] [1-9][0-9]* passed; 0 failed;' "$RUNNER_TEMP/posit8-independent-tests.txt"
