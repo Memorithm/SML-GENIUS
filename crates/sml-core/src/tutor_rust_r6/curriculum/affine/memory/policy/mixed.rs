@@ -153,14 +153,21 @@ impl<'a> Memory<'a> {
 
     fn propose_mixed(
         &self,
+        seed: &[(u16, u8)],
         overflow: Option<&Self>,
         mut label: impl FnMut(u16) -> u8,
         probing: Probing,
     ) -> Proposal {
         let mut history = Vec::with_capacity(adaptive::TOTAL_LIMIT);
-        let mut counts = Counts::default();
+        history.extend_from_slice(seed);
+        let mut counts = Counts {
+            labels: seed.len(),
+            coordinates_inspected: seed.len(),
+            ..Counts::default()
+        };
         let (mut choice, recall_labels) = self.propose(
             overflow,
+            seed,
             |p| {
                 let y = label(p);
                 history.push((p, y));
@@ -214,10 +221,31 @@ impl<'a> Memory<'a> {
             return Err("R7y needs a complete byte-pair reference".into());
         }
         let p = self.propose_mixed(
+            &[],
             overflow.as_deref(),
             |at| reference[usize::from(at)],
             probing,
         );
+        self.complete_mixed(overflow, reference, p)
+    }
+
+    pub(in super::super) fn resume_mixed(
+        &mut self,
+        overflow: &mut Self,
+        reference: &[u8],
+        seed: &[(u16, u8)],
+        label: impl FnMut(u16) -> u8,
+    ) -> Result<LessonReport<'a>> {
+        let p = self.propose_mixed(seed, Some(overflow), label, DEFAULT);
+        self.complete_mixed(Some(overflow), reference, p)
+    }
+
+    fn complete_mixed(
+        &mut self,
+        overflow: Option<&mut Self>,
+        reference: &[u8],
+        p: Proposal,
+    ) -> Result<LessonReport<'a>> {
         let decision = self.finish(overflow, reference, p.choice, p.counts, p.recall_labels)?;
         Ok(LessonReport {
             decision,

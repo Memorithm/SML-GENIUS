@@ -307,6 +307,7 @@ fn shared_transcript_and_single_hidden_exam() {
         let before = memory.snapshot();
         let mut seen = std::collections::BTreeSet::new();
         let p = memory.propose_mixed(
+            &[],
             None,
             |at| {
                 let [a, b] = at.to_be_bytes();
@@ -399,3 +400,5 @@ fn minimal_positive_probe_distinguishes_parity_from_a_product() {
 mod notebook;
 
 mod novelty;
+
+mod automatic;
