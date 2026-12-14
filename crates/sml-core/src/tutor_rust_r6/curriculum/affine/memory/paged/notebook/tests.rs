@@ -127,3 +127,88 @@ fn revision_limit_is_checked_before_study() {
     assert_eq!(full.revision_count(), MAX_REVISIONS);
     assert_eq!(full.snapshot(), (bytes, pin));
 }
+
+#[test]
+fn recognition_uses_only_active_bindings_and_one_exam() {
+    use recognition::{Identification, Strategy};
+    let bank = toy();
+    let mut m = Notebook::new(&bank);
+    let empty = m.recognizer(Strategy::Balanced);
+    assert!(matches!(
+        empty.nominate(64, |_, _| panic!()),
+        Identification::Outside
+    ));
+    let a = target(3);
+    let b = target(2);
+    m.study(1, 0, &a).unwrap();
+    m.study(2, 0, &b).unwrap();
+    m.study(3, 0, &b).unwrap();
+    let old = m.snapshot();
+    for strategy in [Strategy::FirstDisagreement, Strategy::Balanced] {
+        let index = m.recognizer(strategy);
+        assert_eq!(index.binding_count(), 2);
+        assert!(index.recognize(&a[1..], 64).is_err());
+        assert!(matches!(
+            index.nominate(0, |_, _| panic!()),
+            Identification::Unresolved
+        ));
+        let unknown = index.recognize(&vec![255; DOMAIN], 64).unwrap();
+        assert!(matches!(unknown.outcome, Outcome::Outside));
+        assert_eq!(
+            (unknown.counts.labels, unknown.counts.exam_comparisons),
+            (1, 0)
+        );
+        let good = index.recognize(&a, 1).unwrap();
+        assert!(matches!(good.outcome, Outcome::Exact(_)));
+        assert_eq!(
+            (good.counts.labels, good.counts.exam_comparisons),
+            (1, DOMAIN)
+        );
+        let mut hidden = a.clone();
+        hidden[0] = 255;
+        let bad = index.recognize(&hidden, 64).unwrap();
+        assert!(matches!(bad.outcome, Outcome::Refuted));
+        assert_eq!((bad.counts.labels, bad.counts.exam_comparisons), (1, 1));
+    }
+    assert_eq!(m.snapshot(), old);
+    m.study(1, 1, &b).unwrap();
+    let index = m.recognizer(Strategy::Balanced);
+    assert_eq!(index.binding_count(), 1);
+    assert_eq!(m.at(1, 1).unwrap().predict(0, 1), 3);
+    let previous = index.recognize(&a, 64).unwrap();
+    assert!(matches!(previous.outcome, Outcome::Refuted));
+    assert_eq!(previous.counts.labels, 0);
+}
+
+#[test]
+fn indistinguishable_bindings_must_abstain() {
+    use recognition::{Identification, Strategy};
+    let mut bank = toy();
+    // Two archived operations now agree at every legal probe. The
+    // selector must never ask for the withheld difference at (0,0).
+    bank.tables[2] = bank.tables[3].clone();
+    bank.tables[2][0] = 42;
+    let mut pages = PagedMemory::new(&bank);
+    let predicate = Predicate {
+        guard: Guard { bit: 1, set: false },
+        weights: 2,
+        product: 0,
+    };
+    let skill = Skill {
+        bank: &bank,
+        predicate,
+        leaves: [0, 1, 2],
+    };
+    pages.first.remember(&skill).unwrap();
+    let mut m = Notebook::from(pages);
+    for outer in [2, 3] {
+        m.history
+            .insert(outer as u64, vec![Binding::encode(0, [0, 1, outer])]);
+        m.revisions += 1;
+    }
+    let index = m.recognizer(Strategy::Balanced);
+    assert!(matches!(
+        index.nominate(64, |_, _| panic!()),
+        Identification::Unresolved
+    ));
+}

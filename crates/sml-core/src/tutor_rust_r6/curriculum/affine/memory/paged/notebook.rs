@@ -6,6 +6,8 @@ use policy::Action;
 use std::collections::BTreeMap;
 use std::path::Path;
 
+pub mod recognition;
+
 const FORMAT: &[u8; 4] = b"R8A1";
 const PREFIX: usize = FORMAT.len() + 32 + 2;
 const MAX_PAGES: usize = MAGIC.len() + 2 * PAGE_BYTES;
@@ -137,6 +139,10 @@ impl<'a> Notebook<'a> {
     /// Revisions are one-based. Never fall back to another revision or key.
     pub fn at(&self, key: u64, revision: usize) -> Option<Playback<'a>> {
         let binding = self.history.get(&key)?.get(revision.checked_sub(1)?)?;
+        self.playback(*binding)
+    }
+
+    fn playback(&self, binding: Binding) -> Option<Playback<'a>> {
         let n = binding.ordinal();
         let entry = if n < CAPACITY {
             self.pages.first.entries.get(n)

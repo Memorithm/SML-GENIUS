@@ -54,6 +54,10 @@ fn named_replay() {
         println!("block {block} {stats:?} size {}", book.snapshot().0.len());
     }
     let initial = book.snapshot();
+    anonymous(
+        &book,
+        &originals.iter().map(Vec::as_slice).collect::<Vec<_>>(),
+    );
     let mut wrong = 0;
     for (n, t) in originals.iter().enumerate().rev() {
         assert!(matches_table(&book.latest(key(n)).unwrap(), t));
@@ -120,6 +124,58 @@ fn named_replay() {
                 assert_eq!(book.revision(key(n)), 1);
             }
         }
+        if step == 3 {
+            let active: Vec<_> = history[step]
+                .iter()
+                .chain(&originals[40..])
+                .map(Vec::as_slice)
+                .collect();
+            anonymous(&book, &active);
+        }
         assert_eq!(book.snapshot(), snapshot);
+    }
+}
+
+fn anonymous(book: &Notebook<'_>, targets: &[&[u8]]) {
+    use paged::notebook::recognition::{Identification, Strategy};
+    // [labels, maximum questions, predictions used to build the tree]
+    let expected = match book.revision_count() {
+        2520 => [[19780, 12, 143050], [16860, 9, 707602]],
+        2680 => [[19803, 13, 142240], [16990, 9, 866809]],
+        _ => panic!("unexpected generation"),
+    };
+    for (strategy, [labels, peak, work]) in [Strategy::FirstDisagreement, Strategy::Balanced]
+        .into_iter()
+        .zip(expected)
+    {
+        let index = book.recognizer(strategy);
+        let mut totals = [0usize; 6];
+        for &t in targets {
+            let mut seen = std::collections::BTreeSet::new();
+            let proposal = index.nominate(64, |a, b| {
+                assert!(!TRAIN.contains(&(a, b)) && !DEV.contains(&(a, b)));
+                let p = u16::from_be_bytes([a, b]);
+                assert!(seen.insert(p));
+                t[usize::from(p)]
+            });
+            assert!(seen.len() <= 64);
+            totals[0] += seen.len();
+            totals[1] = totals[1].max(seen.len());
+            match proposal {
+                Identification::Proposed(play) if matches_table(play, t) => totals[2] += 1,
+                Identification::Proposed(_) => totals[3] += 1,
+                Identification::Outside => totals[4] += 1,
+                Identification::Unresolved => totals[5] += 1,
+            }
+        }
+        assert_eq!(index.binding_count(), 2448);
+        assert_eq!(index.build_predictions(), work);
+        assert_eq!(totals, [labels, peak, 2520, 0, 0, 0]);
+        println!(
+            "anonymous {} candidates {} predictions {} {totals:?}",
+            book.revision_count(),
+            index.binding_count(),
+            index.build_predictions()
+        );
     }
 }

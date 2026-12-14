@@ -432,24 +432,36 @@ impl Bank {
                     predicate: prepared.map_or_else(|| c.predicate(), |cache| cache.predicate),
                     leaves: c.leaves,
                 };
-                let exact = reference.iter().enumerate().all(|(p, &y)| {
-                    counts.exam_comparisons += 1;
-                    if let Some(cache) = prepared {
-                        counts.cached_exam_routes += 1;
-                        self.tables[skill.leaves[cache.region(p)]][p] == y
-                    } else {
-                        let [a, b] = (p as u16).to_be_bytes();
-                        skill.predict(a, b) == y
-                    }
-                });
-                if exact {
-                    Outcome::Exact(skill)
-                } else {
-                    Outcome::Refuted
-                }
+                skill.examine(reference, prepared, &mut counts)
             }
         };
         Report { counts, outcome }
+    }
+}
+
+impl<'a> Skill<'a> {
+    fn examine(
+        self,
+        reference: &[u8],
+        prepared: Option<&Prepared>,
+        counts: &mut Counts,
+    ) -> Outcome<'a> {
+        debug_assert_eq!(reference.len(), DOMAIN);
+        let exact = reference.iter().enumerate().all(|(p, &y)| {
+            counts.exam_comparisons += 1;
+            if let Some(cache) = prepared {
+                counts.cached_exam_routes += 1;
+                self.bank.tables[self.leaves[cache.region(p)]][p] == y
+            } else {
+                let [a, b] = (p as u16).to_be_bytes();
+                self.predict(a, b) == y
+            }
+        });
+        if exact {
+            Outcome::Exact(self)
+        } else {
+            Outcome::Refuted
+        }
     }
 }
 
