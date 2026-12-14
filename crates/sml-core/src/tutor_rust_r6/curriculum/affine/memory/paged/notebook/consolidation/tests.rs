@@ -359,3 +359,129 @@ fn shared_route() {
     );
     replay(&restored, &saved);
 }
+
+#[test]
+fn triple_streams() {
+    let bank = Bank {
+        tables: (0u8..4)
+            .map(|op| domain(|a, _| if a >> 6 == op.wrapping_sub(1) { op } else { 0 }))
+            .collect(),
+    };
+    for masks in [[7, 14, 28], [11, 22, 44], [13, 26, 52]] {
+        let mut m = Notebook::new(&bank);
+        let mut saved = Vec::new();
+        for (i, mask) in masks.into_iter().enumerate() {
+            let t = domain(|a, b| {
+                if b & 1 == 0 && usize::from(a >> 6) == i && (a & mask).count_ones() % 2 == 1 {
+                    i as u8 + 1
+                } else {
+                    0
+                }
+            });
+            let r = m.study(0, saved.len(), &t).unwrap();
+            if masks[0] == 7 && i == 2 {
+                assert_eq!(r.decision.action, Action::Refuted);
+                continue;
+            }
+            assert_eq!(r.decision.action, Action::Learned);
+            saved.push(t);
+        }
+        let before = m.snapshot();
+        assert_eq!(m.compact().freed, 0);
+        assert_eq!(m.snapshot(), before);
+        if saved.len() == 2 {
+            assert_eq!(m.compact_three().freed, 0);
+            assert_eq!(m.snapshot(), before);
+            replay(&m, &saved);
+            continue;
+        }
+        let cut = m.triple_search(DOMAIN);
+        assert!(cut.limited);
+        assert_eq!(m.snapshot(), before);
+        let stats = m.compact_three();
+        println!("{masks:?} {stats:?}");
+        assert_eq!((stats.freed, stats.moved, m.rule_count()), (2, 3, 1));
+        let (data, pin) = m.snapshot();
+        assert_eq!(before.0.len() - data.len(), 2 * ENTRY);
+        let loaded = Notebook::restore(&bank, &data, pin).unwrap();
+        replay(&loaded, &saved);
+    }
+}
+
+#[test]
+fn triple_streams_independent_parities() {
+    let bank = Bank {
+        tables: (0..4).map(|i| vec![i; DOMAIN]).collect(),
+    };
+    let mut m = Notebook::new(&bank);
+    for mask in [7, 14, 28] {
+        let t = domain(|a, b| {
+            if b & 1 != 0 {
+                3
+            } else {
+                ((a & mask).count_ones() % 2) as u8
+            }
+        });
+        assert_eq!(
+            m.study(0, m.revision(0), &t).unwrap().decision.action,
+            Action::Learned
+        );
+    }
+    let before = m.snapshot();
+    let stats = m.compact_three();
+    assert!(!stats.limited);
+    assert_eq!(stats.freed, 0);
+    assert_eq!(before, m.snapshot());
+}
+
+#[test]
+fn triple_streams_seeded() {
+    let bank = Bank {
+        tables: (0u8..4)
+            .map(|op| domain(|a, _| if a >> 6 == op.wrapping_sub(1) { op } else { 0 }))
+            .collect(),
+    };
+    let masks: Vec<_> = (1u8..64).filter(|v| v.count_ones() >= 3).collect();
+    let mut complete = 0;
+    let mut merged = 0;
+    let mut retained = 0;
+    for seed in 1u32..=16 {
+        let mut state = seed.wrapping_mul(0x9e3779b9);
+        let mut pool = masks.clone();
+        let mut m = Notebook::new(&bank);
+        let mut saved = Vec::new();
+        for op in 1..=3u8 {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            let mask = pool.swap_remove(state as usize % pool.len());
+            let t = domain(|a, b| {
+                if b & 1 == 0 && a >> 6 == op - 1 && (a & mask).count_ones() % 2 == 1 {
+                    op
+                } else {
+                    0
+                }
+            });
+            let r = m.study(0, saved.len(), &t).unwrap();
+            if matches!(r.decision.action, Action::Learned | Action::Reused) {
+                saved.push(t);
+            }
+        }
+        let before = m.snapshot();
+        if m.rule_count() == 3 {
+            complete += 1;
+        }
+        let stats = m.compact_three();
+        if stats.freed == 2 {
+            merged += 1;
+        } else {
+            assert_eq!(m.snapshot(), before);
+        }
+        let (data, pin) = m.snapshot();
+        let loaded = Notebook::restore(&bank, &data, pin).unwrap();
+        replay(&loaded, &saved);
+        retained += saved.len();
+    }
+    println!("complete={complete} merged={merged} retained={retained}");
+    assert!(merged >= 7 && retained >= 36);
+}

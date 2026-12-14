@@ -12,6 +12,8 @@ pub struct Compaction {
     pub limited: bool,
 }
 
+type Plan = Option<(usize, BTreeMap<[usize; 3], [usize; 3]>)>;
+
 impl Notebook<'_> {
     /// Explicit maintenance pass. Preserve indexed playback and unindexed
     /// witnesses. Future transfer opportunities can change.
@@ -70,6 +72,12 @@ impl Notebook<'_> {
             return stats;
         }
 
+        self.pack(&plans, &mut stats);
+        stats
+    }
+
+    pub(super) fn pack(&mut self, plans: &[Plan], stats: &mut Compaction) {
+        let n = plans.len();
         // Compute final ordinals before moving either page. A destination
         // is always retained, so there are no chains to resolve.
         let mut next = 0;
@@ -97,6 +105,5 @@ impl Notebook<'_> {
         if first.len() > CAPACITY {
             *second = first.split_off(CAPACITY);
         }
-        stats
     }
 }
