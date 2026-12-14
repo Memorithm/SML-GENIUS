@@ -1,0 +1,338 @@
+{
+  "started_utc": "2026-12-14T22:49:16.400602+00:00",
+  "source_repository": "/workspace/scratch/f8321c405b54/sml-p3",
+  "original_directory": "/workspace/scratch/f8321c405b54/abp02-p3-mutations/original",
+  "original_source_sha256": {
+    "crates/sml-core/tests/abp02_posit.rs": "8a365510a416cdcd8bcb97411c900cd218287bdca60e9fea22390229663d471d",
+    "crates/sml-core/tests/support/abp02_qualification.rs": "dade8cb2cf3fcc0be8a54ea8a9e9ceafe991e195447af9e40a07388a47f04a9a",
+    "crates/sml-core/tests/support/abp02_dense.rs": "a3446793c26e0c396e265249e4db21181626161ac80944ad12bc25f5f9d1800c",
+    "crates/sml-core/tests/support/abp02_dense_qualification.rs": "8cc1c076f197b16600503fa12f7e922982477d5f88089117ef18d37a5fbc5824",
+    "crates/sml-core/tests/support/abp02_dense_timing.rs": "268b6b030cd60d1b6efb813a68820d03a6d74bff3a68a9f36f14127580b09ec1",
+    "crates/sml-core/tests/support/abp02_delta.rs": "10a91fe7d9495e97663e115e031e079d9b3fbd3e3d27dfd528ab1d9e2170920d",
+    "crates/sml-core/tests/support/abp02_delta_qualification.rs": "8ba21cb51b18b4d0ae11e03e36c82a0a6355a8276489cdb5e245f1c5e876e66b",
+    "crates/sml-core/tests/support/abp02_delta_timing.rs": "90fb695a154cf1da2e04731f2f54a962c37c3b639adbf6def2cadd8cfc73cd23",
+    "research/boolean-posit/posit8_signed_decode_oracle.rs": "feccb4ec63e03e9d7b834e382acd16547ff1db715cc6a35816a283dc4a04aa64"
+  },
+  "protocol_sha256": "b50f4771d88c7b391bac6ac588d7737ab6b78073b93def421646c60983bcbab3",
+  "compiler_command": [
+    "/workspace/scratch/f8321c405b54/rust-1.89.0/bin/rustc",
+    "--version",
+    "--verbose"
+  ],
+  "compiler_identity": "rustc 1.89.0 (29483883e 2025-08-04)\nbinary: rustc\ncommit-hash: 29483883eed69d5fb4db01964cdf2af4d86e9cb2\ncommit-date: 2025-08-04\nhost: x86_64-unknown-linux-gnu\nrelease: 1.89.0\nLLVM version: 20.1.7\n",
+  "compiler_sha256": "c6ac0142c05a60b0f6c15e1a118bd5ac3bd04924cd6dc0c328f501c5f86e4142",
+  "baseline_reference_log": "/workspace/scratch/f8321c405b54/abp02-p3-mutations/baseline-qualification.log",
+  "baseline_reference_log_sha256": "6f522665a904d270cba58d3aa2a306cd08cd431ee569e28315d90d6888f6fc93",
+  "test_filter": "dense::delta::qualification::",
+  "test_memory_limit_bytes": 268435456,
+  "test_timeout_seconds": 60,
+  "test_kill_after_seconds": 5,
+  "mutations": [
+    {
+      "name": "root_shift_47",
+      "description": "Shared root magnitude shifted by 47 instead of 48.",
+      "old": "let root_bound = magnitude_sum << table.radius.trailing_zeros();",
+      "new": "let root_bound = magnitude_sum << 47;",
+      "file": "crates/sml-core/tests/support/abp02_delta.rs",
+      "original_file_sha256": "10a91fe7d9495e97663e115e031e079d9b3fbd3e3d27dfd528ab1d9e2170920d",
+      "expected_occurrences": 1,
+      "actual_occurrences": 1,
+      "prepared_utc": "2026-12-14T22:49:16.421360+00:00",
+      "mutated_file_sha256": "0bdfca5fb876a71be882c2e35437932f2136036394200641aba6c7b0538ae2b0",
+      "compile_command": [
+        "/workspace/scratch/f8321c405b54/rust-1.89.0/bin/rustc",
+        "--edition",
+        "2021",
+        "--test",
+        "-D",
+        "warnings",
+        "-C",
+        "opt-level=3",
+        "-C",
+        "overflow-checks=yes",
+        "crates/sml-core/tests/abp02_posit.rs",
+        "-o",
+        "/workspace/scratch/f8321c405b54/abp02-p3-mutations/root_shift_47/abp02-mutant-tests"
+      ],
+      "working_directory": "/workspace/scratch/f8321c405b54/abp02-p3-mutations/root_shift_47",
+      "compile_started_utc": "2026-12-14T22:49:16.426191+00:00",
+      "compile_finished_utc": "2026-12-14T22:49:25.636563+00:00",
+      "compile_exit_code": 0,
+      "compile_log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "binary_sha256": "02a6de55566bb36c6cc7eb1fc5ac6974d5355235bcdf02ee8a794320214eb04f",
+      "test_command": [
+        "timeout",
+        "--kill-after=5s",
+        "60s",
+        "/workspace/scratch/f8321c405b54/abp02-p3-mutations/root_shift_47/abp02-mutant-tests",
+        "dense::delta::qualification::",
+        "--test-threads=1",
+        "--nocapture"
+      ],
+      "test_started_utc": "2026-12-14T22:49:25.654986+00:00",
+      "test_finished_utc": "2026-12-14T22:49:26.327728+00:00",
+      "test_exit_code": 101,
+      "test_log_sha256": "59c306077ef9c14af482525d3a30fb33d10942abbf72b033fe212e28670e4cd6",
+      "test_summaries": [
+        "test result: FAILED. 1 passed; 7 failed; 0 ignored; 0 measured; 19 filtered out; finished in 0.67s"
+      ],
+      "failed_tests": [
+        "dense::delta::qualification::delta_exhaustive_scalar_rankings_and_frontiers",
+        "dense::delta::qualification::delta_maximum_capacity_and_empty_width",
+        "dense::delta::qualification::delta_product_floor_is_sharp_and_zero_queries_are_explicit",
+        "dense::delta::qualification::delta_ragged_words_admission_and_final_coordinates",
+        "dense::delta::qualification::delta_sign_cancellation_zero_and_stable_late_ties",
+        "dense::delta::qualification::delta_table_exhaustive_prefix_edges_and_extreme_signed_product",
+        "dense::delta::qualification::delta_two_frozen_panels_every_frontier_and_cost"
+      ],
+      "passed_tests": [
+        "dense::delta::qualification::delta_invalid_selection_preserves_admission_errors"
+      ],
+      "detected_by_qualification": true,
+      "source_sha256": {
+        "crates/sml-core/tests/abp02_posit.rs": "8a365510a416cdcd8bcb97411c900cd218287bdca60e9fea22390229663d471d",
+        "crates/sml-core/tests/support/abp02_qualification.rs": "dade8cb2cf3fcc0be8a54ea8a9e9ceafe991e195447af9e40a07388a47f04a9a",
+        "crates/sml-core/tests/support/abp02_dense.rs": "a3446793c26e0c396e265249e4db21181626161ac80944ad12bc25f5f9d1800c",
+        "crates/sml-core/tests/support/abp02_dense_qualification.rs": "8cc1c076f197b16600503fa12f7e922982477d5f88089117ef18d37a5fbc5824",
+        "crates/sml-core/tests/support/abp02_dense_timing.rs": "268b6b030cd60d1b6efb813a68820d03a6d74bff3a68a9f36f14127580b09ec1",
+        "crates/sml-core/tests/support/abp02_delta.rs": "0bdfca5fb876a71be882c2e35437932f2136036394200641aba6c7b0538ae2b0",
+        "crates/sml-core/tests/support/abp02_delta_qualification.rs": "8ba21cb51b18b4d0ae11e03e36c82a0a6355a8276489cdb5e245f1c5e876e66b",
+        "crates/sml-core/tests/support/abp02_delta_timing.rs": "90fb695a154cf1da2e04731f2f54a962c37c3b639adbf6def2cadd8cfc73cd23",
+        "research/boolean-posit/posit8_signed_decode_oracle.rs": "feccb4ec63e03e9d7b834e382acd16547ff1db715cc6a35816a283dc4a04aa64"
+      }
+    },
+    {
+      "name": "reversed_product_endpoint",
+      "description": "Positive adjustments update high; negative adjustments update low.",
+      "old": "if adjustment > 0 {\n                        row.low += adjustment;\n                    } else {\n                        row.high += adjustment;\n                    }",
+      "new": "if adjustment > 0 {\n                        row.high += adjustment;\n                    } else {\n                        row.low += adjustment;\n                    }",
+      "file": "crates/sml-core/tests/support/abp02_delta.rs",
+      "original_file_sha256": "10a91fe7d9495e97663e115e031e079d9b3fbd3e3d27dfd528ab1d9e2170920d",
+      "expected_occurrences": 1,
+      "actual_occurrences": 1,
+      "prepared_utc": "2026-12-14T22:49:26.338411+00:00",
+      "mutated_file_sha256": "e1b6ff9abb225e337a5b585633b334835998367a7f62cc0df15afae4a4832315",
+      "compile_command": [
+        "/workspace/scratch/f8321c405b54/rust-1.89.0/bin/rustc",
+        "--edition",
+        "2021",
+        "--test",
+        "-D",
+        "warnings",
+        "-C",
+        "opt-level=3",
+        "-C",
+        "overflow-checks=yes",
+        "crates/sml-core/tests/abp02_posit.rs",
+        "-o",
+        "/workspace/scratch/f8321c405b54/abp02-p3-mutations/reversed_product_endpoint/abp02-mutant-tests"
+      ],
+      "working_directory": "/workspace/scratch/f8321c405b54/abp02-p3-mutations/reversed_product_endpoint",
+      "compile_started_utc": "2026-12-14T22:49:26.339110+00:00",
+      "compile_finished_utc": "2026-12-14T22:49:40.443778+00:00",
+      "compile_exit_code": 0,
+      "compile_log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "binary_sha256": "5d09b07dcebee29ab4230a11d48f46f151857a8811e08a163060323b2a184010",
+      "test_command": [
+        "timeout",
+        "--kill-after=5s",
+        "60s",
+        "/workspace/scratch/f8321c405b54/abp02-p3-mutations/reversed_product_endpoint/abp02-mutant-tests",
+        "dense::delta::qualification::",
+        "--test-threads=1",
+        "--nocapture"
+      ],
+      "test_started_utc": "2026-12-14T22:49:40.468289+00:00",
+      "test_finished_utc": "2026-12-14T22:49:41.484053+00:00",
+      "test_exit_code": 101,
+      "test_log_sha256": "2f06a688fc76f687ca240ac46c3002237cbcfc3bedcf55eea76f39ffee51b1e3",
+      "test_summaries": [
+        "test result: FAILED. 1 passed; 7 failed; 0 ignored; 0 measured; 19 filtered out; finished in 0.95s"
+      ],
+      "failed_tests": [
+        "dense::delta::qualification::delta_exhaustive_scalar_rankings_and_frontiers",
+        "dense::delta::qualification::delta_maximum_capacity_and_empty_width",
+        "dense::delta::qualification::delta_product_floor_is_sharp_and_zero_queries_are_explicit",
+        "dense::delta::qualification::delta_ragged_words_admission_and_final_coordinates",
+        "dense::delta::qualification::delta_sign_cancellation_zero_and_stable_late_ties",
+        "dense::delta::qualification::delta_table_exhaustive_prefix_edges_and_extreme_signed_product",
+        "dense::delta::qualification::delta_two_frozen_panels_every_frontier_and_cost"
+      ],
+      "passed_tests": [
+        "dense::delta::qualification::delta_invalid_selection_preserves_admission_errors"
+      ],
+      "detected_by_qualification": true,
+      "source_sha256": {
+        "crates/sml-core/tests/abp02_posit.rs": "8a365510a416cdcd8bcb97411c900cd218287bdca60e9fea22390229663d471d",
+        "crates/sml-core/tests/support/abp02_qualification.rs": "dade8cb2cf3fcc0be8a54ea8a9e9ceafe991e195447af9e40a07388a47f04a9a",
+        "crates/sml-core/tests/support/abp02_dense.rs": "a3446793c26e0c396e265249e4db21181626161ac80944ad12bc25f5f9d1800c",
+        "crates/sml-core/tests/support/abp02_dense_qualification.rs": "8cc1c076f197b16600503fa12f7e922982477d5f88089117ef18d37a5fbc5824",
+        "crates/sml-core/tests/support/abp02_dense_timing.rs": "268b6b030cd60d1b6efb813a68820d03a6d74bff3a68a9f36f14127580b09ec1",
+        "crates/sml-core/tests/support/abp02_delta.rs": "e1b6ff9abb225e337a5b585633b334835998367a7f62cc0df15afae4a4832315",
+        "crates/sml-core/tests/support/abp02_delta_qualification.rs": "8ba21cb51b18b4d0ae11e03e36c82a0a6355a8276489cdb5e245f1c5e876e66b",
+        "crates/sml-core/tests/support/abp02_delta_timing.rs": "90fb695a154cf1da2e04731f2f54a962c37c3b639adbf6def2cadd8cfc73cd23",
+        "research/boolean-posit/posit8_signed_decode_oracle.rs": "feccb4ec63e03e9d7b834e382acd16547ff1db715cc6a35816a283dc4a04aa64"
+      }
+    },
+    {
+      "name": "omit_last_candidate_lane",
+      "description": "Omit the last coordinate of every nonempty candidate block.",
+      "old": "for lane in 0..(width - start).min(64) {",
+      "new": "for lane in 0..((width - start).min(64) - 1) {",
+      "file": "crates/sml-core/tests/support/abp02_delta.rs",
+      "original_file_sha256": "10a91fe7d9495e97663e115e031e079d9b3fbd3e3d27dfd528ab1d9e2170920d",
+      "expected_occurrences": 1,
+      "actual_occurrences": 1,
+      "prepared_utc": "2026-12-14T22:49:41.719582+00:00",
+      "mutated_file_sha256": "2b593e7656b88fade1d33c65d5d9b2210651ad2e613de13836197ca235a85e05",
+      "compile_command": [
+        "/workspace/scratch/f8321c405b54/rust-1.89.0/bin/rustc",
+        "--edition",
+        "2021",
+        "--test",
+        "-D",
+        "warnings",
+        "-C",
+        "opt-level=3",
+        "-C",
+        "overflow-checks=yes",
+        "crates/sml-core/tests/abp02_posit.rs",
+        "-o",
+        "/workspace/scratch/f8321c405b54/abp02-p3-mutations/omit_last_candidate_lane/abp02-mutant-tests"
+      ],
+      "working_directory": "/workspace/scratch/f8321c405b54/abp02-p3-mutations/omit_last_candidate_lane",
+      "compile_started_utc": "2026-12-14T22:49:41.730427+00:00",
+      "compile_finished_utc": "2026-12-14T22:49:52.741817+00:00",
+      "compile_exit_code": 0,
+      "compile_log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "binary_sha256": "501a8b9e831423f77f227e3c5cea6e189750564544fca622ac951e99206737ad",
+      "test_command": [
+        "timeout",
+        "--kill-after=5s",
+        "60s",
+        "/workspace/scratch/f8321c405b54/abp02-p3-mutations/omit_last_candidate_lane/abp02-mutant-tests",
+        "dense::delta::qualification::",
+        "--test-threads=1",
+        "--nocapture"
+      ],
+      "test_started_utc": "2026-12-14T22:49:52.749081+00:00",
+      "test_finished_utc": "2026-12-14T22:49:53.345562+00:00",
+      "test_exit_code": 101,
+      "test_log_sha256": "ea66df49833bb988c22722c072a45807ce29706ab393b12c02f24b8dc7ed9c4b",
+      "test_summaries": [
+        "test result: FAILED. 1 passed; 7 failed; 0 ignored; 0 measured; 19 filtered out; finished in 0.57s"
+      ],
+      "failed_tests": [
+        "dense::delta::qualification::delta_exhaustive_scalar_rankings_and_frontiers",
+        "dense::delta::qualification::delta_maximum_capacity_and_empty_width",
+        "dense::delta::qualification::delta_product_floor_is_sharp_and_zero_queries_are_explicit",
+        "dense::delta::qualification::delta_ragged_words_admission_and_final_coordinates",
+        "dense::delta::qualification::delta_sign_cancellation_zero_and_stable_late_ties",
+        "dense::delta::qualification::delta_table_exhaustive_prefix_edges_and_extreme_signed_product",
+        "dense::delta::qualification::delta_two_frozen_panels_every_frontier_and_cost"
+      ],
+      "passed_tests": [
+        "dense::delta::qualification::delta_invalid_selection_preserves_admission_errors"
+      ],
+      "detected_by_qualification": true,
+      "source_sha256": {
+        "crates/sml-core/tests/abp02_posit.rs": "8a365510a416cdcd8bcb97411c900cd218287bdca60e9fea22390229663d471d",
+        "crates/sml-core/tests/support/abp02_qualification.rs": "dade8cb2cf3fcc0be8a54ea8a9e9ceafe991e195447af9e40a07388a47f04a9a",
+        "crates/sml-core/tests/support/abp02_dense.rs": "a3446793c26e0c396e265249e4db21181626161ac80944ad12bc25f5f9d1800c",
+        "crates/sml-core/tests/support/abp02_dense_qualification.rs": "8cc1c076f197b16600503fa12f7e922982477d5f88089117ef18d37a5fbc5824",
+        "crates/sml-core/tests/support/abp02_dense_timing.rs": "268b6b030cd60d1b6efb813a68820d03a6d74bff3a68a9f36f14127580b09ec1",
+        "crates/sml-core/tests/support/abp02_delta.rs": "2b593e7656b88fade1d33c65d5d9b2210651ad2e613de13836197ca235a85e05",
+        "crates/sml-core/tests/support/abp02_delta_qualification.rs": "8ba21cb51b18b4d0ae11e03e36c82a0a6355a8276489cdb5e245f1c5e876e66b",
+        "crates/sml-core/tests/support/abp02_delta_timing.rs": "90fb695a154cf1da2e04731f2f54a962c37c3b639adbf6def2cadd8cfc73cd23",
+        "research/boolean-posit/posit8_signed_decode_oracle.rs": "feccb4ec63e03e9d7b834e382acd16547ff1db715cc6a35816a283dc4a04aa64"
+      }
+    },
+    {
+      "name": "negative_root_delta_minus_m",
+      "description": "At negative sign node 2, replace -(M+1) by -M.",
+      "old": "*entry = Some(change);",
+      "new": "*entry = Some(if node == 2 { -radius } else { change });",
+      "file": "crates/sml-core/tests/support/abp02_delta.rs",
+      "original_file_sha256": "10a91fe7d9495e97663e115e031e079d9b3fbd3e3d27dfd528ab1d9e2170920d",
+      "expected_occurrences": 1,
+      "actual_occurrences": 1,
+      "prepared_utc": "2026-12-14T22:49:53.348579+00:00",
+      "mutated_file_sha256": "a12e158565f7af4a98bc3007869b9c7d3c642997fa4a0c6ee65bd001d2078c12",
+      "compile_command": [
+        "/workspace/scratch/f8321c405b54/rust-1.89.0/bin/rustc",
+        "--edition",
+        "2021",
+        "--test",
+        "-D",
+        "warnings",
+        "-C",
+        "opt-level=3",
+        "-C",
+        "overflow-checks=yes",
+        "crates/sml-core/tests/abp02_posit.rs",
+        "-o",
+        "/workspace/scratch/f8321c405b54/abp02-p3-mutations/negative_root_delta_minus_m/abp02-mutant-tests"
+      ],
+      "working_directory": "/workspace/scratch/f8321c405b54/abp02-p3-mutations/negative_root_delta_minus_m",
+      "compile_started_utc": "2026-12-14T22:49:53.349127+00:00",
+      "compile_finished_utc": "2026-12-14T22:50:01.642336+00:00",
+      "compile_exit_code": 0,
+      "compile_log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "binary_sha256": "b4c2a14b74ec270ede7a8836255400c95c070c78dddf1ebf2697cc6e1ee67bc4",
+      "test_command": [
+        "timeout",
+        "--kill-after=5s",
+        "60s",
+        "/workspace/scratch/f8321c405b54/abp02-p3-mutations/negative_root_delta_minus_m/abp02-mutant-tests",
+        "dense::delta::qualification::",
+        "--test-threads=1",
+        "--nocapture"
+      ],
+      "test_started_utc": "2026-12-14T22:50:01.649135+00:00",
+      "test_finished_utc": "2026-12-14T22:50:01.934797+00:00",
+      "test_exit_code": 101,
+      "test_log_sha256": "7c1792f9606250ad69848d20120fb17e205abb9ec4c61dab5b80c4df8c2d5bb3",
+      "test_summaries": [
+        "test result: FAILED. 1 passed; 7 failed; 0 ignored; 0 measured; 19 filtered out; finished in 0.28s"
+      ],
+      "failed_tests": [
+        "dense::delta::qualification::delta_exhaustive_scalar_rankings_and_frontiers",
+        "dense::delta::qualification::delta_maximum_capacity_and_empty_width",
+        "dense::delta::qualification::delta_product_floor_is_sharp_and_zero_queries_are_explicit",
+        "dense::delta::qualification::delta_ragged_words_admission_and_final_coordinates",
+        "dense::delta::qualification::delta_sign_cancellation_zero_and_stable_late_ties",
+        "dense::delta::qualification::delta_table_exhaustive_prefix_edges_and_extreme_signed_product",
+        "dense::delta::qualification::delta_two_frozen_panels_every_frontier_and_cost"
+      ],
+      "passed_tests": [
+        "dense::delta::qualification::delta_invalid_selection_preserves_admission_errors"
+      ],
+      "detected_by_qualification": true,
+      "source_sha256": {
+        "crates/sml-core/tests/abp02_posit.rs": "8a365510a416cdcd8bcb97411c900cd218287bdca60e9fea22390229663d471d",
+        "crates/sml-core/tests/support/abp02_qualification.rs": "dade8cb2cf3fcc0be8a54ea8a9e9ceafe991e195447af9e40a07388a47f04a9a",
+        "crates/sml-core/tests/support/abp02_dense.rs": "a3446793c26e0c396e265249e4db21181626161ac80944ad12bc25f5f9d1800c",
+        "crates/sml-core/tests/support/abp02_dense_qualification.rs": "8cc1c076f197b16600503fa12f7e922982477d5f88089117ef18d37a5fbc5824",
+        "crates/sml-core/tests/support/abp02_dense_timing.rs": "268b6b030cd60d1b6efb813a68820d03a6d74bff3a68a9f36f14127580b09ec1",
+        "crates/sml-core/tests/support/abp02_delta.rs": "a12e158565f7af4a98bc3007869b9c7d3c642997fa4a0c6ee65bd001d2078c12",
+        "crates/sml-core/tests/support/abp02_delta_qualification.rs": "8ba21cb51b18b4d0ae11e03e36c82a0a6355a8276489cdb5e245f1c5e876e66b",
+        "crates/sml-core/tests/support/abp02_delta_timing.rs": "90fb695a154cf1da2e04731f2f54a962c37c3b639adbf6def2cadd8cfc73cd23",
+        "research/boolean-posit/posit8_signed_decode_oracle.rs": "feccb4ec63e03e9d7b834e382acd16547ff1db715cc6a35816a283dc4a04aa64"
+      }
+    }
+  ],
+  "finished_utc": "2026-12-14T22:50:01.936965+00:00",
+  "repository_source_sha256_after": {
+    "crates/sml-core/tests/abp02_posit.rs": "8a365510a416cdcd8bcb97411c900cd218287bdca60e9fea22390229663d471d",
+    "crates/sml-core/tests/support/abp02_qualification.rs": "dade8cb2cf3fcc0be8a54ea8a9e9ceafe991e195447af9e40a07388a47f04a9a",
+    "crates/sml-core/tests/support/abp02_dense.rs": "a3446793c26e0c396e265249e4db21181626161ac80944ad12bc25f5f9d1800c",
+    "crates/sml-core/tests/support/abp02_dense_qualification.rs": "8cc1c076f197b16600503fa12f7e922982477d5f88089117ef18d37a5fbc5824",
+    "crates/sml-core/tests/support/abp02_dense_timing.rs": "268b6b030cd60d1b6efb813a68820d03a6d74bff3a68a9f36f14127580b09ec1",
+    "crates/sml-core/tests/support/abp02_delta.rs": "10a91fe7d9495e97663e115e031e079d9b3fbd3e3d27dfd528ab1d9e2170920d",
+    "crates/sml-core/tests/support/abp02_delta_qualification.rs": "8ba21cb51b18b4d0ae11e03e36c82a0a6355a8276489cdb5e245f1c5e876e66b",
+    "crates/sml-core/tests/support/abp02_delta_timing.rs": "90fb695a154cf1da2e04731f2f54a962c37c3b639adbf6def2cadd8cfc73cd23",
+    "research/boolean-posit/posit8_signed_decode_oracle.rs": "feccb4ec63e03e9d7b834e382acd16547ff1db715cc6a35816a283dc4a04aa64"
+  },
+  "repository_sources_unchanged": true,
+  "all_four_compiled_and_detected": true
+}

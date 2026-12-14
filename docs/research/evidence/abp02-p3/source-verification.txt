@@ -1,0 +1,11 @@
+crates/sml-core/tests/abp02_posit.rs: OK
+crates/sml-core/tests/support/abp02_qualification.rs: OK
+crates/sml-core/tests/support/abp02_dense.rs: OK
+crates/sml-core/tests/support/abp02_dense_qualification.rs: OK
+crates/sml-core/tests/support/abp02_dense_timing.rs: OK
+crates/sml-core/tests/support/abp02_delta.rs: OK
+crates/sml-core/tests/support/abp02_delta_qualification.rs: OK
+crates/sml-core/tests/support/abp02_delta_timing.rs: OK
+research/boolean-posit/posit8_signed_decode_oracle.rs: OK
+docs/research/ABP02_DELTA_PROTOCOL.md: OK
+scripts/research/abp02-delta-capture.sh: OK

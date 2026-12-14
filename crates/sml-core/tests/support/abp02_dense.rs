@@ -145,3 +145,7 @@ mod qualification;
 
 #[path = "abp02_dense_timing.rs"]
 mod timing;
+
+// P3 extends the same admitted domain; the P2 control above remains unchanged.
+#[path = "abp02_delta.rs"]
+mod delta;
