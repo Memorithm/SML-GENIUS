@@ -94,16 +94,74 @@ impl Predicate {
     }
 }
 
+fn unanimous(pool: &[Family], prior: Option<&Candidate>, p: u16, row: &[u8; TASKS]) -> bool {
+    let first = pool[0].votes(p, row)[0];
+    prior.is_none_or(|c| c.outputs(p, row) == [first; 2])
+        && pool.iter().all(|f| f.votes(p, row) == [first; 2])
+}
+
+// For a single AND, a positive at its mask excludes extra terms.
+// A negative with only bit i missing proves i necessary. These are
+// ordering hints only: collisions and alternate guards still compete.
+fn probes(candidate: Option<&Candidate>) -> Vec<u16> {
+    let Some(c) = candidate else {
+        return Vec::new();
+    };
+    let pred = c.predicate();
+    if pred.product == 0 || pred.weights != 0 {
+        return Vec::new();
+    }
+    let inner = if pred.guard.set { 0 } else { pred.guard.bit };
+    let mut points = vec![pred.product | inner];
+    for bit in 0..16 {
+        let flag = 1u16 << bit;
+        if pred.product & flag != 0 {
+            points.push((!pred.guard.bit & !flag) | inner);
+        }
+    }
+    points
+}
+
 impl Bank {
     fn select_conjunction(
         &self,
         mut label: impl FnMut(u16) -> u8,
         counts: &mut Counts,
     ) -> Selection {
+        self.challenge(None, &[], &mut label, counts, false)
+    }
+
+    // R7x. A remembered nomination is a fixed function. Reopen the
+    // conjunction family using the same transcript and remaining budget.
+    pub(super) fn challenge(
+        &self,
+        mut prior: Option<Candidate>,
+        history: &[(u16, u8)],
+        mut label: impl FnMut(u16) -> u8,
+        counts: &mut Counts,
+        targeted: bool,
+    ) -> Selection {
         let mut pool = families();
-        counts.initial_systems = pool.len();
+        counts.initial_systems += pool.len();
+        for &(p, y) in history {
+            let row = std::array::from_fn(|i| self.tables[i][usize::from(p)]);
+            pool.retain_mut(|f| f.observe(p, &row, y));
+        }
+        if pool.is_empty() {
+            return prior.map_or(Selection::Outside, Selection::Nominated);
+        }
+
         let mut withheld = Vec::new();
-        for p in coordinates() {
+        let hints = if targeted {
+            probes(prior.as_ref())
+        } else {
+            Vec::new()
+        };
+        for p in hints
+            .iter()
+            .copied()
+            .chain(coordinates().filter(|p| !hints.contains(p)))
+        {
             let [a, b] = p.to_be_bytes();
             if TRAIN.contains(&(a, b)) || DEV.contains(&(a, b)) {
                 withheld.push(p);
@@ -114,8 +172,7 @@ impl Bank {
             if row == [row[0]; TASKS] {
                 continue;
             }
-            let first = pool[0].votes(p, &row)[0];
-            if pool.iter().all(|f| f.votes(p, &row) == [first; 2]) {
+            if unanimous(&pool, prior.as_ref(), p, &row) {
                 continue;
             }
             if counts.labels == 192 {
@@ -123,15 +180,25 @@ impl Bank {
             }
             counts.labels += 1;
             let y = label(p);
+            if prior.as_ref().is_some_and(|c| c.outputs(p, &row) != [y; 2]) {
+                prior = None
+            }
             pool.retain_mut(|f| f.observe(p, &row, y));
             // The mask is unique when every one-bit removal fails.
             if let [f] = pool.as_slice() {
-                if (0..16).all(|i| f.upper & (1 << i) == 0 || !f.feasible(f.upper & !(1 << i))) {
+                if prior.as_ref().is_none_or(|c| {
+                    c.guard == f.guard
+                        && c.leaves == f.leaves
+                        && c.product == f.upper
+                        && c.predicate().weights == 0
+                }) && (0..16)
+                    .all(|i| f.upper & (1 << i) == 0 || !f.feasible(f.upper & !(1 << i)))
+                {
                     break;
                 }
             }
             if pool.is_empty() {
-                return Selection::Outside;
+                return prior.map_or(Selection::Outside, Selection::Nominated);
             }
         }
         for p in withheld {
@@ -140,10 +207,12 @@ impl Bank {
             if row == [row[0]; TASKS] {
                 continue;
             }
-            let first = pool[0].votes(p, &row)[0];
-            if pool.iter().any(|f| f.votes(p, &row) != [first; 2]) {
+            if !unanimous(&pool, prior.as_ref(), p, &row) {
                 return Selection::Unresolved;
             }
+        }
+        if let Some(c) = prior {
+            return Selection::Nominated(c);
         }
         let f = &pool[0];
         Selection::Nominated(Candidate {

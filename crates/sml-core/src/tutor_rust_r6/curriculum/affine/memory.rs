@@ -3,6 +3,8 @@
 use super::*;
 use crate::elastic_ngram_paged_sha::sha256;
 
+pub mod policy;
+
 const CAPACITY: usize = 64;
 const ENTRY: usize = 57 + 3 + 32;
 const HEADER: &[u8; 4] = b"R7W1";
