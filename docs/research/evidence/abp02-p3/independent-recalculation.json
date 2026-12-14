@@ -1,0 +1,9 @@
+{
+  "method": "Separate root parser using integer raw durations and statistics.median, checked against fraction-based independent analyzer outputs",
+  "matched_duration_medians": 486,
+  "matched_ratios_of_medians": 486,
+  "matched_logical_rows": 108,
+  "observations": 3888,
+  "measured_trios": 972,
+  "no_recapture": true
+}

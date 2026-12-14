@@ -1,0 +1,59 @@
+{
+  "base": "d5b3b539b4e2fbedf4b53505fe9b1b57eb861984",
+  "files": [
+    {
+      "path": "crates/sml-core/tests/abp02_posit.rs",
+      "base_bytes": 12901,
+      "new_bytes": 12901,
+      "base_sha256": "8a365510a416cdcd8bcb97411c900cd218287bdca60e9fea22390229663d471d",
+      "new_sha256": "8a365510a416cdcd8bcb97411c900cd218287bdca60e9fea22390229663d471d",
+      "historical_prefix_identical": true,
+      "appended_bytes": 0
+    },
+    {
+      "path": "crates/sml-core/tests/support/abp02_qualification.rs",
+      "base_bytes": 23930,
+      "new_bytes": 23930,
+      "base_sha256": "dade8cb2cf3fcc0be8a54ea8a9e9ceafe991e195447af9e40a07388a47f04a9a",
+      "new_sha256": "dade8cb2cf3fcc0be8a54ea8a9e9ceafe991e195447af9e40a07388a47f04a9a",
+      "historical_prefix_identical": true,
+      "appended_bytes": 0
+    },
+    {
+      "path": "crates/sml-core/tests/support/abp02_dense.rs",
+      "base_bytes": 4964,
+      "new_bytes": 5083,
+      "base_sha256": "a987ee14f206cedc9c23a092271ca0abdd4b365b07beed9a1e891c5575bc49b9",
+      "new_sha256": "a3446793c26e0c396e265249e4db21181626161ac80944ad12bc25f5f9d1800c",
+      "historical_prefix_identical": true,
+      "appended_bytes": 119
+    },
+    {
+      "path": "crates/sml-core/tests/support/abp02_dense_qualification.rs",
+      "base_bytes": 14629,
+      "new_bytes": 14629,
+      "base_sha256": "8cc1c076f197b16600503fa12f7e922982477d5f88089117ef18d37a5fbc5824",
+      "new_sha256": "8cc1c076f197b16600503fa12f7e922982477d5f88089117ef18d37a5fbc5824",
+      "historical_prefix_identical": true,
+      "appended_bytes": 0
+    },
+    {
+      "path": "crates/sml-core/tests/support/abp02_dense_timing.rs",
+      "base_bytes": 19548,
+      "new_bytes": 19673,
+      "base_sha256": "058aaa69195c898a8c80fdb219954a4b0e6d0b993e98f77436eb985948c943b3",
+      "new_sha256": "268b6b030cd60d1b6efb813a68820d03a6d74bff3a68a9f36f14127580b09ec1",
+      "historical_prefix_identical": true,
+      "appended_bytes": 125
+    },
+    {
+      "path": "research/boolean-posit/posit8_signed_decode_oracle.rs",
+      "base_bytes": 1676,
+      "new_bytes": 1676,
+      "base_sha256": "feccb4ec63e03e9d7b834e382acd16547ff1db715cc6a35816a283dc4a04aa64",
+      "new_sha256": "feccb4ec63e03e9d7b834e382acd16547ff1db715cc6a35816a283dc4a04aa64",
+      "historical_prefix_identical": true,
+      "appended_bytes": 0
+    }
+  ]
+}

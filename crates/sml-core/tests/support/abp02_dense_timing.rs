@@ -549,3 +549,7 @@ fn capture_schedule_and_record_schema_are_fixed_without_timing() {
          arm=pruned elapsed_ns=123 verified_calls=16 digest_fnv64=0000000000000abc"
     );
 }
+
+// P3 reuses this corpus and verifier in a new three-arm orchestration.
+#[path = "abp02_delta_timing.rs"]
+mod delta_timing;
