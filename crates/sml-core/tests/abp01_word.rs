@@ -1,6 +1,7 @@
-//! ABP-01W (#1244): integer Top-K decisions between 64-lane word reads.
+//! ABP-01W/C (#1244): integer Top-K decisions between 64-lane word reads.
 //! An isolated research reference, with no SML routing or model promotion.
 //! The immutable ABP-01 module supplies the independently qualified control.
+//! Group cadence changes only decisions; residual updates remain per word.
 //! Standalone: rustc --edition 2021 --test -D warnings -C opt-level=1 abp01_word.rs
 #![forbid(unsafe_code)]
 
@@ -78,6 +79,9 @@ fn weight(bits: usize, signed: bool, j: usize) -> i64 {
 enum Cadence {
     Plane,
     Word,
+    /// Allowed group lengths are 1, 2, 4, 8, 16, 32, 64 words.
+    /// Every plane end is checked, including an incomplete final group.
+    Group(usize),
 }
 
 /// Separate logical events; these quantities are not interchangeable CPU costs.
@@ -113,12 +117,12 @@ struct Frontier<'a> {
     threshold: i64,
 }
 
-// Compute block sums entirely from query bitplanes. Only Word keeps the block
-// metadata; both paths perform the same number of query AND/popcount pairs.
+// Compute block sums entirely from query bitplanes. Word and Group keep block
+// metadata; all paths perform the same number of query AND/popcount pairs.
 fn sign_sums(query: &Planes, cadence: Cadence) -> (i64, i64, Vec<(i64, i64)>) {
     let stride = query.width.div_ceil(64);
     let mut total = (0, 0);
-    let mut blocks = if cadence == Cadence::Word {
+    let mut blocks = if cadence != Cadence::Plane {
         Vec::with_capacity(stride)
     } else {
         Vec::new()
@@ -138,7 +142,7 @@ fn sign_sums(query: &Planes, cadence: Cadence) -> (i64, i64, Vec<(i64, i64)>) {
         }
         total.0 += block.0;
         total.1 += block.1;
-        if cadence == Cadence::Word {
+        if cadence != Cadence::Plane {
             blocks.push(block);
         }
     }
@@ -155,8 +159,8 @@ fn contribution(query: &Planes, candidate: &Planes, j: usize, w: usize) -> i64 {
     sum * weight(candidate.bits, candidate.signed, j)
 }
 
-// The observer sees the actual active list and threshold before retain. It
-// cannot mutate any of them. Every active candidate shares this read frontier.
+// Observers borrow the actual lists before and after retain, including the last
+// decision. They cannot mutate either list. Both share the same read frontier.
 fn checkpoint(
     active: &mut Vec<(usize, i64)>,
     k: usize,
@@ -164,6 +168,7 @@ fn checkpoint(
     deltas: (i64, i64),
     cost: &mut Cost,
     observe: &mut impl FnMut(Frontier<'_>),
+    retained: &mut impl FnMut(Frontier<'_>),
 ) {
     let (lower_delta, upper_delta) = deltas;
     let mut lower: Vec<i64> = active.iter().map(|&(_, s)| s + lower_delta).collect();
@@ -186,20 +191,48 @@ fn checkpoint(
         cost.rejection_comparisons += 1;
         s + upper_delta >= threshold
     });
+    retained(Frontier {
+        plane: position.0,
+        words_read_in_plane: position.1,
+        active,
+        lower_delta,
+        upper_delta,
+        threshold,
+    });
 }
 
 /// Width <=4096, 1..=256 candidates, uniform candidate format, unit scale.
 /// Plane is an instrumented control checked against the real ABP-01 selector.
 /// Word reads the complete MSB/sign plane before making any rejection. It then
 /// refines one word for every survivor before checking the common frontier.
-/// Empty Word vectors have known zero scores and return stable ties directly.
+/// Group refines the same words but checks only group ends and all plane ends.
+/// Empty Word/Group vectors have known zero scores and return stable ties.
 fn select_observed(
     query: &Planes,
     candidates: &[Planes],
     k: usize,
     cadence: Cadence,
-    mut observe: impl FnMut(Frontier<'_>),
+    observe: impl FnMut(Frontier<'_>),
 ) -> Result<Selection, Error> {
+    select_traced(query, candidates, k, cadence, observe, |_| {})
+}
+
+// The second observer makes every post-rejection identity directly auditable.
+// Observers add no copied state or score arithmetic inside the selector.
+fn select_traced(
+    query: &Planes,
+    candidates: &[Planes],
+    k: usize,
+    cadence: Cadence,
+    mut observe: impl FnMut(Frontier<'_>),
+    mut retained: impl FnMut(Frontier<'_>),
+) -> Result<Selection, Error> {
+    // Validate before the empty-width return and before any modulo operation.
+    let group_words = match cadence {
+        Cadence::Plane | Cadence::Word => 1,
+        Cadence::Group(words) if matches!(words, 1 | 2 | 4 | 8 | 16 | 32 | 64) => words,
+        Cadence::Group(_) => return Err(Error::Format),
+    };
     if k == 0 || k > candidates.len() || candidates.len() > MAX_CANDIDATES {
         return Err(Error::TopK);
     }
@@ -211,7 +244,7 @@ fn select_observed(
         return Err(Error::Shape);
     }
     let mut cost = Cost::default();
-    if query.width == 0 && cadence == Cadence::Word {
+    if query.width == 0 && cadence != Cadence::Plane {
         return Ok(Selection {
             ranked: (0..k).map(|id| (id, 0)).collect(),
             cost,
@@ -232,21 +265,26 @@ fn select_observed(
                 cost.candidate_words += 1;
                 cost.and_popcounts += query.bits;
             }
-            if cadence == Cadence::Word && j < bits - 1 {
+            if cadence != Cadence::Plane && j < bits - 1 {
                 // Before this read, this block has j+1 unread positive bits.
                 // Afterwards it has j. The residual factor decreases by 2^j.
                 lower_delta -= (1_i64 << j) * blocks[w].1;
                 upper_delta -= (1_i64 << j) * blocks[w].0;
                 cost.residual_products += 2;
                 cost.residual_updates += 2;
-                checkpoint(
-                    &mut active,
-                    k,
-                    (j, w + 1),
-                    (lower_delta, upper_delta),
-                    &mut cost,
-                    &mut observe,
-                );
+                // Offset work is deliberately counted even when this word
+                // does not trigger a threshold decision (ABP-01C protocol).
+                if (w + 1) % group_words == 0 || w + 1 == stride {
+                    checkpoint(
+                        &mut active,
+                        k,
+                        (j, w + 1),
+                        (lower_delta, upper_delta),
+                        &mut cost,
+                        &mut observe,
+                        &mut retained,
+                    );
+                }
             }
         }
         if cadence == Cadence::Plane || j == bits - 1 {
@@ -261,6 +299,7 @@ fn select_observed(
                 (lower_delta, upper_delta),
                 &mut cost,
                 &mut observe,
+                &mut retained,
             );
         }
     }
@@ -280,3 +319,6 @@ fn select_observed(
 
 #[path = "support/abp01w_qualification.rs"]
 mod qualification;
+
+#[path = "support/abp01c_qualification.rs"]
+mod cadence_qualification;
