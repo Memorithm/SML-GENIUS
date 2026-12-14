@@ -10,6 +10,8 @@ pub mod control;
 pub const TRAIN_MARKER: &str = "SML_TUTOR_R7G_TRAIN_V1";
 const BANK_MARKER: &str = "SML_TUTOR_R7G_BANK_V1";
 
+pub mod synthesis;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Goal {
     BranchOnSecondOperand,
