@@ -29,7 +29,7 @@ fn product_layout_matches_all_original_pairs_and_guard_positions() {
                     Predicate {
                         guard: g,
                         weights,
-                        triple: 0
+                        product: 0
                     }
                     .interactions(),
                     vec![(low, high)]

@@ -4,6 +4,8 @@
 use super::{verified_tables, Result, DEV, TASKS, TRAIN};
 
 pub mod adaptive;
+mod conjunction;
+mod record;
 
 const DOMAIN: usize = 1 << 16;
 const LIMIT: usize = 64;
@@ -105,13 +107,17 @@ impl Guard {
 pub struct Predicate {
     guard: Guard,
     weights: u128,
-    triple: u16,
+    product: u16,
 }
 
 impl Predicate {
     /// Original bit positions as a mask. Zero means no cubic product.
     pub fn triple_mask(self) -> u16 {
-        self.triple
+        if self.product.count_ones() == 3 {
+            self.product
+        } else {
+            0
+        }
     }
 
     /// Mask of linear terms on (a << 8) | b, excluding intercept and products.
@@ -140,7 +146,7 @@ impl Predicate {
         } else {
             ((self.guard.features(p, self.weights >> LINEAR != 0) & self.weights).count_ones() % 2)
                 as usize
-                ^ usize::from(self.triple != 0 && p & self.triple == self.triple)
+                ^ usize::from(self.product != 0 && p & self.product == self.product)
         }
     }
 }
@@ -209,7 +215,7 @@ impl Candidate {
                 } else {
                     0
                 },
-            triple: if self.product.count_ones() == 3 {
+            product: if self.product.count_ones() >= 3 {
                 self.product
             } else {
                 0
@@ -251,7 +257,7 @@ fn candidates(prior: Option<Predicate>) -> Vec<Candidate> {
                             guard,
                             leaves: [i, j, k],
                             system,
-                            product: prior.map_or(0, |p| p.triple),
+                            product: prior.map_or(0, |p| p.product),
                         });
                     }
                 }
