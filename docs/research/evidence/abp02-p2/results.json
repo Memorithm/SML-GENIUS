@@ -16374,20 +16374,20 @@
   },
   "local_workspace_gates": {
     "file": "validation.json",
-    "publication_base_commit": "27eac26c904eb9d55f5a3a093f02a06af684e1ad",
+    "publication_base_commit": "9fdacb7698c2f0298d95858a3d5b5fbfc9c6c7f6",
     "integration_commit_parents": [
-      "9e3cbbf1ba322bb759548560511ad7b5cf5fbaa2",
-      "27eac26c904eb9d55f5a3a093f02a06af684e1ad"
+      "5fb545fd48c557f9670d489261f5dc8e548caa74",
+      "9fdacb7698c2f0298d95858a3d5b5fbfc9c6c7f6"
     ],
     "exit": 0,
     "summary": {
       "cargo_targets": 370,
-      "passed": 3321,
+      "passed": 3324,
       "failed": 0,
       "ignored": 17,
       "additional_child_replay_summaries": 4,
       "additional_child_replays_passed": 4,
-      "all_successful_test_executions_including_child_replays": 3325
+      "all_successful_test_executions_including_child_replays": 3328
     }
   },
   "boundaries": [

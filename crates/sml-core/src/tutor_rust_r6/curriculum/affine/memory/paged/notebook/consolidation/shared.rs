@@ -2,6 +2,8 @@
 use super::*;
 use continuous::Maintenance;
 
+pub mod triple;
+
 #[derive(Debug)]
 pub struct Sharing {
     pub maintenance: Maintenance,
