@@ -436,6 +436,19 @@ fn triple_streams_independent_parities() {
 
 #[test]
 fn triple_streams_seeded() {
+    for (seeds, baseline, improved) in [
+        (1u32..=16, (36, 7), (48, 16)),
+        (17..=80, (151, 29), (188, 60)),
+    ] {
+        assert_eq!(stream_outcomes(seeds.clone(), false), baseline);
+        let (retained, merged) = stream_outcomes(seeds, true);
+        assert!(retained >= improved.0 && merged >= improved.1);
+    }
+}
+
+fn stream_outcomes(seeds: std::ops::RangeInclusive<u32>, discriminate: bool) -> (usize, usize) {
+    let mut labels = 0;
+    let mut peak = 0;
     let bank = Bank {
         tables: (0u8..4)
             .map(|op| domain(|a, _| if a >> 6 == op.wrapping_sub(1) { op } else { 0 }))
@@ -445,7 +458,7 @@ fn triple_streams_seeded() {
     let mut complete = 0;
     let mut merged = 0;
     let mut retained = 0;
-    for seed in 1u32..=16 {
+    for seed in seeds {
         let mut state = seed.wrapping_mul(0x9e3779b9);
         let mut pool = masks.clone();
         let mut m = Notebook::new(&bank);
@@ -462,9 +475,24 @@ fn triple_streams_seeded() {
                     0
                 }
             });
-            let r = m.study(0, saved.len(), &t).unwrap();
+            let r = if discriminate {
+                m.study_discriminating(0, saved.len(), &t)
+            } else {
+                m.study(0, saved.len(), &t)
+            }
+            .unwrap();
+            let counts = &r.decision.result.counts;
+            labels += counts.labels;
+            peak = peak.max(counts.labels);
+            assert!(counts.labels <= 192);
             if matches!(r.decision.action, Action::Learned | Action::Reused) {
+                assert_eq!(counts.exam_comparisons, DOMAIN);
                 saved.push(t);
+            } else if discriminate {
+                println!(
+                    "seed={seed} op={op} mask={mask} action={:?} labels={} prefix={} trace={:?}",
+                    r.decision.action, counts.labels, r.prefix_labels, r.expansion
+                );
             }
         }
         let before = m.snapshot();
@@ -483,5 +511,6 @@ fn triple_streams_seeded() {
         retained += saved.len();
     }
     println!("complete={complete} merged={merged} retained={retained}");
-    assert!(merged >= 7 && retained >= 36);
+    println!("discriminate={discriminate} labels={labels} peak={peak}");
+    (retained, merged)
 }

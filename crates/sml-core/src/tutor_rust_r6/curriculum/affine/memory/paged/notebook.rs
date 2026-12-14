@@ -106,13 +106,39 @@ impl<'a> Notebook<'a> {
         expected_revision: usize,
         reference: &[u8],
     ) -> Result<LessonReport<'a>> {
+        self.study_with(key, expected_revision, reference, false)
+    }
+
+    /// Probe surviving affine alternatives before the single final exam.
+    pub fn study_discriminating(
+        &mut self,
+        key: u64,
+        expected_revision: usize,
+        reference: &[u8],
+    ) -> Result<LessonReport<'a>> {
+        self.study_with(key, expected_revision, reference, true)
+    }
+
+    fn study_with(
+        &mut self,
+        key: u64,
+        expected_revision: usize,
+        reference: &[u8],
+        discriminate: bool,
+    ) -> Result<LessonReport<'a>> {
         if self.revision(key) != expected_revision {
             return Err("stale R8a revision".into());
         }
         if self.revisions >= MAX_REVISIONS {
             return Err("R8a revision limit reached".into());
         }
-        let report = self.pages.study_mixed(reference)?;
+        let report = if discriminate {
+            self.pages
+                .first
+                .study_discriminating(&mut self.pages.second, reference)?
+        } else {
+            self.pages.study_mixed(reference)?
+        };
         self.record(key, &report);
         Ok(report)
     }
