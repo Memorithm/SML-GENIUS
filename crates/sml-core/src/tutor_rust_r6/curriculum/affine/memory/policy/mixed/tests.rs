@@ -397,3 +397,5 @@ fn minimal_positive_probe_distinguishes_parity_from_a_product() {
 }
 
 mod notebook;
+
+mod novelty;
