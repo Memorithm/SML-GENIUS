@@ -22,7 +22,6 @@ fn incoming(mask: u8) -> Vec<u8> {
 }
 
 fn replay(m: &Notebook<'_>, saved: &[Vec<u8>]) {
-    assert_eq!(m.rule_count(), 128);
     assert_eq!(m.revision_count(), saved.len());
     for (i, t) in saved.iter().enumerate() {
         let play = m.at(0, i + 1).unwrap();
@@ -105,6 +104,7 @@ fn saturation() {
         let (bytes, pin) = m.snapshot();
         m = Notebook::restore(&bank, &bytes, pin).unwrap();
         assert_eq!(m.snapshot(), (bytes, pin));
+        assert_eq!(m.rule_count(), 128);
         replay(&m, &saved);
     }
     let frozen = m.snapshot();
@@ -114,4 +114,101 @@ fn saturation() {
     assert_eq!(r.route, Route::Study(Action::Full));
     assert_eq!(s.moved, 0);
     assert_eq!(m.snapshot(), frozen);
+}
+
+#[test]
+fn batch_replay() {
+    let bank = Bank {
+        tables: (0..4).map(|i| vec![i; DOMAIN]).collect(),
+    };
+    let mut m = Notebook::new(&bank);
+    let mut saved = Vec::new();
+    let mut fillers = (8u8..=254).filter(|m| m.count_ones() >= 3);
+    for mask in (7u8..=255)
+        .filter(|m| m & 1 != 0 && m.count_ones() >= 3)
+        .take(32)
+    {
+        let old = domain(|a, b| u8::from(a & mask == mask && b & 1 != 0));
+        for t in [
+            old,
+            incoming(mask),
+            lesson(fillers.next().unwrap()),
+            lesson(fillers.next().unwrap()),
+        ] {
+            assert_eq!(
+                m.study(0, saved.len(), &t).unwrap().decision.action,
+                Action::Learned,
+                "mask {mask} revision {}",
+                saved.len()
+            );
+            saved.push(t);
+        }
+    }
+    let before = m.snapshot();
+    let control = lesson(fillers.clone().next().unwrap());
+    assert_eq!(
+        m.study(0, saved.len(), &control).unwrap().decision.action,
+        Action::Full
+    );
+    assert_eq!(m.snapshot(), before);
+    let stats = m.compact();
+    println!("{stats:?}");
+    assert_eq!(stats.freed, 32);
+    assert_eq!(stats.moved, 32);
+    assert!(!stats.limited);
+    assert_eq!(m.rule_count(), 96);
+    let (data, pin) = m.snapshot();
+    assert_eq!(before.0.len() - data.len(), 32 * ENTRY);
+    m = Notebook::restore(&bank, &data, pin).unwrap();
+    replay(&m, &saved);
+    assert_eq!(m.compact().freed, 0);
+    assert_eq!(m.snapshot(), (data, pin));
+    for _ in 0..32 {
+        let t = lesson(fillers.next().unwrap());
+        assert_eq!(
+            m.study(0, saved.len(), &t).unwrap().decision.action,
+            Action::Learned
+        );
+        saved.push(t);
+    }
+    let (data, pin) = m.snapshot();
+    m = Notebook::restore(&bank, &data, pin).unwrap();
+    assert_eq!(m.rule_count(), 128);
+    replay(&m, &saved);
+}
+
+#[test]
+fn batch_budget_respects_all_keys() {
+    let bank = Bank {
+        tables: (0..4).map(|i| vec![i; DOMAIN]).collect(),
+    };
+    let mut m = Notebook::new(&bank);
+    for key in [1u8, 3] {
+        let t = domain(|a, b| if a & 7 == 7 && b & 1 != 0 { key } else { 0 });
+        m.study(u64::from(key), 0, &t).unwrap();
+    }
+    m.study(2, 0, &incoming(7)).unwrap();
+    assert_eq!(m.rule_count(), 2);
+    let before = m.snapshot();
+    let partial = m.compact_with_budget(DOMAIN);
+    assert!(partial.limited);
+    assert_eq!(
+        (partial.comparisons, partial.freed, partial.moved),
+        (DOMAIN, 0, 0)
+    );
+    assert_eq!(m.snapshot(), before);
+    let full = m.compact();
+    assert_eq!((full.freed, full.moved, m.rule_count()), (1, 2, 1));
+    let (data, pin) = m.snapshot();
+    let restored = Notebook::restore(&bank, &data, pin).unwrap();
+    for key in [1u8, 3] {
+        let play = restored.latest(u64::from(key)).unwrap();
+        for p in 0..=u16::MAX {
+            let [a, b] = p.to_be_bytes();
+            assert_eq!(
+                play.predict(a, b),
+                if a & 7 == 7 && b & 1 != 0 { key } else { 0 }
+            );
+        }
+    }
 }

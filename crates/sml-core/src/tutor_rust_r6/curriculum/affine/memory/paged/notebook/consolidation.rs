@@ -2,6 +2,7 @@
 //! predicate may take over an occupied slot, after exhaustive replay.
 use super::*;
 use automatic::{Observation, Route};
+pub mod batch;
 
 #[derive(Default, Debug)]
 pub struct Consolidation {
