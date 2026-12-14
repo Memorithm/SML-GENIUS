@@ -212,3 +212,67 @@ fn batch_budget_respects_all_keys() {
         }
     }
 }
+
+#[test]
+fn continuous_cycles() {
+    let bank = Bank {
+        tables: (0..4).map(|i| vec![i; DOMAIN]).collect(),
+    };
+    let mut m = Notebook::new(&bank);
+    let mut saved = Vec::new();
+    let mut fillers = (8u8..=254).filter(|m| m.count_ones() >= 3);
+    let mut masks = (7u8..=255).filter(|m| m & 1 != 0 && m.count_ones() >= 3);
+    for pairs in [32, 15, 7, 3, 1, 0] {
+        for mask in masks.by_ref().take(pairs) {
+            let old = domain(|a, b| u8::from(a & mask == mask && b & 1 != 0));
+            for t in [old, incoming(mask)] {
+                assert_eq!(
+                    m.study(0, saved.len(), &t).unwrap().decision.action,
+                    Action::Learned
+                );
+                saved.push(t);
+            }
+        }
+        while m.rule_count() < 128 {
+            let t = lesson(fillers.next().unwrap());
+            assert_eq!(
+                m.study(0, saved.len(), &t).unwrap().decision.action,
+                Action::Learned
+            );
+            saved.push(t);
+        }
+        let before = m.snapshot();
+        let (known, work) = m.observe_continuous(0, saved.len(), &saved[0]).unwrap();
+        assert_eq!(known.route, Route::Known);
+        assert!(work.batch.is_none());
+        assert_eq!(m.snapshot(), before);
+        let next = lesson(fillers.next().unwrap());
+        let control = m.observe(0, saved.len(), &next).unwrap();
+        assert_eq!(control.route, Route::Study(Action::Full));
+        let (r, work) = m.observe_continuous(0, saved.len(), &next).unwrap();
+        let batch = work.batch.unwrap();
+        println!(
+            "revisions={} freed={} labels={} checks={}",
+            saved.len(),
+            batch.freed,
+            r.result.counts.labels,
+            batch.comparisons
+        );
+        assert_eq!(batch.freed, pairs);
+        assert!(!batch.limited);
+        assert_eq!(r.result.counts.exam_comparisons, DOMAIN);
+        assert_eq!(r.result.counts.labels, control.result.counts.labels);
+        if pairs == 0 {
+            assert_eq!(r.route, Route::Study(Action::Full));
+            assert_eq!(m.snapshot(), before);
+        } else {
+            assert_eq!(r.route, Route::Study(Action::Learned));
+            assert_eq!(m.rule_count(), 129 - pairs);
+            saved.push(next);
+        }
+        let (data, pin) = m.snapshot();
+        m = Notebook::restore(&bank, &data, pin).unwrap();
+        replay(&m, &saved);
+    }
+    assert_eq!(saved.len(), 186);
+}

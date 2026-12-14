@@ -3,6 +3,7 @@
 use super::*;
 use automatic::{Observation, Route};
 pub mod batch;
+pub mod continuous;
 
 #[derive(Default, Debug)]
 pub struct Consolidation {
