@@ -6,6 +6,7 @@ use policy::Action;
 use std::collections::BTreeMap;
 use std::path::Path;
 
+pub mod automatic;
 pub mod recognition;
 
 const FORMAT: &[u8; 4] = b"R8A1";
@@ -111,6 +112,11 @@ impl<'a> Notebook<'a> {
             return Err("R8a revision limit reached".into());
         }
         let report = self.pages.study_mixed(reference)?;
+        self.record(key, &report);
+        Ok(report)
+    }
+
+    fn record(&mut self, key: u64, report: &LessonReport<'a>) {
         let d = &report.decision;
         if let (Action::Learned | Action::Reused, Outcome::Exact(skill)) =
             (&d.action, &d.result.outcome)
@@ -129,7 +135,6 @@ impl<'a> Notebook<'a> {
                 .push(Binding::encode(ordinal, skill.leaves));
             self.revisions += 1;
         }
-        Ok(report)
     }
 
     pub fn latest(&self, key: u64) -> Option<Playback<'a>> {

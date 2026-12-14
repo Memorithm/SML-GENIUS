@@ -23,12 +23,19 @@ impl<'a> Memory<'a> {
     fn propose(
         &self,
         overflow: Option<&Self>,
+        seed: &[(u16, u8)],
         mut label: impl FnMut(u16) -> u8,
         counts: &mut Counts,
         targeted: bool,
     ) -> (Selection, usize) {
-        let mut history = Vec::new();
-        let pool = self.pool(overflow);
+        debug_assert!(seed.len() <= LIMIT);
+        let mut history = seed.to_vec();
+        let mut pool = self.pool(overflow);
+        let initial = pool.len();
+        for &(p, y) in seed {
+            let row = std::array::from_fn(|i| self.bank.tables[i][usize::from(p)]);
+            pool.retain_mut(|c| c.update(p, &row, y));
+        }
         let prior = select(
             &self.bank.tables,
             pool,
@@ -40,6 +47,7 @@ impl<'a> Memory<'a> {
             },
             counts,
         );
+        counts.initial_systems = initial;
         let candidate = match prior {
             Selection::Unresolved => return (Selection::Unresolved, history.len()),
             Selection::Outside => None,
@@ -63,8 +71,13 @@ impl<'a> Memory<'a> {
             return Err("R7x needs a complete byte-pair reference".into());
         }
         let mut counts = Counts::default();
-        let (choice, recall_labels) =
-            self.propose(None, |p| reference[usize::from(p)], &mut counts, targeted);
+        let (choice, recall_labels) = self.propose(
+            None,
+            &[],
+            |p| reference[usize::from(p)],
+            &mut counts,
+            targeted,
+        );
         self.finish(None, reference, choice, counts, recall_labels)
     }
 
@@ -248,6 +261,7 @@ mod tests {
             let mut counts = Counts::default();
             let (choice, _) = memory.propose(
                 None,
+                &[],
                 |p| {
                     let [a, b] = p.to_be_bytes();
                     assert!(!TRAIN.contains(&(a, b)) && !DEV.contains(&(a, b)));
