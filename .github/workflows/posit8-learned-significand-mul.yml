@@ -8,6 +8,7 @@ on:
       - 'research/boolean-posit/posit8_active_ripple_add.rs'
       - 'research/boolean-posit/posit8_independent_oracle.rs'
       - 'research/boolean-posit/posit8_circuit_synth.rs'
+      - 'research/boolean-posit/posit8_signed_decode_oracle.rs'
       - 'research/boolean-posit/POSIT8_LEARNED_SIGNIFICAND_MUL_PROTOCOL_20261115.md'
       - '.github/workflows/posit8-learned-significand-mul.yml'
   push:
@@ -15,6 +16,7 @@ on:
     paths:
       - 'research/boolean-posit/posit8_learned_significand_mul.rs'
       - '.github/workflows/posit8-learned-significand-mul.yml'
+      - 'research/boolean-posit/posit8_signed_decode_oracle.rs'
   workflow_dispatch:
 
 permissions:

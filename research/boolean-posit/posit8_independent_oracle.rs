@@ -8,6 +8,10 @@
 #[allow(dead_code)]
 mod primary;
 
+#[cfg(test)]
+#[path = "posit8_signed_decode_oracle.rs"]
+mod signed_decode_oracle;
+
 const UNIT_SHIFT: u32 = 24;
 const EXP_BITS: usize = 2;
 const MAX_POSITIVE: u8 = 127;
@@ -133,6 +137,23 @@ impl IndependentPosit8 {
 mod tests {
     use super::*;
     use primary::Posit8;
+
+    #[test]
+    fn signed_field_oracle_agrees_with_both_decoders_on_all_256_encodings() {
+        for raw in 0..=u8::MAX {
+            let expected = signed_decode_oracle::decode_units(raw);
+            assert_eq!(
+                IndependentPosit8(raw).decode_units(),
+                expected,
+                "independent code=0x{raw:02x}"
+            );
+            assert_eq!(
+                Posit8(raw).decode_units().map(i128::from),
+                expected,
+                "primary code=0x{raw:02x}"
+            );
+        }
+    }
 
     #[test]
     fn independent_decoder_agrees_on_all_256_encodings() {

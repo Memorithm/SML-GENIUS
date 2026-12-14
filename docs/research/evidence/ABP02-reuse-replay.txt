@@ -1,0 +1,20 @@
+rustc 1.89.0 (29483883e 2025-08-04)
+78ee80a97bf38e4df5c74413625e20a1c409a771f05c404faeaf8f70948bde23  research/boolean-posit/posit8_independent_oracle.rs
+300fa19b423821ff56d9c2df0e775ef8b7a6b508313d1f2af05756e0b574f4db  research/boolean-posit/posit8_circuit_synth.rs
+feccb4ec63e03e9d7b834e382acd16547ff1db715cc6a35816a283dc4a04aa64  research/boolean-posit/posit8_signed_decode_oracle.rs
+
+running 8 tests
+test primary::tests::exhaustive_arithmetic_65536_pairs_per_operation ... ok
+test primary::tests::posit8_decode_endpoints_and_symmetry ... ok
+test primary::tests::train_holdout_and_full_negation_truth_table ... ok
+test tests::independent_addition_matches_all_65536_pairs ... ok
+test tests::independent_decoder_agrees_on_all_256_encodings ... ok
+test tests::independent_multiplication_matches_all_65536_pairs ... ok
+test tests::signed_field_oracle_agrees_with_both_decoders_on_all_256_encodings ... ok
+test tests::zero_nar_and_extreme_encoding_invariants ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.80s
+
+78ee80a97bf38e4df5c74413625e20a1c409a771f05c404faeaf8f70948bde23  research/boolean-posit/posit8_independent_oracle.rs
+300fa19b423821ff56d9c2df0e775ef8b7a6b508313d1f2af05756e0b574f4db  research/boolean-posit/posit8_circuit_synth.rs
+feccb4ec63e03e9d7b834e382acd16547ff1db715cc6a35816a283dc4a04aa64  research/boolean-posit/posit8_signed_decode_oracle.rs
