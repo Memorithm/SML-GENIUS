@@ -3,6 +3,11 @@
 Session [ABP #1244](https://github.com/Memorithm/SML-GENIUS/issues/1244),
 14 décembre 2026. Candidat de recherche entier, sans promotion du modèle.
 
+Les résultats et empreintes ci-dessous décrivent la source historique intégrée
+au commit `355bdcf7664d6a1242492c317256d6d784f9c3e2`. L'extension ultérieure
+[ABP-01C](ABP01_CADENCE_FRONTIERS.md) fait évoluer ce moteur avec des groupes de
+mots et fournit un nouveau rejeu ; les preuves W restent conservées telles quelles.
+
 ## Question et contrat
 
 ABP-01 attend la fin d'un plan entier avant de rejeter des candidats. ABP-01W
