@@ -1,0 +1,52 @@
+{
+  "base_sources_sha256": {
+    "crates/sml-core/tests/abp02_posit.rs": "8a365510a416cdcd8bcb97411c900cd218287bdca60e9fea22390229663d471d",
+    "crates/sml-core/tests/support/abp02_qualification.rs": "dade8cb2cf3fcc0be8a54ea8a9e9ceafe991e195447af9e40a07388a47f04a9a",
+    "crates/sml-core/tests/support/abp02_dense.rs": "a987ee14f206cedc9c23a092271ca0abdd4b365b07beed9a1e891c5575bc49b9",
+    "crates/sml-core/tests/support/abp02_dense_qualification.rs": "8cc1c076f197b16600503fa12f7e922982477d5f88089117ef18d37a5fbc5824",
+    "crates/sml-core/tests/support/abp02_dense_timing.rs": "058aaa69195c898a8c80fdb219954a4b0e6d0b993e98f77436eb985948c943b3",
+    "research/boolean-posit/posit8_signed_decode_oracle.rs": "feccb4ec63e03e9d7b834e382acd16547ff1db715cc6a35816a283dc4a04aa64"
+  },
+  "mutations": [
+    {
+      "name": "lost_product_sign",
+      "replace": "* i128::from(value);",
+      "with": "* i128::from(value).abs();",
+      "source_sha256": "0b53ea9940d67397b857ab8927501ed7856300c0af5fd50c8109286450b9549a",
+      "compile_exit": 0,
+      "test_exit": 101,
+      "log_sha256": "412eae9e31fa38f30678dc03d17aec0c2e9c9b469313c2c65e5405ede8a42ecb",
+      "test_summary": "test result: FAILED. 2 passed; 5 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.11s"
+    },
+    {
+      "name": "reverse_index_ties",
+      "replace": "a.0.cmp(&b.0)",
+      "with": "b.0.cmp(&a.0)",
+      "source_sha256": "38e0fc0d48ebb83b469b497cc0eff9dac2a1b435aba9403d887130d175125f7a",
+      "compile_exit": 0,
+      "test_exit": 101,
+      "log_sha256": "8be6703aa938be119615e152661efdc8d4b54e03bc63410d19126c6162a75ea6",
+      "test_summary": "test result: FAILED. 2 passed; 5 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.16s"
+    },
+    {
+      "name": "omit_final_coordinate",
+      "replace": "for lane in 0..(width - start).min(64) {",
+      "with": "for lane in 0..(width - start).min(64).saturating_sub(1) {",
+      "source_sha256": "da8c99dcf7988b35ded0d3a1099ef3a575d3a278e32efe7773362b4725fda6b6",
+      "compile_exit": 0,
+      "test_exit": 101,
+      "log_sha256": "2af141838ca332899166f3ea4148a36b05384a9afc3892b05b1bb367d1e12b11",
+      "test_summary": "test result: FAILED. 2 passed; 5 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.08s"
+    },
+    {
+      "name": "poison_negative_lut",
+      "replace": "decode(code as u8).unwrap_or(0)",
+      "with": "if code == 0xff { 1 } else { decode(code as u8).unwrap_or(0) }",
+      "source_sha256": "82248202bad944bacb5532683453125e7ba784e9fcf6c887c11d2160ca3a4ace",
+      "compile_exit": 0,
+      "test_exit": 101,
+      "log_sha256": "0b12313bfeaa7f1f8f493393af90a7a559ba37a4ce1dcdf15808a5ba78a17ce0",
+      "test_summary": "test result: FAILED. 3 passed; 4 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.65s"
+    }
+  ]
+}
