@@ -3,6 +3,8 @@
 //! during construction. A nomination still requires an independent exam.
 use super::*;
 
+pub mod novelty;
+
 const WINDOW: usize = 64;
 const SCAN: usize = 4096;
 
@@ -36,11 +38,21 @@ pub struct Recognizer<'a> {
 
 impl Notebook<'_> {
     pub fn recognizer(&self, strategy: Strategy) -> Recognizer<'_> {
-        let codes: std::collections::BTreeSet<_> = self
-            .history
-            .values()
-            .filter_map(|v| v.last().map(|b| b.0))
-            .collect();
+        self.compile(strategy, self.history.values().filter_map(|v| v.last()))
+    }
+
+    /// Include superseded revisions when deciding if a function has ever
+    /// been archived. Keys and revision numbers are absent from the tree.
+    pub fn archive_recognizer(&self, strategy: Strategy) -> Recognizer<'_> {
+        self.compile(strategy, self.history.values().flatten())
+    }
+
+    fn compile<'s>(
+        &'s self,
+        strategy: Strategy,
+        bindings: impl Iterator<Item = &'s Binding>,
+    ) -> Recognizer<'s> {
+        let codes: std::collections::BTreeSet<_> = bindings.map(|b| b.0).collect();
         let bindings = codes.len();
         let candidates = codes
             .into_iter()
