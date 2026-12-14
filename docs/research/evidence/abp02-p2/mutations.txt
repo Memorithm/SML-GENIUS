@@ -1,0 +1,235 @@
+=== lost_product_sign ===
+SHA256 of original log: 412eae9e31fa38f30678dc03d17aec0c2e9c9b469313c2c65e5405ede8a42ecb
+
+running 7 tests
+test dense::qualification::dense_decode_table_matches_all_finite_signed_field_values ... ok
+test dense::qualification::dense_exhaustive_scalar_top_k_all_finite_codes ... 
+thread 'dense::qualification::dense_exhaustive_scalar_top_k_all_finite_codes' panicked at /workspace/scratch/f8321c405b54/abp02p2-mutants-final/lost_product_sign/crates/sml-core/tests/support/abp02_dense_qualification.rs:103:9:
+assertion `left == right` failed
+  left: DenseCost { query_words: 8, query_lookups: 1, candidate_words: 2040, candidate_lookups: 255, products: 255, additions: 255, ranking_comparisons: 2335, ranking_tie_comparisons: 129, query_value_bytes: 8, score_state_bytes: 8160, output_bytes: 32, retained_score_capacity_bytes: 8160 }
+ right: DenseCost { query_words: 8, query_lookups: 1, candidate_words: 2040, candidate_lookups: 255, products: 255, additions: 255, ranking_comparisons: 2495, ranking_tie_comparisons: 0, query_value_bytes: 8, score_state_bytes: 8160, output_bytes: 32, retained_score_capacity_bytes: 8160 }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test dense::qualification::dense_invalid_selection_errors ... ok
+test dense::qualification::dense_maximum_capacity_and_empty_width ... 
+thread 'dense::qualification::dense_maximum_capacity_and_empty_width' panicked at /workspace/scratch/f8321c405b54/abp02p2-mutants-final/lost_product_sign/crates/sml-core/tests/support/abp02_dense_qualification.rs:103:9:
+assertion `left == right` failed
+  left: DenseCost { query_words: 512, query_lookups: 4096, candidate_words: 131072, candidate_lookups: 1048576, products: 1048576, additions: 1048576, ranking_comparisons: 255, ranking_tie_comparisons: 255, query_value_bytes: 32768, score_state_bytes: 8192, output_bytes: 32, retained_score_capacity_bytes: 8192 }
+ right: DenseCost { query_words: 512, query_lookups: 4096, candidate_words: 131072, candidate_lookups: 1048576, products: 1048576, additions: 1048576, ranking_comparisons: 1862, ranking_tie_comparisons: 1536, query_value_bytes: 32768, score_state_bytes: 8192, output_bytes: 32, retained_score_capacity_bytes: 8192 }
+FAILED
+test dense::qualification::dense_ragged_word_admission_and_late_nar ... 
+thread 'dense::qualification::dense_ragged_word_admission_and_late_nar' panicked at /workspace/scratch/f8321c405b54/abp02p2-mutants-final/lost_product_sign/crates/sml-core/tests/support/abp02_dense_qualification.rs:66:9:
+assertion `left == right` failed
+  left: [(1, 554597133467781538499728025600)]
+ right: [(0, 1109194275199706922057902063630)]
+FAILED
+test dense::qualification::dense_sign_cancellation_zero_and_stable_late_ties ... 
+thread 'dense::qualification::dense_sign_cancellation_zero_and_stable_late_ties' panicked at /workspace/scratch/f8321c405b54/abp02p2-mutants-final/lost_product_sign/crates/sml-core/tests/support/abp02_dense_qualification.rs:103:9:
+assertion `left == right` failed
+  left: DenseCost { query_words: 8, query_lookups: 1, candidate_words: 16, candidate_lookups: 2, products: 2, additions: 2, ranking_comparisons: 1, ranking_tie_comparisons: 1, query_value_bytes: 8, score_state_bytes: 64, output_bytes: 32, retained_score_capacity_bytes: 64 }
+ right: DenseCost { query_words: 8, query_lookups: 1, candidate_words: 16, candidate_lookups: 2, products: 2, additions: 2, ranking_comparisons: 1, ranking_tie_comparisons: 0, query_value_bytes: 8, score_state_bytes: 64, output_bytes: 32, retained_score_capacity_bytes: 64 }
+FAILED
+test dense::qualification::dense_two_frozen_panels_exact_costs_and_prefix_parity ... ABP02_DENSE panel=1 seed=0x4142503032000001 width=0 n=12 k=1 query_words=0 query_lookups=0 candidate_words=0 candidate_lookups=0 products=0 additions=0 ranking_comparisons=0 ranking_tie_comparisons=0 query_value_bytes=0 score_state_bytes=0 output_bytes=32 retained_score_capacity_bytes=32
+ABP02_DENSE panel=1 seed=0x4142503032000001 width=0 n=12 k=3 query_words=0 query_lookups=0 candidate_words=0 candidate_lookups=0 products=0 additions=0 ranking_comparisons=0 ranking_tie_comparisons=0 query_value_bytes=0 score_state_bytes=0 output_bytes=96 retained_score_capacity_bytes=96
+ABP02_DENSE panel=1 seed=0x4142503032000001 width=0 n=12 k=12 query_words=0 query_lookups=0 candidate_words=0 candidate_lookups=0 products=0 additions=0 ranking_comparisons=0 ranking_tie_comparisons=0 query_value_bytes=0 score_state_bytes=0 output_bytes=384 retained_score_capacity_bytes=384
+
+thread 'dense::qualification::dense_two_frozen_panels_exact_costs_and_prefix_parity' panicked at /workspace/scratch/f8321c405b54/abp02p2-mutants-final/lost_product_sign/crates/sml-core/tests/support/abp02_dense_qualification.rs:66:9:
+assertion `left == right` failed
+  left: [(5, 3541774862152233910272)]
+ right: [(3, 64563604257983430656)]
+FAILED
+
+failures:
+
+failures:
+    dense::qualification::dense_exhaustive_scalar_top_k_all_finite_codes
+    dense::qualification::dense_maximum_capacity_and_empty_width
+    dense::qualification::dense_ragged_word_admission_and_late_nar
+    dense::qualification::dense_sign_cancellation_zero_and_stable_late_ties
+    dense::qualification::dense_two_frozen_panels_exact_costs_and_prefix_parity
+
+test result: FAILED. 2 passed; 5 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.11s
+
+
+=== reverse_index_ties ===
+SHA256 of original log: 8be6703aa938be119615e152661efdc8d4b54e03bc63410d19126c6162a75ea6
+
+running 7 tests
+test dense::qualification::dense_decode_table_matches_all_finite_signed_field_values ... ok
+test dense::qualification::dense_exhaustive_scalar_top_k_all_finite_codes ... 
+thread 'dense::qualification::dense_exhaustive_scalar_top_k_all_finite_codes' panicked at /workspace/scratch/f8321c405b54/abp02p2-mutants-final/reverse_index_ties/crates/sml-core/tests/support/abp02_dense_qualification.rs:66:9:
+assertion `left == right` failed
+  left: [(254, 0)]
+ right: [(0, 0)]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test dense::qualification::dense_invalid_selection_errors ... ok
+test dense::qualification::dense_maximum_capacity_and_empty_width ... 
+thread 'dense::qualification::dense_maximum_capacity_and_empty_width' panicked at /workspace/scratch/f8321c405b54/abp02p2-mutants-final/reverse_index_ties/crates/sml-core/tests/support/abp02_dense_qualification.rs:66:9:
+assertion `left == right` failed
+  left: [(254, 324518553658426726783156020576256)]
+ right: [(0, 324518553658426726783156020576256)]
+FAILED
+test dense::qualification::dense_ragged_word_admission_and_late_nar ... 
+thread 'dense::qualification::dense_ragged_word_admission_and_late_nar' panicked at /workspace/scratch/f8321c405b54/abp02p2-mutants-final/reverse_index_ties/crates/sml-core/tests/support/abp02_dense_qualification.rs:66:9:
+assertion `left == right` failed
+  left: [(3, 0)]
+ right: [(0, 0)]
+FAILED
+test dense::qualification::dense_sign_cancellation_zero_and_stable_late_ties ... 
+thread 'dense::qualification::dense_sign_cancellation_zero_and_stable_late_ties' panicked at /workspace/scratch/f8321c405b54/abp02p2-mutants-final/reverse_index_ties/crates/sml-core/tests/support/abp02_dense_qualification.rs:66:9:
+assertion `left == right` failed
+  left: [(3, 0)]
+ right: [(0, 0)]
+FAILED
+test dense::qualification::dense_two_frozen_panels_exact_costs_and_prefix_parity ... ABP02_DENSE panel=1 seed=0x4142503032000001 width=0 n=12 k=1 query_words=0 query_lookups=0 candidate_words=0 candidate_lookups=0 products=0 additions=0 ranking_comparisons=0 ranking_tie_comparisons=0 query_value_bytes=0 score_state_bytes=0 output_bytes=32 retained_score_capacity_bytes=32
+ABP02_DENSE panel=1 seed=0x4142503032000001 width=0 n=12 k=3 query_words=0 query_lookups=0 candidate_words=0 candidate_lookups=0 products=0 additions=0 ranking_comparisons=0 ranking_tie_comparisons=0 query_value_bytes=0 score_state_bytes=0 output_bytes=96 retained_score_capacity_bytes=96
+ABP02_DENSE panel=1 seed=0x4142503032000001 width=0 n=12 k=12 query_words=0 query_lookups=0 candidate_words=0 candidate_lookups=0 products=0 additions=0 ranking_comparisons=0 ranking_tie_comparisons=0 query_value_bytes=0 score_state_bytes=0 output_bytes=384 retained_score_capacity_bytes=384
+ABP02_DENSE panel=1 seed=0x4142503032000001 width=1 n=12 k=1 query_words=8 query_lookups=1 candidate_words=96 candidate_lookups=12 products=12 additions=12 ranking_comparisons=50 ranking_tie_comparisons=0 query_value_bytes=8 score_state_bytes=384 output_bytes=32 retained_score_capacity_bytes=384
+ABP02_DENSE panel=1 seed=0x4142503032000001 width=1 n=12 k=3 query_words=8 query_lookups=1 candidate_words=96 candidate_lookups=12 products=12 additions=12 ranking_comparisons=50 ranking_tie_comparisons=0 query_value_bytes=8 score_state_bytes=384 output_bytes=96 retained_score_capacity_bytes=384
+ABP02_DENSE panel=1 seed=0x4142503032000001 width=1 n=12 k=12 query_words=8 query_lookups=1 candidate_words=96 candidate_lookups=12 products=12 additions=12 ranking_comparisons=50 ranking_tie_comparisons=0 query_value_bytes=8 score_state_bytes=384 output_bytes=384 retained_score_capacity_bytes=384
+ABP02_DENSE panel=1 seed=0x4142503032000001 width=63 n=12 k=1 query_words=8 query_lookups=63 candidate_words=96 candidate_lookups=756 products=756 additions=756 ranking_comparisons=40 ranking_tie_comparisons=0 query_value_bytes=504 score_state_bytes=384 output_bytes=32 retained_score_capacity_bytes=384
+ABP02_DENSE panel=1 seed=0x4142503032000001 width=63 n=12 k=3 query_words=8 query_lookups=63 candidate_words=96 candidate_lookups=756 products=756 additions=756 ranking_comparisons=40 ranking_tie_comparisons=0 query_value_bytes=504 score_state_bytes=384 output_bytes=96 retained_score_capacity_bytes=384
+ABP02_DENSE panel=1 seed=0x4142503032000001 width=63 n=12 k=12 query_words=8 query_lookups=63 candidate_words=96 candidate_lookups=756 products=756 additions=756 ranking_comparisons=40 ranking_tie_comparisons=0 query_value_bytes=504 score_state_bytes=384 output_bytes=384 retained_score_capacity_bytes=384
+ABP02_DENSE panel=1 seed=0x4142503032000001 width=64 n=12 k=1 query_words=8 query_lookups=64 candidate_words=96 candidate_lookups=768 products=768 additions=768 ranking_comparisons=36 ranking_tie_comparisons=0 query_value_bytes=512 score_state_bytes=384 output_bytes=32 retained_score_capacity_bytes=384
+ABP02_DENSE panel=1 seed=0x4142503032000001 width=64 n=12 k=3 query_words=8 query_lookups=64 candidate_words=96 candidate_lookups=768 products=768 additions=768 ranking_comparisons=36 ranking_tie_comparisons=0 query_value_bytes=512 score_state_bytes=384 output_bytes=96 retained_score_capacity_bytes=384
+ABP02_DENSE panel=1 seed=0x4142503032000001 width=64 n=12 k=12 query_words=8 query_lookups=64 candidate_words=96 candidate_lookups=768 products=768 additions=768 ranking_comparisons=36 ranking_tie_comparisons=0 query_value_bytes=512 score_state_bytes=384 output_bytes=384 retained_score_capacity_bytes=384
+ABP02_DENSE panel=1 seed=0x4142503032000001 width=65 n=12 k=1 query_words=16 query_lookups=65 candidate_words=192 candidate_lookups=780 products=780 additions=780 ranking_comparisons=36 ranking_tie_comparisons=0 query_value_bytes=520 score_state_bytes=384 output_bytes=32 retained_score_capacity_bytes=384
+ABP02_DENSE panel=1 seed=0x4142503032000001 width=65 n=12 k=3 query_words=16 query_lookups=65 candidate_words=192 candidate_lookups=780 products=780 additions=780 ranking_comparisons=36 ranking_tie_comparisons=0 query_value_bytes=520 score_state_bytes=384 output_bytes=96 retained_score_capacity_bytes=384
+ABP02_DENSE panel=1 seed=0x4142503032000001 width=65 n=12 k=12 query_words=16 query_lookups=65 candidate_words=192 candidate_lookups=780 products=780 additions=780 ranking_comparisons=36 ranking_tie_comparisons=0 query_value_bytes=520 score_state_bytes=384 output_bytes=384 retained_score_capacity_bytes=384
+ABP02_DENSE panel=1 seed=0x4142503032000001 width=127 n=12 k=1 query_words=16 query_lookups=127 candidate_words=192 candidate_lookups=1524 products=1524 additions=1524 ranking_comparisons=40 ranking_tie_comparisons=0 query_value_bytes=1016 score_state_bytes=384 output_bytes=32 retained_score_capacity_bytes=384
+ABP02_DENSE panel=1 seed=0x4142503032000001 width=127 n=12 k=3 query_words=16 query_lookups=127 candidate_words=192 candidate_lookups=1524 products=1524 additions=1524 ranking_comparisons=40 ranking_tie_comparisons=0 query_value_bytes=1016 score_state_bytes=384 output_bytes=96 retained_score_capacity_bytes=384
+ABP02_DENSE panel=1 seed=0x4142503032000001 width=127 n=12 k=12 query_words=16 query_lookups=127 candidate_words=192 candidate_lookups=1524 products=1524 additions=1524 ranking_comparisons=40 ranking_tie_comparisons=0 query_value_bytes=1016 score_state_bytes=384 output_bytes=384 retained_score_capacity_bytes=384
+ABP02_DENSE panel=1 seed=0x4142503032000001 width=128 n=12 k=1 query_words=16 query_lookups=128 candidate_words=192 candidate_lookups=1536 products=1536 additions=1536 ranking_comparisons=41 ranking_tie_comparisons=0 query_value_bytes=1024 score_state_bytes=384 output_bytes=32 retained_score_capacity_bytes=384
+ABP02_DENSE panel=1 seed=0x4142503032000001 width=128 n=12 k=3 query_words=16 query_lookups=128 candidate_words=192 candidate_lookups=1536 products=1536 additions=1536 ranking_comparisons=41 ranking_tie_comparisons=0 query_value_bytes=1024 score_state_bytes=384 output_bytes=96 retained_score_capacity_bytes=384
+ABP02_DENSE panel=1 seed=0x4142503032000001 width=128 n=12 k=12 query_words=16 query_lookups=128 candidate_words=192 candidate_lookups=1536 products=1536 additions=1536 ranking_comparisons=41 ranking_tie_comparisons=0 query_value_bytes=1024 score_state_bytes=384 output_bytes=384 retained_score_capacity_bytes=384
+ABP02_DENSE panel=1 seed=0x4142503032000001 width=129 n=12 k=1 query_words=24 query_lookups=129 candidate_words=288 candidate_lookups=1548 products=1548 additions=1548 ranking_comparisons=48 ranking_tie_comparisons=0 query_value_bytes=1032 score_state_bytes=384 output_bytes=32 retained_score_capacity_bytes=384
+ABP02_DENSE panel=1 seed=0x4142503032000001 width=129 n=12 k=3 query_words=24 query_lookups=129 candidate_words=288 candidate_lookups=1548 products=1548 additions=1548 ranking_comparisons=48 ranking_tie_comparisons=0 query_value_bytes=1032 score_state_bytes=384 output_bytes=96 retained_score_capacity_bytes=384
+ABP02_DENSE panel=1 seed=0x4142503032000001 width=129 n=12 k=12 query_words=24 query_lookups=129 candidate_words=288 candidate_lookups=1548 products=1548 additions=1548 ranking_comparisons=48 ranking_tie_comparisons=0 query_value_bytes=1032 score_state_bytes=384 output_bytes=384 retained_score_capacity_bytes=384
+ABP02_DENSE panel=1 seed=0x4142503032000001 width=4096 n=12 k=1 query_words=512 query_lookups=4096 candidate_words=6144 candidate_lookups=49152 products=49152 additions=49152 ranking_comparisons=32 ranking_tie_comparisons=0 query_value_bytes=32768 score_state_bytes=384 output_bytes=32 retained_score_capacity_bytes=384
+ABP02_DENSE panel=1 seed=0x4142503032000001 width=4096 n=12 k=3 query_words=512 query_lookups=4096 candidate_words=6144 candidate_lookups=49152 products=49152 additions=49152 ranking_comparisons=32 ranking_tie_comparisons=0 query_value_bytes=32768 score_state_bytes=384 output_bytes=96 retained_score_capacity_bytes=384
+ABP02_DENSE panel=1 seed=0x4142503032000001 width=4096 n=12 k=12 query_words=512 query_lookups=4096 candidate_words=6144 candidate_lookups=49152 products=49152 additions=49152 ranking_comparisons=32 ranking_tie_comparisons=0 query_value_bytes=32768 score_state_bytes=384 output_bytes=384 retained_score_capacity_bytes=384
+ABP02_DENSE panel=2 seed=0x4142503032000002 width=0 n=12 k=1 query_words=0 query_lookups=0 candidate_words=0 candidate_lookups=0 products=0 additions=0 ranking_comparisons=0 ranking_tie_comparisons=0 query_value_bytes=0 score_state_bytes=0 output_bytes=32 retained_score_capacity_bytes=32
+ABP02_DENSE panel=2 seed=0x4142503032000002 width=0 n=12 k=3 query_words=0 query_lookups=0 candidate_words=0 candidate_lookups=0 products=0 additions=0 ranking_comparisons=0 ranking_tie_comparisons=0 query_value_bytes=0 score_state_bytes=0 output_bytes=96 retained_score_capacity_bytes=96
+ABP02_DENSE panel=2 seed=0x4142503032000002 width=0 n=12 k=12 query_words=0 query_lookups=0 candidate_words=0 candidate_lookups=0 products=0 additions=0 ranking_comparisons=0 ranking_tie_comparisons=0 query_value_bytes=0 score_state_bytes=0 output_bytes=384 retained_score_capacity_bytes=384
+
+thread 'dense::qualification::dense_two_frozen_panels_exact_costs_and_prefix_parity' panicked at /workspace/scratch/f8321c405b54/abp02p2-mutants-final/reverse_index_ties/crates/sml-core/tests/support/abp02_dense_qualification.rs:103:9:
+assertion `left == right` failed
+  left: DenseCost { query_words: 8, query_lookups: 1, candidate_words: 96, candidate_lookups: 12, products: 12, additions: 12, ranking_comparisons: 34, ranking_tie_comparisons: 1, query_value_bytes: 8, score_state_bytes: 384, output_bytes: 32, retained_score_capacity_bytes: 384 }
+ right: DenseCost { query_words: 8, query_lookups: 1, candidate_words: 96, candidate_lookups: 12, products: 12, additions: 12, ranking_comparisons: 33, ranking_tie_comparisons: 1, query_value_bytes: 8, score_state_bytes: 384, output_bytes: 32, retained_score_capacity_bytes: 384 }
+FAILED
+
+failures:
+
+failures:
+    dense::qualification::dense_exhaustive_scalar_top_k_all_finite_codes
+    dense::qualification::dense_maximum_capacity_and_empty_width
+    dense::qualification::dense_ragged_word_admission_and_late_nar
+    dense::qualification::dense_sign_cancellation_zero_and_stable_late_ties
+    dense::qualification::dense_two_frozen_panels_exact_costs_and_prefix_parity
+
+test result: FAILED. 2 passed; 5 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.16s
+
+
+=== omit_final_coordinate ===
+SHA256 of original log: 2af141838ca332899166f3ea4148a36b05384a9afc3892b05b1bb367d1e12b11
+
+running 7 tests
+test dense::qualification::dense_decode_table_matches_all_finite_signed_field_values ... ok
+test dense::qualification::dense_exhaustive_scalar_top_k_all_finite_codes ... 
+thread 'dense::qualification::dense_exhaustive_scalar_top_k_all_finite_codes' panicked at /workspace/scratch/f8321c405b54/abp02p2-mutants-final/omit_final_coordinate/crates/sml-core/tests/support/abp02_dense_qualification.rs:103:9:
+assertion `left == right` failed
+  left: DenseCost { query_words: 8, query_lookups: 1, candidate_words: 2040, candidate_lookups: 0, products: 0, additions: 0, ranking_comparisons: 254, ranking_tie_comparisons: 254, query_value_bytes: 8, score_state_bytes: 8160, output_bytes: 32, retained_score_capacity_bytes: 8160 }
+ right: DenseCost { query_words: 8, query_lookups: 1, candidate_words: 2040, candidate_lookups: 255, products: 255, additions: 255, ranking_comparisons: 254, ranking_tie_comparisons: 254, query_value_bytes: 8, score_state_bytes: 8160, output_bytes: 32, retained_score_capacity_bytes: 8160 }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test dense::qualification::dense_invalid_selection_errors ... ok
+test dense::qualification::dense_maximum_capacity_and_empty_width ... 
+thread 'dense::qualification::dense_maximum_capacity_and_empty_width' panicked at /workspace/scratch/f8321c405b54/abp02p2-mutants-final/omit_final_coordinate/crates/sml-core/tests/support/abp02_dense_qualification.rs:66:9:
+assertion `left == right` failed
+  left: [(0, 319447951257513809177169207754752)]
+ right: [(0, 324518553658426726783156020576256)]
+FAILED
+test dense::qualification::dense_ragged_word_admission_and_late_nar ... 
+thread 'dense::qualification::dense_ragged_word_admission_and_late_nar' panicked at /workspace/scratch/f8321c405b54/abp02p2-mutants-final/omit_final_coordinate/crates/sml-core/tests/support/abp02_dense_qualification.rs:103:9:
+assertion `left == right` failed
+  left: DenseCost { query_words: 8, query_lookups: 1, candidate_words: 32, candidate_lookups: 0, products: 0, additions: 0, ranking_comparisons: 3, ranking_tie_comparisons: 3, query_value_bytes: 8, score_state_bytes: 128, output_bytes: 32, retained_score_capacity_bytes: 128 }
+ right: DenseCost { query_words: 8, query_lookups: 1, candidate_words: 32, candidate_lookups: 4, products: 4, additions: 4, ranking_comparisons: 3, ranking_tie_comparisons: 3, query_value_bytes: 8, score_state_bytes: 128, output_bytes: 32, retained_score_capacity_bytes: 128 }
+FAILED
+test dense::qualification::dense_sign_cancellation_zero_and_stable_late_ties ... 
+thread 'dense::qualification::dense_sign_cancellation_zero_and_stable_late_ties' panicked at /workspace/scratch/f8321c405b54/abp02p2-mutants-final/omit_final_coordinate/crates/sml-core/tests/support/abp02_dense_qualification.rs:66:9:
+assertion `left == right` failed
+  left: [(0, 0)]
+ right: [(0, 281474976710656)]
+FAILED
+test dense::qualification::dense_two_frozen_panels_exact_costs_and_prefix_parity ... ABP02_DENSE panel=1 seed=0x4142503032000001 width=0 n=12 k=1 query_words=0 query_lookups=0 candidate_words=0 candidate_lookups=0 products=0 additions=0 ranking_comparisons=0 ranking_tie_comparisons=0 query_value_bytes=0 score_state_bytes=0 output_bytes=32 retained_score_capacity_bytes=32
+ABP02_DENSE panel=1 seed=0x4142503032000001 width=0 n=12 k=3 query_words=0 query_lookups=0 candidate_words=0 candidate_lookups=0 products=0 additions=0 ranking_comparisons=0 ranking_tie_comparisons=0 query_value_bytes=0 score_state_bytes=0 output_bytes=96 retained_score_capacity_bytes=96
+ABP02_DENSE panel=1 seed=0x4142503032000001 width=0 n=12 k=12 query_words=0 query_lookups=0 candidate_words=0 candidate_lookups=0 products=0 additions=0 ranking_comparisons=0 ranking_tie_comparisons=0 query_value_bytes=0 score_state_bytes=0 output_bytes=384 retained_score_capacity_bytes=384
+
+thread 'dense::qualification::dense_two_frozen_panels_exact_costs_and_prefix_parity' panicked at /workspace/scratch/f8321c405b54/abp02p2-mutants-final/omit_final_coordinate/crates/sml-core/tests/support/abp02_dense_qualification.rs:66:9:
+assertion `left == right` failed
+  left: [(0, 0)]
+ right: [(3, 64563604257983430656)]
+FAILED
+
+failures:
+
+failures:
+    dense::qualification::dense_exhaustive_scalar_top_k_all_finite_codes
+    dense::qualification::dense_maximum_capacity_and_empty_width
+    dense::qualification::dense_ragged_word_admission_and_late_nar
+    dense::qualification::dense_sign_cancellation_zero_and_stable_late_ties
+    dense::qualification::dense_two_frozen_panels_exact_costs_and_prefix_parity
+
+test result: FAILED. 2 passed; 5 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.08s
+
+
+=== poison_negative_lut ===
+SHA256 of original log: 0b12313bfeaa7f1f8f493393af90a7a559ba37a4ce1dcdf15808a5ba78a17ce0
+
+running 7 tests
+test dense::qualification::dense_decode_table_matches_all_finite_signed_field_values ... 
+thread 'dense::qualification::dense_decode_table_matches_all_finite_signed_field_values' panicked at /workspace/scratch/f8321c405b54/abp02p2-mutants-final/poison_negative_lut/crates/sml-core/tests/support/abp02_dense_qualification.rs:135:13:
+assertion `left == right` failed: code=ff
+  left: 1
+ right: -1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test dense::qualification::dense_exhaustive_scalar_top_k_all_finite_codes ... 
+thread 'dense::qualification::dense_exhaustive_scalar_top_k_all_finite_codes' panicked at /workspace/scratch/f8321c405b54/abp02p2-mutants-final/poison_negative_lut/crates/sml-core/tests/support/abp02_dense_qualification.rs:103:9:
+assertion `left == right` failed
+  left: DenseCost { query_words: 8, query_lookups: 1, candidate_words: 2040, candidate_lookups: 255, products: 255, additions: 255, ranking_comparisons: 2496, ranking_tie_comparisons: 1, query_value_bytes: 8, score_state_bytes: 8160, output_bytes: 32, retained_score_capacity_bytes: 8160 }
+ right: DenseCost { query_words: 8, query_lookups: 1, candidate_words: 2040, candidate_lookups: 255, products: 255, additions: 255, ranking_comparisons: 2495, ranking_tie_comparisons: 0, query_value_bytes: 8, score_state_bytes: 8160, output_bytes: 32, retained_score_capacity_bytes: 8160 }
+FAILED
+test dense::qualification::dense_invalid_selection_errors ... ok
+test dense::qualification::dense_maximum_capacity_and_empty_width ... ok
+test dense::qualification::dense_ragged_word_admission_and_late_nar ... 
+thread 'dense::qualification::dense_ragged_word_admission_and_late_nar' panicked at /workspace/scratch/f8321c405b54/abp02p2-mutants-final/poison_negative_lut/crates/sml-core/tests/support/abp02_dense_qualification.rs:66:9:
+assertion `left == right` failed
+  left: [(0, 1109194275199706922057902063630), (3, -30978424614324294080512), (2, -39254673358457098207225)]
+ right: [(0, 1109194275199706922057902063630), (3, -30978428554973968115712), (2, -39254669417807424258055)]
+FAILED
+test dense::qualification::dense_sign_cancellation_zero_and_stable_late_ties ... ok
+test dense::qualification::dense_two_frozen_panels_exact_costs_and_prefix_parity ... ABP02_DENSE panel=1 seed=0x4142503032000001 width=0 n=12 k=1 query_words=0 query_lookups=0 candidate_words=0 candidate_lookups=0 products=0 additions=0 ranking_comparisons=0 ranking_tie_comparisons=0 query_value_bytes=0 score_state_bytes=0 output_bytes=32 retained_score_capacity_bytes=32
+ABP02_DENSE panel=1 seed=0x4142503032000001 width=0 n=12 k=3 query_words=0 query_lookups=0 candidate_words=0 candidate_lookups=0 products=0 additions=0 ranking_comparisons=0 ranking_tie_comparisons=0 query_value_bytes=0 score_state_bytes=0 output_bytes=96 retained_score_capacity_bytes=96
+ABP02_DENSE panel=1 seed=0x4142503032000001 width=0 n=12 k=12 query_words=0 query_lookups=0 candidate_words=0 candidate_lookups=0 products=0 additions=0 ranking_comparisons=0 ranking_tie_comparisons=0 query_value_bytes=0 score_state_bytes=0 output_bytes=384 retained_score_capacity_bytes=384
+ABP02_DENSE panel=1 seed=0x4142503032000001 width=1 n=12 k=1 query_words=8 query_lookups=1 candidate_words=96 candidate_lookups=12 products=12 additions=12 ranking_comparisons=50 ranking_tie_comparisons=0 query_value_bytes=8 score_state_bytes=384 output_bytes=32 retained_score_capacity_bytes=384
+ABP02_DENSE panel=1 seed=0x4142503032000001 width=1 n=12 k=3 query_words=8 query_lookups=1 candidate_words=96 candidate_lookups=12 products=12 additions=12 ranking_comparisons=50 ranking_tie_comparisons=0 query_value_bytes=8 score_state_bytes=384 output_bytes=96 retained_score_capacity_bytes=384
+ABP02_DENSE panel=1 seed=0x4142503032000001 width=1 n=12 k=12 query_words=8 query_lookups=1 candidate_words=96 candidate_lookups=12 products=12 additions=12 ranking_comparisons=50 ranking_tie_comparisons=0 query_value_bytes=8 score_state_bytes=384 output_bytes=384 retained_score_capacity_bytes=384
+
+thread 'dense::qualification::dense_two_frozen_panels_exact_costs_and_prefix_parity' panicked at /workspace/scratch/f8321c405b54/abp02p2-mutants-final/poison_negative_lut/crates/sml-core/tests/support/abp02_dense_qualification.rs:66:9:
+assertion `left == right` failed
+  left: [(4, 128277276880960250446080)]
+ right: [(4, 128277276880960250445568)]
+FAILED
+
+failures:
+
+failures:
+    dense::qualification::dense_decode_table_matches_all_finite_signed_field_values
+    dense::qualification::dense_exhaustive_scalar_top_k_all_finite_codes
+    dense::qualification::dense_ragged_word_admission_and_late_nar
+    dense::qualification::dense_two_frozen_panels_exact_costs_and_prefix_parity
+
+test result: FAILED. 3 passed; 4 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.65s
+

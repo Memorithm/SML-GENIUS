@@ -2,7 +2,7 @@ use super::*;
 use std::cmp::Reverse;
 
 #[path = "../../../../research/boolean-posit/posit8_signed_decode_oracle.rs"]
-mod signed_oracle;
+pub(super) mod signed_oracle;
 
 struct Oracle {
     values: [Option<i64>; 256],

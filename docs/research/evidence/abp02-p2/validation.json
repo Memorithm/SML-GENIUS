@@ -1,0 +1,3835 @@
+{
+  "schema": "sml.abp02.p2-publication-validation/v1",
+  "publication_base_commit": "9fdacb7698c2f0298d95858a3d5b5fbfc9c6c7f6",
+  "capture_source_base_commit": "56504766f7a54b58bb7bf6a55b9328e83bd8e5b3",
+  "roadmap_blob": "9caecf798e05e12ca27de580724577bf4c1336bf",
+  "pre_push_hook_executed": true,
+  "hook_exit": 0,
+  "commands": [
+    "cargo fmt --all -- --check",
+    "cargo clippy --locked --workspace --all-targets -- -D warnings",
+    "cargo test --locked --workspace"
+  ],
+  "compiler": "rustc 1.89.0 (29483883e 2025-08-04)",
+  "environment": {
+    "CARGO_BUILD_JOBS": "4",
+    "RUST_TEST_THREADS": "2",
+    "CARGO_INCREMENTAL": "0",
+    "RUSTFLAGS": "-D warnings",
+    "CARGO_PROFILE_DEV_STRIP": "debuginfo",
+    "CARGO_PROFILE_TEST_STRIP": "debuginfo"
+  },
+  "debug_strip_scope": "Debug symbols removed at link; repository profile, optimization, debug assertions and overflow checks unchanged.",
+  "test_summary": {
+    "cargo_targets": 370,
+    "passed": 3324,
+    "failed": 0,
+    "ignored": 17,
+    "additional_child_replay_summaries": 4,
+    "additional_child_replays_passed": 4,
+    "all_successful_test_executions_including_child_replays": 3328
+  },
+  "counting_rule": "One final zero-filter summary per Cargo Running/Doc-tests target. Four one-test filtered child replays under sml-core are reported separately, not counted again in primary totals.",
+  "suites": [
+    {
+      "target": "Running unittests src/lib.rs (target/debug/deps/sml_bcd-ed00ccbd7525a267)",
+      "status": "ok",
+      "passed": 126,
+      "failed": 0,
+      "ignored": 2,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.17s"
+    },
+    {
+      "target": "Running unittests src/main.rs (target/debug/deps/sml_cli-fa253f45c880a2a5)",
+      "status": "ok",
+      "passed": 0,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/lib.rs (target/debug/deps/sml_core-e4387d36ff68fe19)",
+      "status": "ok",
+      "passed": 994,
+      "failed": 0,
+      "ignored": 12,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "60.24s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-a6e5-flaubert-bench.rs (target/debug/deps/sml_a6e5_flaubert_bench-c15517ff83704805)",
+      "status": "ok",
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "47.42s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-alpha-validation-bench.rs (target/debug/deps/sml_alpha_validation_bench-f791ab8ebdaeda9d)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-anf-throughput.rs (target/debug/deps/sml_anf_throughput-05d1141929990152)",
+      "status": "ok",
+      "passed": 0,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-bde1-affine-measure.rs (target/debug/deps/sml_bde1_affine_measure-8ec8f82d0b01bc12)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-bilingual-dialogue-pilot.rs (target/debug/deps/sml_bilingual_dialogue_pilot-10cfc0fcdeea1d92)",
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-bmx-anf-eval.rs (target/debug/deps/sml_bmx_anf_eval-24574d10d8625049)",
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-bmx-eval.rs (target/debug/deps/sml_bmx_eval-9faa6ef4ffc2b798)",
+      "status": "ok",
+      "passed": 0,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-bmx-gru-eval.rs (target/debug/deps/sml_bmx_gru_eval-12325e2400a6161b)",
+      "status": "ok",
+      "passed": 0,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-bmx-mask-search.rs (target/debug/deps/sml_bmx_mask_search-7bbea29b6be10c60)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.23s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-bool-codec.rs (target/debug/deps/sml_bool_codec-2d933520e657c48e)",
+      "status": "ok",
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "15.06s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-boolean-large-corpus-fit.rs (target/debug/deps/sml_boolean_large_corpus_fit-8cdf713a6c9ab56c)",
+      "status": "ok",
+      "passed": 7,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.01s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-budgeted-four-watch-bench.rs (target/debug/deps/sml_budgeted_four_watch_bench-1a5c3126e2664a18)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-c12gh-phase-report-audit.rs (target/debug/deps/sml_c12gh_phase_report_audit-47be34802c94cb74)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-constructive-gates-bench.rs (target/debug/deps/sml_constructive_gates_bench-c11b909b00b83ca4)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-corpus-overlap-audit.rs (target/debug/deps/sml_corpus_overlap_audit-6add1ddd767e81bf)",
+      "status": "ok",
+      "passed": 6,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-corpus-source-plan.rs (target/debug/deps/sml_corpus_source_plan-02dad3f907bbe770)",
+      "status": "ok",
+      "passed": 6,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-correlated-identifiability-bench.rs (target/debug/deps/sml_correlated_identifiability_bench-4eda05d242a2de59)",
+      "status": "ok",
+      "passed": 7,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.01s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-coupled-credit-bench.rs (target/debug/deps/sml_coupled_credit_bench-f1c06a1c391f5c9c)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.01s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-crypto-bench.rs (target/debug/deps/sml_crypto_bench-f1b4be4a66971f62)",
+      "status": "ok",
+      "passed": 0,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-cycle-credit-bench.rs (target/debug/deps/sml_cycle_credit_bench-06c259f21d9be678)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.02s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-dual-hidden-credit-bench.rs (target/debug/deps/sml_dual_hidden_credit_bench-b7985e20f932016a)",
+      "status": "ok",
+      "passed": 4,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.06s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-eac-trace.rs (target/debug/deps/sml_eac_trace-7fbb242a4656e5ae)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-elastic-capacity-bench.rs (target/debug/deps/sml_elastic_capacity_bench-fdc1ba23304352e0)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-eng1b-resource-bench.rs (target/debug/deps/sml_eng1b_resource_bench-b022594d3fcde89d)",
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-eng1c-beta-dev.rs (target/debug/deps/sml_eng1c_beta_dev-5c0a3bdb2be3ec1c)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "2.12s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-eng1c-cap2-external.rs (target/debug/deps/sml_eng1c_cap2_external-63b8805ef4294d60)",
+      "status": "ok",
+      "passed": 6,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.13s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-eng1c-cap2b-paged.rs (target/debug/deps/sml_eng1c_cap2b_paged-272e55fa65d645dd)",
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-eng1c-capacity-profile.rs (target/debug/deps/sml_eng1c_capacity_profile-b7c8ef716c70280d)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.03s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-eng1c-testtest.rs (target/debug/deps/sml_eng1c_testtest-a83d5901381e765c)",
+      "status": "ok",
+      "passed": 7,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "9.74s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-eng1c-val1.rs (target/debug/deps/sml_eng1c_val1-81ea55120a4e4358)",
+      "status": "ok",
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.55s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-eng1e-confirm.rs (target/debug/deps/sml_eng1e_confirm-abe3f13a567cdb09)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "5.56s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-epistemic-intuition-bench.rs (target/debug/deps/sml_epistemic_intuition_bench-4084b274aed0ab87)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-epistemic-pair-support-bench.rs (target/debug/deps/sml_epistemic_pair_support_bench-0c7eeb73a1e8a6bf)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-epistemic-support-guard-bench.rs (target/debug/deps/sml_epistemic_support_guard_bench-1b3b7248c09d81df)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-epistemic-triple-support-bench.rs (target/debug/deps/sml_epistemic_triple_support_bench-8c6189b6c19d40f6)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-first-document-fit.rs (target/debug/deps/sml_first_document_fit-fe9e3f66346a5554)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.03s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-gb11-p1-s5h.rs (target/debug/deps/sml_gb11_p1_s5h-eb95ad64e85734ef)",
+      "status": "ok",
+      "passed": 6,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "14.13s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-gb11-relaxed-anf.rs (target/debug/deps/sml_gb11_relaxed_anf-0f20953fd5c14ae6)",
+      "status": "ok",
+      "passed": 0,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-gb5-circuit-cost.rs (target/debug/deps/sml_gb5_circuit_cost-5891d84280f8501e)",
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-gb6-reused-bitplanes.rs (target/debug/deps/sml_gb6_reused_bitplanes-225804a753f24e1b)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-gb8-task-split-audit.rs (target/debug/deps/sml_gb8_task_split_audit-bfbd2e7b0d680cfd)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.12s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-gb9-pvp6-bitslice.rs (target/debug/deps/sml_gb9_pvp6_bitslice-5d9dc3d645ff659a)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.08s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-geometric-anf-cost.rs (target/debug/deps/sml_geometric_anf_cost-f72501cc6d39abb4)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.01s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-gf2-walsh23-bench.rs (target/debug/deps/sml_gf2_walsh23_bench-d87bb0b45c8882a9)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.01s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-hyb-alt2-s5h.rs (target/debug/deps/sml_hyb_alt2_s5h-b6577b76311c2c62)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-hyb-h1-s5h.rs (target/debug/deps/sml_hyb_h1_s5h-b2628099073a3aaa)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.26s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-hyb-h1b-s5h.rs (target/debug/deps/sml_hyb_h1b_s5h-499d41c5f1aa26c5)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.71s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-hyb-h1c-s5h.rs (target/debug/deps/sml_hyb_h1c_s5h-e00221c1089d57ec)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "1.29s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-hyb-h1d-s5h.rs (target/debug/deps/sml_hyb_h1d_s5h-fd9d5d61ee7f4dca)",
+      "status": "ok",
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "3.13s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-hyb-h2-s5h.rs (target/debug/deps/sml_hyb_h2_s5h-b0c6eb8e59efb1f2)",
+      "status": "ok",
+      "passed": 9,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "7.01s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-hyb-h4-baf-s5h.rs (target/debug/deps/sml_hyb_h4_baf_s5h-4be306bea37c8364)",
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-hyb-head-bench.rs (target/debug/deps/sml_hyb_head_bench-f7fa695ae6e56921)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.03s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-intermediate-credit-bench.rs (target/debug/deps/sml_intermediate_credit_bench-35fac6e6768cd4d3)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.03s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-joint-nonlinear-id-bench.rs (target/debug/deps/sml_joint_nonlinear_id_bench-8c7a9da7a6e0b77a)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.01s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-learn-char.rs (target/debug/deps/sml_learn_char-28b8364777626671)",
+      "status": "ok",
+      "passed": 0,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-learn-toy.rs (target/debug/deps/sml_learn_toy-78dd4085571c15bc)",
+      "status": "ok",
+      "passed": 0,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-learned-mor-anf-fit.rs (target/debug/deps/sml_learned_mor_anf_fit-bcbb7cdcdba29dd4)",
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-mor-anf-rtrl-fit.rs (target/debug/deps/sml_mor_anf_rtrl_fit-6dc15b0c5a787eeb)",
+      "status": "ok",
+      "passed": 0,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-mor-infer.rs (target/debug/deps/sml_mor_infer-4b55e611d4633e1e)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.01s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-msb-transfer-bench.rs (target/debug/deps/sml_msb_transfer_bench-71b9b15c39aa6531)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-next-byte-eval.rs (target/debug/deps/sml_next_byte_eval-7c808238423b2eda)",
+      "status": "ok",
+      "passed": 0,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-noise-sample-phase-bench.rs (target/debug/deps/sml_noise_sample_phase_bench-01d87886de2df287)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-noise-sample-phase-h-bench.rs (target/debug/deps/sml_noise_sample_phase_h_bench-df009a0ac81177bb)",
+      "status": "ok",
+      "passed": 13,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.02s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-nonlinear-credit-bench.rs (target/debug/deps/sml_nonlinear_credit_bench-8a516e14a13309aa)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.92s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-passive-committee-bench.rs (target/debug/deps/sml_passive_committee_bench-a81ff8c493759bb2)",
+      "status": "ok",
+      "passed": 4,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-pceq1-bench.rs (target/debug/deps/sml_pceq1_bench-f49fc2465e40754b)",
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-pceq3-bench.rs (target/debug/deps/sml_pceq3_bench-710fc572f3aeefc4)",
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-pceq5-bench.rs (target/debug/deps/sml_pceq5_bench-57f1cc52f65f99cc)",
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-phase-capacity-bench.rs (target/debug/deps/sml_phase_capacity_bench-62b87dec7ccb4994)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.07s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-pvp6-recurrent-check.rs (target/debug/deps/sml_pvp6_recurrent_check-1698a89e2b986f16)",
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-q4-byte-generate.rs (target/debug/deps/sml_q4_byte_generate-241eb82f3c2f4195)",
+      "status": "ok",
+      "passed": 0,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-real-byte-calibrated-anf-bench.rs (target/debug/deps/sml_real_byte_calibrated_anf_bench-a4536ae6a1f28025)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-real-byte-scoped-risk-bench.rs (target/debug/deps/sml_real_byte_scoped_risk_bench-d4b94e3cf46923d1)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-real-full-byte-boolean-bank-bench.rs (target/debug/deps/sml_real_full_byte_boolean_bank_bench-0a4d0a0c227ccfd8)",
+      "status": "ok",
+      "passed": 4,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.01s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-rtlr-anf-delay-oracle-bench.rs (target/debug/deps/sml_rtlr_anf_delay_oracle_bench-c57cf225fba5ca83)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.01s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-rtlr-boolean-hybrid-bench.rs (target/debug/deps/sml_rtlr_boolean_hybrid_bench-a1eba5c219cb9e2a)",
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-rtlr-lag-discovery-bench.rs (target/debug/deps/sml_rtlr_lag_discovery_bench-39853573b2dbfb05)",
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-rtlr-multiscale-bench.rs (target/debug/deps/sml_rtlr_multiscale_bench-0949f7112bbdff91)",
+      "status": "ok",
+      "passed": 7,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.02s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-rtlr-v2-generations.rs (target/debug/deps/sml_rtlr_v2_generations-6aa99712c982b255)",
+      "status": "ok",
+      "passed": 0,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-rtlr-v5-pipeline-bench.rs (target/debug/deps/sml_rtlr_v5_pipeline_bench-f6e098f667df5e5d)",
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-rtlr-v6-route-bench.rs (target/debug/deps/sml_rtlr_v6_route_bench-2ca7c6016d9f8a6a)",
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-rtlr-v7-composed-bench.rs (target/debug/deps/sml_rtlr_v7_composed_bench-c23be1b20f3b6f3e)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-rtrl3-bench.rs (target/debug/deps/sml_rtrl3_bench-6b2943230232c835)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-rtrl3-uoro-audit.rs (target/debug/deps/sml_rtrl3_uoro_audit-ce531980a18fab7a)",
+      "status": "ok",
+      "passed": 0,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-sketch-mitm-bench.rs (target/debug/deps/sml_sketch_mitm_bench-eb37b1a567af25d0)",
+      "status": "ok",
+      "passed": 4,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.01s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-sparse-byte-bench.rs (target/debug/deps/sml_sparse_byte_bench-e767e663f0f1e2b2)",
+      "status": "ok",
+      "passed": 0,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-sparse-gradient-fit.rs (target/debug/deps/sml_sparse_gradient_fit-948e95103ac86119)",
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-sparse-gradient-stream-fit.rs (target/debug/deps/sml_sparse_gradient_stream_fit-e7c507d444eb41ec)",
+      "status": "ok",
+      "passed": 7,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.02s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-spectral-adversarial-bench.rs (target/debug/deps/sml_spectral_adversarial_bench-50c77ec4ab6e5d4c)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.01s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-state-observability-bench.rs (target/debug/deps/sml_state_observability_bench-b8c0e7fc5de70676)",
+      "status": "ok",
+      "passed": 6,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.01s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-temporal-state-bench.rs (target/debug/deps/sml_temporal_state_bench-96a3177bc84f7825)",
+      "status": "ok",
+      "passed": 6,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.02s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-three-gate-diagnostic-bench.rs (target/debug/deps/sml_three_gate_diagnostic_bench-d1e897dbf2071b8e)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.01s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-three-hop-credit-bench.rs (target/debug/deps/sml_three_hop_credit_bench-760c0a134bc6037b)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-topology-credit-bench.rs (target/debug/deps/sml_topology_credit_bench-20b9d80ae5c057b4)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-unified-loop-smoke.rs (target/debug/deps/sml_unified_loop_smoke-50c415124c13a637)",
+      "status": "ok",
+      "passed": 4,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.01s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-v888-delayed-xor.rs (target/debug/deps/sml_v888_delayed_xor-e0dbb503d6337709)",
+      "status": "ok",
+      "passed": 0,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-v888-recurrent-probe.rs (target/debug/deps/sml_v888_recurrent_probe-e5686ed7d2f64655)",
+      "status": "ok",
+      "passed": 7,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-wide-active-learn-bench.rs (target/debug/deps/sml_wide_active_learn_bench-7098e7b86765ff81)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-wide-delta-kv-smoke.rs (target/debug/deps/sml_wide_delta_kv_smoke-9f5dc78997c74e11)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-wide-overlap-learn-bench.rs (target/debug/deps/sml_wide_overlap_learn_bench-17c7b94a0a70452a)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-wide-sparse-bench.rs (target/debug/deps/sml_wide_sparse_bench-a9024b68aca39fb8)",
+      "status": "ok",
+      "passed": 0,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-wide-unanchored-learn-bench.rs (target/debug/deps/sml_wide_unanchored_learn_bench-04fa3a6ba890dd7d)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/a4_contract.rs (target/debug/deps/a4_contract-82d446cb6329539f)",
+      "status": "ok",
+      "passed": 61,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.03s"
+    },
+    {
+      "target": "Running tests/abp01.rs (target/debug/deps/abp01-ba2678a2aeefe8a6)",
+      "status": "ok",
+      "passed": 8,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.13s"
+    },
+    {
+      "target": "Running tests/abp01_word.rs (target/debug/deps/abp01_word-eaa219eb9e9cb846)",
+      "status": "ok",
+      "passed": 19,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.71s"
+    },
+    {
+      "target": "Running tests/abp02_posit.rs (target/debug/deps/abp02_posit-4890c6c7e73bef35)",
+      "status": "ok",
+      "passed": 15,
+      "failed": 0,
+      "ignored": 1,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.85s"
+    },
+    {
+      "target": "Running tests/active_bit_indices.rs (target/debug/deps/active_bit_indices-984998194723a62a)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/bmx_online_determinism.rs (target/debug/deps/bmx_online_determinism-c27d7bf8b0bc2436)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.49s"
+    },
+    {
+      "target": "Running tests/dkv_0b_panel.rs (target/debug/deps/dkv_0b_panel-4b2a0d30c433c212)",
+      "status": "ok",
+      "passed": 10,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/dkv_1_controls.rs (target/debug/deps/dkv_1_controls-1575cd53ec344c93)",
+      "status": "ok",
+      "passed": 9,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/dkv_2a_n1_ambiguity_neutral.rs (target/debug/deps/dkv_2a_n1_ambiguity_neutral-fb2c96465639b531)",
+      "status": "ok",
+      "passed": 4,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/dkv_2a_semantic.rs (target/debug/deps/dkv_2a_semantic-5ca09b317b1eb77e)",
+      "status": "ok",
+      "passed": 8,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/dkv_2b_recurrent.rs (target/debug/deps/dkv_2b_recurrent-d2d553f4df56240b)",
+      "status": "ok",
+      "passed": 9,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/dkv_4_dimension_panel.rs (target/debug/deps/dkv_4_dimension_panel-f96417692eb3767c)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.04s"
+    },
+    {
+      "target": "Running tests/dkv_4_dimension_retained.rs (target/debug/deps/dkv_4_dimension_retained-1479a7f63b49ed32)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.02s"
+    },
+    {
+      "target": "Running tests/dkv_4_dynamic_mor.rs (target/debug/deps/dkv_4_dynamic_mor-a21d7b22bfb40c29)",
+      "status": "ok",
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/dkv_4_dynamic_mor_retained.rs (target/debug/deps/dkv_4_dynamic_mor_retained-dc8b46378b13a82a)",
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/dkv_4_mor_actionability.rs (target/debug/deps/dkv_4_mor_actionability-d147f8041314f65d)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/dkv_4_mor_actionability_retained.rs (target/debug/deps/dkv_4_mor_actionability_retained-ce06e7349d427875)",
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/dkv_4_selective_decision.rs (target/debug/deps/dkv_4_selective_decision-aa0b46c3a25cdc92)",
+      "status": "ok",
+      "passed": 4,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/dkv_4_selective_decision_retained.rs (target/debug/deps/dkv_4_selective_decision_retained-3d53284028d7c203)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/dkv_4_semantic_impact_panel.rs (target/debug/deps/dkv_4_semantic_impact_panel-1d6b838a3a7f4cfc)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.05s"
+    },
+    {
+      "target": "Running tests/dkv_4_semantic_impact_retained.rs (target/debug/deps/dkv_4_semantic_impact_retained-cb483eb5be162421)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.02s"
+    },
+    {
+      "target": "Running tests/dkv_counterpart_b.rs (target/debug/deps/dkv_counterpart_b-2f4c1e427d87ed10)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.02s"
+    },
+    {
+      "target": "Running tests/large_anf_boundary_cases.rs (target/debug/deps/large_anf_boundary_cases-f0230bc2f7668834)",
+      "status": "ok",
+      "passed": 24,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/large_anf_cancel.rs (target/debug/deps/large_anf_cancel-083f9f367abe0901)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/large_anf_conjunction.rs (target/debug/deps/large_anf_conjunction-c9753294e310b67b)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/large_anf_constant.rs (target/debug/deps/large_anf_constant-dac49ed4ea5b0d5a)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/large_anf_delta_kv_integration.rs (target/debug/deps/large_anf_delta_kv_integration-d1854148dcb83703)",
+      "status": "ok",
+      "passed": 7,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/large_anf_high_bit.rs (target/debug/deps/large_anf_high_bit-e5b3c6836204b0f8)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/large_anf_identity.rs (target/debug/deps/large_anf_identity-f3e6e4123aaf3c3a)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/large_anf_ordering.rs (target/debug/deps/large_anf_ordering-77afdd49211fd93d)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/large_anf_sparse_mix.rs (target/debug/deps/large_anf_sparse_mix-01972f0742c7f778)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/large_bank_b50_cases.rs (target/debug/deps/large_bank_b50_cases-cb1e17ebc7454bfa)",
+      "status": "ok",
+      "passed": 42,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/large_bank_batch_boundary_w_cases.rs (target/debug/deps/large_bank_batch_boundary_w_cases-9f3777d9a199d24f)",
+      "status": "ok",
+      "passed": 7,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/large_bank_bool_prevalidation.rs (target/debug/deps/large_bank_bool_prevalidation-398e648df7168335)",
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/large_bank_domain_cases.rs (target/debug/deps/large_bank_domain_cases-cc420ba8f1831640)",
+      "status": "ok",
+      "passed": 6,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/large_bank_gate_cases.rs (target/debug/deps/large_bank_gate_cases-ac9281ddde83dced)",
+      "status": "ok",
+      "passed": 30,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/large_bank_reusable_output.rs (target/debug/deps/large_bank_reusable_output-301afe57783ce16b)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/large_recurrent_address_width.rs (target/debug/deps/large_recurrent_address_width-8ff16b11126f00d7)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/large_recurrent_b50_cases.rs (target/debug/deps/large_recurrent_b50_cases-c5f261a854ccf8f8)",
+      "status": "ok",
+      "passed": 34,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/large_recurrent_checkpoint_rewind.rs (target/debug/deps/large_recurrent_checkpoint_rewind-9f7e1c289a9f09f8)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/large_recurrent_constant.rs (target/debug/deps/large_recurrent_constant-f75e3fe73b9559c9)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/large_recurrent_constant_one.rs (target/debug/deps/large_recurrent_constant_one-2e20de4969dc5d06)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/large_recurrent_constant_one_w_cases.rs (target/debug/deps/large_recurrent_constant_one_w_cases-5757add7e19c107d)",
+      "status": "ok",
+      "passed": 4,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/large_recurrent_depth_eight.rs (target/debug/deps/large_recurrent_depth_eight-9329b912bb80abd6)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/large_recurrent_depth_four.rs (target/debug/deps/large_recurrent_depth_four-401107940c475723)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/large_recurrent_depth_sixteen.rs (target/debug/deps/large_recurrent_depth_sixteen-e26b9bc19b527f2c)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/large_recurrent_depth_two.rs (target/debug/deps/large_recurrent_depth_two-4d625d30469358fb)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/large_recurrent_eight_bit.rs (target/debug/deps/large_recurrent_eight_bit-36f435e0e337de88)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/large_recurrent_fork_isolation.rs (target/debug/deps/large_recurrent_fork_isolation-41e4becf3c461666)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/large_recurrent_four_bit.rs (target/debug/deps/large_recurrent_four_bit-95cc5b47663de5e4)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/large_recurrent_high_bit_query.rs (target/debug/deps/large_recurrent_high_bit_query-716d4170c58d5391)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/large_recurrent_identity.rs (target/debug/deps/large_recurrent_identity-db3897423b9472cc)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/large_recurrent_identity_w_cases.rs (target/debug/deps/large_recurrent_identity_w_cases-ba2028c8b79b58ce)",
+      "status": "ok",
+      "passed": 4,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/large_recurrent_rollback_depth.rs (target/debug/deps/large_recurrent_rollback_depth-db72e50cca9c6edd)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/large_recurrent_sixteen_bit.rs (target/debug/deps/large_recurrent_sixteen_bit-006c7067861a14ec)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/large_recurrent_thirty_two_bit.rs (target/debug/deps/large_recurrent_thirty_two_bit-6c01eb5625b67f82)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/large_recurrent_twenty_four_bit.rs (target/debug/deps/large_recurrent_twenty_four_bit-222153ab927c97c5)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/large_recurrent_wide_domain_cases.rs (target/debug/deps/large_recurrent_wide_domain_cases-c8c7d7b9c776c170)",
+      "status": "ok",
+      "passed": 8,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/large_recurrent_xor.rs (target/debug/deps/large_recurrent_xor-24f4ecc257f58ae9)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/large_recurrent_zero_input_w_cases.rs (target/debug/deps/large_recurrent_zero_input_w_cases-8b7b74b24fbad3b0)",
+      "status": "ok",
+      "passed": 7,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/next_byte_eval.rs (target/debug/deps/next_byte_eval-10142fa4739ac757)",
+      "status": "ok",
+      "passed": 9,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.16s"
+    },
+    {
+      "target": "Running tests/next_byte_eval_checkpoint.rs (target/debug/deps/next_byte_eval_checkpoint-f502fe1c39a1003b)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.12s"
+    },
+    {
+      "target": "Running tests/next_byte_eval_mixture.rs (target/debug/deps/next_byte_eval_mixture-c342f12f7e10870b)",
+      "status": "ok",
+      "passed": 7,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.26s"
+    },
+    {
+      "target": "Running tests/oracle.rs (target/debug/deps/oracle-319ac2c695d3e1ba)",
+      "status": "ok",
+      "passed": 8,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/pvp6_closed_loop.rs (target/debug/deps/pvp6_closed_loop-7231095715941170)",
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.03s"
+    },
+    {
+      "target": "Running tests/pvp6_sbg_boundaries.rs (target/debug/deps/pvp6_sbg_boundaries-70710f98dce726a1)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.01s"
+    },
+    {
+      "target": "Running tests/pvp6_sbg_dkv.rs (target/debug/deps/pvp6_sbg_dkv-b4b1c54c17511a70)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/pvp6_shared_isolation.rs (target/debug/deps/pvp6_shared_isolation-5783a1bdda692df2)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/q4_byte_generate.rs (target/debug/deps/q4_byte_generate-b997953bfab2492b)",
+      "status": "ok",
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.07s"
+    },
+    {
+      "target": "Running tests/q4_checkpoint.rs (target/debug/deps/q4_checkpoint-6fdf86ebd555be1d)",
+      "status": "ok",
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.02s"
+    },
+    {
+      "target": "Running tests/q4_decode_reference.rs (target/debug/deps/q4_decode_reference-d95b9b9784121f02)",
+      "status": "ok",
+      "passed": 16,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.89s"
+    },
+    {
+      "target": "Running tests/sbg012.rs (target/debug/deps/sbg012-6dfa01e75ae09800)",
+      "status": "ok",
+      "passed": 4,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/sbg012_codegen.rs (target/debug/deps/sbg012_codegen-c972cf9eff26f1bb)",
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/sbg013.rs (target/debug/deps/sbg013-7accbd08ed297042)",
+      "status": "ok",
+      "passed": 7,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/sml01.rs (target/debug/deps/sml01-1289d407cd12ff0f)",
+      "status": "ok",
+      "passed": 9,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/sml02.rs (target/debug/deps/sml02-1cd8f32bb5fbc8ca)",
+      "status": "ok",
+      "passed": 6,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/sml03.rs (target/debug/deps/sml03-ac74a488ef05a43e)",
+      "status": "ok",
+      "passed": 4,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/sml04.rs (target/debug/deps/sml04-05021da8be27a353)",
+      "status": "ok",
+      "passed": 4,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.01s"
+    },
+    {
+      "target": "Running tests/sml04_circuit_rejection_matrix.rs (target/debug/deps/sml04_circuit_rejection_matrix-15f10d7b44dcabc7)",
+      "status": "ok",
+      "passed": 7,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.01s"
+    },
+    {
+      "target": "Running tests/sml05.rs (target/debug/deps/sml05-fec40d805c9af67d)",
+      "status": "ok",
+      "passed": 6,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/sml05_forge_topology_rejection_matrix.rs (target/debug/deps/sml05_forge_topology_rejection_matrix-01326a94401014db)",
+      "status": "ok",
+      "passed": 7,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/sml06.rs (target/debug/deps/sml06-14474634b2b2a943)",
+      "status": "ok",
+      "passed": 8,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/sml07.rs (target/debug/deps/sml07-bd4e0301649af608)",
+      "status": "ok",
+      "passed": 10,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/sml0810_mor_sequence_train.rs (target/debug/deps/sml0810_mor_sequence_train-9a0573a48c6d2468)",
+      "status": "ok",
+      "passed": 4,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/sml0811_mor_runtime_audit.rs (target/debug/deps/sml0811_mor_runtime_audit-1ee208da3a3dac6d)",
+      "status": "ok",
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/sml0811_mor_runtime_sequence_objective.rs (target/debug/deps/sml0811_mor_runtime_sequence_objective-e378b6bf20b0c6d4)",
+      "status": "ok",
+      "passed": 4,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/sml0812_mor_online_adaptation.rs (target/debug/deps/sml0812_mor_online_adaptation-910eea305300f7b8)",
+      "status": "ok",
+      "passed": 6,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/sml0813_mor_committed_audit.rs (target/debug/deps/sml0813_mor_committed_audit-7c0f97b71b0bbb05)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/sml0814_mor_temporal_search.rs (target/debug/deps/sml0814_mor_temporal_search-f183210a9c84b789)",
+      "status": "ok",
+      "passed": 4,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/sml0815_boolean_integral.rs (target/debug/deps/sml0815_boolean_integral-3f0f81e44783d483)",
+      "status": "ok",
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/sml0816_integral_task_learning.rs (target/debug/deps/sml0816_integral_task_learning-392692c5c1c90650)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.02s"
+    },
+    {
+      "target": "Running tests/sml0817_hierarchical_boolean_credit.rs (target/debug/deps/sml0817_hierarchical_boolean_credit-68477f08c093de34)",
+      "status": "ok",
+      "passed": 6,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/sml0817_hierarchical_boolean_rejection_matrix.rs (target/debug/deps/sml0817_hierarchical_boolean_rejection_matrix-44c86eaba456e4b8)",
+      "status": "ok",
+      "passed": 6,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/sml0818_overlapping_boolean_probes.rs (target/debug/deps/sml0818_overlapping_boolean_probes-68de4057126f1c35)",
+      "status": "ok",
+      "passed": 10,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/sml0819_boolean_page_rejection_matrix.rs (target/debug/deps/sml0819_boolean_page_rejection_matrix-d31ea33889fc838d)",
+      "status": "ok",
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/sml0819_packed_boolean_page.rs (target/debug/deps/sml0819_packed_boolean_page-763fca25cca81678)",
+      "status": "ok",
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/sml081_mor_controller.rs (target/debug/deps/sml081_mor_controller-8ddd0802575e384d)",
+      "status": "ok",
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/sml0820_boolean_learning_transaction.rs (target/debug/deps/sml0820_boolean_learning_transaction-e16979b8262affb5)",
+      "status": "ok",
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/sml0820_boolean_page_forged_group.rs (target/debug/deps/sml0820_boolean_page_forged_group-b152201c259d8dd1)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/sml0821_mor_boolean_learning.rs (target/debug/deps/sml0821_mor_boolean_learning-cd41498c177e9e1b)",
+      "status": "ok",
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/sml0822_boolean_search_bench.rs (target/debug/deps/sml0822_boolean_search_bench-669ed77522df23b2)",
+      "status": "ok",
+      "passed": 4,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/sml082_mor_registry.rs (target/debug/deps/sml082_mor_registry-7abc9bf1f5596d2e)",
+      "status": "ok",
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/sml082_mor_registry_rejection_matrix.rs (target/debug/deps/sml082_mor_registry_rejection_matrix-d0a146c986ef6514)",
+      "status": "ok",
+      "passed": 4,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/sml083_mor_temporal.rs (target/debug/deps/sml083_mor_temporal-1eecbaa323f47b95)",
+      "status": "ok",
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/sml084_mor_affinity.rs (target/debug/deps/sml084_mor_affinity-658b84405eb4d861)",
+      "status": "ok",
+      "passed": 6,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/sml084_mor_affinity_rejection_matrix.rs (target/debug/deps/sml084_mor_affinity_rejection_matrix-3e575459ed9a23ad)",
+      "status": "ok",
+      "passed": 7,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/sml085_mor_affinity_train.rs (target/debug/deps/sml085_mor_affinity_train-bd28a89e060e8a12)",
+      "status": "ok",
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/sml086_mor_runtime.rs (target/debug/deps/sml086_mor_runtime-c3e9aebc4b11e3f7)",
+      "status": "ok",
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/sml087_mor_route_objective.rs (target/debug/deps/sml087_mor_route_objective-6dc0508c60db627e)",
+      "status": "ok",
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/sml088_mor_proposal_train.rs (target/debug/deps/sml088_mor_proposal_train-bdf4769b42038cee)",
+      "status": "ok",
+      "passed": 4,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/sml089_mor_sequence_objective.rs (target/debug/deps/sml089_mor_sequence_objective-3d8e3f5609d4325a)",
+      "status": "ok",
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/sml08_mor.rs (target/debug/deps/sml08_mor-c0897236b56529ad)",
+      "status": "ok",
+      "passed": 6,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/sml10.rs (target/debug/deps/sml10-c0be2ca517c9c046)",
+      "status": "ok",
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.08s"
+    },
+    {
+      "target": "Running tests/sml10_candidate_rejection_matrix.rs (target/debug/deps/sml10_candidate_rejection_matrix-2f0ae79a8c71cfc9)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.01s"
+    },
+    {
+      "target": "Running tests/sml11.rs (target/debug/deps/sml11-09ac0ccaf8b54a10)",
+      "status": "ok",
+      "passed": 6,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.15s"
+    },
+    {
+      "target": "Running tests/sml11_task_loss_rejection_matrix.rs (target/debug/deps/sml11_task_loss_rejection_matrix-1fbd445c970307ac)",
+      "status": "ok",
+      "passed": 9,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.01s"
+    },
+    {
+      "target": "Running tests/sml12.rs (target/debug/deps/sml12-7a0a2a81211e1e66)",
+      "status": "ok",
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.12s"
+    },
+    {
+      "target": "Running tests/sml12_elastic_weights_rejection_matrix.rs (target/debug/deps/sml12_elastic_weights_rejection_matrix-39e21bd108c57391)",
+      "status": "ok",
+      "passed": 12,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/sml13.rs (target/debug/deps/sml13-f83306bf42ee55fa)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.09s"
+    },
+    {
+      "target": "Running tests/sml14.rs (target/debug/deps/sml14-27dc2922bd8b266e)",
+      "status": "ok",
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.13s"
+    },
+    {
+      "target": "Running tests/unified_native_cli.rs (target/debug/deps/unified_native_cli-5c31ce36cb6df6bb)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.01s"
+    },
+    {
+      "target": "Running tests/v888_csr_packed_targets.rs (target/debug/deps/v888_csr_packed_targets-298a8f0c6e23294a)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests examples/baf_focus_compare.rs (target/debug/examples/baf_focus_compare-87a7f14aba8955e7)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests examples/grok_icm_codes.rs (target/debug/examples/grok_icm_codes-447bd9e0f5526af2)",
+      "status": "ok",
+      "passed": 4,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.35s"
+    },
+    {
+      "target": "Running unittests examples/grok_icm_real_pages.rs (target/debug/examples/grok_icm_real_pages-0a7d8219a5eaee24)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "3.09s"
+    },
+    {
+      "target": "Running unittests examples/grok_icm_stream_recall.rs (target/debug/examples/grok_icm_stream_recall-ab5e0e0466e232be)",
+      "status": "ok",
+      "passed": 4,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.22s"
+    },
+    {
+      "target": "Running unittests examples/grok_icm_syndrome.rs (target/debug/examples/grok_icm_syndrome-642ef9dbf4b1e93f)",
+      "status": "ok",
+      "passed": 8,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.59s"
+    },
+    {
+      "target": "Running unittests examples/sbg_rae_dirty_mor.rs (target/debug/examples/sbg_rae_dirty_mor-53efbbe3e9ab6c81)",
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests examples/skyrmion_fault_panel.rs (target/debug/examples/skyrmion_fault_panel-99ca4c63ba892933)",
+      "status": "ok",
+      "passed": 12,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests examples/skyrmion_intrasector_panel.rs (target/debug/examples/skyrmion_intrasector_panel-837b44f1afeb3e13)",
+      "status": "ok",
+      "passed": 13,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.01s"
+    },
+    {
+      "target": "Running unittests examples/skyrmion_observability.rs (target/debug/examples/skyrmion_observability-0d2c9ce486a05549)",
+      "status": "ok",
+      "passed": 10,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests examples/skyrmion_octahedron.rs (target/debug/examples/skyrmion_octahedron-0b01b36ff9b8280b)",
+      "status": "ok",
+      "passed": 8,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests examples/skyrmion_recurrent_panel.rs (target/debug/examples/skyrmion_recurrent_panel-4df06bfad844960d)",
+      "status": "ok",
+      "passed": 14,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.02s"
+    },
+    {
+      "target": "Running unittests examples/skyrmion_smooth_panel.rs (target/debug/examples/skyrmion_smooth_panel-5d660ea6d15f8af2)",
+      "status": "ok",
+      "passed": 13,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/lib.rs (target/debug/deps/sml_decision-c3b2d6eef83e54c4)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/boundaries.rs (target/debug/deps/boundaries-607e69484441b913)",
+      "status": "ok",
+      "passed": 4,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/dec10_grammar.rs (target/debug/deps/dec10_grammar-d07b909e766cd878)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/dec11_capacity.rs (target/debug/deps/dec11_capacity-4519d2c2be37b412)",
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/dec12_router.rs (target/debug/deps/dec12_router-79175c8db6e80c01)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/dec13_scope.rs (target/debug/deps/dec13_scope-062318178c5f40d3)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.08s"
+    },
+    {
+      "target": "Running tests/dec14_anchor.rs (target/debug/deps/dec14_anchor-d776bbe057f79906)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.10s"
+    },
+    {
+      "target": "Running tests/dec15_polarity.rs (target/debug/deps/dec15_polarity-5a91d764eef1df68)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.17s"
+    },
+    {
+      "target": "Running tests/dec16_loso.rs (target/debug/deps/dec16_loso-703fa9fbfd2c21e2)",
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.12s"
+    },
+    {
+      "target": "Running tests/dec2_text.rs (target/debug/deps/dec2_text-872611675bb4322d)",
+      "status": "ok",
+      "passed": 8,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.20s"
+    },
+    {
+      "target": "Running tests/dec3_lm.rs (target/debug/deps/dec3_lm-a276f50f2baa2a2d)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.38s"
+    },
+    {
+      "target": "Running tests/dec4_instr.rs (target/debug/deps/dec4_instr-9326ea5b7a14f121)",
+      "status": "ok",
+      "passed": 4,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.98s"
+    },
+    {
+      "target": "Running tests/dec5_meaning.rs (target/debug/deps/dec5_meaning-3c9a232c81b08972)",
+      "status": "ok",
+      "passed": 4,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/dec6_lexicon.rs (target/debug/deps/dec6_lexicon-923976b515572aa3)",
+      "status": "ok",
+      "passed": 4,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/dec7_polarity.rs (target/debug/deps/dec7_polarity-37566b14a391d3b8)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/dec8_fresh.rs (target/debug/deps/dec8_fresh-91ee89c8fde6d3dd)",
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/dec9_grammar.rs (target/debug/deps/dec9_grammar-b68d126692dbc379)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/decision.rs (target/debug/deps/decision-4b8a3c749d20619c)",
+      "status": "ok",
+      "passed": 11,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/dkv_4_applicability_gate.rs (target/debug/deps/dkv_4_applicability_gate-836b5f831b01f72a)",
+      "status": "ok",
+      "passed": 4,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/dkv_4_applicability_retained.rs (target/debug/deps/dkv_4_applicability_retained-ab72f12fe02fe6e7)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/dkv_4_learned_applicability.rs (target/debug/deps/dkv_4_learned_applicability-6a59d702e84b94f3)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/dkv_4_learned_applicability_retained.rs (target/debug/deps/dkv_4_learned_applicability_retained-41312a5effde3f83)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/elastic_bank.rs (target/debug/deps/elastic_bank-6472cf49b9400f70)",
+      "status": "ok",
+      "passed": 7,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/feature_search.rs (target/debug/deps/feature_search-ff51b92d122d754c)",
+      "status": "ok",
+      "passed": 9,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/mor_bank.rs (target/debug/deps/mor_bank-e8935c0f8c2c344a)",
+      "status": "ok",
+      "passed": 9,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/semantic.rs (target/debug/deps/semantic-78a2bd0f88ca803c)",
+      "status": "ok",
+      "passed": 15,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/lib.rs (target/debug/deps/sml_elastic_bench-168f3b89a97f7f27)",
+      "status": "ok",
+      "passed": 17,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "1.42s"
+    },
+    {
+      "target": "Running unittests src/main.rs (target/debug/deps/sml_elastic_bench-c358416b8f2ff615)",
+      "status": "ok",
+      "passed": 0,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/lib.rs (target/debug/deps/sml_native_kernels-78d5b3a4768d2292)",
+      "status": "ok",
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/lib.rs (target/debug/deps/sml_publication-1beb4a866faa88b6)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-production-publisher.rs (target/debug/deps/sml_production_publisher-c4ad7d60998b4e86)",
+      "status": "ok",
+      "passed": 0,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-promotion-review.rs (target/debug/deps/sml_promotion_review-ecba4bad86b9c67e)",
+      "status": "ok",
+      "passed": 0,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/main.rs (target/debug/deps/sml_publication-1208026e1e969193)",
+      "status": "ok",
+      "passed": 0,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/owner_e2e.rs (target/debug/deps/owner_e2e-2565fee768a16196)",
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 1,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/promotion_owner_e2e.rs (target/debug/deps/promotion_owner_e2e-21adae46563ea9a7)",
+      "status": "ok",
+      "passed": 0,
+      "failed": 0,
+      "ignored": 1,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/lib.rs (target/debug/deps/sml_qwl07-7ca9ed6055b37a34)",
+      "status": "ok",
+      "passed": 73,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "1.17s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-qwl07a-bench.rs (target/debug/deps/sml_qwl07a_bench-0b320cded64efe22)",
+      "status": "ok",
+      "passed": 0,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-qwl07b-bench.rs (target/debug/deps/sml_qwl07b_bench-c5430c623481a26f)",
+      "status": "ok",
+      "passed": 0,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/lib.rs (target/debug/deps/sml_rsi-9f5be49f7988f939)",
+      "status": "ok",
+      "passed": 0,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/curriculum.rs (target/debug/deps/curriculum-44050b3ea9bbaa98)",
+      "status": "ok",
+      "passed": 10,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/cycle.rs (target/debug/deps/cycle-d67c36defedb8ac3)",
+      "status": "ok",
+      "passed": 9,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/flywheel.rs (target/debug/deps/flywheel-7a99bcb17da223d0)",
+      "status": "ok",
+      "passed": 10,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.77s"
+    },
+    {
+      "target": "Running tests/manifest.rs (target/debug/deps/manifest-1757f70db013d902)",
+      "status": "ok",
+      "passed": 11,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/matched_training.rs (target/debug/deps/matched_training-c6fa9c36a29acaf6)",
+      "status": "ok",
+      "passed": 10,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.08s"
+    },
+    {
+      "target": "Running tests/multi_task_training.rs (target/debug/deps/multi_task_training-3f9a552b2096cae3)",
+      "status": "ok",
+      "passed": 8,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.11s"
+    },
+    {
+      "target": "Running tests/portfolio.rs (target/debug/deps/portfolio-c25faa42952392b8)",
+      "status": "ok",
+      "passed": 9,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.18s"
+    },
+    {
+      "target": "Running tests/post_selection.rs (target/debug/deps/post_selection-9749889108c5711a)",
+      "status": "ok",
+      "passed": 10,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.58s"
+    },
+    {
+      "target": "Running tests/promotion.rs (target/debug/deps/promotion-e97843f49e5eded4)",
+      "status": "ok",
+      "passed": 10,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/lib.rs (target/debug/deps/sml_runtime-ab0284405734516d)",
+      "status": "ok",
+      "passed": 22,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-cycloid-physical-probe.rs (target/debug/deps/sml_cycloid_physical_probe-8b141196d7a865bb)",
+      "status": "ok",
+      "passed": 4,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/ram_materialize.rs (target/debug/deps/ram_materialize-5ac76b45504f84d1)",
+      "status": "ok",
+      "passed": 12,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests src/lib.rs (target/debug/deps/sml_store-7988ef061fe99256)",
+      "status": "ok",
+      "passed": 75,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/context_ingest.rs (target/debug/deps/context_ingest-92b6051ec40f0099)",
+      "status": "ok",
+      "passed": 9,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/context_retrieve.rs (target/debug/deps/context_retrieve-0023dc33e6eb4fcc)",
+      "status": "ok",
+      "passed": 24,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.57s"
+    },
+    {
+      "target": "Running tests/context_retrieve_cap_sweep.rs (target/debug/deps/context_retrieve_cap_sweep-c6c935e8a123ebfd)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.78s"
+    },
+    {
+      "target": "Running tests/context_retrieve_latency.rs (target/debug/deps/context_retrieve_latency-f25e026be6e53ef0)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.02s"
+    },
+    {
+      "target": "Running tests/context_retrieve_neighbor_buckets.rs (target/debug/deps/context_retrieve_neighbor_buckets-eaa00255e0bdae62)",
+      "status": "ok",
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.55s"
+    },
+    {
+      "target": "Running tests/context_retrieve_oracle.rs (target/debug/deps/context_retrieve_oracle-d0d9f2fc1315f46b)",
+      "status": "ok",
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.03s"
+    },
+    {
+      "target": "Running tests/context_retrieve_recall_k.rs (target/debug/deps/context_retrieve_recall_k-c43aa3a4f10e27f9)",
+      "status": "ok",
+      "passed": 4,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.46s"
+    },
+    {
+      "target": "Running tests/context_retrieve_two_level.rs (target/debug/deps/context_retrieve_two_level-de0e3ffae86a822d)",
+      "status": "ok",
+      "passed": 10,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "1.81s"
+    },
+    {
+      "target": "Running tests/context_semantic_ingest.rs (target/debug/deps/context_semantic_ingest-203616a131af3cf1)",
+      "status": "ok",
+      "passed": 8,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/ctx2_infer.rs (target/debug/deps/ctx2_infer-56e94e4872d2087d)",
+      "status": "ok",
+      "passed": 29,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.68s"
+    },
+    {
+      "target": "Running tests/dkv_a2_retained_evidence.rs (target/debug/deps/dkv_a2_retained_evidence-b827a6c174cd0640)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.25s"
+    },
+    {
+      "target": "Running tests/dkv_a3_retained_evidence.rs (target/debug/deps/dkv_a3_retained_evidence-013087daa064f906)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.20s"
+    },
+    {
+      "target": "Running tests/dkv_b_comparison.rs (target/debug/deps/dkv_b_comparison-7a9893e3924712fb)",
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.21s"
+    },
+    {
+      "target": "Running tests/dkv_b_fixtures.rs (target/debug/deps/dkv_b_fixtures-5a2370767b64f303)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/dkv_b_retained.rs (target/debug/deps/dkv_b_retained-9f98e93cba6a5ab0)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.13s"
+    },
+    {
+      "target": "Running tests/dkv_b_subject_binding.rs (target/debug/deps/dkv_b_subject_binding-216e006dbcd80a61)",
+      "status": "ok",
+      "passed": 9,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/dkv_c_boundaries.rs (target/debug/deps/dkv_c_boundaries-9134b485fce545a0)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/dkv_c_comparison.rs (target/debug/deps/dkv_c_comparison-ead69b0177ebdb72)",
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.05s"
+    },
+    {
+      "target": "Running tests/dkv_c_fixtures.rs (target/debug/deps/dkv_c_fixtures-5ff0b19f56c7a9ff)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/dkv_c_identity.rs (target/debug/deps/dkv_c_identity-2a2de0cb65168190)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/dkv_c_record.rs (target/debug/deps/dkv_c_record-70907fd56942987b)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/dkv_c_retained.rs (target/debug/deps/dkv_c_retained-6072a49d23c8e76c)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.05s"
+    },
+    {
+      "target": "Running tests/dkv_c_subject_completeness.rs (target/debug/deps/dkv_c_subject_completeness-edce11717bf2ae27)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/dkv_context_geometry.rs (target/debug/deps/dkv_context_geometry-9f145c3877e1aa6e)",
+      "status": "ok",
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/dkv_context_hardening.rs (target/debug/deps/dkv_context_hardening-216cda9ccc8c8d5f)",
+      "status": "ok",
+      "passed": 17,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/dkv_observed_history_a3.rs (target/debug/deps/dkv_observed_history_a3-946b2ef4b5c7f5a5)",
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.33s"
+    },
+    {
+      "target": "Running tests/dkv_projected_recurrence_a.rs (target/debug/deps/dkv_projected_recurrence_a-d75a08f70a4e0a4e)",
+      "status": "ok",
+      "passed": 9,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.05s"
+    },
+    {
+      "target": "Running tests/dkv_projection_contrast_a2.rs (target/debug/deps/dkv_projection_contrast_a2-1b76c6cb353b657d)",
+      "status": "ok",
+      "passed": 8,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.24s"
+    },
+    {
+      "target": "Running tests/g1_latency_aggregate.rs (target/debug/deps/g1_latency_aggregate-72e00d1692b788ad)",
+      "status": "ok",
+      "passed": 8,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/g1_realtext_admission.rs (target/debug/deps/g1_realtext_admission-4360a8620a33137d)",
+      "status": "ok",
+      "passed": 7,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/g1_realtext_corpus.rs (target/debug/deps/g1_realtext_corpus-cca2be368375b86d)",
+      "status": "ok",
+      "passed": 9,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/g1_realtext_eval.rs (target/debug/deps/g1_realtext_eval-23d8a9819d68951c)",
+      "status": "ok",
+      "passed": 6,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/g1_realtext_key.rs (target/debug/deps/g1_realtext_key-8d994b5810345f1e)",
+      "status": "ok",
+      "passed": 6,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/g1_realtext_key_v2.rs (target/debug/deps/g1_realtext_key_v2-9c3cf562fec448e6)",
+      "status": "ok",
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/g1_realtext_pinned_manifests.rs (target/debug/deps/g1_realtext_pinned_manifests-9ce624ecbb8d31dd)",
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/g1_realtext_smoke.rs (target/debug/deps/g1_realtext_smoke-613c0a04a989cfd6)",
+      "status": "ok",
+      "passed": 4,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/longctx_b1.rs (target/debug/deps/longctx_b1-c0059fa9e8fb2cd0)",
+      "status": "ok",
+      "passed": 13,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/mapped_store.rs (target/debug/deps/mapped_store-2fdc78f33a46b1f9)",
+      "status": "ok",
+      "passed": 12,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/working_context.rs (target/debug/deps/working_context-f5e7c176cfacbf85)",
+      "status": "ok",
+      "passed": 21,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/working_context_adversarial.rs (target/debug/deps/working_context_adversarial-10d9bcf932619c74)",
+      "status": "ok",
+      "passed": 36,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.01s"
+    },
+    {
+      "target": "Running tests/working_context_anchor.rs (target/debug/deps/working_context_anchor-56a3d2fd913f6dbf)",
+      "status": "ok",
+      "passed": 8,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/working_context_anchor_adversarial_oracle.rs (target/debug/deps/working_context_anchor_adversarial_oracle-d2a165df81107cea)",
+      "status": "ok",
+      "passed": 8,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/working_context_anchor_composed_mutations.rs (target/debug/deps/working_context_anchor_composed_mutations-86bec3aa93661d75)",
+      "status": "ok",
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/working_context_anchor_error_precedence.rs (target/debug/deps/working_context_anchor_error_precedence-95a9665848deb273)",
+      "status": "ok",
+      "passed": 4,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/working_context_anchor_g18_drift_negatives.rs (target/debug/deps/working_context_anchor_g18_drift_negatives-8d7e8cf2d08f7212)",
+      "status": "ok",
+      "passed": 9,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.19s"
+    },
+    {
+      "target": "Running tests/working_context_anchor_g20_paired_mutations.rs (target/debug/deps/working_context_anchor_g20_paired_mutations-18e519235a7f29e6)",
+      "status": "ok",
+      "passed": 10,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "2.01s"
+    },
+    {
+      "target": "Running tests/working_context_anchor_g21_triple_mutations.rs (target/debug/deps/working_context_anchor_g21_triple_mutations-afc1c3229573f144)",
+      "status": "ok",
+      "passed": 11,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "5.06s"
+    },
+    {
+      "target": "Running tests/working_context_anchor_g22_fourth_mutations.rs (target/debug/deps/working_context_anchor_g22_fourth_mutations-27a71ef54991386e)",
+      "status": "ok",
+      "passed": 12,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "7.12s"
+    },
+    {
+      "target": "Running tests/working_context_anchor_g23_fifth_mutations.rs (target/debug/deps/working_context_anchor_g23_fifth_mutations-0f1193401a6293da)",
+      "status": "ok",
+      "passed": 19,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "24.66s"
+    },
+    {
+      "target": "Running tests/working_context_anchor_mutation_sensitivity.rs (target/debug/deps/working_context_anchor_mutation_sensitivity-d6b9a7559d7346d3)",
+      "status": "ok",
+      "passed": 4,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/working_context_anchor_negative_corpus.rs (target/debug/deps/working_context_anchor_negative_corpus-a6beb531d890b772)",
+      "status": "ok",
+      "passed": 7,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.04s"
+    },
+    {
+      "target": "Running tests/working_context_anchor_permutation_invariance.rs (target/debug/deps/working_context_anchor_permutation_invariance-e2eab6b5bcaa1f9d)",
+      "status": "ok",
+      "passed": 9,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.01s"
+    },
+    {
+      "target": "Running tests/working_context_anchor_provenance.rs (target/debug/deps/working_context_anchor_provenance-c809a037c6196136)",
+      "status": "ok",
+      "passed": 7,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/working_context_anchor_provenance_adversarial_oracle.rs (target/debug/deps/working_context_anchor_provenance_adversarial_oracle-ba0a874f1e864104)",
+      "status": "ok",
+      "passed": 8,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/working_context_envelope.rs (target/debug/deps/working_context_envelope-6d4d4a355ae90f54)",
+      "status": "ok",
+      "passed": 10,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.05s"
+    },
+    {
+      "target": "Running tests/working_context_envelope_oracle.rs (target/debug/deps/working_context_envelope_oracle-08dee75b0fbbd969)",
+      "status": "ok",
+      "passed": 11,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.02s"
+    },
+    {
+      "target": "Running tests/working_context_restart_rollback.rs (target/debug/deps/working_context_restart_rollback-b03f09c4a784e2f7)",
+      "status": "ok",
+      "passed": 6,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.01s"
+    },
+    {
+      "target": "Running tests/working_context_wire.rs (target/debug/deps/working_context_wire-f7089b4b975bcaba)",
+      "status": "ok",
+      "passed": 30,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.01s"
+    },
+    {
+      "target": "Running tests/working_context_wire_compat_oracle.rs (target/debug/deps/working_context_wire_compat_oracle-39730ba392df70c2)",
+      "status": "ok",
+      "passed": 12,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.01s"
+    },
+    {
+      "target": "Running tests/working_context_wire_golden.rs (target/debug/deps/working_context_wire_golden-ee90a2eece149604)",
+      "status": "ok",
+      "passed": 17,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running tests/working_context_wire_restore.rs (target/debug/deps/working_context_wire_restore-5f891fdf7cf32830)",
+      "status": "ok",
+      "passed": 10,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.02s"
+    },
+    {
+      "target": "Running unittests src/lib.rs (target/debug/deps/sml_tutor-ccaac54ecbce025d)",
+      "status": "ok",
+      "passed": 155,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "21.12s"
+    },
+    {
+      "target": "Running unittests src/bin/sml-tutord.rs (target/debug/deps/sml_tutord-732cd48e80ab2e6a)",
+      "status": "ok",
+      "passed": 7,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.04s"
+    },
+    {
+      "target": "Running unittests examples/sml_tutor_engine_bench.rs (target/debug/examples/sml_tutor_engine_bench-e4bf311a59c0b442)",
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests examples/sml_tutor_r7_store.rs (target/debug/examples/sml_tutor_r7_store-17125d6f7c9f9065)",
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "10.56s"
+    },
+    {
+      "target": "Running unittests examples/sml_tutor_r7g_replay.rs (target/debug/examples/sml_tutor_r7g_replay-bcfcf563d5437008)",
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Running unittests examples/sml_tutor_rust_store.rs (target/debug/examples/sml_tutor_rust_store-f96f6bcb8a298793)",
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "1.47s"
+    },
+    {
+      "target": "Running unittests examples/sml_tutor_rust_transaction.rs (target/debug/examples/sml_tutor_rust_transaction-d669edb9012854f2)",
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "2.13s"
+    },
+    {
+      "target": "Doc-tests sml_bcd",
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.03s"
+    },
+    {
+      "target": "Doc-tests sml_core",
+      "status": "ok",
+      "passed": 0,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Doc-tests sml_decision",
+      "status": "ok",
+      "passed": 0,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Doc-tests sml_elastic_bench",
+      "status": "ok",
+      "passed": 0,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Doc-tests sml_native_kernels",
+      "status": "ok",
+      "passed": 0,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Doc-tests sml_publication",
+      "status": "ok",
+      "passed": 0,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Doc-tests sml_qwl07",
+      "status": "ok",
+      "passed": 0,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Doc-tests sml_rsi",
+      "status": "ok",
+      "passed": 0,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Doc-tests sml_runtime",
+      "status": "ok",
+      "passed": 0,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    },
+    {
+      "target": "Doc-tests sml_store",
+      "status": "ok",
+      "passed": 7,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.16s"
+    },
+    {
+      "target": "Doc-tests sml_tutor",
+      "status": "ok",
+      "passed": 0,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "duration": "0.00s"
+    }
+  ],
+  "nested_child_replays": [
+    {
+      "target": "Running unittests src/lib.rs (target/debug/deps/sml_core-e4387d36ff68fe19)",
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 1005,
+      "duration": "0.01s"
+    },
+    {
+      "target": "Running unittests src/lib.rs (target/debug/deps/sml_core-e4387d36ff68fe19)",
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 1005,
+      "duration": "0.01s"
+    },
+    {
+      "target": "Running unittests src/lib.rs (target/debug/deps/sml_core-e4387d36ff68fe19)",
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 1005,
+      "duration": "0.01s"
+    },
+    {
+      "target": "Running unittests src/lib.rs (target/debug/deps/sml_core-e4387d36ff68fe19)",
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 1005,
+      "duration": "0.01s"
+    }
+  ],
+  "raw_gate_log_sha256": "a9ade7d947ef1e4201c9a42aa503aa33a7c8e939b81ad94e6387a5a10bc3a179",
+  "retained_gate_log": "validation-log.txt.gz",
+  "retained_gzip_sha256": "e5b24cf5495f1a2df31ace426766bd63b5242eb75bd4a0d35170d3d762f27522",
+  "measured_sources_unchanged_after_main_integration": true,
+  "earlier_nonfinal_gate_attempts": [
+    {
+      "stage": "first Clippy before capture",
+      "outcome": "duplicate_mod; fixed by shared signed oracle import; no timing yet"
+    },
+    {
+      "stage": "workspace test build on original56504766 base",
+      "exit": 130,
+      "outcome": "intentionally interrupted after main advanced; integrated8fb20ffc and reran the complete hook"
+    }
+  ],
+  "integration_commit_parents": [
+    "5fb545fd48c557f9670d489261f5dc8e548caa74",
+    "9fdacb7698c2f0298d95858a3d5b5fbfc9c6c7f6"
+  ],
+  "earlier_successful_publication_gates": [
+    {
+      "publication_base_commit": "8fb20ffca21b1f001603201b1333637864b882c3",
+      "feature_commit": "9e3cbbf1ba322bb759548560511ad7b5cf5fbaa2",
+      "hook_exit": 0,
+      "test_summary": {
+        "cargo_targets": 370,
+        "passed": 3319,
+        "failed": 0,
+        "ignored": 17,
+        "additional_child_replay_summaries": 4,
+        "additional_child_replays_passed": 4,
+        "all_successful_test_executions_including_child_replays": 3323
+      },
+      "raw_gate_log_sha256": "9a54e99354653c179cba13b9fd84c8289b755fa2e9ac6d963cd99ba6beea84bb",
+      "retained_gzip_sha256": "64924517971822c7b16a691ccb0f1f3dec894d5d1673fd14bb3b2e513430ac00",
+      "validation_url": "https://github.com/Memorithm/SML-GENIUS/blob/9e3cbbf1ba322bb759548560511ad7b5cf5fbaa2/docs/research/evidence/abp02-p2/validation.json",
+      "reason_for_requalification": "Integrated SML-TUTOR R8h from current main before updating the PR branch."
+    },
+    {
+      "publication_base_commit": "27eac26c904eb9d55f5a3a093f02a06af684e1ad",
+      "feature_commit": "5fb545fd48c557f9670d489261f5dc8e548caa74",
+      "hook_exit": 0,
+      "test_summary": {
+        "cargo_targets": 370,
+        "passed": 3321,
+        "failed": 0,
+        "ignored": 17,
+        "additional_child_replay_summaries": 4,
+        "additional_child_replays_passed": 4,
+        "all_successful_test_executions_including_child_replays": 3325
+      },
+      "raw_gate_log_sha256": "5bf6ca5ea8ca1acbad21026c70a19c6fbc565e5c690609d06e482aa26a5a066e",
+      "retained_gzip_sha256": "55280c428b74e8b49f624a5f41ce5e7274cfd50af8020e68694e07599cc481e6",
+      "validation_url": "https://github.com/Memorithm/SML-GENIUS/blob/5fb545fd48c557f9670d489261f5dc8e548caa74/docs/research/evidence/abp02-p2/validation.json",
+      "reason_for_requalification": "Integrated SML-TUTOR R8i from current main before updating the PR branch."
+    }
+  ],
+  "validation_scope": "Complete hook executed on the combined ABP02-P2 and R8i Rust tree. Only non-executable validation metadata and compressed logs were assembled after the hook completed."
+}

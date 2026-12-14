@@ -398,3 +398,7 @@ fn select_traced(
 
 #[path = "support/abp02_qualification.rs"]
 mod qualification;
+
+// P2 shares the qualified private input contract; the P1 engine above is unchanged.
+#[path = "support/abp02_dense.rs"]
+mod dense;
