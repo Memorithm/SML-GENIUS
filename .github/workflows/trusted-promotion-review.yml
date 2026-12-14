@@ -10,7 +10,7 @@ permissions:
   pull-requests: read
 jobs:
   primary-provider-owner-review:
-    runs-on: [self-hosted, Linux, X64, remoteops, ci-isolated]
+    runs-on: ${{ fromJSON(toJSON(github.event.repository.private) == 'false' && '["ubuntu-24.04"]' || '["self-hosted","Linux","X64","remoteops","ci-isolated"]') }}
     timeout-minutes: 60
     steps:
       - name: Bound disposable VM Rust build parallelism
