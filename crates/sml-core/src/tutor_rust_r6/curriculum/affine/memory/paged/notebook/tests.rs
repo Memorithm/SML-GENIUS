@@ -212,3 +212,76 @@ fn indistinguishable_bindings_must_abstain() {
         Identification::Unresolved
     ));
 }
+
+#[test]
+fn archive_novelty_is_distinct_from_replacement() {
+    use recognition::{novelty::Screen, Strategy};
+    let bank = toy();
+    let mut m = Notebook::new(&bank);
+    let first = target(3);
+    let second = target(2);
+    m.study(8, 0, &first).unwrap();
+    m.study(8, 1, &second).unwrap();
+    let before = m.snapshot();
+    let active = m.recognizer(Strategy::Balanced);
+    let all = m.archive_recognizer(Strategy::Balanced);
+    assert_eq!((active.binding_count(), all.binding_count()), (1, 2));
+    assert!(matches!(
+        active.audit(&first, 64).unwrap().outcome,
+        Outcome::Outside
+    ));
+    assert!(matches!(
+        all.audit(&first, 64).unwrap().outcome,
+        Outcome::Exact(_)
+    ));
+    assert!(all.audit(&first[..32], 64).is_err());
+    assert!(matches!(all.screen(0, |_, _| panic!()), Screen::Unresolved));
+    let mut seen = std::collections::BTreeSet::new();
+    let result = all.screen(usize::MAX, |a, b| {
+        assert!(!TRAIN.contains(&(a, b)) && !DEV.contains(&(a, b)));
+        assert!(seen.insert((a, b)));
+        first[usize::from(u16::from_be_bytes([a, b]))]
+    });
+    assert!(matches!(result, Screen::Compatible(_)));
+    assert_eq!(seen.len(), 64);
+    let mut hidden = first.clone();
+    hidden[0] ^= 1;
+    let r = all.audit(&hidden, 64).unwrap();
+    assert!(matches!(r.outcome, Outcome::Refuted));
+    assert_eq!((r.counts.labels, r.counts.exam_comparisons), (64, 1));
+    let r = all.audit(&vec![255; DOMAIN], 64).unwrap();
+    assert!(matches!(r.outcome, Outcome::Outside));
+    assert_eq!((r.counts.labels, r.counts.exam_comparisons), (1, 0));
+    assert_eq!(m.snapshot(), before);
+}
+
+#[test]
+fn new_rule_changes_from_novel_to_known_only_after_admission() {
+    use recognition::Strategy;
+    let bank = toy();
+    let mut m = Notebook::new(&bank);
+    let a = target(3);
+    let b = domain(|a, b| {
+        if b & 1 != 0 {
+            3
+        } else {
+            u8::from(a & 15 == 15)
+        }
+    });
+    m.study(0, 0, &a).unwrap();
+    let before = m.snapshot();
+    let tree = m.archive_recognizer(Strategy::Balanced);
+    let r = tree.audit(&b, 64).unwrap();
+    assert!(matches!(r.outcome, Outcome::Outside));
+    assert_eq!(r.counts.exam_comparisons, 0);
+    assert_eq!(m.snapshot(), before);
+    assert_eq!(m.study(1, 0, &b).unwrap().decision.action, Action::Learned);
+    let (bytes, pin) = m.snapshot();
+    let m = Notebook::restore(&bank, &bytes, pin).unwrap();
+    let tree = m.archive_recognizer(Strategy::Balanced);
+    for known in [a, b] {
+        let r = tree.audit(&known, 64).unwrap();
+        assert!(matches!(r.outcome, Outcome::Exact(_)));
+        assert_eq!(r.counts.exam_comparisons, DOMAIN);
+    }
+}
