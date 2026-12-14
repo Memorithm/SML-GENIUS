@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 pub mod automatic;
+pub mod consolidation;
 pub mod recognition;
 
 const FORMAT: &[u8; 4] = b"R8A1";
@@ -33,7 +34,7 @@ fn bank_pin(bank: &Bank) -> [u8; 32] {
 }
 
 /// The low six bits identify three operations. Remaining bits address
-/// an immutable predicate in insertion order across the two pages.
+/// a predicate slot within this generation.
 #[derive(Clone, Copy)]
 struct Binding(u16);
 
@@ -59,7 +60,7 @@ impl Playback<'_> {
     }
 }
 
-/// Versioned bindings on top of a shared, append-only predicate pool.
+/// Versioned bindings on top of a shared predicate pool.
 /// The key is external context. A bare input cannot identify the task.
 pub struct Notebook<'a> {
     pages: PagedMemory<'a>,
