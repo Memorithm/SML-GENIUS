@@ -5,6 +5,7 @@ use super::{verified_tables, Result, DEV, TASKS, TRAIN};
 
 pub mod adaptive;
 mod conjunction;
+pub mod memory;
 mod record;
 
 const DOMAIN: usize = 1 << 16;
