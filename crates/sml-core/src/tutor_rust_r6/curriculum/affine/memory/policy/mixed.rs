@@ -74,6 +74,7 @@ enum Hints {
     #[cfg(test)]
     Deletions,
     Boundary,
+    Affine,
 }
 
 #[derive(Clone, Copy)]
@@ -109,7 +110,7 @@ impl<'a> Memory<'a> {
         let end = adaptive::TOTAL_LIMIT.min(counts.labels + probing.limit);
         let hints = if probing.hints != Hints::None {
             boundary_probes(
-                probing.hints == Hints::Boundary,
+                matches!(probing.hints, Hints::Boundary | Hints::Affine),
                 self.bank,
                 c,
                 history,
@@ -148,7 +149,60 @@ impl<'a> Memory<'a> {
             }
             pool.retain(|other| other.leaf_outputs(p, &row).contains(&y));
         }
+        if probing.hints == Hints::Affine && !pool.is_empty() {
+            // Reconstruct affine equations from the transcript. A leaf
+            // collision imposes no equation. Probe only real disagreements.
+            for &(p, y) in history.iter() {
+                let row = row_at(p);
+                pool.retain_mut(|other| other.update(p, &row, y));
+            }
+            let end = adaptive::TOTAL_LIMIT.min(counts.labels + 16);
+            for n in 0u16..4096 {
+                if pool.is_empty() || counts.labels == end {
+                    break;
+                }
+                let p = n.wrapping_mul(40503).wrapping_add(0x1234);
+                let [a, b] = p.to_be_bytes();
+                if TRAIN.contains(&(a, b))
+                    || DEV.contains(&(a, b))
+                    || history.iter().any(|&(old, _)| old == p)
+                {
+                    continue;
+                }
+                counts.coordinates_inspected += 1;
+                let row = row_at(p);
+                let predicted = row[c.leaves[predicate.region(a, b)]];
+                if pool
+                    .iter()
+                    .all(|other| other.outputs(p, &row) == [predicted; 2])
+                {
+                    continue;
+                }
+                let y = label(p);
+                history.push((p, y));
+                counts.labels += 1;
+                if y != predicted {
+                    return true;
+                }
+                pool.retain_mut(|other| other.update(p, &row, y));
+            }
+        }
         false
+    }
+
+    pub(in super::super) fn study_discriminating(
+        &mut self,
+        overflow: &mut Self,
+        reference: &[u8],
+    ) -> Result<LessonReport<'a>> {
+        self.run_mixed(
+            Some(overflow),
+            reference,
+            Probing {
+                hints: Hints::Affine,
+                ..DEFAULT
+            },
+        )
     }
 
     fn propose_mixed(
@@ -253,6 +307,45 @@ impl<'a> Memory<'a> {
             expansion: p.expansion,
         })
     }
+}
+
+#[cfg(test)]
+#[test]
+fn affine_probe_transcript() {
+    let bank = Bank {
+        tables: (0u8..4)
+            .map(|op| {
+                (0..=u16::MAX)
+                    .map(|p| {
+                        if p >> 14 == u16::from(op.wrapping_sub(1)) {
+                            op
+                        } else {
+                            0
+                        }
+                    })
+                    .collect()
+            })
+            .collect(),
+    };
+    let mem = Memory::new(&bank);
+    let mut seen = std::collections::BTreeSet::new();
+    let report = mem.propose_mixed(
+        &[],
+        None,
+        |p| {
+            let [a, b] = p.to_be_bytes();
+            assert!(!TRAIN.contains(&(a, b)) && !DEV.contains(&(a, b)));
+            assert!(seen.insert(p));
+            u8::from(a < 64 && b & 1 == 0 && (a & 27).count_ones() % 2 == 1)
+        },
+        Probing {
+            hints: Hints::Affine,
+            ..DEFAULT
+        },
+    );
+    assert_eq!(report.counts.labels, seen.len());
+    assert!(report.expansion.is_some());
+    assert!(matches!(report.choice, Selection::Nominated(_)));
 }
 
 #[cfg(test)]
