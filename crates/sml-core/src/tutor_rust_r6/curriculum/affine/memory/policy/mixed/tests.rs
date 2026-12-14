@@ -395,3 +395,5 @@ fn minimal_positive_probe_distinguishes_parity_from_a_product() {
     assert!(result.expansion.is_some());
     assert_eq!(result.decision.action, Action::Learned);
 }
+
+mod notebook;

@@ -2,6 +2,8 @@
 use super::*;
 use policy::mixed::LessonReport;
 
+pub mod notebook;
+
 const MAGIC: &[u8; 4] = b"R7Z1";
 const PAGE_BYTES: usize = HEADER.len() + CAPACITY * ENTRY;
 
