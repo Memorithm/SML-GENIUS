@@ -23,6 +23,13 @@ const _: () = assert!(
         && MAX_REVISIONS <= u16::MAX as usize
 );
 
+#[derive(Clone, Copy, Debug)]
+enum StudyMode {
+    Mixed,
+    Discriminating,
+    Balanced,
+}
+
 // Each R7w witness exercises just the first binding. Pin all four
 // operation tables, including outputs only used by later bindings.
 fn bank_pin(bank: &Bank) -> [u8; 32] {
@@ -106,7 +113,7 @@ impl<'a> Notebook<'a> {
         expected_revision: usize,
         reference: &[u8],
     ) -> Result<LessonReport<'a>> {
-        self.study_with(key, expected_revision, reference, false)
+        self.study_with(key, expected_revision, reference, StudyMode::Mixed)
     }
 
     /// Probe surviving affine alternatives before the single final exam.
@@ -116,7 +123,20 @@ impl<'a> Notebook<'a> {
         expected_revision: usize,
         reference: &[u8],
     ) -> Result<LessonReport<'a>> {
-        self.study_with(key, expected_revision, reference, true)
+        self.study_with(key, expected_revision, reference, StudyMode::Discriminating)
+    }
+
+    /// Reserve 88 of the 192 labels for adaptive selection if the conjunction
+    /// prefix is still unresolved after 104 labels. Replay the same transcript
+    /// and examine at most once. This explicit policy can abstain on a
+    /// conjunction that the longer `study_discriminating` prefix would learn.
+    pub fn study_balanced(
+        &mut self,
+        key: u64,
+        expected_revision: usize,
+        reference: &[u8],
+    ) -> Result<LessonReport<'a>> {
+        self.study_with(key, expected_revision, reference, StudyMode::Balanced)
     }
 
     fn study_with(
@@ -124,7 +144,7 @@ impl<'a> Notebook<'a> {
         key: u64,
         expected_revision: usize,
         reference: &[u8],
-        discriminate: bool,
+        mode: StudyMode,
     ) -> Result<LessonReport<'a>> {
         if self.revision(key) != expected_revision {
             return Err("stale R8a revision".into());
@@ -132,12 +152,16 @@ impl<'a> Notebook<'a> {
         if self.revisions >= MAX_REVISIONS {
             return Err("R8a revision limit reached".into());
         }
-        let report = if discriminate {
-            self.pages
+        let report = match mode {
+            StudyMode::Mixed => self.pages.study_mixed(reference)?,
+            StudyMode::Discriminating => self
+                .pages
                 .first
-                .study_discriminating(&mut self.pages.second, reference)?
-        } else {
-            self.pages.study_mixed(reference)?
+                .study_discriminating(&mut self.pages.second, reference)?,
+            StudyMode::Balanced => self
+                .pages
+                .first
+                .study_balanced(&mut self.pages.second, reference)?,
         };
         self.record(key, &report);
         Ok(report)

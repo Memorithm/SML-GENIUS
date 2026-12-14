@@ -2,7 +2,7 @@
 //! contradiction unlocks the quadratic terms. No examiner feedback.
 use super::*;
 
-const CHALLENGES: usize = 24;
+pub(super) const CHALLENGES: usize = 24;
 pub(super) const TOTAL_LIMIT: usize = 192;
 
 impl Guard {
@@ -312,8 +312,9 @@ impl<'a, Q: FnMut(u16) -> u8> Lesson<'a, Q> {
     }
 }
 
-/// Continue a lesson after the conjunction and memory pools were
-/// exhausted. Treat earlier labels as equations and charge them once.
+/// Continue a lesson after contradiction or an opt-in prefix budget cap.
+/// Treat earlier labels as equations and charge them once. At a prefix cap,
+/// the caller must preserve uncertainty about the earlier search family.
 pub(super) fn resume(
     bank: &Bank,
     query: impl FnMut(u16) -> u8,

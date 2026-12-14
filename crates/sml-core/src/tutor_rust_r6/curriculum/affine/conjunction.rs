@@ -128,11 +128,13 @@ impl Bank {
         mut label: impl FnMut(u16) -> u8,
         counts: &mut Counts,
     ) -> Selection {
-        self.challenge(None, &[], &mut label, counts, false)
+        self.challenge(None, &[], &mut label, counts, false, 192).0
     }
 
     // R7x. A remembered nomination is a fixed function. Reopen the
     // conjunction family using the same transcript and remaining budget.
+    // The boolean is true only when a new permitted query exceeds `limit`,
+    // not when disagreement is confined to the withheld points.
     pub(super) fn challenge(
         &self,
         mut prior: Option<Candidate>,
@@ -140,7 +142,8 @@ impl Bank {
         mut label: impl FnMut(u16) -> u8,
         counts: &mut Counts,
         targeted: bool,
-    ) -> Selection {
+        limit: usize,
+    ) -> (Selection, bool) {
         let mut pool = families();
         counts.initial_systems += pool.len();
         for &(p, y) in history {
@@ -148,7 +151,10 @@ impl Bank {
             pool.retain_mut(|f| f.observe(p, &row, y));
         }
         if pool.is_empty() {
-            return prior.map_or(Selection::Outside, Selection::Nominated);
+            return (
+                prior.map_or(Selection::Outside, Selection::Nominated),
+                false,
+            );
         }
 
         let mut withheld = Vec::new();
@@ -175,8 +181,8 @@ impl Bank {
             if unanimous(&pool, prior.as_ref(), p, &row) {
                 continue;
             }
-            if counts.labels == 192 {
-                return Selection::Unresolved;
+            if counts.labels >= limit {
+                return (Selection::Unresolved, true);
             }
             counts.labels += 1;
             let y = label(p);
@@ -198,7 +204,10 @@ impl Bank {
                 }
             }
             if pool.is_empty() {
-                return prior.map_or(Selection::Outside, Selection::Nominated);
+                return (
+                    prior.map_or(Selection::Outside, Selection::Nominated),
+                    false,
+                );
             }
         }
         for p in withheld {
@@ -208,19 +217,22 @@ impl Bank {
                 continue;
             }
             if !unanimous(&pool, prior.as_ref(), p, &row) {
-                return Selection::Unresolved;
+                return (Selection::Unresolved, false);
             }
         }
         if let Some(c) = prior {
-            return Selection::Nominated(c);
+            return (Selection::Nominated(c), false);
         }
         let f = &pool[0];
-        Selection::Nominated(Candidate {
-            guard: f.guard,
-            leaves: f.leaves,
-            product: f.upper,
-            system: System::default(),
-        })
+        (
+            Selection::Nominated(Candidate {
+                guard: f.guard,
+                leaves: f.leaves,
+                product: f.upper,
+                system: System::default(),
+            }),
+            false,
+        )
     }
     /// Search only the guarded conjunction family. No affine background.
     pub fn learn_conjunction(&self, reference: &[u8]) -> Result<Report<'_>> {
