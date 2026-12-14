@@ -3,6 +3,7 @@
 use super::*;
 use crate::elastic_ngram_paged_sha::sha256;
 
+pub mod paged;
 pub mod policy;
 
 const CAPACITY: usize = 64;
@@ -13,6 +14,27 @@ struct Entry {
     predicate: Predicate,
     leaves: [usize; 3],
     digest: [u8; 32],
+}
+
+fn write_new(
+    path: impl AsRef<std::path::Path>,
+    generation: (Vec<u8>, [u8; 32]),
+) -> Result<[u8; 32]> {
+    use std::io::Write;
+    let (bytes, pin) = generation;
+    let mut file = std::fs::File::create_new(path)?;
+    file.write_all(&bytes)?;
+    file.sync_all()?;
+    Ok(pin)
+}
+
+fn read_bounded(path: impl AsRef<std::path::Path>, limit: usize) -> Result<Vec<u8>> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take((limit + 1) as u64)
+        .read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 fn fingerprint(skill: &Skill<'_>) -> [u8; 32] {
@@ -49,7 +71,7 @@ impl<'a> Memory<'a> {
         if !std::ptr::eq(skill.bank, self.bank) {
             return Err("foreign operation bank".into());
         }
-        if self.entries.iter().any(|e| e.predicate == skill.predicate) {
+        if self.contains(skill.predicate) {
             return Ok(false);
         }
         if self.entries.len() >= CAPACITY {
@@ -63,18 +85,30 @@ impl<'a> Memory<'a> {
         Ok(true)
     }
 
+    fn pool(&self, overflow: Option<&Self>) -> Vec<Candidate> {
+        self.entries
+            .iter()
+            .chain(overflow.into_iter().flat_map(|m| &m.entries))
+            .flat_map(|e| candidates(Some(e.predicate)))
+            .collect()
+    }
+
+    fn contains(&self, predicate: Predicate) -> bool {
+        self.entries.iter().any(|e| e.predicate == predicate)
+    }
+
     /// Compete all rule/leaf assignments under one query budget. No
     /// per-rule exams, teacher feedback, or automatic insertion on failure.
     pub fn recall(&self, reference: &[u8]) -> Result<Report<'a>> {
+        self.recall_with(None, reference)
+    }
+
+    fn recall_with(&self, overflow: Option<&Self>, reference: &[u8]) -> Result<Report<'a>> {
         if reference.len() != DOMAIN {
             return Err("R7w needs a complete byte-pair reference".into());
         }
         let mut counts = Counts::default();
-        let pool = self
-            .entries
-            .iter()
-            .flat_map(|e| candidates(Some(e.predicate)))
-            .collect();
+        let pool = self.pool(overflow);
         let selection = select(
             &self.bank.tables,
             pool,
@@ -119,12 +153,7 @@ impl<'a> Memory<'a> {
     /// Publish the returned pin only after success. An interrupted write
     /// may leave an incomplete file at the new path.
     pub fn save_new(&self, path: impl AsRef<std::path::Path>) -> Result<[u8; 32]> {
-        use std::io::Write;
-        let (bytes, pin) = self.snapshot();
-        let mut file = std::fs::File::create_new(path)?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        Ok(pin)
+        write_new(path, self.snapshot())
     }
 
     /// Bound reads even if the input is larger than a valid generation.
@@ -133,12 +162,7 @@ impl<'a> Memory<'a> {
         path: impl AsRef<std::path::Path>,
         expected: [u8; 32],
     ) -> Result<Self> {
-        use std::io::Read;
-        let mut bytes = Vec::new();
-        let limit = HEADER.len() + ENTRY * CAPACITY + 1;
-        std::fs::File::open(path)?
-            .take(limit as u64)
-            .read_to_end(&mut bytes)?;
+        let bytes = read_bounded(path, HEADER.len() + ENTRY * CAPACITY)?;
         Self::restore(bank, &bytes, expected)
     }
 

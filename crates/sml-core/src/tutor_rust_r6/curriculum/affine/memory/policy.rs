@@ -22,16 +22,13 @@ pub struct Decision<'a> {
 impl<'a> Memory<'a> {
     fn propose(
         &self,
+        overflow: Option<&Self>,
         mut label: impl FnMut(u16) -> u8,
         counts: &mut Counts,
         targeted: bool,
     ) -> (Selection, usize) {
         let mut history = Vec::new();
-        let pool = self
-            .entries
-            .iter()
-            .flat_map(|e| candidates(Some(e.predicate)))
-            .collect();
+        let pool = self.pool(overflow);
         let prior = select(
             &self.bank.tables,
             pool,
@@ -67,12 +64,13 @@ impl<'a> Memory<'a> {
         }
         let mut counts = Counts::default();
         let (choice, recall_labels) =
-            self.propose(|p| reference[usize::from(p)], &mut counts, targeted);
-        self.finish(reference, choice, counts, recall_labels)
+            self.propose(None, |p| reference[usize::from(p)], &mut counts, targeted);
+        self.finish(None, reference, choice, counts, recall_labels)
     }
 
     fn finish(
         &mut self,
+        overflow: Option<&mut Self>,
         reference: &[u8],
         choice: Selection,
         counts: Counts,
@@ -81,17 +79,25 @@ impl<'a> Memory<'a> {
         let result = self.bank.examine(reference, choice, None, counts);
         let action = match &result.outcome {
             Outcome::Exact(skill)
-                if self
-                    .entries
-                    .iter()
-                    .any(|e| e.predicate == skill.predicate()) =>
+                if self.contains(skill.predicate())
+                    || overflow
+                        .as_ref()
+                        .is_some_and(|p| p.contains(skill.predicate())) =>
             {
                 Action::Reused
             }
-            Outcome::Exact(_) if self.rule_count() == CAPACITY => Action::Full,
             Outcome::Exact(skill) => {
-                self.remember(skill)?;
-                Action::Learned
+                let destination = if self.rule_count() < CAPACITY {
+                    Some(self)
+                } else {
+                    overflow.filter(|p| p.rule_count() < CAPACITY)
+                };
+                if let Some(page) = destination {
+                    page.remember(skill)?;
+                    Action::Learned
+                } else {
+                    Action::Full
+                }
             }
             Outcome::Outside => Action::Outside,
             Outcome::Unresolved => Action::Unresolved,
@@ -241,6 +247,7 @@ mod tests {
             let mut seen = std::collections::BTreeSet::new();
             let mut counts = Counts::default();
             let (choice, _) = memory.propose(
+                None,
                 |p| {
                     let [a, b] = p.to_be_bytes();
                     assert!(!TRAIN.contains(&(a, b)) && !DEV.contains(&(a, b)));

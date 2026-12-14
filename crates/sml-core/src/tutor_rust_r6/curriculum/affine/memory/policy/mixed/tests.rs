@@ -136,7 +136,7 @@ fn comparison() {
             for j in 0..10 {
                 let k = (j + round * 3) % 10;
                 let target = &lessons[k][(round * 17) % 36];
-                stats.add(mem.run_mixed(target, probing).unwrap());
+                stats.add(mem.run_mixed(None, target, probing).unwrap());
             }
         }
         assert_eq!(stats.totals(), totals);
@@ -209,6 +209,9 @@ fn retention() {
 
 // Evaluate admission separately from success once storage fills.
 fn saturation(memory: &mut Memory<'_>, previous: &[Vec<u8>]) {
+    let (bytes, digest) = memory.snapshot();
+    let mut two = paged::PagedMemory::from(Memory::restore(memory.bank, &bytes, digest).unwrap());
+    let mut extended = Stats::default();
     let lessons = panels(11, true);
     let mut actions = [0usize; 5];
     let mut labels = 0;
@@ -218,6 +221,7 @@ fn saturation(memory: &mut Memory<'_>, previous: &[Vec<u8>]) {
             let k = (j + round * 3 + 6) % 10;
             let target = &lessons[k][(round * 17 + 30) % 36];
             let before = memory.snapshot();
+            extended.add(two.study_mixed(target).unwrap());
             let d = memory.study_mixed(target).unwrap().decision;
             let c = d.result.counts;
             labels += c.labels;
@@ -254,7 +258,35 @@ fn saturation(memory: &mut Memory<'_>, previous: &[Vec<u8>]) {
     assert_eq!(actions, [5, 211, 144, 0, 0]);
     assert_eq!((labels, peak, recent), (13827, 131, 216));
     assert_eq!(restored.rule_count(), CAPACITY);
-    assert_eq!(restored.snapshot(), (data, pin));
+    assert_eq!(restored.snapshot(), (data.clone(), pin));
+
+    let (bytes, digest) = two.snapshot();
+    let loaded = paged::PagedMemory::restore(memory.bank, &bytes, digest).unwrap();
+    // The full first page is identical to the single-page control.
+    assert_eq!(&bytes[4..4 + data.len()], data);
+    let mut distinct = std::collections::BTreeSet::new();
+    let mut replay_labels = 0;
+    let mut passed = 0;
+    for target in previous.iter().chain(lessons.iter().flatten()) {
+        distinct.insert(crate::elastic_ngram_paged_sha::sha256(target));
+        let r = loaded.recall(target).unwrap();
+        assert_eq!(r.counts.exam_comparisons, DOMAIN);
+        assert!(r.counts.labels <= LIMIT);
+        replay_labels += r.counts.labels;
+        passed += usize::from(matches!(r.outcome, Outcome::Exact(_)));
+    }
+    println!(
+        "two {extended:?}, passed {passed}, replay labels {replay_labels}, stored {}, bytes {}",
+        loaded.rule_count(),
+        bytes.len()
+    );
+    println!("Seven blocks, {} distinct references", distinct.len());
+    assert_eq!(extended.totals(), [9, 351, 0, 0, 7914, 124, 8]);
+    assert_eq!(
+        (passed, replay_labels, loaded.rule_count(), bytes.len()),
+        (2520, 20250, 68, 6268)
+    );
+    assert_eq!(loaded.snapshot(), (bytes, digest));
 }
 
 #[test]
@@ -275,6 +307,7 @@ fn shared_transcript_and_single_hidden_exam() {
         let before = memory.snapshot();
         let mut seen = std::collections::BTreeSet::new();
         let p = memory.propose_mixed(
+            None,
             |at| {
                 let [a, b] = at.to_be_bytes();
                 assert!(!TRAIN.contains(&(a, b)) && !DEV.contains(&(a, b)));
@@ -348,6 +381,7 @@ fn minimal_positive_probe_distinguishes_parity_from_a_product() {
     let t = &lessons[0][0];
     let deletion_only = memory
         .run_mixed(
+            None,
             t,
             Probing {
                 limit: 8,

@@ -151,10 +151,16 @@ impl<'a> Memory<'a> {
         false
     }
 
-    fn propose_mixed(&self, mut label: impl FnMut(u16) -> u8, probing: Probing) -> Proposal {
+    fn propose_mixed(
+        &self,
+        overflow: Option<&Self>,
+        mut label: impl FnMut(u16) -> u8,
+        probing: Probing,
+    ) -> Proposal {
         let mut history = Vec::with_capacity(adaptive::TOTAL_LIMIT);
         let mut counts = Counts::default();
         let (mut choice, recall_labels) = self.propose(
+            overflow,
             |p| {
                 let y = label(p);
                 history.push((p, y));
@@ -188,14 +194,31 @@ impl<'a> Memory<'a> {
     /// try affine, sparse pair/triple and full quadratic predicates.
     /// No task hint, retries after an exam, or implicit disk writes.
     pub fn study_mixed(&mut self, reference: &[u8]) -> Result<LessonReport<'a>> {
-        self.run_mixed(reference, DEFAULT)
+        self.run_mixed(None, reference, DEFAULT)
     }
-    fn run_mixed(&mut self, reference: &[u8], probing: Probing) -> Result<LessonReport<'a>> {
+    pub(in super::super) fn study_across(
+        &mut self,
+        overflow: &mut Self,
+        reference: &[u8],
+    ) -> Result<LessonReport<'a>> {
+        self.run_mixed(Some(overflow), reference, DEFAULT)
+    }
+
+    fn run_mixed(
+        &mut self,
+        overflow: Option<&mut Self>,
+        reference: &[u8],
+        probing: Probing,
+    ) -> Result<LessonReport<'a>> {
         if reference.len() != DOMAIN {
             return Err("R7y needs a complete byte-pair reference".into());
         }
-        let p = self.propose_mixed(|at| reference[usize::from(at)], probing);
-        let decision = self.finish(reference, p.choice, p.counts, p.recall_labels)?;
+        let p = self.propose_mixed(
+            overflow.as_deref(),
+            |at| reference[usize::from(at)],
+            probing,
+        );
+        let decision = self.finish(overflow, reference, p.choice, p.counts, p.recall_labels)?;
         Ok(LessonReport {
             decision,
             prefix_labels: p.prefix_labels,
