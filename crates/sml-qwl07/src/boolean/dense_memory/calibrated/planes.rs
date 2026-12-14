@@ -9,6 +9,8 @@ use super::{
 };
 use std::collections::BTreeSet;
 
+pub mod stream;
+
 const LANES: usize = 64;
 const _: () = assert!(WIDTH % LANES == 0);
 
@@ -75,6 +77,10 @@ impl<const B: usize> Key<B> {
             .zip(&other.blocks)
             .map(|(x, y)| f64::from(x.dot(y)) * (x.scale * y.scale))
             .sum::<f64>();
+        self.normalize(other, dot)
+    }
+
+    fn normalize(&self, other: &Self, dot: f64) -> f64 {
         let eps = 1e-6 * WIDTH as f64;
         dot / ((self.norm2 + eps) * (other.norm2 + eps)).sqrt()
     }
@@ -86,11 +92,16 @@ pub struct PlanePrediction {
     pub output: Vec<f32>,
 }
 
-/// B counts the sign plane. Disabled mode preserves the original f32 bits.
-pub fn infer<const B: usize>(episode: &Episode, enabled: bool) -> Result<Vec<PlanePrediction>> {
+fn validate_precision<const B: usize>() -> Result<()> {
     if !matches!(B, 2 | 4 | 6 | 8) {
         return Err(MemoryError::Geometry);
     }
+    Ok(())
+}
+
+/// B counts the sign plane. Disabled mode preserves the original f32 bits.
+pub fn infer<const B: usize>(episode: &Episode, enabled: bool) -> Result<Vec<PlanePrediction>> {
+    validate_precision::<B>()?;
     validate(episode)?;
     let mut keys = Vec::with_capacity(episode.rows.len());
     let mut predictions = Vec::with_capacity(episode.rows.len());
