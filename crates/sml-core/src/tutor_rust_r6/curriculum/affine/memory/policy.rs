@@ -1,6 +1,8 @@
 //! R7x. One decision, one exam, no learning from examiner feedback.
 use super::*;
 
+pub mod mixed;
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Action {
     Reused,
@@ -66,6 +68,16 @@ impl<'a> Memory<'a> {
         let mut counts = Counts::default();
         let (choice, recall_labels) =
             self.propose(|p| reference[usize::from(p)], &mut counts, targeted);
+        self.finish(reference, choice, counts, recall_labels)
+    }
+
+    fn finish(
+        &mut self,
+        reference: &[u8],
+        choice: Selection,
+        counts: Counts,
+        recall_labels: usize,
+    ) -> Result<Decision<'a>> {
         let result = self.bank.examine(reference, choice, None, counts);
         let action = match &result.outcome {
             Outcome::Exact(skill)

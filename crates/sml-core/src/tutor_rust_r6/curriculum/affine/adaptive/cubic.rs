@@ -11,14 +11,9 @@ impl<Q: FnMut(u16) -> u8> Lesson<'_, Q> {
         let mut assignments = candidates(None);
         self.counts.initial_systems += assignments.len();
         assignments.retain(|c| {
-            let [i, j, k] = c.leaves;
             self.history.iter().all(|&(p, y)| {
-                let at = usize::from(p);
-                if c.guard.outer(p) {
-                    self.bank.tables[k][at] == y
-                } else {
-                    self.bank.tables[i][at] == y || self.bank.tables[j][at] == y
-                }
+                let row = std::array::from_fn(|i| self.bank.tables[i][usize::from(p)]);
+                c.leaf_outputs(p, &row).contains(&y)
             })
         });
         if assignments.len() > MAX_ASSIGNMENTS {

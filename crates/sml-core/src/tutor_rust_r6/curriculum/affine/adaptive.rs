@@ -3,7 +3,7 @@
 use super::*;
 
 const CHALLENGES: usize = 24;
-const TOTAL_LIMIT: usize = 192;
+pub(super) const TOTAL_LIMIT: usize = 192;
 
 impl Guard {
     // Drop the constant guard bit. Pack the 105 square-free products of
@@ -272,8 +272,9 @@ impl<'a, Q: FnMut(u16) -> u8> Lesson<'a, Q> {
     }
 
     fn choose(mut self) -> (Selection, Trace, Counts) {
-        let pool = candidates(None);
+        let mut pool = candidates(None);
         self.counts.initial_systems += pool.len();
+        pool.retain_mut(|c| self.consistent(c));
         let (mut choice, affine) = self.stage(pool, LIMIT, CHALLENGES);
         let mut trace = Trace {
             affine,
@@ -309,6 +310,22 @@ impl<'a, Q: FnMut(u16) -> u8> Lesson<'a, Q> {
         }
         (choice, trace, self.counts)
     }
+}
+
+/// Continue a lesson after the conjunction and memory pools were
+/// exhausted. Treat earlier labels as equations and charge them once.
+pub(super) fn resume(
+    bank: &Bank,
+    query: impl FnMut(u16) -> u8,
+    history: Vec<(u16, u8)>,
+    counts: Counts,
+) -> (Selection, Trace, Counts) {
+    debug_assert_eq!(history.len(), counts.labels);
+    let mut lesson = Lesson::new(bank, query);
+    lesson.cubic = true;
+    lesson.history = history;
+    lesson.counts = counts;
+    lesson.choose()
 }
 
 impl Bank {

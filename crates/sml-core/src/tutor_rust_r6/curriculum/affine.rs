@@ -174,6 +174,15 @@ struct Candidate {
 }
 
 impl Candidate {
+    // All possible outputs before constraining the inner predicate.
+    fn leaf_outputs(&self, p: u16, row: &[u8; TASKS]) -> [u8; 2] {
+        let [i, j, k] = self.leaves;
+        if self.guard.outer(p) {
+            [row[k]; 2]
+        } else {
+            [row[i], row[j]]
+        }
+    }
     fn flip(&self, p: u16) -> bool {
         self.product != 0 && p & self.product == self.product
     }
