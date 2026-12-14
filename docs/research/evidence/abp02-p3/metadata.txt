@@ -1,0 +1,30 @@
+start_utc=2026-12-14T22:51:21Z
+rustc 1.89.0 (29483883e 2025-08-04)
+binary: rustc
+commit-hash: 29483883eed69d5fb4db01964cdf2af4d86e9cb2
+commit-date: 2025-08-04
+host: x86_64-unknown-linux-gnu
+release: 1.89.0
+LLVM version: 20.1.7
+Linux 6.18.64 x86_64 GNU/Linux
+affinity_cpu=0
+host_exclusivity=unverified
+virtual_memory_KiB=262144
+process_timeout_seconds=60
+compile_flags=--edition 2021 --test -D warnings -C opt-level=3 -C overflow-checks=yes
+capture_test=dense::timing::delta_timing::capture
+capture_processes=3
+source_base_commit=d5b3b539b4e2fbedf4b53505fe9b1b57eb861984
+source_status_scoped:
+ M crates/sml-core/tests/support/abp02_dense.rs
+ M crates/sml-core/tests/support/abp02_dense_timing.rs
+?? crates/sml-core/tests/support/abp02_delta.rs
+?? crates/sml-core/tests/support/abp02_delta_qualification.rs
+?? crates/sml-core/tests/support/abp02_delta_timing.rs
+?? docs/research/ABP02_DELTA_PROTOCOL.md
+?? scripts/research/abp02-delta-capture.sh
+processor	: 0
+model name	: AMD EPYC 9V74 80-Core Processor
+processor	: 1
+model name	: AMD EPYC 9V74 80-Core Processor
+finish_utc=2026-12-14T22:51:56Z

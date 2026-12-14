@@ -308,7 +308,15 @@ Le SHA256 du binaire mesuré est
 Le binaire peut être reconstruit depuis le code ; le hash identifie celui
 observé, sans promesse de reproduction binaire sur un autre système.
 
-Depuis un checkout du dépôt et avec Rust 1.89.0 installé, la commande suivante
+Le code historique de cette capture est intégré au commit
+`8bd37b2bce57ba688701bfff72aa4832908a9233` (PR #1267). Un rejeu visant les mêmes
+sources doit partir de ce commit. Sur un main ultérieur contenant P3, la cible
+compile aussi ses modules descendants : le manifeste du script a donc été
+étendu à ces sources. Cette exécution reste un nouveau diagnostic, avec une
+fermeture de compilation et un binaire différents ; elle ne remplace pas les
+preuves P2 conservées ici.
+
+Depuis le checkout choisi et avec Rust 1.89.0 installé, la commande suivante
 crée un nouveau dossier de preuves et rejoue la qualification puis le protocole
 fixé. Le script refuse un dossier de sortie déjà existant.
 
