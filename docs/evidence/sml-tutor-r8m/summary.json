@@ -1,0 +1,697 @@
+{
+  "base_commit": "8e67e590c224caf4d4afec7f8994d7dce2b5d133",
+  "protocol_sha256": "4c9d0849ea409f8b6460f10a527548257c55e34733333f9ad44298f575534ec9",
+  "focused_test_results": {
+    "passed": 13,
+    "failed": 0,
+    "ignored": 0,
+    "measured": 0,
+    "filtered_out": 1021
+  },
+  "row_counts": {
+    "PROPOSAL": 384,
+    "CHECKPOINT": 48,
+    "REPEAT": 64,
+    "TOTAL": 4,
+    "CONTROL": 776
+  },
+  "summaries": [
+    {
+      "seed": 147,
+      "policy": "Balanced",
+      "admitted": 66,
+      "known": 0,
+      "screen_unresolved": 0,
+      "study_unresolved": 0,
+      "outside": 0,
+      "full": 0,
+      "refuted": 30,
+      "labels": 5128,
+      "peak_labels": 96,
+      "screening": 2438,
+      "exams": 4762398,
+      "build_predictions": 1090138,
+      "screening_bank_values": 0,
+      "prefix_stops": 0,
+      "automatic_comparisons": 0,
+      "triple_comparisons": 31228440,
+      "triples": 0,
+      "triple_limited": 12,
+      "freed": 0,
+      "historical_comparisons": 29556736,
+      "latest_binding_comparisons": 6225920,
+      "repeat_known": 16,
+      "repeat_unresolved": 0,
+      "repeat_labels": 768,
+      "repeat_exams": 1048576,
+      "repeat_bank_values": 0,
+      "rules": 37,
+      "snapshot_bytes": 3666
+    },
+    {
+      "seed": 147,
+      "policy": "BankAware",
+      "admitted": 85,
+      "known": 0,
+      "screen_unresolved": 0,
+      "study_unresolved": 0,
+      "outside": 0,
+      "full": 0,
+      "refuted": 11,
+      "labels": 5201,
+      "peak_labels": 96,
+      "screening": 2110,
+      "exams": 5609483,
+      "build_predictions": 1453852,
+      "screening_bank_values": 3448,
+      "prefix_stops": 0,
+      "automatic_comparisons": 0,
+      "triple_comparisons": 31225078,
+      "triples": 0,
+      "triple_limited": 12,
+      "freed": 0,
+      "historical_comparisons": 35651584,
+      "latest_binding_comparisons": 6225920,
+      "repeat_known": 16,
+      "repeat_unresolved": 0,
+      "repeat_labels": 768,
+      "repeat_exams": 1048576,
+      "repeat_bank_values": 2816,
+      "rules": 39,
+      "snapshot_bytes": 3888
+    },
+    {
+      "seed": 148,
+      "policy": "Balanced",
+      "admitted": 73,
+      "known": 0,
+      "screen_unresolved": 0,
+      "study_unresolved": 0,
+      "outside": 0,
+      "full": 0,
+      "refuted": 23,
+      "labels": 5192,
+      "peak_labels": 90,
+      "screening": 2240,
+      "exams": 5154071,
+      "build_predictions": 1237898,
+      "screening_bank_values": 0,
+      "prefix_stops": 0,
+      "automatic_comparisons": 0,
+      "triple_comparisons": 4196640,
+      "triples": 2,
+      "triple_limited": 10,
+      "freed": 4,
+      "historical_comparisons": 31588352,
+      "latest_binding_comparisons": 6225920,
+      "repeat_known": 16,
+      "repeat_unresolved": 0,
+      "repeat_labels": 768,
+      "repeat_exams": 1048576,
+      "repeat_bank_values": 0,
+      "rules": 41,
+      "snapshot_bytes": 4048
+    },
+    {
+      "seed": 148,
+      "policy": "BankAware",
+      "admitted": 87,
+      "known": 0,
+      "screen_unresolved": 0,
+      "study_unresolved": 0,
+      "outside": 0,
+      "full": 0,
+      "refuted": 9,
+      "labels": 5201,
+      "peak_labels": 89,
+      "screening": 1934,
+      "exams": 5770761,
+      "build_predictions": 1510165,
+      "screening_bank_values": 2228,
+      "prefix_stops": 0,
+      "automatic_comparisons": 0,
+      "triple_comparisons": 4196386,
+      "triples": 2,
+      "triple_limited": 10,
+      "freed": 4,
+      "historical_comparisons": 36569088,
+      "latest_binding_comparisons": 6225920,
+      "repeat_known": 16,
+      "repeat_unresolved": 0,
+      "repeat_labels": 768,
+      "repeat_exams": 1048576,
+      "repeat_bank_values": 2896,
+      "rules": 43,
+      "snapshot_bytes": 4260
+    }
+  ],
+  "paired_outcomes": [
+    {
+      "seed": 147,
+      "gained_proposals": [
+        17,
+        34,
+        47,
+        48,
+        50,
+        51,
+        52,
+        53,
+        58,
+        59,
+        61,
+        65,
+        67,
+        68,
+        73,
+        77,
+        82,
+        85,
+        91
+      ],
+      "lost_proposals": [],
+      "net_gain": 19
+    },
+    {
+      "seed": 148,
+      "gained_proposals": [
+        17,
+        28,
+        29,
+        35,
+        40,
+        43,
+        44,
+        64,
+        73,
+        74,
+        76,
+        79,
+        85,
+        95
+      ],
+      "lost_proposals": [],
+      "net_gain": 14
+    }
+  ],
+  "control_totals": [
+    {
+      "bank": "Colliding",
+      "panel": "dense",
+      "policy": "BankAware",
+      "budget": "48",
+      "verdicts": {
+        "Novel": 19,
+        "Refuted": 13
+      },
+      "labels": 1151,
+      "bank_values": 4388,
+      "exam_comparisons": 835573
+    },
+    {
+      "bank": "Colliding",
+      "panel": "dense",
+      "policy": "BankAware",
+      "budget": "64",
+      "verdicts": {
+        "Novel": 19,
+        "Refuted": 13
+      },
+      "labels": 1359,
+      "bank_values": 4388,
+      "exam_comparisons": 835573
+    },
+    {
+      "bank": "Colliding",
+      "panel": "dense",
+      "policy": "Legacy",
+      "budget": "48",
+      "verdicts": {
+        "Novel": 32
+      },
+      "labels": 912,
+      "bank_values": 0,
+      "exam_comparisons": 0
+    },
+    {
+      "bank": "Colliding",
+      "panel": "dense",
+      "policy": "Legacy",
+      "budget": "64",
+      "verdicts": {
+        "Novel": 32
+      },
+      "labels": 912,
+      "bank_values": 0,
+      "exam_comparisons": 0
+    },
+    {
+      "bank": "Colliding",
+      "panel": "hidden",
+      "policy": "BankAware",
+      "budget": "48",
+      "verdicts": {
+        "Refuted": 32
+      },
+      "labels": 1536,
+      "bank_values": 6528,
+      "exam_comparisons": 704688
+    },
+    {
+      "bank": "Colliding",
+      "panel": "hidden",
+      "policy": "BankAware",
+      "budget": "64",
+      "verdicts": {
+        "Refuted": 32
+      },
+      "labels": 2048,
+      "bank_values": 6528,
+      "exam_comparisons": 704688
+    },
+    {
+      "bank": "Colliding",
+      "panel": "hidden",
+      "policy": "Legacy",
+      "budget": "48",
+      "verdicts": {
+        "Refuted": 32
+      },
+      "labels": 1536,
+      "bank_values": 0,
+      "exam_comparisons": 704688
+    },
+    {
+      "bank": "Colliding",
+      "panel": "hidden",
+      "policy": "Legacy",
+      "budget": "64",
+      "verdicts": {
+        "Refuted": 32
+      },
+      "labels": 2048,
+      "bank_values": 0,
+      "exam_comparisons": 704688
+    },
+    {
+      "bank": "Colliding",
+      "panel": "known",
+      "policy": "BankAware",
+      "budget": "48",
+      "verdicts": {
+        "Exact": 1
+      },
+      "labels": 48,
+      "bank_values": 204,
+      "exam_comparisons": 65536
+    },
+    {
+      "bank": "Colliding",
+      "panel": "known",
+      "policy": "BankAware",
+      "budget": "64",
+      "verdicts": {
+        "Exact": 1
+      },
+      "labels": 64,
+      "bank_values": 204,
+      "exam_comparisons": 65536
+    },
+    {
+      "bank": "Colliding",
+      "panel": "known",
+      "policy": "Legacy",
+      "budget": "48",
+      "verdicts": {
+        "Exact": 1
+      },
+      "labels": 48,
+      "bank_values": 0,
+      "exam_comparisons": 65536
+    },
+    {
+      "bank": "Colliding",
+      "panel": "known",
+      "policy": "Legacy",
+      "budget": "64",
+      "verdicts": {
+        "Exact": 1
+      },
+      "labels": 64,
+      "bank_values": 0,
+      "exam_comparisons": 65536
+    },
+    {
+      "bank": "Colliding",
+      "panel": "scattered",
+      "policy": "BankAware",
+      "budget": "48",
+      "verdicts": {
+        "Refuted": 32
+      },
+      "labels": 1536,
+      "bank_values": 6528,
+      "exam_comparisons": 1065360
+    },
+    {
+      "bank": "Colliding",
+      "panel": "scattered",
+      "policy": "BankAware",
+      "budget": "64",
+      "verdicts": {
+        "Refuted": 32
+      },
+      "labels": 2048,
+      "bank_values": 6528,
+      "exam_comparisons": 1065360
+    },
+    {
+      "bank": "Colliding",
+      "panel": "scattered",
+      "policy": "Legacy",
+      "budget": "48",
+      "verdicts": {
+        "Refuted": 32
+      },
+      "labels": 1536,
+      "bank_values": 0,
+      "exam_comparisons": 1065360
+    },
+    {
+      "bank": "Colliding",
+      "panel": "scattered",
+      "policy": "Legacy",
+      "budget": "64",
+      "verdicts": {
+        "Refuted": 32
+      },
+      "labels": 2048,
+      "bank_values": 0,
+      "exam_comparisons": 1065360
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "dense",
+      "policy": "BankAware",
+      "budget": "48",
+      "verdicts": {
+        "Novel": 32
+      },
+      "labels": 912,
+      "bank_values": 2112,
+      "exam_comparisons": 0
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "dense",
+      "policy": "BankAware",
+      "budget": "64",
+      "verdicts": {
+        "Novel": 32
+      },
+      "labels": 912,
+      "bank_values": 2112,
+      "exam_comparisons": 0
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "dense",
+      "policy": "Legacy",
+      "budget": "48",
+      "verdicts": {
+        "Novel": 32
+      },
+      "labels": 912,
+      "bank_values": 0,
+      "exam_comparisons": 0
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "dense",
+      "policy": "Legacy",
+      "budget": "64",
+      "verdicts": {
+        "Novel": 32
+      },
+      "labels": 912,
+      "bank_values": 0,
+      "exam_comparisons": 0
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "hidden",
+      "policy": "BankAware",
+      "budget": "48",
+      "verdicts": {
+        "Refuted": 32
+      },
+      "labels": 1536,
+      "bank_values": 4096,
+      "exam_comparisons": 704688
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "hidden",
+      "policy": "BankAware",
+      "budget": "64",
+      "verdicts": {
+        "Refuted": 32
+      },
+      "labels": 2048,
+      "bank_values": 4096,
+      "exam_comparisons": 704688
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "hidden",
+      "policy": "Legacy",
+      "budget": "48",
+      "verdicts": {
+        "Refuted": 32
+      },
+      "labels": 1536,
+      "bank_values": 0,
+      "exam_comparisons": 704688
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "hidden",
+      "policy": "Legacy",
+      "budget": "64",
+      "verdicts": {
+        "Refuted": 32
+      },
+      "labels": 2048,
+      "bank_values": 0,
+      "exam_comparisons": 704688
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "known",
+      "policy": "BankAware",
+      "budget": "48",
+      "verdicts": {
+        "Exact": 1
+      },
+      "labels": 48,
+      "bank_values": 128,
+      "exam_comparisons": 65536
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "known",
+      "policy": "BankAware",
+      "budget": "64",
+      "verdicts": {
+        "Exact": 1
+      },
+      "labels": 64,
+      "bank_values": 128,
+      "exam_comparisons": 65536
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "known",
+      "policy": "Legacy",
+      "budget": "48",
+      "verdicts": {
+        "Exact": 1
+      },
+      "labels": 48,
+      "bank_values": 0,
+      "exam_comparisons": 65536
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "known",
+      "policy": "Legacy",
+      "budget": "64",
+      "verdicts": {
+        "Exact": 1
+      },
+      "labels": 64,
+      "bank_values": 0,
+      "exam_comparisons": 65536
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "scattered",
+      "policy": "BankAware",
+      "budget": "48",
+      "verdicts": {
+        "Refuted": 32
+      },
+      "labels": 1536,
+      "bank_values": 4096,
+      "exam_comparisons": 1065360
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "scattered",
+      "policy": "BankAware",
+      "budget": "64",
+      "verdicts": {
+        "Refuted": 32
+      },
+      "labels": 2048,
+      "bank_values": 4096,
+      "exam_comparisons": 1065360
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "scattered",
+      "policy": "Legacy",
+      "budget": "48",
+      "verdicts": {
+        "Refuted": 32
+      },
+      "labels": 1536,
+      "bank_values": 0,
+      "exam_comparisons": 1065360
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "scattered",
+      "policy": "Legacy",
+      "budget": "64",
+      "verdicts": {
+        "Refuted": 32
+      },
+      "labels": 2048,
+      "bank_values": 0,
+      "exam_comparisons": 1065360
+    }
+  ],
+  "replacement_transcript_control": {
+    "masks": 42,
+    "bank_studies": 0,
+    "changed_screens": 0
+  },
+  "command": "export PATH=/tmp/sml-tutor-rust-1.89.0/bin:$PATH\nexport RUSTC=/tmp/sml-tutor-rust-1.89.0/bin/rustc\nnice -n 19 timeout --signal=TERM --kill-after=5s 300s target/debug/deps/sml_core-30135fdbd04fc7a8 '::bank_' --skip hyb_h1d_bank_head --skip tutor_rust_r5 --nocapture --test-threads=1",
+  "log_sha256": "2f5097b01f6e2a43db38cde65b8a7ea17b697b18ca56d98227075a6954806fce",
+  "source_hashes_unchanged": true,
+  "csv_sha256": {
+    "proposals.csv": "47f4586e11e99cc19b67a922c3f3d60b6ae6df754014051bf357f760a5374844",
+    "checkpoints.csv": "f4c63a9916dc4cb30d83faec00501b9ec8645210054edbadec7c2e01bc828c50",
+    "repeats.csv": "5611086f6ee200e0786d85d58678648d564e8279424820dac9d18e1617de28ff",
+    "totals.csv": "643595f3172e5206c5a733c9843456bcf839f460981a06033b7f2ffd996dd489",
+    "controls.csv": "21a90c6280aea92cc1c700b6de4e395790246cfa79ff7aa4c5bef83dc57c6a2a"
+  },
+  "targets_across_seeds": {
+    "distinct_union": 119,
+    "per_seed": 96,
+    "shared": 73
+  },
+  "aggregate": {
+    "Balanced": {
+      "admitted": 139,
+      "automatic_comparisons": 0,
+      "build_predictions": 2328036,
+      "exams": 9916469,
+      "freed": 4,
+      "full": 0,
+      "historical_comparisons": 61145088,
+      "known": 0,
+      "labels": 10320,
+      "latest_binding_comparisons": 12451840,
+      "outside": 0,
+      "peak_labels": 96,
+      "prefix_stops": 0,
+      "proposals": 192,
+      "refuted": 53,
+      "repeat_bank_values": 0,
+      "repeat_exams": 2097152,
+      "repeat_known": 32,
+      "repeat_labels": 1536,
+      "repeat_unresolved": 0,
+      "screen_unresolved": 0,
+      "screening": 4678,
+      "screening_bank_values": 0,
+      "study_unresolved": 0,
+      "triple_comparisons": 35425080,
+      "triple_limited": 22,
+      "triples": 2
+    },
+    "BankAware": {
+      "admitted": 172,
+      "automatic_comparisons": 0,
+      "build_predictions": 2964017,
+      "exams": 11380244,
+      "freed": 4,
+      "full": 0,
+      "historical_comparisons": 72220672,
+      "known": 0,
+      "labels": 10402,
+      "latest_binding_comparisons": 12451840,
+      "outside": 0,
+      "peak_labels": 96,
+      "prefix_stops": 0,
+      "proposals": 192,
+      "refuted": 20,
+      "repeat_bank_values": 5712,
+      "repeat_exams": 2097152,
+      "repeat_known": 32,
+      "repeat_labels": 1536,
+      "repeat_unresolved": 0,
+      "screen_unresolved": 0,
+      "screening": 4044,
+      "screening_bank_values": 5676,
+      "study_unresolved": 0,
+      "triple_comparisons": 35421464,
+      "triple_limited": 22,
+      "triples": 2
+    }
+  },
+  "routes_by_policy": {
+    "Balanced": {
+      "Refuted": 48,
+      "Study(Learned)": 82,
+      "Study(Refuted)": 5,
+      "Study(Reused)": 57
+    },
+    "BankAware": {
+      "Refuted": 16,
+      "Study(Learned)": 86,
+      "Study(Reused)": 86,
+      "Study(Refuted)": 4
+    }
+  },
+  "first_attempt": {
+    "passed": 11,
+    "failed": 2,
+    "production_and_measurement_panel_unchanged": true,
+    "all_revealed_stream_rows_identical": true,
+    "log_sha256": "b5956a379260c9e98dcbec6f6366af8be357f32b35cab121d3e85e3e766590c0"
+  },
+  "independent_verification": "independent-verification.json",
+  "historical_comparisons_all_arms": 133365760,
+  "latest_binding_comparisons_all_arms": 24903680,
+  "qualification_correction": "qualification-correction.patch",
+  "execution_environment": {
+    "rust": "1.89.0",
+    "RUSTC": "/tmp/sml-tutor-rust-1.89.0/bin/rustc",
+    "test_threads": 1,
+    "timeout_seconds": 300
+  },
+  "exposed_causal_control": "point=40691 old=Refuted new=Study(Outside) screening=24 labels=24 bank_values=68 exams=0"
+}

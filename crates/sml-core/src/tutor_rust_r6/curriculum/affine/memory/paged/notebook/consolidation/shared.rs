@@ -61,6 +61,19 @@ impl<'a> Notebook<'a> {
         self.share_observation(key, obs, maintenance)
     }
 
+    /// Bank-aware recognition with balanced acquisition and the same
+    /// certified maintenance and sharing, without another target exam.
+    pub fn observe_sharing_bank_aware(
+        &mut self,
+        key: u64,
+        expected_revision: usize,
+        reference: &[u8],
+    ) -> Result<(Observation<'a>, Sharing)> {
+        let (obs, maintenance) =
+            self.observe_continuous_bank_aware(key, expected_revision, reference)?;
+        self.share_observation(key, obs, maintenance)
+    }
+
     fn share_observation(
         &mut self,
         key: u64,

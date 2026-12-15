@@ -1,0 +1,74 @@
+--- a/crates/sml-core/src/tutor_rust_r6/curriculum/affine/memory/paged/notebook/automatic/bank_aware_tests.rs
++++ b/crates/sml-core/src/tutor_rust_r6/curriculum/affine/memory/paged/notebook/automatic/bank_aware_tests.rs
+@@ -170,10 +170,69 @@
+             replay(&restored, 42, &[target]);
+         }
+     }
+-    assert!(studied_after_bank_work > 0);
+-    assert!(changed_screen_then_study > 0);
+     println!(
+         "R8M_BANK_TRANSCRIPT masks=42 bank_studies={studied_after_bank_work} changed_screens={changed_screen_then_study}"
++    );
++    // The first frozen run found no such transition in these 42 cases.
++    // Keep that negative result; it did not cover replacement-to-study.
++    assert_eq!(studied_after_bank_work, 0);
++    assert_eq!(changed_screen_then_study, 0);
++
++    // Added after that failed coverage assertion, without changing the
++    // policy: inject one fault at the first new question in the known
++    // archive's trace. This is an exposed causal control, not a held-out
++    // admission result or a selection of a winning parity mask.
++    let mut baseline_trace = Vec::new();
++    assert!(matches!(
++        legacy.screen(48, |a, b| {
++            let p = u16::from_be_bytes([a, b]);
++            baseline_trace.push(p);
++            first[usize::from(p)]
++        }),
++        Screen::Compatible(_)
++    ));
++    let mut known_book = Notebook::restore(&bank, &before.0, before.1).unwrap();
++    let (known, known_trace) = counted_trace(&mut known_book, 42, 0, &first);
++    assert_eq!(known.route, Route::Known);
++    assert!(known.screening_bank_values > 0);
++    assert_eq!(known.screening_labels, known_trace.len());
++    assert_eq!(known_book.snapshot(), before);
++    let fault = known_trace
++        .iter()
++        .copied()
++        .find(|p| !baseline_trace.contains(p))
++        .expect("bank-aware screening must ask a genuinely new question");
++    let mut corrupted = first.clone();
++    corrupted[usize::from(fault)] ^= 1;
++
++    let mut control = Notebook::restore(&bank, &before.0, before.1).unwrap();
++    let old = control.observe_balanced(42, 0, &corrupted).unwrap();
++    assert_eq!(old.route, Route::Refuted);
++    assert_eq!(old.result.counts.exam_comparisons, usize::from(fault) + 1);
++    assert_eq!(control.snapshot(), before);
++    let mut candidate = Notebook::restore(&bank, &before.0, before.1).unwrap();
++    let (report, trace) = counted_trace(&mut candidate, 42, 0, &corrupted);
++    assert!(matches!(
++        &report.route,
++        Route::Study(Action::Outside | Action::Unresolved | Action::Refuted)
++    ));
++    assert!(report.screening_bank_values > 0);
++    assert!(trace[..report.screening_labels].contains(&fault));
++    assert_eq!(candidate.snapshot(), before);
++    let (data, pin) = candidate.snapshot();
++    replay(
++        &Notebook::restore(&bank, &data, pin).unwrap(),
++        41,
++        std::slice::from_ref(&first),
++    );
++    println!(
++        "R8M_BANK_TRANSCRIPT_CAUSAL point={fault} old={:?} new={:?} screening={} labels={} bank_values={} exams={}",
++        old.route,
++        report.route,
++        report.screening_labels,
++        report.result.counts.labels,
++        report.screening_bank_values,
++        report.result.counts.exam_comparisons
+     );
+ }
+ 

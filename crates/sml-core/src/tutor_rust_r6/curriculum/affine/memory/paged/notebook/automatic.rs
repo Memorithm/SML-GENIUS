@@ -21,6 +21,9 @@ pub struct Observation<'a> {
     pub screening_labels: usize,
     /// Separate internal work, with no reference queries.
     pub build_predictions: usize,
+    /// Operation-table values read to select bank-aware screening questions.
+    /// Separate from labels and tree construction; zero in historical modes.
+    pub screening_bank_values: usize,
     /// The novel lesson reached its conjunction prefix cap. Balanced mode
     /// then hands off to adaptive selection. False when no study began.
     pub prefix_budget_exhausted: bool,
@@ -30,6 +33,7 @@ pub struct Observation<'a> {
 enum ObservationMode {
     Mixed,
     Balanced,
+    BankAware,
 }
 
 impl<'a> Notebook<'a> {
@@ -71,6 +75,25 @@ impl<'a> Notebook<'a> {
         )
     }
 
+    /// Opt in to bank-aware novelty challenges and balanced acquisition.
+    /// Selection keeps the same shared 192-label budget and one independent
+    /// exam. The operation bank chooses questions, never target answers.
+    pub fn observe_bank_aware(
+        &mut self,
+        key: u64,
+        expected_revision: usize,
+        reference: &[u8],
+    ) -> Result<Observation<'a>> {
+        self.run(
+            key,
+            expected_revision,
+            reference,
+            48,
+            ObservationMode::BankAware,
+            |p| reference[usize::from(p)],
+        )
+    }
+
     #[cfg(test)]
     pub(crate) fn short_control(&mut self, key: u64, reference: &[u8]) -> Result<Observation<'a>> {
         self.run(key, 0, reference, 16, ObservationMode::Mixed, |p| {
@@ -96,12 +119,21 @@ impl<'a> Notebook<'a> {
         let index = self.archive_recognizer(Strategy::Balanced);
         let build_predictions = index.build_predictions();
         let mut transcript = Vec::new();
-        let screen = index.screen(limit, |a, b| {
+        let mut screening_bank_values = 0;
+        let mut collect = |a, b| {
             let p = u16::from_be_bytes([a, b]);
             let y = ask(p);
             transcript.push((p, y));
             y
-        });
+        };
+        let screen = match mode {
+            ObservationMode::BankAware => {
+                let report = index.screen_bank_aware(limit, &mut collect);
+                screening_bank_values = report.bank_values;
+                report.decision
+            }
+            ObservationMode::Mixed | ObservationMode::Balanced => index.screen(limit, collect),
+        };
         let screening_labels = transcript.len();
         let mut counts = Counts {
             labels: screening_labels,
@@ -120,12 +152,10 @@ impl<'a> Notebook<'a> {
                         &transcript,
                         ask,
                     ),
-                    ObservationMode::Balanced => self.pages.first.resume_balanced(
-                        &mut self.pages.second,
-                        reference,
-                        &transcript,
-                        ask,
-                    ),
+                    ObservationMode::Balanced | ObservationMode::BankAware => self
+                        .pages
+                        .first
+                        .resume_balanced(&mut self.pages.second, reference, &transcript, ask),
                 }?;
                 self.record(key, &report);
                 (
@@ -161,6 +191,7 @@ impl<'a> Notebook<'a> {
             result,
             screening_labels,
             build_predictions,
+            screening_bank_values,
             prefix_budget_exhausted,
         })
     }
@@ -257,3 +288,6 @@ mod balanced_tests;
 
 #[cfg(test)]
 mod stream_tests;
+
+#[cfg(test)]
+mod bank_aware_tests;

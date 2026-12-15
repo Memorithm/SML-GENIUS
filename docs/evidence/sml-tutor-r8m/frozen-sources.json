@@ -1,0 +1,31 @@
+{
+  "base": "8e67e590c224caf4d4afec7f8994d7dce2b5d133",
+  "frozen_at_utc": "2026-12-15T09:37:53.703639+00:00",
+  "status": "test coverage repair frozen; original policy and measurement panel unchanged",
+  "files": {
+    "crates/sml-core/src/tutor_rust_r6/curriculum/affine/memory/paged/notebook/automatic.rs": "b4bc8e36141865336a1dc3d728e99331f2b1de883bf768c4a60e61cef7192d8b",
+    "crates/sml-core/src/tutor_rust_r6/curriculum/affine/memory/paged/notebook/automatic/bank_aware_tests.rs": "bcb2333a84db5df8ac6578a3bd884938f74f4842d7800c492ee4b96fe900dee1",
+    "crates/sml-core/src/tutor_rust_r6/curriculum/affine/memory/paged/notebook/automatic/stream_tests.rs": "944c20e76d5af9d0e9355e78ff594e0a8b5ea3db3563dd656575f9bfea7c1d5d",
+    "crates/sml-core/src/tutor_rust_r6/curriculum/affine/memory/paged/notebook/automatic/stream_tests/bank_aware.rs": "d8cf3b1b1027db9cd96034b8bb6346e7adce7fe3202ea6c8d59913b893657d54",
+    "crates/sml-core/src/tutor_rust_r6/curriculum/affine/memory/paged/notebook/consolidation/continuous.rs": "e2808b99137ff19a5924b3c3aaea2a1f74b8b79c2377d46221e1b3a9d3c06493",
+    "crates/sml-core/src/tutor_rust_r6/curriculum/affine/memory/paged/notebook/consolidation/shared.rs": "470d18f92b38a514940039f6ab6cd16ae7a6bc0d9ffd3c26a07e20ee2a891a15",
+    "crates/sml-core/src/tutor_rust_r6/curriculum/affine/memory/paged/notebook/recognition/novelty.rs": "246b8296bf27ca71cda1d121391a98bb32848b9922fdd890feed854ca03e201f",
+    "crates/sml-core/src/tutor_rust_r6/curriculum/affine/memory/paged/notebook/recognition/novelty/bank_tests.rs": "aea6e1ddf77d6d26c8de01998ac96fd891ceffa93fd20ab4cb76a8184cf6d28d",
+    "docs/SML-TUTOR-R8M-PROTOCOL.md": "4c9d0849ea409f8b6460f10a527548257c55e34733333f9ad44298f575534ec9"
+  },
+  "correction_frozen_at_utc": "2026-12-15T09:44:43.255454+00:00",
+  "initial_manifest_sha256": "574b0038dd55833ff946d99b35e881d1032e93ae832a96eac52c0d93fbd3ee09",
+  "corrections": [
+    {
+      "file": "crates/sml-core/src/tutor_rust_r6/curriculum/affine/memory/paged/notebook/automatic/bank_aware_tests.rs",
+      "before_sha256": "49094cf4264de9ba710b58d5ef3d7ad44621a2715aee65841a1950a1f88a93b1",
+      "after_sha256": "bcb2333a84db5df8ac6578a3bd884938f74f4842d7800c492ee4b96fe900dee1",
+      "reason": "The fixed 42-mask development fixture had zero Study routes after bank reads, so its coverage assertion failed. Preserve those cases and their observed zero result; add a deterministic exposed single-point fault at a newly asked coordinate to exercise transcript reuse. No policy, threshold, seed or stream change."
+    }
+  ],
+  "execution_correction": {
+    "reason": "Direct unit-binary execution lacked rustc in PATH and RUSTC; the VerifiedR6 fixture launches the compiler. This was not a working-directory dependency.",
+    "PATH_prefix": "/tmp/sml-tutor-rust-1.89.0/bin",
+    "RUSTC": "/tmp/sml-tutor-rust-1.89.0/bin/rustc"
+  }
+}
