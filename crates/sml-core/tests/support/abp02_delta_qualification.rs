@@ -833,3 +833,6 @@ fn delta_invalid_selection_preserves_admission_errors() {
         }
     }
 }
+
+#[path = "abp02_compact_qualification.rs"]
+mod compact_qualification;

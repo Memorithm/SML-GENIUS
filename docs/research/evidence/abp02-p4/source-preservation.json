@@ -1,0 +1,98 @@
+{
+  "historical_commit": "62f77fc02b622528da8ecc7ac86c0964219190d7",
+  "files": [
+    {
+      "file": "crates/sml-core/tests/abp02_posit.rs",
+      "historical_sha256": "8a365510a416cdcd8bcb97411c900cd218287bdca60e9fea22390229663d471d",
+      "current_sha256": "8a365510a416cdcd8bcb97411c900cd218287bdca60e9fea22390229663d471d",
+      "historical_bytes": 12901,
+      "current_bytes": 12901,
+      "identical": true,
+      "historical_prefix_preserved": true,
+      "suffix": ""
+    },
+    {
+      "file": "crates/sml-core/tests/support/abp02_qualification.rs",
+      "historical_sha256": "dade8cb2cf3fcc0be8a54ea8a9e9ceafe991e195447af9e40a07388a47f04a9a",
+      "current_sha256": "dade8cb2cf3fcc0be8a54ea8a9e9ceafe991e195447af9e40a07388a47f04a9a",
+      "historical_bytes": 23930,
+      "current_bytes": 23930,
+      "identical": true,
+      "historical_prefix_preserved": true,
+      "suffix": ""
+    },
+    {
+      "file": "crates/sml-core/tests/support/abp02_dense.rs",
+      "historical_sha256": "a3446793c26e0c396e265249e4db21181626161ac80944ad12bc25f5f9d1800c",
+      "current_sha256": "a3446793c26e0c396e265249e4db21181626161ac80944ad12bc25f5f9d1800c",
+      "historical_bytes": 5083,
+      "current_bytes": 5083,
+      "identical": true,
+      "historical_prefix_preserved": true,
+      "suffix": ""
+    },
+    {
+      "file": "crates/sml-core/tests/support/abp02_dense_qualification.rs",
+      "historical_sha256": "8cc1c076f197b16600503fa12f7e922982477d5f88089117ef18d37a5fbc5824",
+      "current_sha256": "8cc1c076f197b16600503fa12f7e922982477d5f88089117ef18d37a5fbc5824",
+      "historical_bytes": 14629,
+      "current_bytes": 14629,
+      "identical": true,
+      "historical_prefix_preserved": true,
+      "suffix": ""
+    },
+    {
+      "file": "crates/sml-core/tests/support/abp02_dense_timing.rs",
+      "historical_sha256": "268b6b030cd60d1b6efb813a68820d03a6d74bff3a68a9f36f14127580b09ec1",
+      "current_sha256": "268b6b030cd60d1b6efb813a68820d03a6d74bff3a68a9f36f14127580b09ec1",
+      "historical_bytes": 19673,
+      "current_bytes": 19673,
+      "identical": true,
+      "historical_prefix_preserved": true,
+      "suffix": ""
+    },
+    {
+      "file": "crates/sml-core/tests/support/abp02_delta.rs",
+      "historical_sha256": "10a91fe7d9495e97663e115e031e079d9b3fbd3e3d27dfd528ab1d9e2170920d",
+      "current_sha256": "11bfa7e1008fa49b88a855887d77deac7daf5d8d197b9c34bde5ff3fb0f6daf6",
+      "historical_bytes": 9392,
+      "current_bytes": 9446,
+      "identical": false,
+      "historical_prefix_preserved": true,
+      "suffix": "\n#[path = \"abp02_compact.rs\"]\npub(super) mod compact;\n"
+    },
+    {
+      "file": "crates/sml-core/tests/support/abp02_delta_qualification.rs",
+      "historical_sha256": "8ba21cb51b18b4d0ae11e03e36c82a0a6355a8276489cdb5e245f1c5e876e66b",
+      "current_sha256": "ffb7f3d5bb23e06dab1c54dcf04dca3df404694dd7d42b18376cd5bf96e8debd",
+      "historical_bytes": 30544,
+      "current_bytes": 30615,
+      "identical": false,
+      "historical_prefix_preserved": true,
+      "suffix": "\n#[path = \"abp02_compact_qualification.rs\"]\nmod compact_qualification;\n"
+    },
+    {
+      "file": "crates/sml-core/tests/support/abp02_delta_timing.rs",
+      "historical_sha256": "90fb695a154cf1da2e04731f2f54a962c37c3b639adbf6def2cadd8cfc73cd23",
+      "current_sha256": "8f90f86618eac4585e65aa23d90dfb9e95f914b751f59c63ed319a55c3f04b32",
+      "historical_bytes": 20038,
+      "current_bytes": 20174,
+      "identical": false,
+      "historical_prefix_preserved": true,
+      "suffix": "\n// P4 adds compact-table controls; the complete P3 harness above is unchanged.\n#[path = \"abp02_compact_timing.rs\"]\nmod compact_timing;\n"
+    },
+    {
+      "file": "research/boolean-posit/posit8_signed_decode_oracle.rs",
+      "historical_sha256": "feccb4ec63e03e9d7b834e382acd16547ff1db715cc6a35816a283dc4a04aa64",
+      "current_sha256": "feccb4ec63e03e9d7b834e382acd16547ff1db715cc6a35816a283dc4a04aa64",
+      "historical_bytes": 1676,
+      "current_bytes": 1676,
+      "identical": true,
+      "historical_prefix_preserved": true,
+      "suffix": ""
+    }
+  ],
+  "all_historical_bodies_preserved": true,
+  "identical_files": 6,
+  "appended_module_declarations": 3
+}

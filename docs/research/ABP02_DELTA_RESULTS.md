@@ -292,6 +292,13 @@ l'[oracle régénéré](evidence/abp02-p3/oracle.json). Ce dernier contient
 96 classements attendus complets, soit 1 152 scores exacts ; les 3 888 digests
 journalisés couvrent 23 328 sorties répétées sur ces mêmes données.
 
+La capture historique P3 correspond au commit intégré
+`62f77fc02b622528da8ecc7ac86c0964219190d7`. Les descendants P4 ajoutés ensuite
+sont inclus dans le manifeste du script actuel, car le même binaire les
+compile. Pour reconstruire la fermeture de sources originale à onze fichiers,
+utiliser ce commit historique. Les preuves P3 conservées ici restent celles
+de cette capture originale.
+
 Pour un nouveau diagnostic local, depuis ce checkout avec Rust 1.89.0 :
 
 ```bash

@@ -527,3 +527,7 @@ fn capture_schedule_and_record_schema_are_fixed_without_timing() {
          arm=pruned elapsed_ns=123 verified_calls=16 digest_fnv64=0000000000000abc"
     );
 }
+
+// P4 adds compact-table controls; the complete P3 harness above is unchanged.
+#[path = "abp02_compact_timing.rs"]
+mod compact_timing;

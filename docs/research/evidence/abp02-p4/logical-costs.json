@@ -1,0 +1,432 @@
+{
+  "schema": "ABP02-P4-independent-logical-cost-review-v1",
+  "scope": "Read-only verification of the completed P4 qualification, mutation and capture logs; no new tests or captures executed.",
+  "inputs": {
+    "qualification": "/workspace/scratch/f8321c405b54/abp02-p4-capture/qualification.txt",
+    "qualification_sha256": "c31ddcf7d62bacd32eae4ce9332150ce8e3040fbe2b6dc59d0f5cdc7984d336f",
+    "mutation_report": "/workspace/scratch/f8321c405b54/abp02-p4-mutations/mutations.json",
+    "mutation_report_sha256": "b91244400e0abff917f17bedb719ecf22e97af155a473594d2a463ba33253ed8",
+    "capture_metadata": "/workspace/scratch/f8321c405b54/abp02-p4-capture/metadata.txt",
+    "capture_metadata_sha256": "cf03649bb9d57394e8798d3e36ef2335d0db5f3145bcc04b4565e447623c0ad7"
+  },
+  "qualification": {
+    "whole_target": {
+      "status": "ok",
+      "passed": 36,
+      "failed": 0,
+      "ignored": 3,
+      "measured": 0,
+      "filtered": 0,
+      "elapsed_seconds": 6.25
+    },
+    "compact_qualification_passed": 9,
+    "compact_qualification_tests": [
+      "dense::delta::qualification::compact_qualification::compact_exhaustive_scalar_rankings_and_frontiers",
+      "dense::delta::qualification::compact_qualification::compact_invalid_selection_preserves_admission_errors",
+      "dense::delta::qualification::compact_qualification::compact_maximum_score_capacity_and_empty_width",
+      "dense::delta::qualification::compact_qualification::compact_product_floor_and_disjoint_skips_are_preserved",
+      "dense::delta::qualification::compact_qualification::compact_ragged_words_both_admissions_and_final_coordinates",
+      "dense::delta::qualification::compact_qualification::compact_sign_cancellation_zeros_and_stable_late_ties",
+      "dense::delta::qualification::compact_qualification::compact_signed_i128_updates_exhaust_every_query_and_finite_edge",
+      "dense::delta::qualification::compact_qualification::compact_table_distinguishes_empty_zero_and_all_finite_prefix_edges",
+      "dense::delta::qualification::compact_qualification::compact_two_frozen_panels_every_frontier_and_projected_cost"
+    ],
+    "p3_panel_traces": 108,
+    "p4_panel_traces": 216,
+    "configurations_per_mode_per_variant": 54,
+    "table": {
+      "prefixes": 511,
+      "finite_edges": 509,
+      "empty_edges": 1,
+      "zero_edges": 1,
+      "compact_bytes": 4096,
+      "delta_bytes": 8184
+    },
+    "component": {
+      "pairs": 129795,
+      "variants": 2,
+      "zero_adjustments": 763,
+      "crosses_i64": 10864
+    }
+  },
+  "projection": {
+    "all_rows_match_contemporaneous_p3": true,
+    "independent_formulas_verified": true,
+    "scope": "Two frozen q0 panels only; these costs do not describe the other 15 R16 queries.",
+    "formulas": {
+      "products": "nonzero_query_coordinates * visits - terminal_zero_edges",
+      "zero_query_skips": "(width - nonzero_query_coordinates) * visits",
+      "zero_delta_skips": "terminal_zero_edges",
+      "partition": "products + zero_query_skips + zero_delta_skips = prefix_updates = width * visits",
+      "branch_additions": "products",
+      "mask_additions": "2 * products",
+      "mask_shifts": "products",
+      "mask_ands": "2 * products",
+      "mask_nots": "products"
+    },
+    "groups": [
+      {
+        "mode": "Full",
+        "variant": "branch",
+        "traces": 54,
+        "prefix_products": 5383296,
+        "dense_products": 336456,
+        "delta_products": 2680764,
+        "compact_products": 2680764,
+        "compact_additions": 2680764,
+        "mask_shifts": 0,
+        "mask_ands": 0,
+        "mask_nots": 0,
+        "zero_query_skips": 9504,
+        "zero_delta_skips": 1380,
+        "prefix_updates": 2691648,
+        "candidate_words": 43776,
+        "root_abs": 28038,
+        "root_sum": 28038,
+        "root_shifts": 48,
+        "initial_assignments": 1152
+      },
+      {
+        "mode": "Full",
+        "variant": "mask",
+        "traces": 54,
+        "prefix_products": 5383296,
+        "dense_products": 336456,
+        "delta_products": 2680764,
+        "compact_products": 2680764,
+        "compact_additions": 5361528,
+        "mask_shifts": 2680764,
+        "mask_ands": 5361528,
+        "mask_nots": 2680764,
+        "zero_query_skips": 9504,
+        "zero_delta_skips": 1380,
+        "prefix_updates": 2691648,
+        "candidate_words": 43776,
+        "root_abs": 28038,
+        "root_sum": 28038,
+        "root_shifts": 48,
+        "initial_assignments": 1152
+      },
+      {
+        "mode": "Pruned",
+        "variant": "branch",
+        "traces": 54,
+        "prefix_products": 5023218,
+        "dense_products": 336456,
+        "delta_products": 2501872,
+        "compact_products": 2501872,
+        "compact_additions": 2501872,
+        "mask_shifts": 0,
+        "mask_ands": 0,
+        "mask_nots": 0,
+        "zero_query_skips": 8891,
+        "zero_delta_skips": 846,
+        "prefix_updates": 2511609,
+        "candidate_words": 40531,
+        "root_abs": 28038,
+        "root_sum": 28038,
+        "root_shifts": 48,
+        "initial_assignments": 1152
+      },
+      {
+        "mode": "Pruned",
+        "variant": "mask",
+        "traces": 54,
+        "prefix_products": 5023218,
+        "dense_products": 336456,
+        "delta_products": 2501872,
+        "compact_products": 2501872,
+        "compact_additions": 5003744,
+        "mask_shifts": 2501872,
+        "mask_ands": 5003744,
+        "mask_nots": 2501872,
+        "zero_query_skips": 8891,
+        "zero_delta_skips": 846,
+        "prefix_updates": 2511609,
+        "candidate_words": 40531,
+        "root_abs": 28038,
+        "root_sum": 28038,
+        "root_shifts": 48,
+        "initial_assignments": 1152
+      }
+    ]
+  },
+  "capture_processes": [
+    {
+      "metadata": {
+        "protocol": "ABP02-P4-v1",
+        "process": 0,
+        "cells": 18,
+        "scenarios": 3,
+        "warmup_quartets": 2,
+        "measured_quartets": 8,
+        "delta_table_bytes": 8184,
+        "compact_table_bytes": 4096,
+        "dense_table_bytes": 2048,
+        "delta_cost_bytes": 200,
+        "compact_cost_bytes": 224,
+        "dense_cost_bytes": 96,
+        "output_slot_bytes": 256,
+        "output_container": "preallocated_outside_clock",
+        "counters": "retained",
+        "mask_additions_per_nonzero_product": 2,
+        "mask_shifts_per_nonzero_product": 1,
+        "mask_ands_per_nonzero_product": 2,
+        "mask_nots_per_nonzero_product": 1,
+        "digest": "fnv64_noncryptographic",
+        "arch": "x86_64",
+        "os": "linux"
+      },
+      "completion": {
+        "process": 0,
+        "cells": 18,
+        "measured": 1728,
+        "warmup": 432,
+        "observations": 2160,
+        "verified_calls": 12960
+      },
+      "exit_code": 0,
+      "log_sha256": "e9e6f8802a68c48836fca975000b506308e5fe1d44c89f5c1277d8a4ca1d1392",
+      "test_summary": {
+        "status": "ok",
+        "passed": 1,
+        "failed": 0,
+        "ignored": 0,
+        "measured": 0,
+        "filtered": 38,
+        "elapsed_seconds": 11.94
+      }
+    },
+    {
+      "metadata": {
+        "protocol": "ABP02-P4-v1",
+        "process": 1,
+        "cells": 18,
+        "scenarios": 3,
+        "warmup_quartets": 2,
+        "measured_quartets": 8,
+        "delta_table_bytes": 8184,
+        "compact_table_bytes": 4096,
+        "dense_table_bytes": 2048,
+        "delta_cost_bytes": 200,
+        "compact_cost_bytes": 224,
+        "dense_cost_bytes": 96,
+        "output_slot_bytes": 256,
+        "output_container": "preallocated_outside_clock",
+        "counters": "retained",
+        "mask_additions_per_nonzero_product": 2,
+        "mask_shifts_per_nonzero_product": 1,
+        "mask_ands_per_nonzero_product": 2,
+        "mask_nots_per_nonzero_product": 1,
+        "digest": "fnv64_noncryptographic",
+        "arch": "x86_64",
+        "os": "linux"
+      },
+      "completion": {
+        "process": 1,
+        "cells": 18,
+        "measured": 1728,
+        "warmup": 432,
+        "observations": 2160,
+        "verified_calls": 12960
+      },
+      "exit_code": 0,
+      "log_sha256": "2887869e7fc02322321a7bb2ba697d212e0ef3843d1fb49d6d6a0a556a88744e",
+      "test_summary": {
+        "status": "ok",
+        "passed": 1,
+        "failed": 0,
+        "ignored": 0,
+        "measured": 0,
+        "filtered": 38,
+        "elapsed_seconds": 12.75
+      }
+    },
+    {
+      "metadata": {
+        "protocol": "ABP02-P4-v1",
+        "process": 2,
+        "cells": 18,
+        "scenarios": 3,
+        "warmup_quartets": 2,
+        "measured_quartets": 8,
+        "delta_table_bytes": 8184,
+        "compact_table_bytes": 4096,
+        "dense_table_bytes": 2048,
+        "delta_cost_bytes": 200,
+        "compact_cost_bytes": 224,
+        "dense_cost_bytes": 96,
+        "output_slot_bytes": 256,
+        "output_container": "preallocated_outside_clock",
+        "counters": "retained",
+        "mask_additions_per_nonzero_product": 2,
+        "mask_shifts_per_nonzero_product": 1,
+        "mask_ands_per_nonzero_product": 2,
+        "mask_nots_per_nonzero_product": 1,
+        "digest": "fnv64_noncryptographic",
+        "arch": "x86_64",
+        "os": "linux"
+      },
+      "completion": {
+        "process": 2,
+        "cells": 18,
+        "measured": 1728,
+        "warmup": 432,
+        "observations": 2160,
+        "verified_calls": 12960
+      },
+      "exit_code": 0,
+      "log_sha256": "939cb28f76bc6fa641ec05002492ee8db750d1c2661abc1b038ee362737824aa",
+      "test_summary": {
+        "status": "ok",
+        "passed": 1,
+        "failed": 0,
+        "ignored": 0,
+        "measured": 0,
+        "filtered": 38,
+        "elapsed_seconds": 12.42
+      }
+    }
+  ],
+  "memory": {
+    "kind": "ABI payload sizes on the captured x86_64 process; not RSS, allocator overhead, physical traffic or peak total memory",
+    "delta_table_bytes": 8184,
+    "compact_table_bytes": 4096,
+    "dense_table_bytes": 2048,
+    "delta_cost_bytes": 200,
+    "compact_cost_bytes": 224,
+    "dense_cost_bytes": 96,
+    "output_slot_bytes": 256,
+    "output_slots_r1_payload_bytes": 256,
+    "output_slots_r16_payload_bytes": 4096,
+    "recorded_output_capacities_q0_bytes": [
+      32,
+      96,
+      384
+    ],
+    "recorded_output_capacity_matches_length_in_q0_panel": true
+  },
+  "mutations": {
+    "all_four_compiled": true,
+    "all_four_detected": true,
+    "failed_group_counts": [
+      7,
+      7,
+      7,
+      1
+    ],
+    "denominator": "9 P4 test groups per mutant, not a count of individual assertions or input cases",
+    "specificity": "The NaR-to-zero mutation fails only the exhaustive table test. Input admission rejects NaR before admitted selector execution. The valid-zero-to-one mutation also affects valid selection; its helper-only arithmetic test remains correct.",
+    "results": [
+      {
+        "name": "truncated_sign_mask",
+        "description": "Derive the sign mask after truncating an i128 adjustment to i64.",
+        "compile_exit_code": 0,
+        "test_exit_code": 101,
+        "passed": 2,
+        "failed": 7,
+        "total": 9,
+        "failed_tests": [
+          "dense::delta::qualification::compact_qualification::compact_exhaustive_scalar_rankings_and_frontiers",
+          "dense::delta::qualification::compact_qualification::compact_maximum_score_capacity_and_empty_width",
+          "dense::delta::qualification::compact_qualification::compact_product_floor_and_disjoint_skips_are_preserved",
+          "dense::delta::qualification::compact_qualification::compact_ragged_words_both_admissions_and_final_coordinates",
+          "dense::delta::qualification::compact_qualification::compact_sign_cancellation_zeros_and_stable_late_ties",
+          "dense::delta::qualification::compact_qualification::compact_signed_i128_updates_exhaust_every_query_and_finite_edge",
+          "dense::delta::qualification::compact_qualification::compact_two_frozen_panels_every_frontier_and_projected_cost"
+        ],
+        "passed_tests": [
+          "dense::delta::qualification::compact_qualification::compact_invalid_selection_preserves_admission_errors",
+          "dense::delta::qualification::compact_qualification::compact_table_distinguishes_empty_zero_and_all_finite_prefix_edges"
+        ],
+        "test_log_sha256": "ca588d2dc89eea9bae3e0e78bf76e0bfa3fde7e09c442281bfc7e2274ceed658",
+        "definition": {
+          "old": "let mask = adjustment >> 127;",
+          "new": "let mask = i128::from((adjustment as i64) >> 63);"
+        }
+      },
+      {
+        "name": "reversed_mask_endpoints",
+        "description": "Send the positive mask contribution to high and the negative one to low.",
+        "compile_exit_code": 0,
+        "test_exit_code": 101,
+        "passed": 2,
+        "failed": 7,
+        "total": 9,
+        "failed_tests": [
+          "dense::delta::qualification::compact_qualification::compact_exhaustive_scalar_rankings_and_frontiers",
+          "dense::delta::qualification::compact_qualification::compact_maximum_score_capacity_and_empty_width",
+          "dense::delta::qualification::compact_qualification::compact_product_floor_and_disjoint_skips_are_preserved",
+          "dense::delta::qualification::compact_qualification::compact_ragged_words_both_admissions_and_final_coordinates",
+          "dense::delta::qualification::compact_qualification::compact_sign_cancellation_zeros_and_stable_late_ties",
+          "dense::delta::qualification::compact_qualification::compact_signed_i128_updates_exhaust_every_query_and_finite_edge",
+          "dense::delta::qualification::compact_qualification::compact_two_frozen_panels_every_frontier_and_projected_cost"
+        ],
+        "passed_tests": [
+          "dense::delta::qualification::compact_qualification::compact_invalid_selection_preserves_admission_errors",
+          "dense::delta::qualification::compact_qualification::compact_table_distinguishes_empty_zero_and_all_finite_prefix_edges"
+        ],
+        "test_log_sha256": "a451f347dca9812c55a7f76f6720fe116efb45242a11e37f8217207b3d45e65e",
+        "definition": {
+          "old": "row.low += adjustment & !mask;\n        row.high += adjustment & mask;",
+          "new": "row.low += adjustment & mask;\n        row.high += adjustment & !mask;"
+        }
+      },
+      {
+        "name": "finite_zero_delta_one",
+        "description": "Store 1 instead of the valid unchanged delta at depth8 prefix0x81.",
+        "compile_exit_code": 0,
+        "test_exit_code": 101,
+        "passed": 2,
+        "failed": 7,
+        "total": 9,
+        "failed_tests": [
+          "dense::delta::qualification::compact_qualification::compact_exhaustive_scalar_rankings_and_frontiers",
+          "dense::delta::qualification::compact_qualification::compact_maximum_score_capacity_and_empty_width",
+          "dense::delta::qualification::compact_qualification::compact_product_floor_and_disjoint_skips_are_preserved",
+          "dense::delta::qualification::compact_qualification::compact_ragged_words_both_admissions_and_final_coordinates",
+          "dense::delta::qualification::compact_qualification::compact_sign_cancellation_zeros_and_stable_late_ties",
+          "dense::delta::qualification::compact_qualification::compact_table_distinguishes_empty_zero_and_all_finite_prefix_edges",
+          "dense::delta::qualification::compact_qualification::compact_two_frozen_panels_every_frontier_and_projected_cost"
+        ],
+        "passed_tests": [
+          "dense::delta::qualification::compact_qualification::compact_invalid_selection_preserves_admission_errors",
+          "dense::delta::qualification::compact_qualification::compact_signed_i128_updates_exhaust_every_query_and_finite_edge"
+        ],
+        "test_log_sha256": "6ab6fa93da3f710a947a04603528071204a3005d9c5015fe215859629ec78469",
+        "definition": {
+          "old": "*entry = change;",
+          "new": "*entry = if node == 384 { 1 } else { change };"
+        }
+      },
+      {
+        "name": "nar_empty_delta_zero",
+        "description": "Store zero in the empty NaR edge instead of the distinct sentinel.",
+        "compile_exit_code": 0,
+        "test_exit_code": 101,
+        "passed": 8,
+        "failed": 1,
+        "total": 9,
+        "failed_tests": [
+          "dense::delta::qualification::compact_qualification::compact_table_distinguishes_empty_zero_and_all_finite_prefix_edges"
+        ],
+        "passed_tests": [
+          "dense::delta::qualification::compact_qualification::compact_exhaustive_scalar_rankings_and_frontiers",
+          "dense::delta::qualification::compact_qualification::compact_invalid_selection_preserves_admission_errors",
+          "dense::delta::qualification::compact_qualification::compact_maximum_score_capacity_and_empty_width",
+          "dense::delta::qualification::compact_qualification::compact_product_floor_and_disjoint_skips_are_preserved",
+          "dense::delta::qualification::compact_qualification::compact_ragged_words_both_admissions_and_final_coordinates",
+          "dense::delta::qualification::compact_qualification::compact_sign_cancellation_zeros_and_stable_late_ties",
+          "dense::delta::qualification::compact_qualification::compact_signed_i128_updates_exhaust_every_query_and_finite_edge",
+          "dense::delta::qualification::compact_qualification::compact_two_frozen_panels_every_frontier_and_projected_cost"
+        ],
+        "test_log_sha256": "e91dab469a9117234bd311ab9c3daece1c5efca6e1e6ed712e0fae430c727290",
+        "definition": {
+          "old": "if child.is_empty() {\n                continue;\n            }",
+          "new": "if child.is_empty() {\n                *entry = 0;\n                continue;\n            }"
+        }
+      }
+    ]
+  },
+  "independent_verification_passed": true
+}

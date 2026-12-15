@@ -1,0 +1,17 @@
+{
+  "protocol_path": "docs/research/ABP02_COMPACT_PROTOCOL.md",
+  "protocol_sha256": "417868ce61effcc5dbd0994b7e73d435e8cf5e077cb2f3e9dafba997837ceb92",
+  "registration": {
+    "id": 7718015445,
+    "url": "https://github.com/Memorithm/SML-GENIUS/issues/1244#issuecomment-7718015445",
+    "created_at": "2026-12-14T23:55:46Z",
+    "updated_at": "2026-12-14T23:55:46Z"
+  },
+  "historical_base": "62f77fc02b622528da8ecc7ac86c0964219190d7",
+  "analysis_prepared_before_capture": {
+    "file": "analyze-p4.py",
+    "sha256": "9c098bdde5cc791c5e69779825d36505255b16b954411c1ab8a4ea0eb6582f8a",
+    "self_test": "6480 synthetic observations;22 detected corruptions;no real timing"
+  },
+  "no_real_p4_capture_at_registration": true
+}
