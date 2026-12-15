@@ -18,7 +18,28 @@ impl<'a> Notebook<'a> {
         expected_revision: usize,
         reference: &[u8],
     ) -> Result<(Observation<'a>, Maintenance)> {
-        let (mut obs, direct) = self.observe_consolidating(key, expected_revision, reference)?;
+        let obs = self.observe(key, expected_revision, reference)?;
+        self.maintain_observation(key, obs)
+    }
+
+    /// Use balanced acquisition, then the existing direct and batch
+    /// maintenance on that same examined skill if capacity blocks admission.
+    pub fn observe_continuous_balanced(
+        &mut self,
+        key: u64,
+        expected_revision: usize,
+        reference: &[u8],
+    ) -> Result<(Observation<'a>, Maintenance)> {
+        let obs = self.observe_balanced(key, expected_revision, reference)?;
+        self.maintain_observation(key, obs)
+    }
+
+    fn maintain_observation(
+        &mut self,
+        key: u64,
+        obs: Observation<'a>,
+    ) -> Result<(Observation<'a>, Maintenance)> {
+        let (mut obs, direct) = self.consolidate_observation(key, obs)?;
         let mut work = Maintenance {
             direct,
             batch: None,
