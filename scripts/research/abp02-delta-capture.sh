@@ -41,6 +41,9 @@ abp3_sources=(
   crates/sml-core/tests/support/abp02_compact.rs
   crates/sml-core/tests/support/abp02_compact_qualification.rs
   crates/sml-core/tests/support/abp02_compact_timing.rs
+  crates/sml-core/tests/support/abp02_shift.rs
+  crates/sml-core/tests/support/abp02_shift_qualification.rs
+  crates/sml-core/tests/support/abp02_shift_timing.rs
   research/boolean-posit/posit8_signed_decode_oracle.rs
   docs/research/ABP02_DELTA_PROTOCOL.md
   scripts/research/abp02-delta-capture.sh

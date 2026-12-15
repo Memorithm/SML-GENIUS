@@ -1,0 +1,84 @@
+{
+  "schema": "ABP02-P5-independent-review-v1",
+  "reviewed_utc": "2026-12-15T08:26:06.073907+00:00",
+  "source_sha256": {
+    "crates/sml-core/tests/support/abp02_shift.rs": "b6657c8634a99f024256b429240ee6af7b70ba5ca6bd8372a67d7d287304da08",
+    "crates/sml-core/tests/support/abp02_shift_qualification.rs": "f81a92f234075c5d1ff376dbaf024e775eaedfa9575b7fd23d9317beb1a5e7e9",
+    "crates/sml-core/tests/support/abp02_shift_timing.rs": "b9a4986b11f51ca756c399ef986869ef681689a8f74e1d6829bcca9b0230f206",
+    "docs/research/ABP02_SHIFT_PROTOCOL.md": "957268e6d1cb7d0ac6c2c6011f626e84033c662cb286e9498a08c5949695d1b3",
+    "scripts/research/abp02-shift-capture.sh": "79ef9c3473cb1e1059142d3e6c0b88614e53874ae61769d644e7dfafdcf4a772"
+  },
+  "blocking_findings": [],
+  "resolved_pre_capture_findings": [
+    "Clarified timed result allocations versus untimed output-container allocation and result verification/drop.",
+    "Clarified constructor count/exponent validation versus independently tested reconstruction/minimality.",
+    "Added ordinary costs5 checks over all scenarios, full R16 query cost inclusion, sum/max separation and COST serialization."
+  ],
+  "arithmetic_review": {
+    "path": "p5-review-arithmetic.json",
+    "sha256": "20fcd44854b42e57597f6af4e9710604585835cadeaa7258ba407b40177b4399",
+    "independence": "Normalized-byte Posit decoder, direct completion intervals, closed-form signed digits, exhaustive signed sums with <=3 distinct exponents 0..50."
+  },
+  "source_review": [
+    "Private u32 descriptor constructor prevents finite-zero/empty sentinel collision.",
+    "Constructor bounds term count <=4 and exponent <=48; |q|<=2^48 and at most4terms guarantee every partial sum magnitude <=2^98.",
+    "q is widened to i128 before shifts; final signed sum is completed before choosing one interval endpoint.",
+    "Hot-loop counters follow A+T descriptor shifts, A+2T descriptor ANDs, T query shifts, T additions/subtractions and A endpoint additions.",
+    "Clock boundary includes selected constructor in lifecycle and internal selection allocations; common output allocation, verification and destruction remain outside.",
+    "Six permutations, two complete measured cycles and fixed corpus verified; every output ranking checked in Rust outside timer."
+  ],
+  "observed_independent_evidence": {
+    "statistics_path": "p5-review-statistics.json",
+    "statistics_sha256": "7500801f94e870bf2d54692d106547c073ef694d1923040e2b196fd8b6c23173",
+    "crosscheck_path": "p5-review-crosscheck.json",
+    "crosscheck_sha256": "712cce89554920ebca68f5d22ae9b4403c4a00137930ccd0b737153ae07ce509",
+    "raw_observations": 6804,
+    "verified_cost_records": 486,
+    "independent_selection_cases": 288,
+    "duration_rows_equal": 486,
+    "median_ratio_rows_equal": 486,
+    "paired_ratio_rows_equal": 5832,
+    "all_equal": true
+  },
+  "cross_project_scope_review": [
+    {
+      "repository": "Memorithm/scirust",
+      "ref": "dca85566757b298f5dc6ddfa1dcc39e516ae70c6",
+      "path": "scirust-modalg/src/bitplane.rs",
+      "blob_sha": "fa7fb2bd8d4e10fa9e83b845d85a059f5ce7a6c6",
+      "contract": "Storage and Boolean operations, no signed prefix score adjustment consumer."
+    },
+    {
+      "repository": "Memorithm/scirust",
+      "ref": "dca85566757b298f5dc6ddfa1dcc39e516ae70c6",
+      "path": "docs/PVP_TRANSPOSE.md",
+      "blob_sha": "de2b65c719b0ea76e1558d553adf270f5c5cb295",
+      "contract": "Existing exact axis conversion with zero-tail contract; separate packing study candidate."
+    },
+    {
+      "repository": "Memorithm/NNIS",
+      "path": "crates/nnis-core/src/pvp.rs",
+      "blob_sha": "5a546193c1c1f75f00715d2b90abb72685c0e0d3",
+      "contract": "CPU-u64/WGPU-u32 layout carrier; no score semantics."
+    },
+    {
+      "repository": "Memorithm/NNIS",
+      "path": "crates/nnis-cpu/src/pvp.rs",
+      "blob_sha": "5466167ae90068043bf64a967f8c6102253ceea0",
+      "contract": "XOR subset-zeta transform; no signed prefix score products."
+    },
+    {
+      "repository": "Memorithm/FLAT-ATTENTION",
+      "ref": "b6fe4e3c87339ae40c9030f3b42c19d751c9aa75",
+      "path": "docs/research/ISING_Q4_BOOLEAN.md",
+      "blob_sha": "352c1b014e3a4fc96a86e2253fb20db50b8f962c",
+      "contract": "i16 coupling updates with delta-z in{-2,-1,0,1,2}; distinct score/control semantics."
+    }
+  ],
+  "cross_project_decision": "No directly compatible runtime consumer identified in inspected contracts; reusable arithmetic/overflow/counter qualification requires destination admission and oracle before transfer. No cross-project modification made.",
+  "limits": [
+    "Independent log reconstruction validates FNV traces, not logged full output lists; full actual equality is the Rust harness check.",
+    "The timing study is a shared-host synthetic diagnostic; no physical exclusivity, hardware causality, energy, RSS or model promotion claim.",
+    "Python is temporary independent evidence analysis, not a Rust runtime dependency."
+  ]
+}

@@ -613,3 +613,6 @@ fn compact_invalid_selection_preserves_admission_errors() {
     // widths before either compact selector can receive a Planes value.
     super::delta_invalid_selection_preserves_admission_errors();
 }
+
+#[path = "abp02_shift_qualification.rs"]
+mod shift_qualification;

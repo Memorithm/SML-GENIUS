@@ -273,3 +273,6 @@ pub(in super::super) fn select_compact_traced<const MASKED: bool>(
     cost.base.retained_output_capacity_bytes = ranked.capacity() * score_bytes;
     Ok(CompactSelection { ranked, cost })
 }
+
+#[path = "abp02_shift.rs"]
+pub(in super::super) mod shift;

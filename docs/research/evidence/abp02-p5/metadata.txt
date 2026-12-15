@@ -1,0 +1,31 @@
+start_utc=2026-12-15T08:22:53Z
+rustc 1.89.0 (29483883e 2025-08-04)
+binary: rustc
+commit-hash: 29483883eed69d5fb4db01964cdf2af4d86e9cb2
+commit-date: 2025-08-04
+host: x86_64-unknown-linux-gnu
+release: 1.89.0
+LLVM version: 20.1.7
+Linux 6.18.64 x86_64 GNU/Linux
+affinity_cpu=0
+host_exclusivity=unverified
+virtual_memory_KiB=262144
+process_timeout_seconds=60
+compile_flags=--edition 2021 --test -D warnings -C opt-level=3 -C overflow-checks=yes
+capture_test=dense::timing::delta_timing::compact_timing::shift_timing::capture
+capture_processes=3
+source_base_commit=a686e6ce146da49822cf64a6ceb87c131754f31e
+source_status_scoped:
+ M crates/sml-core/tests/support/abp02_compact.rs
+ M crates/sml-core/tests/support/abp02_compact_qualification.rs
+ M crates/sml-core/tests/support/abp02_compact_timing.rs
+?? crates/sml-core/tests/support/abp02_shift.rs
+?? crates/sml-core/tests/support/abp02_shift_qualification.rs
+?? crates/sml-core/tests/support/abp02_shift_timing.rs
+?? docs/research/ABP02_SHIFT_PROTOCOL.md
+?? scripts/research/abp02-shift-capture.sh
+processor	: 0
+model name	: AMD EPYC 9V74 80-Core Processor
+processor	: 1
+model name	: AMD EPYC 9V74 80-Core Processor
+finish_utc=2026-12-15T08:24:09Z

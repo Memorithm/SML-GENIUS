@@ -1,0 +1,6 @@
+{
+  "schema": "ABP02-P5-analyzer-self-test-v1",
+  "synthetic_rows": 2268,
+  "corrupted_records_detected": 20,
+  "passed": true
+}
