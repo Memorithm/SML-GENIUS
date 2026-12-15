@@ -1,0 +1,34 @@
+{
+  "base": "8e67e590c224caf4d4afec7f8994d7dce2b5d133",
+  "hook": ".githooks/pre-push",
+  "hook_exit": 0,
+  "passed": 3384,
+  "failed": 0,
+  "ignored": 20,
+  "top_level_suites": 370,
+  "nested_workers_excluded": 4,
+  "new_test_names": [
+    "tutor_rust_r6::curriculum::affine::memory::paged::notebook::automatic::bank_aware_tests::bank_aware_continuous_saturation_preserves_all_129_versions",
+    "tutor_rust_r6::curriculum::affine::memory::paged::notebook::automatic::bank_aware_tests::bank_aware_hidden_exam_failures_preserve_snapshot_without_retry",
+    "tutor_rust_r6::curriculum::affine::memory::paged::notebook::automatic::bank_aware_tests::bank_aware_invalid_reference_and_stale_revision_never_query",
+    "tutor_rust_r6::curriculum::affine::memory::paged::notebook::automatic::bank_aware_tests::bank_aware_known_history_never_rolls_back_or_creates_an_alias",
+    "tutor_rust_r6::curriculum::affine::memory::paged::notebook::automatic::bank_aware_tests::bank_aware_replaced_challenges_share_the_learning_transcript",
+    "tutor_rust_r6::curriculum::affine::memory::paged::notebook::automatic::bank_aware_tests::bank_aware_screening_and_study_share_unique_teacher_requests",
+    "tutor_rust_r6::curriculum::affine::memory::paged::notebook::automatic::stream_tests::bank_aware::r8m_continuous_distinct_stream_seed_148",
+    "tutor_rust_r6::curriculum::affine::memory::paged::notebook::automatic::stream_tests::bank_aware::r8m_continuous_distinct_stream_seed_147",
+    "tutor_rust_r6::curriculum::affine::memory::paged::notebook::recognition::novelty::bank_tests::bank_aware_colliding_dense_scattered_and_hidden_controls",
+    "tutor_rust_r6::curriculum::affine::memory::paged::notebook::recognition::novelty::bank_tests::bank_aware_verified_operations_dense_scattered_and_hidden_controls",
+    "tutor_rust_r6::curriculum::affine::memory::paged::notebook::recognition::novelty::bank_tests::nomination_and_challenges_share_the_budget_and_reserved_coordinate_boundary",
+    "tutor_rust_r6::curriculum::affine::memory::paged::notebook::recognition::novelty::bank_tests::noncolliding_bank_preserves_historical_questions_and_outcomes",
+    "tutor_rust_r6::curriculum::affine::memory::paged::notebook::recognition::novelty::bank_tests::unanimous_bank_exhausts_one_scan_then_keeps_historical_fallback"
+  ],
+  "log_sha256": "d26592657f1fbdb09c1b86a683872f128bcf8e5479d25a09693ab1728077bc78",
+  "frozen_sources_unchanged": true,
+  "environment": {
+    "rust": "1.89.0",
+    "CARGO_BUILD_JOBS": 2,
+    "RUST_TEST_THREADS": 2,
+    "CARGO_INCREMENTAL": 0
+  },
+  "cache_note": "29 completed generated test executables were copied to temporary storage and replaced by atomic symlinks after identical SHA-256 checks and completed Cargo markers. No source, gate or test was bypassed."
+}

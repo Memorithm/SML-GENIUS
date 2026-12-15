@@ -34,6 +34,18 @@ impl<'a> Notebook<'a> {
         self.maintain_observation(key, obs)
     }
 
+    /// Keep the bank-aware observation and its single examined skill across
+    /// the existing certified direct and batch maintenance paths.
+    pub fn observe_continuous_bank_aware(
+        &mut self,
+        key: u64,
+        expected_revision: usize,
+        reference: &[u8],
+    ) -> Result<(Observation<'a>, Maintenance)> {
+        let obs = self.observe_bank_aware(key, expected_revision, reference)?;
+        self.maintain_observation(key, obs)
+    }
+
     fn maintain_observation(
         &mut self,
         key: u64,

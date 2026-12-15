@@ -1,0 +1,5 @@
+seed,policy,admitted,known,screen_unresolved,study_unresolved,outside,full,refuted,labels,peak_labels,screening,exams,build_predictions,screening_bank_values,prefix_stops,automatic_comparisons,triple_comparisons,triples,triple_limited,freed,historical_comparisons,latest_binding_comparisons,repeat_known,repeat_unresolved,repeat_labels,repeat_exams,repeat_bank_values,rules,snapshot_bytes
+147,Balanced,66,0,0,0,0,0,30,5128,96,2438,4762398,1090138,0,0,0,31228440,0,12,0,29556736,6225920,16,0,768,1048576,0,37,3666
+147,BankAware,85,0,0,0,0,0,11,5201,96,2110,5609483,1453852,3448,0,0,31225078,0,12,0,35651584,6225920,16,0,768,1048576,2816,39,3888
+148,Balanced,73,0,0,0,0,0,23,5192,90,2240,5154071,1237898,0,0,0,4196640,2,10,4,31588352,6225920,16,0,768,1048576,0,41,4048
+148,BankAware,87,0,0,0,0,0,9,5201,89,1934,5770761,1510165,2228,0,0,4196386,2,10,4,36569088,6225920,16,0,768,1048576,2896,43,4260
