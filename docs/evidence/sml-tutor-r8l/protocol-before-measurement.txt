@@ -1,0 +1,101 @@
+# SML-TUTOR R8l — balanced acquisition in the automatic notebook
+
+15 December 2026 · offline synthetic qualification · Rust 1.89.0
+
+## Change
+
+R8k exposed `Notebook::study_balanced`, but automatic recognition and
+maintenance still entered the historical mixed learner. R8l adds explicit
+`observe_balanced`, `observe_continuous_balanced` and
+`observe_sharing_balanced` methods. They reuse the recognition transcript
+inside the same 192-label budget and carry the single examined skill into
+direct transfer, batch compaction and shared-route synthesis. Maintenance
+does not query the teacher or repeat the target exam.
+
+The historical methods keep their selection policy. The new
+`Observation::prefix_budget_exhausted` field reports the prefix budget stop;
+only the balanced policy interprets that stop as a handoff to adaptive
+selection. A known historical function does not roll back its key or create
+an alias under another key. Snapshot format, operation-bank pins and the
+8,192-revision limit are unchanged.
+
+## Prospective protocol
+
+This protocol was written before running the R8l stream tests. Seeds 145
+and 146 follow the R8k ranges 1–144. No threshold or seed sweep is planned.
+Both policies receive exactly the same 96 distinct target tables, in the
+same order and under the same eight externally assigned keys. Each policy
+keeps one notebook for the entire seed.
+
+The bank and target family are the synthetic colliding operations used in
+R8i–k. Operation 0 always returns zero. Operation `op` in 1–3 returns `op`
+when `a >> 6 == op - 1`, otherwise zero. A target returns that operation
+only when `b` is even and the parity of `a & mask` is odd. The 42 allowed
+masks are the values in 1–63 having at least three set bits. Each operation
+has its own pool; 32 masks are drawn without replacement, alternating
+operations 1, 2 and 3. Xorshift32 uses shifts 13, 17 and 5, initialized to
+`seed * 0x9e3779b9` with wrapping arithmetic. Target `i` uses key `i % 8`.
+All 96 complete tables must be distinct before either policy runs.
+
+The comparison calls `observe_sharing` and `observe_sharing_balanced`,
+including their existing automatic maintenance. After every eight
+proposals, the caller additionally invokes `compact_three` once, exports
+and restores the snapshot, then replays every admitted historical revision
+on all 65,536 inputs. Latest bindings and per-key revision counts are also
+checked. This periodic triple compaction is explicit caller maintenance;
+the 96-proposal panel does not itself reach the 128-slot capacity. A
+separate saturated-memory test covers the automatic capacity fallback.
+
+The report distinguishes all proposed lessons from successful admissions.
+For every proposal it records the target digest, route, new labels,
+screening labels, exam comparisons, recognizer construction work, prefix
+budget stop and maintenance work. An unresolved or rejected target is not
+part of the retention denominator. A proposal receives at most 192 labels
+and at most one full-domain exam. This stream test fails if any refused
+proposal changes this nonsaturated notebook, any admitted version is lost,
+or any replay output differs. It does not assert that the new policy must
+dominate the control.
+
+There are 12 checkpoints per arm. If all 96 lessons are admitted, exhaustive
+replay after restoration performs
+`8 * (1 + ... + 12) * 65,536 = 40,894,464` output comparisons per arm.
+With two seeds and two policies, the maximum for these checkpoint replays
+is 163,577,856 comparisons. The count excludes exams, maintenance proofs
+and the separate latest-binding checks.
+
+After the final checkpoint, the oldest admitted function for each key is
+presented again under its existing key and under an unused key. Only Known
+or a bounded recognition abstention is acceptable: no alias, new revision
+or rollback may occur. These repeats depend on admitted history and are
+reported separately from the common 96-proposal acquisition schedule.
+
+## Results
+
+Pending the frozen test run. No admission, retention or performance result
+is claimed here before measurement.
+
+## Reproduction and scope
+
+```sh
+cargo test --locked -p sml-core --lib automatic::balanced_tests -- --nocapture
+cargo test --locked -p sml-core --lib automatic::stream_tests -- --nocapture
+```
+
+The failure controls exercise real screening, selection, examination and
+maintenance. They cover unique teacher queries outside TRAIN/DEV,
+transcript reuse, a prefix-budget handoff, hidden examiner corruption,
+ambiguity, historical recognition and saturation. Existing retention
+checks already cover longer revision histories; R8l qualifies integration
+of the new acquisition policy rather than introducing versioned retention.
+
+These are bounded synthetic byte-pair functions. The stream is longer than
+the three-lesson R8k panel but does not establish general language learning,
+a CPU speedup, or qualification of 25,000 G25 micromodels. The separate
+G25/POSIT interface still needs its own calibration and retained-skill
+qualification. No private implementation is copied into this repository.
+
+Sources: [R8k budget](SML-TUTOR-R8K-BUDGET.md),
+[automatic admission](../crates/sml-core/src/tutor_rust_r6/curriculum/affine/memory/paged/notebook/automatic.rs),
+[stream tests](../crates/sml-core/src/tutor_rust_r6/curriculum/affine/memory/paged/notebook/automatic/stream_tests.rs),
+[failure controls](../crates/sml-core/src/tutor_rust_r6/curriculum/affine/memory/paged/notebook/automatic/balanced_tests.rs),
+[certified maintenance](../crates/sml-core/src/tutor_rust_r6/curriculum/affine/memory/paged/notebook/consolidation.rs).

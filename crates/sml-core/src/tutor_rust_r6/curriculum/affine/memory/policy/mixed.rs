@@ -333,6 +333,27 @@ impl<'a> Memory<'a> {
         self.complete_mixed(Some(overflow), reference, p)
     }
 
+    /// Continue after novelty screening without requesting its answers again.
+    /// The seed is included in the balanced prefix and total label budgets.
+    pub(in super::super) fn resume_balanced(
+        &mut self,
+        overflow: &mut Self,
+        reference: &[u8],
+        seed: &[(u16, u8)],
+        label: impl FnMut(u16) -> u8,
+    ) -> Result<LessonReport<'a>> {
+        let p = self.propose_mixed(
+            seed,
+            Some(overflow),
+            label,
+            Probing {
+                hints: Hints::Balanced,
+                ..DEFAULT
+            },
+        );
+        self.complete_mixed(Some(overflow), reference, p)
+    }
+
     fn complete_mixed(
         &mut self,
         overflow: Option<&mut Self>,

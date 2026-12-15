@@ -303,6 +303,17 @@ les contre-exemples à trois termes et les contrôles de capacité sont conserv�
 pour une qualification ultérieure de destination. Cette inspection ciblée
 ne prétend pas inventorier tous les usages Posit de ces dépôts.
 
+Après l'avancée de `main` par la [PR #1273](https://github.com/Memorithm/SML-GENIUS/pull/1273),
+les changements TUTOR du commit `0aba6418d35f757925584f625ada419c6380e40f` ont été intégrés au parent
+P5 `3221853f9c2933e335743dcc8c1ff63e22444a66`. Le même hook complet a validé cet ensemble :
+**3 371 tests réussis, 0 échec, 20 ignorés** sur
+370 cibles Cargo principales, avec 4 rejeux enfants comptés séparément.
+Le reçu [intégration](evidence/abp02-p5/integration-validation.json) et son
+[journal compressé](evidence/abp02-p5/integration-validation.log.gz) identifient les
+deux parents, l'arbre de sources validé et les 17 empreintes gelées. La validation
+initiale et les preuves historiques restent conservées ; aucune nouvelle capture
+de performances n'a été effectuée.
+
 ## 8. Preuves et rejeu
 
 Le [dossier `abp02-p5`](evidence/abp02-p5) conserve les journaux bruts, les codes

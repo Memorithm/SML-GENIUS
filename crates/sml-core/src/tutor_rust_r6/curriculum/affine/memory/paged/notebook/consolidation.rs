@@ -57,7 +57,17 @@ impl<'a> Notebook<'a> {
         expected_revision: usize,
         reference: &[u8],
     ) -> Result<(Observation<'a>, Consolidation)> {
-        let mut obs = self.observe(key, expected_revision, reference)?;
+        let obs = self.observe(key, expected_revision, reference)?;
+        self.consolidate_observation(key, obs)
+    }
+
+    // Both observation policies reach maintenance with the same examined
+    // skill. Never repeat screening or the independent exam here.
+    fn consolidate_observation(
+        &mut self,
+        key: u64,
+        mut obs: Observation<'a>,
+    ) -> Result<(Observation<'a>, Consolidation)> {
         let mut stats = Consolidation::default();
         if let (Route::Study(Action::Full), Outcome::Exact(skill)) =
             (&obs.route, &obs.result.outcome)

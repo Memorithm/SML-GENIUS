@@ -214,6 +214,43 @@ fn batch_budget_respects_all_keys() {
 }
 
 #[test]
+fn partial_batch_publishes_only_completed_transfers() {
+    let bank = Bank {
+        tables: (0..4).map(|i| vec![i; DOMAIN]).collect(),
+    };
+    let mut m = Notebook::new(&bank);
+    let old = |mask| domain(|a, b| u8::from(a & mask == mask && b & 1 != 0));
+    let saved = vec![old(7), incoming(7), old(11)];
+    for (revision, reference) in saved.iter().enumerate() {
+        assert_eq!(
+            m.study(0, revision, reference).unwrap().decision.action,
+            Action::Learned
+        );
+    }
+    assert_eq!(m.rule_count(), 3);
+    let before = m.snapshot();
+    let last = &m.pages.first.entries[2];
+    let untouched = (last.predicate, last.leaves, last.digest);
+
+    // The first complete proof uses the entire budget. A later source
+    // cannot start another proof, but the verified first transfer commits.
+    let stats = m.compact_with_budget(DOMAIN);
+    assert!(stats.limited);
+    assert_eq!(
+        (stats.freed, stats.moved, stats.comparisons),
+        (1, 1, DOMAIN)
+    );
+    assert_eq!((m.rule_count(), m.revision_count()), (2, saved.len()));
+    let last = &m.pages.first.entries[1];
+    assert_eq!((last.predicate, last.leaves, last.digest), untouched);
+    let (data, pin) = m.snapshot();
+    assert_eq!(before.0.len() - data.len(), ENTRY);
+    assert_ne!(before.1, pin);
+    let restored = Notebook::restore(&bank, &data, pin).unwrap();
+    replay(&restored, &saved);
+}
+
+#[test]
 fn continuous_cycles() {
     let bank = Bank {
         tables: (0..4).map(|i| vec![i; DOMAIN]).collect(),

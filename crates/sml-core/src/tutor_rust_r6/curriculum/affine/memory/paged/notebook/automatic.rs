@@ -21,6 +21,15 @@ pub struct Observation<'a> {
     pub screening_labels: usize,
     /// Separate internal work, with no reference queries.
     pub build_predictions: usize,
+    /// The novel lesson reached its conjunction prefix cap. Balanced mode
+    /// then hands off to adaptive selection. False when no study began.
+    pub prefix_budget_exhausted: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum ObservationMode {
+    Mixed,
+    Balanced,
 }
 
 impl<'a> Notebook<'a> {
@@ -33,14 +42,40 @@ impl<'a> Notebook<'a> {
         expected_revision: usize,
         reference: &[u8],
     ) -> Result<Observation<'a>> {
-        self.run(key, expected_revision, reference, 48, |p| {
-            reference[usize::from(p)]
-        })
+        self.run(
+            key,
+            expected_revision,
+            reference,
+            48,
+            ObservationMode::Mixed,
+            |p| reference[usize::from(p)],
+        )
+    }
+
+    /// Opt in to balanced learning only after novelty is witnessed.
+    /// Screening answers are part of the same 192-label lesson budget.
+    /// Known historical functions still leave every key unchanged.
+    pub fn observe_balanced(
+        &mut self,
+        key: u64,
+        expected_revision: usize,
+        reference: &[u8],
+    ) -> Result<Observation<'a>> {
+        self.run(
+            key,
+            expected_revision,
+            reference,
+            48,
+            ObservationMode::Balanced,
+            |p| reference[usize::from(p)],
+        )
     }
 
     #[cfg(test)]
     pub(crate) fn short_control(&mut self, key: u64, reference: &[u8]) -> Result<Observation<'a>> {
-        self.run(key, 0, reference, 16, |p| reference[usize::from(p)])
+        self.run(key, 0, reference, 16, ObservationMode::Mixed, |p| {
+            reference[usize::from(p)]
+        })
     }
 
     fn run(
@@ -49,6 +84,7 @@ impl<'a> Notebook<'a> {
         expected_revision: usize,
         reference: &[u8],
         limit: usize,
+        mode: ObservationMode,
         mut ask: impl FnMut(u16) -> u8,
     ) -> Result<Observation<'a>> {
         if reference.len() != DOMAIN {
@@ -72,19 +108,31 @@ impl<'a> Notebook<'a> {
             coordinates_inspected: screening_labels,
             ..Counts::default()
         };
-        let (route, result) = match screen {
+        let (route, result, prefix_budget_exhausted) = match screen {
             Screen::Novel => {
                 if self.revisions >= MAX_REVISIONS {
                     return Err("R8d revision limit reached".into());
                 }
-                let report = self.pages.first.resume_mixed(
-                    &mut self.pages.second,
-                    reference,
-                    &transcript,
-                    ask,
-                )?;
+                let report = match mode {
+                    ObservationMode::Mixed => self.pages.first.resume_mixed(
+                        &mut self.pages.second,
+                        reference,
+                        &transcript,
+                        ask,
+                    ),
+                    ObservationMode::Balanced => self.pages.first.resume_balanced(
+                        &mut self.pages.second,
+                        reference,
+                        &transcript,
+                        ask,
+                    ),
+                }?;
                 self.record(key, &report);
-                (Route::Study(report.decision.action), report.decision.result)
+                (
+                    Route::Study(report.decision.action),
+                    report.decision.result,
+                    report.prefix_budget_exhausted,
+                )
             }
             Screen::Unresolved => (
                 Route::Unresolved,
@@ -92,6 +140,7 @@ impl<'a> Notebook<'a> {
                     outcome: Outcome::Unresolved,
                     counts,
                 },
+                false,
             ),
             Screen::Compatible(play) => {
                 let skill = Skill {
@@ -104,7 +153,7 @@ impl<'a> Notebook<'a> {
                 } else {
                     Route::Refuted
                 };
-                (route, Report { outcome, counts })
+                (route, Report { outcome, counts }, false)
             }
         };
         Ok(Observation {
@@ -112,6 +161,7 @@ impl<'a> Notebook<'a> {
             result,
             screening_labels,
             build_predictions,
+            prefix_budget_exhausted,
         })
     }
 }
@@ -138,7 +188,7 @@ mod tests {
             });
             let mut seen = std::collections::BTreeSet::new();
             let report = m
-                .run(41, rev, &t, 48, |p| {
+                .run(41, rev, &t, 48, ObservationMode::Mixed, |p| {
                     let [a, b] = p.to_be_bytes();
                     assert!(!TRAIN.contains(&(a, b)) && !DEV.contains(&(a, b)));
                     assert!(seen.insert(p));
@@ -153,7 +203,9 @@ mod tests {
             saved.push(t);
         }
         let frozen = m.snapshot();
-        assert!(m.run(41, 0, &saved[0], 48, |_| panic!()).is_err());
+        assert!(m
+            .run(41, 0, &saved[0], 48, ObservationMode::Mixed, |_| panic!())
+            .is_err());
         assert!(m.observe(41, 4, &[0; 2]).is_err());
         assert_eq!(m.observe(41, 4, &saved[0]).unwrap().route, Route::Known);
         assert_eq!(m.observe(7, 0, &saved[0]).unwrap().route, Route::Known);
@@ -168,7 +220,9 @@ mod tests {
             Route::Study(Action::Outside)
         );
         assert_eq!(
-            m.run(41, 4, &saved[0], 0, |_| panic!()).unwrap().route,
+            m.run(41, 4, &saved[0], 0, ObservationMode::Mixed, |_| panic!())
+                .unwrap()
+                .route,
             Route::Unresolved
         );
         assert_eq!(m.snapshot(), frozen);
@@ -197,3 +251,9 @@ mod tests {
         assert_eq!((m.rule_count(), m.revision_count()), (1, 2));
     }
 }
+
+#[cfg(test)]
+mod balanced_tests;
+
+#[cfg(test)]
+mod stream_tests;
