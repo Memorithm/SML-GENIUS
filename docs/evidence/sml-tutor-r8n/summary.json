@@ -1,0 +1,1037 @@
+{
+  "base_commit": "1d64b4a9a76bfc1032986047364db8e47935cf4c",
+  "protocol_sha256": "5cd1387e69e0517ded0b3789971dcceef43884546094c51b38e86c9b2cebe444",
+  "focused_test_results": {
+    "passed": 15,
+    "failed": 0,
+    "ignored": 0,
+    "measured": 0,
+    "filtered_out": 1034
+  },
+  "row_counts": {
+    "PROPOSAL": 576,
+    "CHECKPOINT": 72,
+    "REPEAT": 96,
+    "TOTAL": 6,
+    "CONTROL": 1308
+  },
+  "summaries": [
+    {
+      "seed": 149,
+      "policy": "Balanced",
+      "admitted": 72,
+      "known": 0,
+      "screen_unresolved": 0,
+      "study_unresolved": 0,
+      "outside": 0,
+      "full": 0,
+      "refuted": 24,
+      "labels": 5103,
+      "peak_labels": 97,
+      "screening": 2323,
+      "exams": 5092120,
+      "build_predictions": 1188589,
+      "screening_bank_values": 0,
+      "prefix_stops": 0,
+      "automatic_comparisons": 0,
+      "triple_comparisons": 6718615,
+      "triples": 2,
+      "triple_limited": 10,
+      "freed": 4,
+      "historical_comparisons": 29884416,
+      "latest_binding_comparisons": 6225920,
+      "repeat_known": 16,
+      "repeat_unresolved": 0,
+      "repeat_labels": 768,
+      "repeat_exams": 1048576,
+      "repeat_bank_values": 0,
+      "rules": 39,
+      "snapshot_bytes": 3862
+    },
+    {
+      "seed": 149,
+      "policy": "BankAware",
+      "admitted": 87,
+      "known": 0,
+      "screen_unresolved": 0,
+      "study_unresolved": 0,
+      "outside": 0,
+      "full": 0,
+      "refuted": 9,
+      "labels": 5181,
+      "peak_labels": 96,
+      "screening": 1990,
+      "exams": 5773833,
+      "build_predictions": 1490289,
+      "screening_bank_values": 2844,
+      "prefix_stops": 0,
+      "automatic_comparisons": 0,
+      "triple_comparisons": 6786740,
+      "triples": 2,
+      "triple_limited": 10,
+      "freed": 4,
+      "historical_comparisons": 36175872,
+      "latest_binding_comparisons": 6225920,
+      "repeat_known": 16,
+      "repeat_unresolved": 0,
+      "repeat_labels": 768,
+      "repeat_exams": 1048576,
+      "repeat_bank_values": 2840,
+      "rules": 43,
+      "snapshot_bytes": 4260
+    },
+    {
+      "seed": 149,
+      "policy": "DenseGuarded",
+      "admitted": 84,
+      "known": 0,
+      "screen_unresolved": 0,
+      "study_unresolved": 0,
+      "outside": 0,
+      "full": 0,
+      "refuted": 12,
+      "labels": 4918,
+      "peak_labels": 97,
+      "screening": 1802,
+      "exams": 5577996,
+      "build_predictions": 1384626,
+      "screening_bank_values": 4332,
+      "prefix_stops": 0,
+      "automatic_comparisons": 0,
+      "triple_comparisons": 6607553,
+      "triples": 2,
+      "triple_limited": 10,
+      "freed": 4,
+      "historical_comparisons": 34406400,
+      "latest_binding_comparisons": 6225920,
+      "repeat_known": 16,
+      "repeat_unresolved": 0,
+      "repeat_labels": 768,
+      "repeat_exams": 1048576,
+      "repeat_bank_values": 1024,
+      "rules": 43,
+      "snapshot_bytes": 4254
+    },
+    {
+      "seed": 150,
+      "policy": "Balanced",
+      "admitted": 64,
+      "known": 0,
+      "screen_unresolved": 0,
+      "study_unresolved": 0,
+      "outside": 0,
+      "full": 0,
+      "refuted": 32,
+      "labels": 5195,
+      "peak_labels": 141,
+      "screening": 2489,
+      "exams": 4605472,
+      "build_predictions": 1087962,
+      "screening_bank_values": 0,
+      "prefix_stops": 1,
+      "automatic_comparisons": 0,
+      "triple_comparisons": 24812974,
+      "triples": 3,
+      "triple_limited": 9,
+      "freed": 6,
+      "historical_comparisons": 28639232,
+      "latest_binding_comparisons": 6291456,
+      "repeat_known": 16,
+      "repeat_unresolved": 0,
+      "repeat_labels": 768,
+      "repeat_exams": 1048576,
+      "repeat_bank_values": 0,
+      "rules": 37,
+      "snapshot_bytes": 3662
+    },
+    {
+      "seed": 150,
+      "policy": "BankAware",
+      "admitted": 86,
+      "known": 0,
+      "screen_unresolved": 0,
+      "study_unresolved": 0,
+      "outside": 0,
+      "full": 0,
+      "refuted": 10,
+      "labels": 5261,
+      "peak_labels": 141,
+      "screening": 2029,
+      "exams": 5678090,
+      "build_predictions": 1423247,
+      "screening_bank_values": 2984,
+      "prefix_stops": 1,
+      "automatic_comparisons": 0,
+      "triple_comparisons": 24820936,
+      "triples": 3,
+      "triple_limited": 9,
+      "freed": 6,
+      "historical_comparisons": 35258368,
+      "latest_binding_comparisons": 6291456,
+      "repeat_known": 16,
+      "repeat_unresolved": 0,
+      "repeat_labels": 768,
+      "repeat_exams": 1048576,
+      "repeat_bank_values": 2760,
+      "rules": 43,
+      "snapshot_bytes": 4258
+    },
+    {
+      "seed": 150,
+      "policy": "DenseGuarded",
+      "admitted": 85,
+      "known": 0,
+      "screen_unresolved": 0,
+      "study_unresolved": 0,
+      "outside": 0,
+      "full": 0,
+      "refuted": 11,
+      "labels": 5082,
+      "peak_labels": 144,
+      "screening": 1763,
+      "exams": 5645579,
+      "build_predictions": 1404441,
+      "screening_bank_values": 4468,
+      "prefix_stops": 1,
+      "automatic_comparisons": 0,
+      "triple_comparisons": 24820936,
+      "triples": 3,
+      "triple_limited": 9,
+      "freed": 6,
+      "historical_comparisons": 34799616,
+      "latest_binding_comparisons": 6291456,
+      "repeat_known": 16,
+      "repeat_unresolved": 0,
+      "repeat_labels": 768,
+      "repeat_exams": 1048576,
+      "repeat_bank_values": 1024,
+      "rules": 42,
+      "snapshot_bytes": 4164
+    }
+  ],
+  "paired_outcomes": [
+    {
+      "seed": 149,
+      "baseline": "Balanced",
+      "candidate": "DenseGuarded",
+      "gained_proposals": [
+        10,
+        11,
+        15,
+        38,
+        44,
+        46,
+        49,
+        53,
+        55,
+        70,
+        71,
+        73,
+        77,
+        79,
+        85
+      ],
+      "lost_proposals": [
+        23,
+        27,
+        68
+      ],
+      "net_gain": 12
+    },
+    {
+      "seed": 149,
+      "baseline": "BankAware",
+      "candidate": "DenseGuarded",
+      "gained_proposals": [
+        71
+      ],
+      "lost_proposals": [
+        8,
+        23,
+        42,
+        72
+      ],
+      "net_gain": -3
+    },
+    {
+      "seed": 150,
+      "baseline": "Balanced",
+      "candidate": "DenseGuarded",
+      "gained_proposals": [
+        25,
+        26,
+        28,
+        34,
+        37,
+        44,
+        54,
+        56,
+        57,
+        61,
+        65,
+        66,
+        67,
+        70,
+        72,
+        80,
+        82,
+        85,
+        86,
+        88,
+        90,
+        94
+      ],
+      "lost_proposals": [
+        47
+      ],
+      "net_gain": 21
+    },
+    {
+      "seed": 150,
+      "baseline": "BankAware",
+      "candidate": "DenseGuarded",
+      "gained_proposals": [],
+      "lost_proposals": [
+        47
+      ],
+      "net_gain": -1
+    }
+  ],
+  "control_totals": [
+    {
+      "bank": "Colliding",
+      "panel": "dense",
+      "policy": "BankAware",
+      "budget": "48",
+      "verdicts": {
+        "Novel": 19,
+        "Refuted": 13
+      },
+      "labels": 1151,
+      "bank_values": 4388,
+      "exam_comparisons": 835573
+    },
+    {
+      "bank": "Colliding",
+      "panel": "dense",
+      "policy": "BankAware",
+      "budget": "64",
+      "verdicts": {
+        "Novel": 19,
+        "Refuted": 13
+      },
+      "labels": 1359,
+      "bank_values": 4388,
+      "exam_comparisons": 835573
+    },
+    {
+      "bank": "Colliding",
+      "panel": "dense",
+      "policy": "DenseGuarded",
+      "budget": "48",
+      "verdicts": {
+        "Novel": 32
+      },
+      "labels": 912,
+      "bank_values": 2048,
+      "exam_comparisons": 0
+    },
+    {
+      "bank": "Colliding",
+      "panel": "dense",
+      "policy": "DenseGuarded",
+      "budget": "64",
+      "verdicts": {
+        "Novel": 32
+      },
+      "labels": 912,
+      "bank_values": 2048,
+      "exam_comparisons": 0
+    },
+    {
+      "bank": "Colliding",
+      "panel": "dense",
+      "policy": "Legacy",
+      "budget": "48",
+      "verdicts": {
+        "Novel": 32
+      },
+      "labels": 912,
+      "bank_values": 0,
+      "exam_comparisons": 0
+    },
+    {
+      "bank": "Colliding",
+      "panel": "dense",
+      "policy": "Legacy",
+      "budget": "64",
+      "verdicts": {
+        "Novel": 32
+      },
+      "labels": 912,
+      "bank_values": 0,
+      "exam_comparisons": 0
+    },
+    {
+      "bank": "Colliding",
+      "panel": "hidden",
+      "policy": "BankAware",
+      "budget": "48",
+      "verdicts": {
+        "Refuted": 32
+      },
+      "labels": 1536,
+      "bank_values": 6528,
+      "exam_comparisons": 704688
+    },
+    {
+      "bank": "Colliding",
+      "panel": "hidden",
+      "policy": "BankAware",
+      "budget": "64",
+      "verdicts": {
+        "Refuted": 32
+      },
+      "labels": 2048,
+      "bank_values": 6528,
+      "exam_comparisons": 704688
+    },
+    {
+      "bank": "Colliding",
+      "panel": "hidden",
+      "policy": "DenseGuarded",
+      "budget": "48",
+      "verdicts": {
+        "Refuted": 32
+      },
+      "labels": 1536,
+      "bank_values": 2048,
+      "exam_comparisons": 704688
+    },
+    {
+      "bank": "Colliding",
+      "panel": "hidden",
+      "policy": "DenseGuarded",
+      "budget": "64",
+      "verdicts": {
+        "Refuted": 32
+      },
+      "labels": 2048,
+      "bank_values": 2048,
+      "exam_comparisons": 704688
+    },
+    {
+      "bank": "Colliding",
+      "panel": "hidden",
+      "policy": "Legacy",
+      "budget": "48",
+      "verdicts": {
+        "Refuted": 32
+      },
+      "labels": 1536,
+      "bank_values": 0,
+      "exam_comparisons": 704688
+    },
+    {
+      "bank": "Colliding",
+      "panel": "hidden",
+      "policy": "Legacy",
+      "budget": "64",
+      "verdicts": {
+        "Refuted": 32
+      },
+      "labels": 2048,
+      "bank_values": 0,
+      "exam_comparisons": 704688
+    },
+    {
+      "bank": "Colliding",
+      "panel": "known",
+      "policy": "BankAware",
+      "budget": "48",
+      "verdicts": {
+        "Exact": 1
+      },
+      "labels": 48,
+      "bank_values": 204,
+      "exam_comparisons": 65536
+    },
+    {
+      "bank": "Colliding",
+      "panel": "known",
+      "policy": "BankAware",
+      "budget": "64",
+      "verdicts": {
+        "Exact": 1
+      },
+      "labels": 64,
+      "bank_values": 204,
+      "exam_comparisons": 65536
+    },
+    {
+      "bank": "Colliding",
+      "panel": "known",
+      "policy": "DenseGuarded",
+      "budget": "48",
+      "verdicts": {
+        "Exact": 1
+      },
+      "labels": 48,
+      "bank_values": 64,
+      "exam_comparisons": 65536
+    },
+    {
+      "bank": "Colliding",
+      "panel": "known",
+      "policy": "DenseGuarded",
+      "budget": "64",
+      "verdicts": {
+        "Exact": 1
+      },
+      "labels": 64,
+      "bank_values": 64,
+      "exam_comparisons": 65536
+    },
+    {
+      "bank": "Colliding",
+      "panel": "known",
+      "policy": "Legacy",
+      "budget": "48",
+      "verdicts": {
+        "Exact": 1
+      },
+      "labels": 48,
+      "bank_values": 0,
+      "exam_comparisons": 65536
+    },
+    {
+      "bank": "Colliding",
+      "panel": "known",
+      "policy": "Legacy",
+      "budget": "64",
+      "verdicts": {
+        "Exact": 1
+      },
+      "labels": 64,
+      "bank_values": 0,
+      "exam_comparisons": 65536
+    },
+    {
+      "bank": "Colliding",
+      "panel": "prefix",
+      "policy": "BankAware",
+      "budget": "48",
+      "verdicts": {
+        "Novel": 12
+      },
+      "labels": 78,
+      "bank_values": 0,
+      "exam_comparisons": 0
+    },
+    {
+      "bank": "Colliding",
+      "panel": "prefix",
+      "policy": "BankAware",
+      "budget": "64",
+      "verdicts": {
+        "Novel": 12
+      },
+      "labels": 78,
+      "bank_values": 0,
+      "exam_comparisons": 0
+    },
+    {
+      "bank": "Colliding",
+      "panel": "prefix",
+      "policy": "DenseGuarded",
+      "budget": "48",
+      "verdicts": {
+        "Novel": 9,
+        "Refuted": 3
+      },
+      "labels": 195,
+      "bank_values": 420,
+      "exam_comparisons": 161508
+    },
+    {
+      "bank": "Colliding",
+      "panel": "prefix",
+      "policy": "DenseGuarded",
+      "budget": "64",
+      "verdicts": {
+        "Novel": 9,
+        "Refuted": 3
+      },
+      "labels": 243,
+      "bank_values": 420,
+      "exam_comparisons": 161508
+    },
+    {
+      "bank": "Colliding",
+      "panel": "prefix",
+      "policy": "Legacy",
+      "budget": "48",
+      "verdicts": {
+        "Novel": 12
+      },
+      "labels": 78,
+      "bank_values": 0,
+      "exam_comparisons": 0
+    },
+    {
+      "bank": "Colliding",
+      "panel": "prefix",
+      "policy": "Legacy",
+      "budget": "64",
+      "verdicts": {
+        "Novel": 12
+      },
+      "labels": 78,
+      "bank_values": 0,
+      "exam_comparisons": 0
+    },
+    {
+      "bank": "Colliding",
+      "panel": "scattered",
+      "policy": "BankAware",
+      "budget": "48",
+      "verdicts": {
+        "Refuted": 32
+      },
+      "labels": 1536,
+      "bank_values": 6528,
+      "exam_comparisons": 1065360
+    },
+    {
+      "bank": "Colliding",
+      "panel": "scattered",
+      "policy": "BankAware",
+      "budget": "64",
+      "verdicts": {
+        "Refuted": 32
+      },
+      "labels": 2048,
+      "bank_values": 6528,
+      "exam_comparisons": 1065360
+    },
+    {
+      "bank": "Colliding",
+      "panel": "scattered",
+      "policy": "DenseGuarded",
+      "budget": "48",
+      "verdicts": {
+        "Refuted": 32
+      },
+      "labels": 1536,
+      "bank_values": 2048,
+      "exam_comparisons": 1065360
+    },
+    {
+      "bank": "Colliding",
+      "panel": "scattered",
+      "policy": "DenseGuarded",
+      "budget": "64",
+      "verdicts": {
+        "Refuted": 32
+      },
+      "labels": 2048,
+      "bank_values": 2048,
+      "exam_comparisons": 1065360
+    },
+    {
+      "bank": "Colliding",
+      "panel": "scattered",
+      "policy": "Legacy",
+      "budget": "48",
+      "verdicts": {
+        "Refuted": 32
+      },
+      "labels": 1536,
+      "bank_values": 0,
+      "exam_comparisons": 1065360
+    },
+    {
+      "bank": "Colliding",
+      "panel": "scattered",
+      "policy": "Legacy",
+      "budget": "64",
+      "verdicts": {
+        "Refuted": 32
+      },
+      "labels": 2048,
+      "bank_values": 0,
+      "exam_comparisons": 1065360
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "dense",
+      "policy": "BankAware",
+      "budget": "48",
+      "verdicts": {
+        "Novel": 32
+      },
+      "labels": 912,
+      "bank_values": 2112,
+      "exam_comparisons": 0
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "dense",
+      "policy": "BankAware",
+      "budget": "64",
+      "verdicts": {
+        "Novel": 32
+      },
+      "labels": 912,
+      "bank_values": 2112,
+      "exam_comparisons": 0
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "dense",
+      "policy": "DenseGuarded",
+      "budget": "48",
+      "verdicts": {
+        "Novel": 32
+      },
+      "labels": 912,
+      "bank_values": 1536,
+      "exam_comparisons": 0
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "dense",
+      "policy": "DenseGuarded",
+      "budget": "64",
+      "verdicts": {
+        "Novel": 32
+      },
+      "labels": 912,
+      "bank_values": 1536,
+      "exam_comparisons": 0
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "dense",
+      "policy": "Legacy",
+      "budget": "48",
+      "verdicts": {
+        "Novel": 32
+      },
+      "labels": 912,
+      "bank_values": 0,
+      "exam_comparisons": 0
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "dense",
+      "policy": "Legacy",
+      "budget": "64",
+      "verdicts": {
+        "Novel": 32
+      },
+      "labels": 912,
+      "bank_values": 0,
+      "exam_comparisons": 0
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "hidden",
+      "policy": "BankAware",
+      "budget": "48",
+      "verdicts": {
+        "Refuted": 32
+      },
+      "labels": 1536,
+      "bank_values": 4096,
+      "exam_comparisons": 704688
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "hidden",
+      "policy": "BankAware",
+      "budget": "64",
+      "verdicts": {
+        "Refuted": 32
+      },
+      "labels": 2048,
+      "bank_values": 4096,
+      "exam_comparisons": 704688
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "hidden",
+      "policy": "DenseGuarded",
+      "budget": "48",
+      "verdicts": {
+        "Refuted": 32
+      },
+      "labels": 1536,
+      "bank_values": 1536,
+      "exam_comparisons": 704688
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "hidden",
+      "policy": "DenseGuarded",
+      "budget": "64",
+      "verdicts": {
+        "Refuted": 32
+      },
+      "labels": 2048,
+      "bank_values": 1536,
+      "exam_comparisons": 704688
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "hidden",
+      "policy": "Legacy",
+      "budget": "48",
+      "verdicts": {
+        "Refuted": 32
+      },
+      "labels": 1536,
+      "bank_values": 0,
+      "exam_comparisons": 704688
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "hidden",
+      "policy": "Legacy",
+      "budget": "64",
+      "verdicts": {
+        "Refuted": 32
+      },
+      "labels": 2048,
+      "bank_values": 0,
+      "exam_comparisons": 704688
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "known",
+      "policy": "BankAware",
+      "budget": "48",
+      "verdicts": {
+        "Exact": 1
+      },
+      "labels": 48,
+      "bank_values": 128,
+      "exam_comparisons": 65536
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "known",
+      "policy": "BankAware",
+      "budget": "64",
+      "verdicts": {
+        "Exact": 1
+      },
+      "labels": 64,
+      "bank_values": 128,
+      "exam_comparisons": 65536
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "known",
+      "policy": "DenseGuarded",
+      "budget": "48",
+      "verdicts": {
+        "Exact": 1
+      },
+      "labels": 48,
+      "bank_values": 48,
+      "exam_comparisons": 65536
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "known",
+      "policy": "DenseGuarded",
+      "budget": "64",
+      "verdicts": {
+        "Exact": 1
+      },
+      "labels": 64,
+      "bank_values": 48,
+      "exam_comparisons": 65536
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "known",
+      "policy": "Legacy",
+      "budget": "48",
+      "verdicts": {
+        "Exact": 1
+      },
+      "labels": 48,
+      "bank_values": 0,
+      "exam_comparisons": 65536
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "known",
+      "policy": "Legacy",
+      "budget": "64",
+      "verdicts": {
+        "Exact": 1
+      },
+      "labels": 64,
+      "bank_values": 0,
+      "exam_comparisons": 65536
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "prefix",
+      "policy": "BankAware",
+      "budget": "48",
+      "verdicts": {
+        "Novel": 12
+      },
+      "labels": 78,
+      "bank_values": 0,
+      "exam_comparisons": 0
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "prefix",
+      "policy": "BankAware",
+      "budget": "64",
+      "verdicts": {
+        "Novel": 12
+      },
+      "labels": 78,
+      "bank_values": 0,
+      "exam_comparisons": 0
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "prefix",
+      "policy": "DenseGuarded",
+      "budget": "48",
+      "verdicts": {
+        "Novel": 12
+      },
+      "labels": 78,
+      "bank_values": 312,
+      "exam_comparisons": 0
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "prefix",
+      "policy": "DenseGuarded",
+      "budget": "64",
+      "verdicts": {
+        "Novel": 12
+      },
+      "labels": 78,
+      "bank_values": 312,
+      "exam_comparisons": 0
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "prefix",
+      "policy": "Legacy",
+      "budget": "48",
+      "verdicts": {
+        "Novel": 12
+      },
+      "labels": 78,
+      "bank_values": 0,
+      "exam_comparisons": 0
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "prefix",
+      "policy": "Legacy",
+      "budget": "64",
+      "verdicts": {
+        "Novel": 12
+      },
+      "labels": 78,
+      "bank_values": 0,
+      "exam_comparisons": 0
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "scattered",
+      "policy": "BankAware",
+      "budget": "48",
+      "verdicts": {
+        "Refuted": 32
+      },
+      "labels": 1536,
+      "bank_values": 4096,
+      "exam_comparisons": 1065360
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "scattered",
+      "policy": "BankAware",
+      "budget": "64",
+      "verdicts": {
+        "Refuted": 32
+      },
+      "labels": 2048,
+      "bank_values": 4096,
+      "exam_comparisons": 1065360
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "scattered",
+      "policy": "DenseGuarded",
+      "budget": "48",
+      "verdicts": {
+        "Refuted": 32
+      },
+      "labels": 1536,
+      "bank_values": 1536,
+      "exam_comparisons": 1065360
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "scattered",
+      "policy": "DenseGuarded",
+      "budget": "64",
+      "verdicts": {
+        "Refuted": 32
+      },
+      "labels": 2048,
+      "bank_values": 1536,
+      "exam_comparisons": 1065360
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "scattered",
+      "policy": "Legacy",
+      "budget": "48",
+      "verdicts": {
+        "Refuted": 32
+      },
+      "labels": 1536,
+      "bank_values": 0,
+      "exam_comparisons": 1065360
+    },
+    {
+      "bank": "VerifiedR6",
+      "panel": "scattered",
+      "policy": "Legacy",
+      "budget": "64",
+      "verdicts": {
+        "Refuted": 32
+      },
+      "labels": 2048,
+      "bank_values": 0,
+      "exam_comparisons": 1065360
+    }
+  ],
+  "replacement_transcript_control": "R8N_DENSE_TRANSCRIPT_CAUSAL position=128 point=53283 old=Refuted new=Study(Reused) screening=1 labels=1 bank_values=472 exams=65536 admitted=true",
+  "command": "PATH=/tmp/sml-tutor-rust-1.89.0/bin:$PATH RUSTC=/tmp/sml-tutor-rust-1.89.0/bin/rustc nice -n 19 timeout --signal=TERM --kill-after=5s 300s /workspace/scratch/8e44bbb4ea39/sml-genius/target/debug/deps/sml_core-30135fdbd04fc7a8 ::dense_guarded --nocapture --test-threads=1",
+  "log_sha256": "8bb19ec95ebe8fa49aec8ddb3308c2f658a18fb632fe5b400103672dfe940075",
+  "source_hashes_unchanged": true,
+  "csv_sha256": {
+    "proposals.csv": "1872fffef32ea98c54a335c2fc0977002b3ba64e2d6f1245a445935b038df12a",
+    "checkpoints.csv": "1eb86c9b0918ddca8e60f2b72275fd6c1dac868eb93d1e3571c7d81bf03b227d",
+    "repeats.csv": "4cf420fc1fca5278393b03897e7a25d8414971d5fd98461302b74878dcfaf61f",
+    "totals.csv": "1f5b8316afc322d584e1286b487ce6c652155ca88b512c5b35cbc7754b01f303",
+    "controls.csv": "233aa4c3e04d94dd14e87e81502245cd189d8c83eec93ca9eb09fa7c31cd624a"
+  }
+}

@@ -1,0 +1,26 @@
+--- a/crates/sml-core/src/tutor_rust_r6/curriculum/affine/memory/paged/notebook/automatic/dense_guarded_tests.rs
++++ b/crates/sml-core/src/tutor_rust_r6/curriculum/affine/memory/paged/notebook/automatic/dense_guarded_tests.rs
+@@ -113,7 +113,9 @@
+                 weights: 0,
+                 product: 0,
+             },
+-            leaves: [0; 3],
++            // Distinct leaf IDs satisfy the existing snapshot contract;
++            // all three selected operations still return zero everywhere.
++            leaves: [0, 2, 3],
+         };
+         let mut proof = Counts::default();
+         let Outcome::Exact(skill) = fixture.examine(reference, None, &mut proof) else {
+--- a/crates/sml-core/src/tutor_rust_r6/curriculum/affine/memory/paged/notebook/recognition/novelty/dense_guarded_tests.rs
++++ b/crates/sml-core/src/tutor_rust_r6/curriculum/affine/memory/paged/notebook/recognition/novelty/dense_guarded_tests.rs
+@@ -351,7 +351,9 @@
+     bank.tables[1][usize::from(protected)] = 1;
+     let known = vec![0; DOMAIN];
+     let mut book = Notebook::new(&bank);
+-    append_examined(&mut book, 2, 0x0700, [0, 0, 0], &known);
++    // The snapshot requires distinct first two leaf IDs. Operations 0, 2
++    // and 3 remain identically zero; only the unused operation 1 differs.
++    append_examined(&mut book, 2, 0x0700, [0, 2, 3], &known);
+     let book = restored(book);
+     let before = book.snapshot();
+     let index = book.archive_recognizer(Strategy::Balanced);

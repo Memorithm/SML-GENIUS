@@ -1,0 +1,45 @@
+{
+  "base": "1d64b4a9a76bfc1032986047364db8e47935cf4c",
+  "hook": ".githooks/pre-push",
+  "hook_exit": 0,
+  "passed": 3399,
+  "failed": 0,
+  "ignored": 20,
+  "top_level_suites": 370,
+  "nested_workers_excluded": 4,
+  "counting_method": "Only test-result summaries with filtered_out=0 are counted as top-level suites; four subprocess workers each pass one selected test with 1048 filtered tests.",
+  "new_test_names": [
+    "tutor_rust_r6::curriculum::affine::memory::paged::notebook::automatic::dense_guarded_tests::dense_guarded_continuous_saturation_preserves_all_129_versions",
+    "tutor_rust_r6::curriculum::affine::memory::paged::notebook::automatic::dense_guarded_tests::dense_guarded_hidden_exam_failures_preserve_snapshot_without_retry",
+    "tutor_rust_r6::curriculum::affine::memory::paged::notebook::automatic::dense_guarded_tests::dense_guarded_invalid_reference_and_stale_revision_never_query",
+    "tutor_rust_r6::curriculum::affine::memory::paged::notebook::automatic::dense_guarded_tests::dense_guarded_known_history_never_rolls_back_or_creates_an_alias",
+    "tutor_rust_r6::curriculum::affine::memory::paged::notebook::automatic::dense_guarded_tests::dense_guarded_replaced_prefix_shares_the_learning_transcript",
+    "tutor_rust_r6::curriculum::affine::memory::paged::notebook::automatic::dense_guarded_tests::dense_guarded_screening_and_study_share_unique_teacher_requests",
+    "tutor_rust_r6::curriculum::affine::memory::paged::notebook::automatic::stream_tests::dense_guarded::r8n_continuous_distinct_stream_seed_149",
+    "tutor_rust_r6::curriculum::affine::memory::paged::notebook::automatic::stream_tests::dense_guarded::r8n_continuous_distinct_stream_seed_150",
+    "tutor_rust_r6::curriculum::affine::memory::paged::notebook::recognition::novelty::dense_guarded_tests::dense_guarded_colliding_dense_prefix_scattered_and_hidden_controls",
+    "tutor_rust_r6::curriculum::affine::memory::paged::notebook::recognition::novelty::dense_guarded_tests::dense_guarded_nomination_and_challenges_share_budget_and_exclusions",
+    "tutor_rust_r6::curriculum::affine::memory::paged::notebook::recognition::novelty::dense_guarded_tests::dense_guarded_noncolliding_bank_preserves_historical_questions_and_outcomes",
+    "tutor_rust_r6::curriculum::affine::memory::paged::notebook::recognition::novelty::dense_guarded_tests::dense_guarded_preserves_dense_coordinates_and_question_ordinals_for_every_guard",
+    "tutor_rust_r6::curriculum::affine::memory::paged::notebook::recognition::novelty::dense_guarded_tests::dense_guarded_scan_cannot_consume_a_protected_dense_coordinate",
+    "tutor_rust_r6::curriculum::affine::memory::paged::notebook::recognition::novelty::dense_guarded_tests::dense_guarded_unanimous_bank_exhausts_one_scan_then_replays_old_order",
+    "tutor_rust_r6::curriculum::affine::memory::paged::notebook::recognition::novelty::dense_guarded_tests::dense_guarded_verified_operations_dense_prefix_scattered_and_hidden_controls"
+  ],
+  "log_sha256": "e34658003e422f2333b0326fa9b7a6f88ba9b785fb785cf4978ea55e5f6a6b77",
+  "frozen_sources_unchanged": true,
+  "environment": {
+    "rust": "1.89.0",
+    "CARGO_BUILD_JOBS": 2,
+    "RUST_TEST_THREADS": 2,
+    "CARGO_INCREMENTAL": 0
+  },
+  "previous_full_gate_attempt": {
+    "exit": 1,
+    "cause": "linker: No space left on device",
+    "workspace_tests_executed": false,
+    "log": "local-gate-first-attempt.log",
+    "log_sha256": "3104a9b16ddccdfcfa1c13e637b665f9247330858e931e5bf5e0813ff74a527b"
+  },
+  "cache_note": "The initial cache preparation relocated 46 completed generated test executables. After the disk-exhaustion failure, 62 verified unreferenced generated cache copies were removed and 74 completed generated test executables (2145350832 bytes) were relocated with Cargo completion markers, stable stats, matching SHA-256 and atomic symlinks. Referenced cache copies and historical manifests were preserved. No source, gate, test or running process was changed or bypassed.",
+  "cache_recovery_manifest_sha256": "c76b85d4f368a27596a85f46527aa0ed462d978c70ab4eecaeb4001a202d52e7"
+}

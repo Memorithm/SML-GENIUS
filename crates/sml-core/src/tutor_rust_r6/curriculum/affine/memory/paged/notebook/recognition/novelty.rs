@@ -25,6 +25,7 @@ enum Challenges {
     Spread,
     Dense,
     BankAware,
+    DenseGuarded,
 }
 
 impl Challenges {
@@ -32,7 +33,7 @@ impl Challenges {
         match self {
             #[cfg(test)]
             Self::Spread => false,
-            Self::Dense | Self::BankAware => true,
+            Self::Dense | Self::BankAware | Self::DenseGuarded => true,
         }
     }
 }
@@ -75,6 +76,26 @@ impl Recognizer<'_> {
         }
     }
 
+    /// Preserve the historical dense phase and its question ordinals when
+    /// screening reaches it without an earlier contradiction.
+    /// Only the first 12 dispersed positions can replace a unanimous bank
+    /// point. Replacements exclude the dense set and come from one shared
+    /// scan of at most 4,096 later dispersed positions. Exhaustion keeps
+    /// the original point. Neither the teacher nor the examiner is queried
+    /// during the search; at most 4 * (4,096 + 12) bank values are read.
+    pub fn screen_dense_guarded(
+        &self,
+        budget: usize,
+        ask: impl FnMut(u8, u8) -> u8,
+    ) -> BankScreen<'_> {
+        let mut bank_values = 0;
+        let decision = self.probe(budget, Challenges::DenseGuarded, &mut bank_values, ask);
+        BankScreen {
+            decision,
+            bank_values,
+        }
+    }
+
     fn probe(
         &self,
         budget: usize,
@@ -100,21 +121,39 @@ impl Recognizer<'_> {
             let p = if i == 16 { u16::MAX } else { !(1u16 << i) };
             [p, p & !guard]
         });
+        let protected = dense.clone();
         let spread = (0..=u16::MAX).map(|p| p.wrapping_mul(22933).wrapping_add(0x05a3));
         let mut alternatives = spread.clone().skip(12).take(SCAN);
         let mut unanimous = 0;
-        for (mut p, is_dense) in spread
+        for (mut p, is_dense, is_prefix) in spread
             .clone()
             .take(12)
-            .map(|p| (p, false))
-            .chain(dense.filter(|_| challenges.dense()).map(|p| (p, true)))
-            .chain(spread.skip(12).map(|p| (p, false)))
+            .map(|p| (p, false, true))
+            .chain(
+                dense
+                    .filter(|_| challenges.dense())
+                    .map(|p| (p, true, false)),
+            )
+            .chain(spread.skip(12).map(|p| (p, false, false)))
         {
             if seen.len() == limit {
                 break;
             }
             if !eligible(p, &seen) {
                 continue;
+            }
+            if is_prefix
+                && matches!(challenges, Challenges::DenseGuarded)
+                && !protected.clone().any(|q| q == p)
+                && !bank_disagrees(play, p, bank_values)
+            {
+                if let Some(alternative) = alternatives.find(|&q| {
+                    eligible(q, &seen)
+                        && !protected.clone().any(|dense| dense == q)
+                        && bank_disagrees(play, q, bank_values)
+                }) {
+                    p = alternative;
+                }
             }
             if is_dense
                 && matches!(challenges, Challenges::BankAware)
@@ -176,3 +215,6 @@ impl Recognizer<'_> {
 
 #[cfg(test)]
 mod bank_tests;
+
+#[cfg(test)]
+mod dense_guarded_tests;
