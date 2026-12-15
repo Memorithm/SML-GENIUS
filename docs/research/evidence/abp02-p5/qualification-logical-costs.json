@@ -1,0 +1,42 @@
+{
+  "scope": "clock-free q0 frozen qualification panels only; not R16 logical totals",
+  "rows": 108,
+  "by_mode": {
+    "Full": {
+      "rows": 54,
+      "visits": 4608,
+      "terminal_zero_edges": 1380,
+      "prefix_products": 5383296,
+      "dense_products": 336456,
+      "compact_products": 2680764,
+      "shift_products": 0,
+      "endpoint_additions": 2680764,
+      "descriptor_terms": 4827798,
+      "descriptor_shifts": 7508562,
+      "descriptor_ands": 12336360,
+      "term_shifts": 4827798,
+      "term_additions": 2224419,
+      "term_subtractions": 2603379,
+      "zero_query_skips": 9504,
+      "zero_delta_skips": 1380
+    },
+    "Pruned": {
+      "rows": 54,
+      "visits": 3818,
+      "terminal_zero_edges": 846,
+      "prefix_products": 5023218,
+      "dense_products": 336456,
+      "compact_products": 2501872,
+      "shift_products": 0,
+      "endpoint_additions": 2501872,
+      "descriptor_terms": 4631280,
+      "descriptor_shifts": 7133152,
+      "descriptor_ands": 11764432,
+      "term_shifts": 4631280,
+      "term_additions": 2125564,
+      "term_subtractions": 2505716,
+      "zero_query_skips": 8891,
+      "zero_delta_skips": 846
+    }
+  }
+}

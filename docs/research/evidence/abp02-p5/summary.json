@@ -1,0 +1,984 @@
+{
+  "audit": "passed",
+  "protocol": "ABP02-P5-v1",
+  "observations": 6804,
+  "measured": 5832,
+  "warmup": 972,
+  "verified_ranking_traces": 40824,
+  "exactly_reconstructed_full_rankings": 96,
+  "independent_oracle_scores": 1152,
+  "process_cell_scenario_groups": 162,
+  "pairs_per_comparison": 1944,
+  "logical_cost_records": 486,
+  "metadata": {
+    "protocol": "ABP02-P5-v1",
+    "cells": "18",
+    "scenarios": "3",
+    "warmup_triples": "2",
+    "measured_triples": "12",
+    "compact_table_bytes": "4096",
+    "shift_table_bytes": "2056",
+    "dense_table_bytes": "2048",
+    "compact_cost_bytes": "224",
+    "shift_cost_bytes": "248",
+    "dense_cost_bytes": "96",
+    "output_slot_bytes": "272",
+    "output_container": "preallocated_outside_clock",
+    "counters": "retained",
+    "shift_general_products": "0",
+    "max_terms_per_adjustment": "4",
+    "max_shift_exponent": "48",
+    "digest": "fnv64_noncryptographic",
+    "arch": "x86_64",
+    "os": "linux"
+  },
+  "qualification_counts": {
+    "passed": 47,
+    "failed": 0,
+    "ignored": 4,
+    "measured": 0,
+    "filtered": 0
+  },
+  "provenance": {
+    "source_root": "/workspace/scratch/f8321c405b54/sml-p5",
+    "sources_sha256": {
+      "crates/sml-core/tests/abp02_posit.rs": "8a365510a416cdcd8bcb97411c900cd218287bdca60e9fea22390229663d471d",
+      "crates/sml-core/tests/support/abp02_qualification.rs": "dade8cb2cf3fcc0be8a54ea8a9e9ceafe991e195447af9e40a07388a47f04a9a",
+      "crates/sml-core/tests/support/abp02_dense.rs": "a3446793c26e0c396e265249e4db21181626161ac80944ad12bc25f5f9d1800c",
+      "crates/sml-core/tests/support/abp02_dense_qualification.rs": "8cc1c076f197b16600503fa12f7e922982477d5f88089117ef18d37a5fbc5824",
+      "crates/sml-core/tests/support/abp02_dense_timing.rs": "268b6b030cd60d1b6efb813a68820d03a6d74bff3a68a9f36f14127580b09ec1",
+      "crates/sml-core/tests/support/abp02_delta.rs": "11bfa7e1008fa49b88a855887d77deac7daf5d8d197b9c34bde5ff3fb0f6daf6",
+      "crates/sml-core/tests/support/abp02_delta_qualification.rs": "ffb7f3d5bb23e06dab1c54dcf04dca3df404694dd7d42b18376cd5bf96e8debd",
+      "crates/sml-core/tests/support/abp02_delta_timing.rs": "8f90f86618eac4585e65aa23d90dfb9e95f914b751f59c63ed319a55c3f04b32",
+      "crates/sml-core/tests/support/abp02_compact.rs": "785e00c6012ff53632dcdfa7cd758a470a9e00373cab222a060c47d2e1f34e10",
+      "crates/sml-core/tests/support/abp02_compact_qualification.rs": "b6e637effd7808a860eb2cef56d497fa3bdf6e05348d7234df1d8b952334ec1f",
+      "crates/sml-core/tests/support/abp02_compact_timing.rs": "8646423670a6e332917d7c1ee36ff584d991e54852f0545b23563224be43250f",
+      "crates/sml-core/tests/support/abp02_shift.rs": "b6657c8634a99f024256b429240ee6af7b70ba5ca6bd8372a67d7d287304da08",
+      "crates/sml-core/tests/support/abp02_shift_qualification.rs": "f81a92f234075c5d1ff376dbaf024e775eaedfa9575b7fd23d9317beb1a5e7e9",
+      "crates/sml-core/tests/support/abp02_shift_timing.rs": "b9a4986b11f51ca756c399ef986869ef681689a8f74e1d6829bcca9b0230f206",
+      "research/boolean-posit/posit8_signed_decode_oracle.rs": "feccb4ec63e03e9d7b834e382acd16547ff1db715cc6a35816a283dc4a04aa64",
+      "docs/research/ABP02_SHIFT_PROTOCOL.md": "957268e6d1cb7d0ac6c2c6011f626e84033c662cb286e9498a08c5949695d1b3",
+      "scripts/research/abp02-shift-capture.sh": "79ef9c3473cb1e1059142d3e6c0b88614e53874ae61769d644e7dfafdcf4a772"
+    },
+    "binary_sha256": "74ebc7a68b7a6c549ebb215df20cf3f4d8864bf2e84d757f33124198691bb65d",
+    "input_sha256": {
+      "binary-SHA256SUMS": "45a4963c01222f206295b0bc4b299311eb07e2dceaeb7dcc60a2beee378eae30",
+      "compile.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "metadata.txt": "a67380ba02824645f2dcabd0876f2dcc2771b9f405ebaa6d7d007e0e1a83b340",
+      "process-0.exit": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "process-0.txt": "4abbc1d8ce9cc6677adcfc1051593f829e56dd901ef9b19bb0a0820ca45cb1a6",
+      "process-1.exit": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "process-1.txt": "27f3d7bb4f02d7cd8dbabe3ce86a6faa78fac31026da9e406702e862ebf70e68",
+      "process-2.exit": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "process-2.txt": "16553ef8e53ca9c16206492b3ff609650ec67273b43412a1260c27b51a567e36",
+      "qualification.txt": "7cb13a5b88e3f8ef062d8d5c64407a5482d035611c1eaa196e2a8ea7ad267940",
+      "source-SHA256SUMS": "78c80bfc5dbe47f9400a5861e80a1d769cec2c65a75a088735217249bd64ec81",
+      "source-verification.txt": "7b3faf4e94b8fe61ffb09249da8c8737f2996fe25a26c8a6a9bdb6ce5d8bc400"
+    }
+  },
+  "analyzer_sha256": "3e2f771d96e11f2fde61d1dbda544e9221e91ccbb7984343c1c5728adf72ae35",
+  "comparisons": {
+    "shift_branch_over_compact_branch": {
+      "ratios_of_group_medians": {
+        "count": 162,
+        "min": {
+          "numerator": "31611",
+          "denominator": "22988",
+          "decimal": "1.3751087523925527"
+        },
+        "median": {
+          "numerator": "41810620629605",
+          "denominator": "22523943618072",
+          "decimal": "1.8562744312704818"
+        },
+        "max": {
+          "numerator": "268024",
+          "denominator": "88713",
+          "decimal": "3.0212482950638577"
+        },
+        "numerator_faster": 0,
+        "equal": 0,
+        "numerator_slower": 162
+      },
+      "paired_ratios": {
+        "count": 1944,
+        "min": {
+          "numerator": "70847",
+          "denominator": "181383",
+          "decimal": "0.39059338526763809"
+        },
+        "median": {
+          "numerator": "467190780721459",
+          "denominator": "253720416936506",
+          "decimal": "1.8413606061445751"
+        },
+        "max": {
+          "numerator": "13791247",
+          "denominator": "1209257",
+          "decimal": "11.404727861819282"
+        },
+        "numerator_faster": 23,
+        "equal": 0,
+        "numerator_slower": 1921
+      },
+      "marginal_subgroups": {
+        "k:1": {
+          "count": 54,
+          "min": {
+            "numerator": "31611",
+            "denominator": "22988",
+            "decimal": "1.3751087523925527"
+          },
+          "median": {
+            "numerator": "2413776192643",
+            "denominator": "1310678760098",
+            "decimal": "1.8416230323763856"
+          },
+          "max": {
+            "numerator": "268024",
+            "denominator": "88713",
+            "decimal": "3.0212482950638577"
+          },
+          "numerator_faster": 0,
+          "equal": 0,
+          "numerator_slower": 54
+        },
+        "k:12": {
+          "count": 54,
+          "min": {
+            "numerator": "51082",
+            "denominator": "33791",
+            "decimal": "1.5117042999615282"
+          },
+          "median": {
+            "numerator": "41810620629605",
+            "denominator": "22523943618072",
+            "decimal": "1.8562744312704818"
+          },
+          "max": {
+            "numerator": "165338",
+            "denominator": "70707",
+            "decimal": "2.338354052639767"
+          },
+          "numerator_faster": 0,
+          "equal": 0,
+          "numerator_slower": 54
+        },
+        "k:3": {
+          "count": 54,
+          "min": {
+            "numerator": "47573",
+            "denominator": "30457",
+            "decimal": "1.5619726171323505"
+          },
+          "median": {
+            "numerator": "4461967353407",
+            "denominator": "2378871433296",
+            "decimal": "1.8756656164578034"
+          },
+          "max": {
+            "numerator": "342697",
+            "denominator": "125850",
+            "decimal": "2.7230591974572906"
+          },
+          "numerator_faster": 0,
+          "equal": 0,
+          "numerator_slower": 54
+        },
+        "process:0": {
+          "count": 54,
+          "min": {
+            "numerator": "31611",
+            "denominator": "22988",
+            "decimal": "1.3751087523925527"
+          },
+          "median": {
+            "numerator": "385074736079069",
+            "denominator": "215167436584004",
+            "decimal": "1.7896515485452238"
+          },
+          "max": {
+            "numerator": "260663",
+            "denominator": "99830",
+            "decimal": "2.6110688169888809"
+          },
+          "numerator_faster": 0,
+          "equal": 0,
+          "numerator_slower": 54
+        },
+        "process:1": {
+          "count": 54,
+          "min": {
+            "numerator": "64747",
+            "denominator": "40356",
+            "decimal": "1.6043958766973931"
+          },
+          "median": {
+            "numerator": "5239026349347",
+            "denominator": "2785074604048",
+            "decimal": "1.8811080829692226"
+          },
+          "max": {
+            "numerator": "268024",
+            "denominator": "88713",
+            "decimal": "3.0212482950638577"
+          },
+          "numerator_faster": 0,
+          "equal": 0,
+          "numerator_slower": 54
+        },
+        "process:2": {
+          "count": 54,
+          "min": {
+            "numerator": "15670907",
+            "denominator": "9546979",
+            "decimal": "1.641451918978768"
+          },
+          "median": {
+            "numerator": "772432563745",
+            "denominator": "403576470858",
+            "decimal": "1.9139682799218081"
+          },
+          "max": {
+            "numerator": "272459",
+            "denominator": "101402",
+            "decimal": "2.6869193901500958"
+          },
+          "numerator_faster": 0,
+          "equal": 0,
+          "numerator_slower": 54
+        },
+        "scenario:lifecycle_r1": {
+          "count": 54,
+          "min": {
+            "numerator": "14314363",
+            "denominator": "8789474",
+            "decimal": "1.6285801630450241"
+          },
+          "median": {
+            "numerator": "7517838338",
+            "denominator": "3861492901",
+            "decimal": "1.9468735358941425"
+          },
+          "max": {
+            "numerator": "268024",
+            "denominator": "88713",
+            "decimal": "3.0212482950638577"
+          },
+          "numerator_faster": 0,
+          "equal": 0,
+          "numerator_slower": 54
+        },
+        "scenario:lifecycle_r16": {
+          "count": 54,
+          "min": {
+            "numerator": "2099347",
+            "denominator": "1287876",
+            "decimal": "1.6300847286540008"
+          },
+          "median": {
+            "numerator": "221647148123231",
+            "denominator": "123893540717884",
+            "decimal": "1.7890129448147758"
+          },
+          "max": {
+            "numerator": "230365",
+            "denominator": "114736",
+            "decimal": "2.0077830846464928"
+          },
+          "numerator_faster": 0,
+          "equal": 0,
+          "numerator_slower": 54
+        },
+        "scenario:prepared_r1": {
+          "count": 54,
+          "min": {
+            "numerator": "31611",
+            "denominator": "22988",
+            "decimal": "1.3751087523925527"
+          },
+          "median": {
+            "numerator": "50029684867",
+            "denominator": "26825971572",
+            "decimal": "1.8649719631858261"
+          },
+          "max": {
+            "numerator": "342697",
+            "denominator": "125850",
+            "decimal": "2.7230591974572906"
+          },
+          "numerator_faster": 0,
+          "equal": 0,
+          "numerator_slower": 54
+        },
+        "width:129": {
+          "count": 54,
+          "min": {
+            "numerator": "2099347",
+            "denominator": "1287876",
+            "decimal": "1.6300847286540008"
+          },
+          "median": {
+            "numerator": "86260979559",
+            "denominator": "43941385208",
+            "decimal": "1.9630919496660579"
+          },
+          "max": {
+            "numerator": "342697",
+            "denominator": "125850",
+            "decimal": "2.7230591974572906"
+          },
+          "numerator_faster": 0,
+          "equal": 0,
+          "numerator_slower": 54
+        },
+        "width:4096": {
+          "count": 54,
+          "min": {
+            "numerator": "14314363",
+            "denominator": "8789474",
+            "decimal": "1.6285801630450241"
+          },
+          "median": {
+            "numerator": "362863555573613",
+            "denominator": "208782240293206",
+            "decimal": "1.7380001051048257"
+          },
+          "max": {
+            "numerator": "121098928",
+            "denominator": "62805463",
+            "decimal": "1.9281591475569571"
+          },
+          "numerator_faster": 0,
+          "equal": 0,
+          "numerator_slower": 54
+        },
+        "width:64": {
+          "count": 54,
+          "min": {
+            "numerator": "31611",
+            "denominator": "22988",
+            "decimal": "1.3751087523925527"
+          },
+          "median": {
+            "numerator": "536539352197",
+            "denominator": "279938374716",
+            "decimal": "1.9166338046411964"
+          },
+          "max": {
+            "numerator": "268024",
+            "denominator": "88713",
+            "decimal": "3.0212482950638577"
+          },
+          "numerator_faster": 0,
+          "equal": 0,
+          "numerator_slower": 54
+        }
+      }
+    },
+    "shift_branch_over_dense": {
+      "ratios_of_group_medians": {
+        "count": 162,
+        "min": {
+          "numerator": "47349",
+          "denominator": "7346",
+          "decimal": "6.4455485978763951"
+        },
+        "median": {
+          "numerator": "110168986797",
+          "denominator": "5857031606",
+          "decimal": "18.809696482453983"
+        },
+        "max": {
+          "numerator": "31163213",
+          "denominator": "614140",
+          "decimal": "50.742848536164395"
+        },
+        "numerator_faster": 0,
+        "equal": 0,
+        "numerator_slower": 162
+      },
+      "paired_ratios": {
+        "count": 1944,
+        "min": {
+          "numerator": "47662",
+          "denominator": "54001",
+          "decimal": "0.8826132849391678"
+        },
+        "median": {
+          "numerator": "604146138023",
+          "denominator": "32075110050",
+          "decimal": "18.835356670054512"
+        },
+        "max": {
+          "numerator": "13791247",
+          "denominator": "89334",
+          "decimal": "154.37847851881702"
+        },
+        "numerator_faster": 2,
+        "equal": 0,
+        "numerator_slower": 1942
+      },
+      "marginal_subgroups": {
+        "k:1": {
+          "count": 54,
+          "min": {
+            "numerator": "47349",
+            "denominator": "7346",
+            "decimal": "6.4455485978763951"
+          },
+          "median": {
+            "numerator": "152875047531",
+            "denominator": "9416822648",
+            "decimal": "16.234249411447554"
+          },
+          "max": {
+            "numerator": "13115926",
+            "denominator": "388095",
+            "decimal": "33.795658279544959"
+          },
+          "numerator_faster": 0,
+          "equal": 0,
+          "numerator_slower": 54
+        },
+        "k:12": {
+          "count": 54,
+          "min": {
+            "numerator": "214572",
+            "denominator": "23135",
+            "decimal": "9.2747784741733312"
+          },
+          "median": {
+            "numerator": "203742382077",
+            "denominator": "9296481256",
+            "decimal": "21.916075175809507"
+          },
+          "max": {
+            "numerator": "14292637",
+            "denominator": "410967",
+            "decimal": "34.778064905454698"
+          },
+          "numerator_faster": 0,
+          "equal": 0,
+          "numerator_slower": 54
+        },
+        "k:3": {
+          "count": 54,
+          "min": {
+            "numerator": "73791",
+            "denominator": "9404",
+            "decimal": "7.8467673330497663"
+          },
+          "median": {
+            "numerator": "918320064",
+            "denominator": "49229545",
+            "decimal": "18.653840168541066"
+          },
+          "max": {
+            "numerator": "31163213",
+            "denominator": "614140",
+            "decimal": "50.742848536164395"
+          },
+          "numerator_faster": 0,
+          "equal": 0,
+          "numerator_slower": 54
+        },
+        "process:0": {
+          "count": 54,
+          "min": {
+            "numerator": "59777",
+            "denominator": "7717",
+            "decimal": "7.7461448749514057"
+          },
+          "median": {
+            "numerator": "190520975367",
+            "denominator": "10170010760",
+            "decimal": "18.733606076047064"
+          },
+          "max": {
+            "numerator": "15349203",
+            "denominator": "399142",
+            "decimal": "38.455494535779245"
+          },
+          "numerator_faster": 0,
+          "equal": 0,
+          "numerator_slower": 54
+        },
+        "process:1": {
+          "count": 54,
+          "min": {
+            "numerator": "47349",
+            "denominator": "7346",
+            "decimal": "6.4455485978763951"
+          },
+          "median": {
+            "numerator": "1205203943",
+            "denominator": "56315424",
+            "decimal": "21.400956565647096"
+          },
+          "max": {
+            "numerator": "31163213",
+            "denominator": "614140",
+            "decimal": "50.742848536164395"
+          },
+          "numerator_faster": 0,
+          "equal": 0,
+          "numerator_slower": 54
+        },
+        "process:2": {
+          "count": 54,
+          "min": {
+            "numerator": "206299",
+            "denominator": "28543",
+            "decimal": "7.2276565182356443"
+          },
+          "median": {
+            "numerator": "159326861944",
+            "denominator": "9035135769",
+            "decimal": "17.634141424931144"
+          },
+          "max": {
+            "numerator": "15108645",
+            "denominator": "417398",
+            "decimal": "36.197214648848345"
+          },
+          "numerator_faster": 0,
+          "equal": 0,
+          "numerator_slower": 54
+        },
+        "scenario:lifecycle_r1": {
+          "count": 54,
+          "min": {
+            "numerator": "47349",
+            "denominator": "7346",
+            "decimal": "6.4455485978763951"
+          },
+          "median": {
+            "numerator": "8094051799",
+            "denominator": "704383260",
+            "decimal": "11.490976942013074"
+          },
+          "max": {
+            "numerator": "7290883",
+            "denominator": "397909",
+            "decimal": "18.322990935113303"
+          },
+          "numerator_faster": 0,
+          "equal": 0,
+          "numerator_slower": 54
+        },
+        "scenario:lifecycle_r16": {
+          "count": 54,
+          "min": {
+            "numerator": "1638595",
+            "denominator": "111793",
+            "decimal": "14.657402520730278"
+          },
+          "median": {
+            "numerator": "736249204087",
+            "denominator": "28864634358",
+            "decimal": "25.506964507345103"
+          },
+          "max": {
+            "numerator": "3041837",
+            "denominator": "92857",
+            "decimal": "32.758295012761558"
+          },
+          "numerator_faster": 0,
+          "equal": 0,
+          "numerator_slower": 54
+        },
+        "scenario:prepared_r1": {
+          "count": 54,
+          "min": {
+            "numerator": "42988",
+            "denominator": "4193",
+            "decimal": "10.252325304078225"
+          },
+          "median": {
+            "numerator": "3693562001",
+            "denominator": "160750880",
+            "decimal": "22.976931765474628"
+          },
+          "max": {
+            "numerator": "31163213",
+            "denominator": "614140",
+            "decimal": "50.742848536164395"
+          },
+          "numerator_faster": 0,
+          "equal": 0,
+          "numerator_slower": 54
+        },
+        "width:129": {
+          "count": 54,
+          "min": {
+            "numerator": "47349",
+            "denominator": "7346",
+            "decimal": "6.4455485978763951"
+          },
+          "median": {
+            "numerator": "2094167593877",
+            "denominator": "112870359980",
+            "decimal": "18.553742490482662"
+          },
+          "max": {
+            "numerator": "382378",
+            "denominator": "12699",
+            "decimal": "30.110874872037169"
+          },
+          "numerator_faster": 0,
+          "equal": 0,
+          "numerator_slower": 54
+        },
+        "width:4096": {
+          "count": 54,
+          "min": {
+            "numerator": "5436496",
+            "denominator": "497149",
+            "decimal": "10.935345339123684"
+          },
+          "median": {
+            "numerator": "1677619199418519",
+            "denominator": "58692243957784",
+            "decimal": "28.583320150873639"
+          },
+          "max": {
+            "numerator": "31163213",
+            "denominator": "614140",
+            "decimal": "50.742848536164395"
+          },
+          "numerator_faster": 0,
+          "equal": 0,
+          "numerator_slower": 54
+        },
+        "width:64": {
+          "count": 54,
+          "min": {
+            "numerator": "206299",
+            "denominator": "28543",
+            "decimal": "7.2276565182356443"
+          },
+          "median": {
+            "numerator": "5293205657",
+            "denominator": "359414495",
+            "decimal": "14.72730157140713"
+          },
+          "max": {
+            "numerator": "3905393",
+            "denominator": "124667",
+            "decimal": "31.326598057224444"
+          },
+          "numerator_faster": 0,
+          "equal": 0,
+          "numerator_slower": 54
+        }
+      }
+    },
+    "compact_branch_over_dense": {
+      "ratios_of_group_medians": {
+        "count": 162,
+        "min": {
+          "numerator": "82985",
+          "denominator": "28543",
+          "decimal": "2.9073678309918369"
+        },
+        "median": {
+          "numerator": "19166452189",
+          "denominator": "1853083776",
+          "decimal": "10.34300361226626"
+        },
+        "max": {
+          "numerator": "842058",
+          "denominator": "30707",
+          "decimal": "27.422346696193049"
+        },
+        "numerator_faster": 0,
+        "equal": 0,
+        "numerator_slower": 162
+      },
+      "paired_ratios": {
+        "count": 1944,
+        "min": {
+          "numerator": "43515",
+          "denominator": "83236",
+          "decimal": "0.52279061944351002"
+        },
+        "median": {
+          "numerator": "11079438467",
+          "denominator": "1066342692",
+          "decimal": "10.390129317827219"
+        },
+        "max": {
+          "numerator": "14439527",
+          "denominator": "215333",
+          "decimal": "67.056730737973282"
+        },
+        "numerator_faster": 4,
+        "equal": 0,
+        "numerator_slower": 1940
+      },
+      "marginal_subgroups": {
+        "k:1": {
+          "count": 54,
+          "min": {
+            "numerator": "82985",
+            "denominator": "28543",
+            "decimal": "2.9073678309918369"
+          },
+          "median": {
+            "numerator": "3827713307",
+            "denominator": "436512265",
+            "decimal": "8.7688562588270003"
+          },
+          "max": {
+            "numerator": "2570519",
+            "denominator": "129365",
+            "decimal": "19.870281760909055"
+          },
+          "numerator_faster": 0,
+          "equal": 0,
+          "numerator_slower": 54
+        },
+        "k:12": {
+          "count": 54,
+          "min": {
+            "numerator": "94301",
+            "denominator": "23135",
+            "decimal": "4.0761184352712343"
+          },
+          "median": {
+            "numerator": "1704565839",
+            "denominator": "155677412",
+            "decimal": "10.949345939795043"
+          },
+          "max": {
+            "numerator": "8269552",
+            "denominator": "410967",
+            "decimal": "20.122180126384844"
+          },
+          "numerator_faster": 0,
+          "equal": 0,
+          "numerator_slower": 54
+        },
+        "k:3": {
+          "count": 54,
+          "min": {
+            "numerator": "47291",
+            "denominator": "14106",
+            "decimal": "3.3525450163051183"
+          },
+          "median": {
+            "numerator": "45936169187",
+            "denominator": "4551635004",
+            "decimal": "10.092234800600457"
+          },
+          "max": {
+            "numerator": "842058",
+            "denominator": "30707",
+            "decimal": "27.422346696193049"
+          },
+          "numerator_faster": 0,
+          "equal": 0,
+          "numerator_slower": 54
+        },
+        "process:0": {
+          "count": 54,
+          "min": {
+            "numerator": "19966",
+            "denominator": "5965",
+            "decimal": "3.347191953059514"
+          },
+          "median": {
+            "numerator": "54094571023",
+            "denominator": "5164832780",
+            "decimal": "10.473634544853551"
+          },
+          "max": {
+            "numerator": "8447143",
+            "denominator": "399142",
+            "decimal": "21.163252676992148"
+          },
+          "numerator_faster": 0,
+          "equal": 0,
+          "numerator_slower": 54
+        },
+        "process:1": {
+          "count": 54,
+          "min": {
+            "numerator": "29571",
+            "denominator": "9611",
+            "decimal": "3.0767870148787848"
+          },
+          "median": {
+            "numerator": "3792489112355",
+            "denominator": "353063064064",
+            "decimal": "10.741676199999025"
+          },
+          "max": {
+            "numerator": "842058",
+            "denominator": "30707",
+            "decimal": "27.422346696193049"
+          },
+          "numerator_faster": 0,
+          "equal": 0,
+          "numerator_slower": 54
+        },
+        "process:2": {
+          "count": 54,
+          "min": {
+            "numerator": "82985",
+            "denominator": "28543",
+            "decimal": "2.9073678309918369"
+          },
+          "median": {
+            "numerator": "74811564031",
+            "denominator": "7726867015",
+            "decimal": "9.6820048650727291"
+          },
+          "max": {
+            "numerator": "4247261",
+            "denominator": "208699",
+            "decimal": "20.351132492249604"
+          },
+          "numerator_faster": 0,
+          "equal": 0,
+          "numerator_slower": 54
+        },
+        "scenario:lifecycle_r1": {
+          "count": 54,
+          "min": {
+            "numerator": "82985",
+            "denominator": "28543",
+            "decimal": "2.9073678309918369"
+          },
+          "median": {
+            "numerator": "1935074315",
+            "denominator": "362851524",
+            "decimal": "5.332964551638482"
+          },
+          "max": {
+            "numerator": "4287466",
+            "denominator": "397909",
+            "decimal": "10.774991266847445"
+          },
+          "numerator_faster": 0,
+          "equal": 0,
+          "numerator_slower": 54
+        },
+        "scenario:lifecycle_r16": {
+          "count": 54,
+          "min": {
+            "numerator": "823872",
+            "denominator": "111793",
+            "decimal": "7.3696206381437124"
+          },
+          "median": {
+            "numerator": "46994024677",
+            "denominator": "3261143200",
+            "decimal": "14.410291666124934"
+          },
+          "max": {
+            "numerator": "1148957",
+            "denominator": "60491",
+            "decimal": "18.993850324841713"
+          },
+          "numerator_faster": 0,
+          "equal": 0,
+          "numerator_slower": 54
+        },
+        "scenario:prepared_r1": {
+          "count": 54,
+          "min": {
+            "numerator": "29875",
+            "denominator": "5969",
+            "decimal": "5.0050259674987432"
+          },
+          "median": {
+            "numerator": "241439212",
+            "denominator": "22125785",
+            "decimal": "10.912119592592987"
+          },
+          "max": {
+            "numerator": "842058",
+            "denominator": "30707",
+            "decimal": "27.422346696193049"
+          },
+          "numerator_faster": 0,
+          "equal": 0,
+          "numerator_slower": 54
+        },
+        "width:129": {
+          "count": 54,
+          "min": {
+            "numerator": "19966",
+            "denominator": "5965",
+            "decimal": "3.347191953059514"
+          },
+          "median": {
+            "numerator": "58936917",
+            "denominator": "6111500",
+            "decimal": "9.6436090976028801"
+          },
+          "max": {
+            "numerator": "1073667",
+            "denominator": "63005",
+            "decimal": "17.040980874533766"
+          },
+          "numerator_faster": 0,
+          "equal": 0,
+          "numerator_slower": 54
+        },
+        "width:4096": {
+          "count": 54,
+          "min": {
+            "numerator": "2881424",
+            "denominator": "497149",
+            "decimal": "5.7958962001331589"
+          },
+          "median": {
+            "numerator": "754888527863",
+            "denominator": "46558277808",
+            "decimal": "16.213841306073594"
+          },
+          "max": {
+            "numerator": "842058",
+            "denominator": "30707",
+            "decimal": "27.422346696193049"
+          },
+          "numerator_faster": 0,
+          "equal": 0,
+          "numerator_slower": 54
+        },
+        "width:64": {
+          "count": 54,
+          "min": {
+            "numerator": "82985",
+            "denominator": "28543",
+            "decimal": "2.9073678309918369"
+          },
+          "median": {
+            "numerator": "2487850407",
+            "denominator": "274462570",
+            "decimal": "9.0644433118876648"
+          },
+          "max": {
+            "numerator": "1148957",
+            "denominator": "60491",
+            "decimal": "18.993850324841713"
+          },
+          "numerator_faster": 0,
+          "equal": 0,
+          "numerator_slower": 54
+        }
+      }
+    }
+  },
+  "limits": [
+    "FNV traces are noncryptographic; the full returned rankings are checked inside the Rust harness, not stored in logs.",
+    "Signed-field oracle here implements the same standard as the separate Rust oracle; agreement is not a new standard certification.",
+    "Logical counts are instrumented source operations, not machine instructions, physical traffic, RSS or energy.",
+    "R16 is a whole session. Descriptive ratios of heterogeneous fixed synthetic cells are not pooled throughput or statistical/model superiority.",
+    "All warmup and measured observations retained, no filtering, calibration or process replacement.",
+    "Within-triple orders are balanced; cross-triple carryover and physical host exclusivity are not established."
+  ]
+}

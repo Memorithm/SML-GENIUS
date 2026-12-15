@@ -624,3 +624,7 @@ fn capture_schedule_and_record_schema_are_fixed_without_timing() {
          arm=compact_mask elapsed_ns=123 verified_calls=16 digest_fnv64=0000000000000abc"
     );
 }
+
+// P5 keeps the complete historical capture above unchanged.
+#[path = "abp02_shift_timing.rs"]
+mod shift_timing;

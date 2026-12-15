@@ -1,0 +1,161 @@
+{
+  "schema": "ABP02-P5-mutations-v1",
+  "all_compiled": true,
+  "all_detected": true,
+  "real_sources_unchanged": true,
+  "source_sha256": {
+    "crates/sml-core/tests/abp02_posit.rs": "8a365510a416cdcd8bcb97411c900cd218287bdca60e9fea22390229663d471d",
+    "crates/sml-core/tests/support/abp02_compact.rs": "785e00c6012ff53632dcdfa7cd758a470a9e00373cab222a060c47d2e1f34e10",
+    "crates/sml-core/tests/support/abp02_compact_qualification.rs": "b6e637effd7808a860eb2cef56d497fa3bdf6e05348d7234df1d8b952334ec1f",
+    "crates/sml-core/tests/support/abp02_compact_timing.rs": "8646423670a6e332917d7c1ee36ff584d991e54852f0545b23563224be43250f",
+    "crates/sml-core/tests/support/abp02_delta.rs": "11bfa7e1008fa49b88a855887d77deac7daf5d8d197b9c34bde5ff3fb0f6daf6",
+    "crates/sml-core/tests/support/abp02_delta_qualification.rs": "ffb7f3d5bb23e06dab1c54dcf04dca3df404694dd7d42b18376cd5bf96e8debd",
+    "crates/sml-core/tests/support/abp02_delta_timing.rs": "8f90f86618eac4585e65aa23d90dfb9e95f914b751f59c63ed319a55c3f04b32",
+    "crates/sml-core/tests/support/abp02_dense.rs": "a3446793c26e0c396e265249e4db21181626161ac80944ad12bc25f5f9d1800c",
+    "crates/sml-core/tests/support/abp02_dense_qualification.rs": "8cc1c076f197b16600503fa12f7e922982477d5f88089117ef18d37a5fbc5824",
+    "crates/sml-core/tests/support/abp02_dense_timing.rs": "268b6b030cd60d1b6efb813a68820d03a6d74bff3a68a9f36f14127580b09ec1",
+    "crates/sml-core/tests/support/abp02_qualification.rs": "dade8cb2cf3fcc0be8a54ea8a9e9ceafe991e195447af9e40a07388a47f04a9a",
+    "crates/sml-core/tests/support/abp02_shift.rs": "b6657c8634a99f024256b429240ee6af7b70ba5ca6bd8372a67d7d287304da08",
+    "crates/sml-core/tests/support/abp02_shift_qualification.rs": "f81a92f234075c5d1ff376dbaf024e775eaedfa9575b7fd23d9317beb1a5e7e9",
+    "crates/sml-core/tests/support/abp02_shift_timing.rs": "b9a4986b11f51ca756c399ef986869ef681689a8f74e1d6829bcca9b0230f206",
+    "research/boolean-posit/posit8_signed_decode_oracle.rs": "feccb4ec63e03e9d7b834e382acd16547ff1db715cc6a35816a283dc4a04aa64"
+  },
+  "mutations": [
+    {
+      "mutation": "negative_term_added",
+      "source_path": "crates/sml-core/tests/support/abp02_shift.rs",
+      "original_fragment": "            adjustment -= shifted;",
+      "replacement_fragment": "            adjustment += shifted;",
+      "original_source_sha256": "b6657c8634a99f024256b429240ee6af7b70ba5ca6bd8372a67d7d287304da08",
+      "mutated_source_sha256": "31846e7e1507c7e0dd1057c3b27b7d1762e0e67edbcd020fa12d1e6ebae19503",
+      "binary_sha256": "0db9e36161c4143b48d7c446e9d75fa6068ab9dfbcfee49f218fa70f381d9dfb",
+      "compile_exit": 0,
+      "test_exit": 101,
+      "compile_command": [
+        "/workspace/scratch/f8321c405b54/rust-1.89.0/bin/rustc",
+        "--edition",
+        "2021",
+        "-D",
+        "warnings",
+        "--test",
+        "-C",
+        "opt-level=3",
+        "-C",
+        "overflow-checks=yes",
+        "/workspace/scratch/f8321c405b54/abp02-p5-mutations/negative_term_added/crates/sml-core/tests/abp02_posit.rs",
+        "-o",
+        "/workspace/scratch/f8321c405b54/abp02-p5-mutations/negative_term_added/tests.bin"
+      ],
+      "test_command": [
+        "bash",
+        "-c",
+        "ulimit -v 262144; exec timeout --kill-after=5s 60s \"$1\" shift_qualification:: --test-threads=1 --nocapture",
+        "p5-mutation",
+        "/workspace/scratch/f8321c405b54/abp02-p5-mutations/negative_term_added/tests.bin"
+      ],
+      "diagnostic_sha256": "ff70cdbe55e7beb41cf7b534343bdbf99ec6f69592fa5a5f3e63c3f89137cd75"
+    },
+    {
+      "mutation": "fourth_term_omitted",
+      "source_path": "crates/sml-core/tests/support/abp02_shift.rs",
+      "original_fragment": "    let count = (code.0 >> 28) & 7;",
+      "replacement_fragment": "    let count = ((code.0 >> 28) & 7).min(3);",
+      "original_source_sha256": "b6657c8634a99f024256b429240ee6af7b70ba5ca6bd8372a67d7d287304da08",
+      "mutated_source_sha256": "d41e4caa7a8a9ab57c1cfb4dfe1cd36186244d981afbd3cbdc61180305238c66",
+      "binary_sha256": "17b1d0320f393801fc259388d6e8baf26640a8806cc9f358ffa31c604f23e9e8",
+      "compile_exit": 0,
+      "test_exit": 101,
+      "compile_command": [
+        "/workspace/scratch/f8321c405b54/rust-1.89.0/bin/rustc",
+        "--edition",
+        "2021",
+        "-D",
+        "warnings",
+        "--test",
+        "-C",
+        "opt-level=3",
+        "-C",
+        "overflow-checks=yes",
+        "/workspace/scratch/f8321c405b54/abp02-p5-mutations/fourth_term_omitted/crates/sml-core/tests/abp02_posit.rs",
+        "-o",
+        "/workspace/scratch/f8321c405b54/abp02-p5-mutations/fourth_term_omitted/tests.bin"
+      ],
+      "test_command": [
+        "bash",
+        "-c",
+        "ulimit -v 262144; exec timeout --kill-after=5s 60s \"$1\" shift_qualification:: --test-threads=1 --nocapture",
+        "p5-mutation",
+        "/workspace/scratch/f8321c405b54/abp02-p5-mutations/fourth_term_omitted/tests.bin"
+      ],
+      "diagnostic_sha256": "b2bfb48d59480617969ed7b98bd1f3154eddb45dfa102ab691aaf5bfb0282442"
+    },
+    {
+      "mutation": "finite_zero_edge_changed",
+      "source_path": "crates/sml-core/tests/support/abp02_shift.rs",
+      "original_fragment": "        Ok(Self { entries, radius })",
+      "replacement_fragment": "        entries[255 + 0x81] = ShiftCode::from_delta(1)?;\n        Ok(Self { entries, radius })",
+      "original_source_sha256": "b6657c8634a99f024256b429240ee6af7b70ba5ca6bd8372a67d7d287304da08",
+      "mutated_source_sha256": "267e824e7ae76dbd3ffc8c1e425649e84712241e7e4202dd1821377c009faa68",
+      "binary_sha256": "a3b8ee8b39e2155a82e9a5c512f5ea7f7eead7188b05c7605655ac41f5b7d39e",
+      "compile_exit": 0,
+      "test_exit": 101,
+      "compile_command": [
+        "/workspace/scratch/f8321c405b54/rust-1.89.0/bin/rustc",
+        "--edition",
+        "2021",
+        "-D",
+        "warnings",
+        "--test",
+        "-C",
+        "opt-level=3",
+        "-C",
+        "overflow-checks=yes",
+        "/workspace/scratch/f8321c405b54/abp02-p5-mutations/finite_zero_edge_changed/crates/sml-core/tests/abp02_posit.rs",
+        "-o",
+        "/workspace/scratch/f8321c405b54/abp02-p5-mutations/finite_zero_edge_changed/tests.bin"
+      ],
+      "test_command": [
+        "bash",
+        "-c",
+        "ulimit -v 262144; exec timeout --kill-after=5s 60s \"$1\" shift_qualification:: --test-threads=1 --nocapture",
+        "p5-mutation",
+        "/workspace/scratch/f8321c405b54/abp02-p5-mutations/finite_zero_edge_changed/tests.bin"
+      ],
+      "diagnostic_sha256": "12322813bfb4c08c09740b57b7370155e762e003159deea28b49d5a1f50bf5e8"
+    },
+    {
+      "mutation": "empty_nar_edge_zeroed",
+      "source_path": "crates/sml-core/tests/support/abp02_shift.rs",
+      "original_fragment": "        Ok(Self { entries, radius })",
+      "replacement_fragment": "        entries[255 + 0x80] = ShiftCode(0);\n        Ok(Self { entries, radius })",
+      "original_source_sha256": "b6657c8634a99f024256b429240ee6af7b70ba5ca6bd8372a67d7d287304da08",
+      "mutated_source_sha256": "e7572f4ce95a7cb8965fa49cf8ca0c8038581633546d3f3c7580e2feae713458",
+      "binary_sha256": "45fe3492337592d023eb5c35468728510a8918b740460adc3cbc716a9f15cc10",
+      "compile_exit": 0,
+      "test_exit": 101,
+      "compile_command": [
+        "/workspace/scratch/f8321c405b54/rust-1.89.0/bin/rustc",
+        "--edition",
+        "2021",
+        "-D",
+        "warnings",
+        "--test",
+        "-C",
+        "opt-level=3",
+        "-C",
+        "overflow-checks=yes",
+        "/workspace/scratch/f8321c405b54/abp02-p5-mutations/empty_nar_edge_zeroed/crates/sml-core/tests/abp02_posit.rs",
+        "-o",
+        "/workspace/scratch/f8321c405b54/abp02-p5-mutations/empty_nar_edge_zeroed/tests.bin"
+      ],
+      "test_command": [
+        "bash",
+        "-c",
+        "ulimit -v 262144; exec timeout --kill-after=5s 60s \"$1\" shift_qualification:: --test-threads=1 --nocapture",
+        "p5-mutation",
+        "/workspace/scratch/f8321c405b54/abp02-p5-mutations/empty_nar_edge_zeroed/tests.bin"
+      ],
+      "diagnostic_sha256": "7ae17edb4a790f5d341311c8f4f1c813f96e6207c20d3e7ea58309a5a0ac5613"
+    }
+  ]
+}

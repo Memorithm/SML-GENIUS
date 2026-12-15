@@ -313,9 +313,18 @@ binaire identique sur un autre système. Les scripts temporaires d'analyse ne
 sont pas des dépendances du moteur Rust. Toutes les valeurs nécessaires au
 recalcul des statistiques sont conservées dans les journaux et tableaux.
 
-Pour un nouveau diagnostic local, depuis ce checkout avec Rust 1.89.0 :
+Pour rejouer la surface historique P4, utiliser un checkout détaché du commit
+`a686e6ce146da49822cf64a6ceb87c131754f31e` avec Rust 1.89.0. Ce commit conserve
+la fermeture originale de quatorze fichiers. Les versions ultérieures des
+scripts incluent les nouveaux descendants compilés et ne remplacent pas cette
+identité historique. Depuis un clone du dépôt :
 
 ```bash
+ABP4_REPLAY_ROOT=$(mktemp -d /tmp/sml-abp02-p4-replay.XXXXXX)
+git worktree add --detach "$ABP4_REPLAY_ROOT/repo" \
+  a686e6ce146da49822cf64a6ceb87c131754f31e
+cd "$ABP4_REPLAY_ROOT/repo"
+sha256sum --check docs/research/evidence/abp02-p4/source-SHA256SUMS
 bash scripts/research/abp02-compact-capture.sh --local-diagnostic \
   "$(rustup which --toolchain 1.89.0 rustc)" \
   "/tmp/abp02-p4-$(date +%Y%m%d-%H%M%S)-$$"

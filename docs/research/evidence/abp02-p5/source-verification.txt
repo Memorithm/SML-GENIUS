@@ -1,0 +1,17 @@
+crates/sml-core/tests/abp02_posit.rs: OK
+crates/sml-core/tests/support/abp02_qualification.rs: OK
+crates/sml-core/tests/support/abp02_dense.rs: OK
+crates/sml-core/tests/support/abp02_dense_qualification.rs: OK
+crates/sml-core/tests/support/abp02_dense_timing.rs: OK
+crates/sml-core/tests/support/abp02_delta.rs: OK
+crates/sml-core/tests/support/abp02_delta_qualification.rs: OK
+crates/sml-core/tests/support/abp02_delta_timing.rs: OK
+crates/sml-core/tests/support/abp02_compact.rs: OK
+crates/sml-core/tests/support/abp02_compact_qualification.rs: OK
+crates/sml-core/tests/support/abp02_compact_timing.rs: OK
+crates/sml-core/tests/support/abp02_shift.rs: OK
+crates/sml-core/tests/support/abp02_shift_qualification.rs: OK
+crates/sml-core/tests/support/abp02_shift_timing.rs: OK
+research/boolean-posit/posit8_signed_decode_oracle.rs: OK
+docs/research/ABP02_SHIFT_PROTOCOL.md: OK
+scripts/research/abp02-shift-capture.sh: OK

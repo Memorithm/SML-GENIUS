@@ -1,0 +1,19 @@
+{
+  "schema": "ABP02-P5-independent-crosscheck-v1",
+  "independent_source_sha256": "42dc33c66f8cc5f29abcb1750dd7517561494ae7c7fc184c05f16f5b830b8930",
+  "independent_result_sha256": "7500801f94e870bf2d54692d106547c073ef694d1923040e2b196fd8b6c23173",
+  "crosscheck_source_sha256": "15a339954caf4b64fda340c589130abe2b878c1b5e3715186e35589340e73e7e",
+  "main_csv_sha256": {
+    "durations.csv": "dfd2711495e89ac5f4033a92ed955c8d137d10d964b292ba1929738c7dc8774b",
+    "logical-costs.csv": "8a26afb62a7a985200b4836c43ea8d0fd0efc3275aec4a4454c815dd68a09fc5",
+    "median-comparisons.csv": "642f5f1c73b3ce46c8efd9eb9c178bbe0f6a667df9b2e228c1915c59686f2b76",
+    "paired-ratios.csv": "fd404668406f955ed3a35833feb40df42c83e19ac9f6b64ec37104173ac83c65"
+  },
+  "duration_rows_exact": 486,
+  "median_comparisons_exact": 486,
+  "paired_ratios_exact": 5832,
+  "cost_rows_exact": 486,
+  "all_equal": true,
+  "latency_recapture": false,
+  "result": "Every indexed row and exact rational agrees; main cost CSVs preserve raw fields exactly."
+}
