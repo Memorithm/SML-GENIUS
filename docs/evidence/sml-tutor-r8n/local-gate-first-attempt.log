@@ -1,0 +1,49 @@
+pre-push: warning: uncommitted changes are present; the checks below
+pre-push: run on the working tree, not only on the pushed commits.
+pre-push: cargo fmt --all -- --check
+pre-push: cargo clippy --locked --workspace --all-targets -- -D warnings
+    Checking sml-core v0.1.0 (/workspace/scratch/8e44bbb4ea39/sml-genius/crates/sml-core)
+    Checking sml-store v0.1.0 (/workspace/scratch/8e44bbb4ea39/sml-genius/crates/sml-store)
+    Checking sml-decision v0.1.0 (/workspace/scratch/8e44bbb4ea39/sml-genius/crates/sml-decision)
+    Checking sml-bcd v0.1.0 (/workspace/scratch/8e44bbb4ea39/sml-genius/crates/sml-bcd)
+    Checking sml-rsi v0.1.0 (/workspace/scratch/8e44bbb4ea39/sml-genius/crates/sml-rsi)
+    Checking sml-tutor v0.1.0 (/workspace/scratch/8e44bbb4ea39/sml-genius/crates/sml-tutor)
+    Checking sml-runtime v0.1.0 (/workspace/scratch/8e44bbb4ea39/sml-genius/crates/sml-runtime)
+    Checking sml-publication v0.1.0 (/workspace/scratch/8e44bbb4ea39/sml-genius/crates/sml-publication)
+    Checking sml-qwl07 v0.1.0 (/workspace/scratch/8e44bbb4ea39/sml-genius/crates/sml-qwl07)
+    Checking sml-elastic-bench v0.1.0 (/workspace/scratch/8e44bbb4ea39/sml-genius/crates/sml-elastic-bench)
+    Checking sml-cli v0.1.0 (/workspace/scratch/8e44bbb4ea39/sml-genius/crates/sml-cli)
+    Finished `dev` profile [optimized + debuginfo] target(s) in 1m 11s
+pre-push: cargo test --locked --workspace
+   Compiling sml-core v0.1.0 (/workspace/scratch/8e44bbb4ea39/sml-genius/crates/sml-core)
+   Compiling sml-store v0.1.0 (/workspace/scratch/8e44bbb4ea39/sml-genius/crates/sml-store)
+   Compiling sml-decision v0.1.0 (/workspace/scratch/8e44bbb4ea39/sml-genius/crates/sml-decision)
+   Compiling sml-bcd v0.1.0 (/workspace/scratch/8e44bbb4ea39/sml-genius/crates/sml-bcd)
+   Compiling sml-rsi v0.1.0 (/workspace/scratch/8e44bbb4ea39/sml-genius/crates/sml-rsi)
+   Compiling sml-runtime v0.1.0 (/workspace/scratch/8e44bbb4ea39/sml-genius/crates/sml-runtime)
+   Compiling sml-publication v0.1.0 (/workspace/scratch/8e44bbb4ea39/sml-genius/crates/sml-publication)
+   Compiling sml-tutor v0.1.0 (/workspace/scratch/8e44bbb4ea39/sml-genius/crates/sml-tutor)
+   Compiling sml-qwl07 v0.1.0 (/workspace/scratch/8e44bbb4ea39/sml-genius/crates/sml-qwl07)
+   Compiling sml-elastic-bench v0.1.0 (/workspace/scratch/8e44bbb4ea39/sml-genius/crates/sml-elastic-bench)
+   Compiling sml-cli v0.1.0 (/workspace/scratch/8e44bbb4ea39/sml-genius/crates/sml-cli)
+error: linking with `cc` failed: exit status: 1
+  |
+  = note:  "cc" "-m64" "/tmp/rustclc2SAn/symbols.o" "<17 object files omitted>" "-Wl,--as-needed" "-Wl,-Bstatic" "<sysroot>/lib/rustlib/x86_64-unknown-linux-gnu/lib/{libtest-*,libgetopts-*,libunicode_width-*,librustc_std_workspace_std-*}.rlib" "/workspace/scratch/8e44bbb4ea39/sml-genius/target/debug/deps/{libsml_store-7b05b41489f8c020.rlib,libmmap_guard-7ec44f94ca3c4046.rlib,libfs4-3e92c512efca5262.rlib,librustix-d816882812c416e9.rlib,libbitflags-66f6ebd29b847c1f.rlib,liblinux_raw_sys-3c1a47175c9b4ec5.rlib,libmemmap2-e8a88f8341f15b7e.rlib,liblibc-68e97cf9910f9b98.rlib,libsml_core-64b5ce5378bbce72.rlib}.rlib" "<sysroot>/lib/rustlib/x86_64-unknown-linux-gnu/lib/{libstd-*,libpanic_unwind-*,libobject-*,libmemchr-*,libaddr2line-*,libgimli-*,librustc_demangle-*,libstd_detect-*,libhashbrown-*,librustc_std_workspace_alloc-*,libminiz_oxide-*,libadler2-*,libunwind-*,libcfg_if-*,liblibc-*,librustc_std_workspace_core-*,liballoc-*,libcore-*,libcompiler_builtins-*}.rlib" "-Wl,-Bdynamic" "-lgcc_s" "-lutil" "-lrt" "-lpthread" "-lm" "-ldl" "-lc" "-L" "/tmp/rustclc2SAn/raw-dylibs" "-Wl,--eh-frame-hdr" "-Wl,-z,noexecstack" "-L" "<sysroot>/lib/rustlib/x86_64-unknown-linux-gnu/lib" "-o" "/workspace/scratch/8e44bbb4ea39/sml-genius/target/debug/deps/context_retrieve_recall_k-c5c154f76dc9095d" "-Wl,--gc-sections" "-pie" "-Wl,-z,relro,-z,now" "-nodefaultlibs"
+  = note: some arguments are omitted. use `--verbose` to show all linker arguments
+  = note: /usr/bin/ld: final link failed: No space left on device
+          collect2: error: ld returned 1 exit status
+          
+
+error: could not compile `sml-store` (test "context_retrieve_recall_k") due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+error: linking with `cc` failed: exit status: 1
+  |
+  = note:  "cc" "-m64" "/tmp/rustcRvHy9M/symbols.o" "<17 object files omitted>" "-Wl,--as-needed" "-Wl,-Bstatic" "<sysroot>/lib/rustlib/x86_64-unknown-linux-gnu/lib/{libtest-*,libgetopts-*,libunicode_width-*,librustc_std_workspace_std-*}.rlib" "/workspace/scratch/8e44bbb4ea39/sml-genius/target/debug/deps/{libsml_core-64b5ce5378bbce72.rlib}.rlib" "<sysroot>/lib/rustlib/x86_64-unknown-linux-gnu/lib/{libstd-*,libpanic_unwind-*,libobject-*,libmemchr-*,libaddr2line-*,libgimli-*,librustc_demangle-*,libstd_detect-*,libhashbrown-*,librustc_std_workspace_alloc-*,libminiz_oxide-*,libadler2-*,libunwind-*,libcfg_if-*,liblibc-*,librustc_std_workspace_core-*,liballoc-*,libcore-*,libcompiler_builtins-*}.rlib" "-Wl,-Bdynamic" "-lgcc_s" "-lutil" "-lrt" "-lpthread" "-lm" "-ldl" "-lc" "-L" "/tmp/rustcRvHy9M/raw-dylibs" "-Wl,--eh-frame-hdr" "-Wl,-z,noexecstack" "-L" "<sysroot>/lib/rustlib/x86_64-unknown-linux-gnu/lib" "-o" "/workspace/scratch/8e44bbb4ea39/sml-genius/target/debug/deps/sml_bcd-3f6d46b9e7a027f5" "-Wl,--gc-sections" "-pie" "-Wl,-z,relro,-z,now" "-nodefaultlibs"
+  = note: some arguments are omitted. use `--verbose` to show all linker arguments
+  = note: /usr/bin/ld: final link failed: No space left on device
+          collect2: error: ld returned 1 exit status
+          
+
+error: could not compile `sml-bcd` (lib test) due to 1 previous error
+pre-push: FAILED: cargo test --locked --workspace
+pre-push: fix the failure before pushing (CI runs the same gate).

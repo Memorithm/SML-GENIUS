@@ -34,6 +34,7 @@ enum ObservationMode {
     Mixed,
     Balanced,
     BankAware,
+    DenseGuarded,
 }
 
 impl<'a> Notebook<'a> {
@@ -94,6 +95,25 @@ impl<'a> Notebook<'a> {
         )
     }
 
+    /// Keep dense challenges and adapt only the dispersed screening prefix.
+    /// The same Balanced learner reuses all screening answers within its
+    /// 192-label budget, with at most one independent target exam.
+    pub fn observe_dense_guarded(
+        &mut self,
+        key: u64,
+        expected_revision: usize,
+        reference: &[u8],
+    ) -> Result<Observation<'a>> {
+        self.run(
+            key,
+            expected_revision,
+            reference,
+            48,
+            ObservationMode::DenseGuarded,
+            |p| reference[usize::from(p)],
+        )
+    }
+
     #[cfg(test)]
     pub(crate) fn short_control(&mut self, key: u64, reference: &[u8]) -> Result<Observation<'a>> {
         self.run(key, 0, reference, 16, ObservationMode::Mixed, |p| {
@@ -132,6 +152,11 @@ impl<'a> Notebook<'a> {
                 screening_bank_values = report.bank_values;
                 report.decision
             }
+            ObservationMode::DenseGuarded => {
+                let report = index.screen_dense_guarded(limit, &mut collect);
+                screening_bank_values = report.bank_values;
+                report.decision
+            }
             ObservationMode::Mixed | ObservationMode::Balanced => index.screen(limit, collect),
         };
         let screening_labels = transcript.len();
@@ -152,10 +177,14 @@ impl<'a> Notebook<'a> {
                         &transcript,
                         ask,
                     ),
-                    ObservationMode::Balanced | ObservationMode::BankAware => self
-                        .pages
-                        .first
-                        .resume_balanced(&mut self.pages.second, reference, &transcript, ask),
+                    ObservationMode::Balanced
+                    | ObservationMode::BankAware
+                    | ObservationMode::DenseGuarded => self.pages.first.resume_balanced(
+                        &mut self.pages.second,
+                        reference,
+                        &transcript,
+                        ask,
+                    ),
                 }?;
                 self.record(key, &report);
                 (
@@ -291,3 +320,6 @@ mod stream_tests;
 
 #[cfg(test)]
 mod bank_aware_tests;
+
+#[cfg(test)]
+mod dense_guarded_tests;

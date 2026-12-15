@@ -1,0 +1,46 @@
+{
+  "base": "1d64b4a9a76bfc1032986047364db8e47935cf4c",
+  "frozen_at_utc": "2026-12-15T11:00:49.658337+00:00",
+  "status": "prospective R8n sources frozen before first test execution",
+  "files": {
+    "crates/sml-core/src/tutor_rust_r6/curriculum/affine/memory/paged/notebook/automatic.rs": "680e84b257fe1c095d4aceaabc33590f2ac1a7e93d3c32ce1d1008b565de729c",
+    "crates/sml-core/src/tutor_rust_r6/curriculum/affine/memory/paged/notebook/automatic/dense_guarded_tests.rs": "a4b7ae6c390be0ab5ff77e5ddd968629a157378e75177b5d71652541a6100909",
+    "crates/sml-core/src/tutor_rust_r6/curriculum/affine/memory/paged/notebook/automatic/stream_tests.rs": "7cde92441fdeebbe3573d6444200ca94da91905d3d092e75597654d5d7caa588",
+    "crates/sml-core/src/tutor_rust_r6/curriculum/affine/memory/paged/notebook/automatic/stream_tests/dense_guarded.rs": "b2f2d25b1fff216026aaa90c771ddb21ef0749adb361b74a8dc6e91bd87599a4",
+    "crates/sml-core/src/tutor_rust_r6/curriculum/affine/memory/paged/notebook/consolidation/continuous.rs": "5d89d88fc12ec9ea0dd5d84bd11616a61ef146437d2d17c694b83112010256bc",
+    "crates/sml-core/src/tutor_rust_r6/curriculum/affine/memory/paged/notebook/consolidation/shared.rs": "729cce335617e91ad14b8b878da0246c296535d92d936ee81f39ddc142e87122",
+    "crates/sml-core/src/tutor_rust_r6/curriculum/affine/memory/paged/notebook/recognition/novelty.rs": "d85f8d92627f11433a4ab57c0e1d27f03d265992dcbab4e4e8204345bf8a97a1",
+    "crates/sml-core/src/tutor_rust_r6/curriculum/affine/memory/paged/notebook/recognition/novelty/dense_guarded_tests.rs": "3c570a9f30a321250aa71a3eba5a93a5e8026ceb884656a4ae1a18c25a9d8d3e",
+    "docs/SML-TUTOR-R8N-PROTOCOL.md": "5cd1387e69e0517ded0b3789971dcceef43884546094c51b38e86c9b2cebe444"
+  },
+  "new_test_names": [
+    "dense_guarded_colliding_dense_prefix_scattered_and_hidden_controls",
+    "dense_guarded_continuous_saturation_preserves_all_129_versions",
+    "dense_guarded_hidden_exam_failures_preserve_snapshot_without_retry",
+    "dense_guarded_invalid_reference_and_stale_revision_never_query",
+    "dense_guarded_known_history_never_rolls_back_or_creates_an_alias",
+    "dense_guarded_nomination_and_challenges_share_budget_and_exclusions",
+    "dense_guarded_noncolliding_bank_preserves_historical_questions_and_outcomes",
+    "dense_guarded_preserves_dense_coordinates_and_question_ordinals_for_every_guard",
+    "dense_guarded_replaced_prefix_shares_the_learning_transcript",
+    "dense_guarded_scan_cannot_consume_a_protected_dense_coordinate",
+    "dense_guarded_screening_and_study_share_unique_teacher_requests",
+    "dense_guarded_unanimous_bank_exhausts_one_scan_then_replays_old_order",
+    "dense_guarded_verified_operations_dense_prefix_scattered_and_hidden_controls",
+    "r8n_continuous_distinct_stream_seed_149",
+    "r8n_continuous_distinct_stream_seed_150"
+  ],
+  "seeds": [
+    149,
+    150
+  ],
+  "policies": [
+    "Balanced",
+    "BankAware",
+    "DenseGuarded"
+  ],
+  "screening_labels": 48,
+  "acquisition_labels": 192,
+  "dense_guarded_bank_value_bound": 16432,
+  "focused_execution_timeout_seconds": 300
+}

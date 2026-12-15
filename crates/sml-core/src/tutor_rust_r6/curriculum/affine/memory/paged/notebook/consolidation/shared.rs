@@ -74,6 +74,19 @@ impl<'a> Notebook<'a> {
         self.share_observation(key, obs, maintenance)
     }
 
+    /// Dense-guarded recognition with Balanced acquisition and certified
+    /// sharing of the same examined skill, without another target exam.
+    pub fn observe_sharing_dense_guarded(
+        &mut self,
+        key: u64,
+        expected_revision: usize,
+        reference: &[u8],
+    ) -> Result<(Observation<'a>, Sharing)> {
+        let (obs, maintenance) =
+            self.observe_continuous_dense_guarded(key, expected_revision, reference)?;
+        self.share_observation(key, obs, maintenance)
+    }
+
     fn share_observation(
         &mut self,
         key: u64,

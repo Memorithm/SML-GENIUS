@@ -304,3 +304,5 @@ fn r8l_continuous_distinct_stream_seed_146() {
 }
 
 mod bank_aware;
+
+mod dense_guarded;

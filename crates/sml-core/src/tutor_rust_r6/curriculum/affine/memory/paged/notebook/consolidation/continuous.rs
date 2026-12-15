@@ -46,6 +46,18 @@ impl<'a> Notebook<'a> {
         self.maintain_observation(key, obs)
     }
 
+    /// Preserve the dense-guarded observation and its single examined skill
+    /// through the existing certified direct and batch maintenance paths.
+    pub fn observe_continuous_dense_guarded(
+        &mut self,
+        key: u64,
+        expected_revision: usize,
+        reference: &[u8],
+    ) -> Result<(Observation<'a>, Maintenance)> {
+        let obs = self.observe_dense_guarded(key, expected_revision, reference)?;
+        self.maintain_observation(key, obs)
+    }
+
     fn maintain_observation(
         &mut self,
         key: u64,
