@@ -44,7 +44,29 @@ impl<'a> Notebook<'a> {
         expected_revision: usize,
         reference: &[u8],
     ) -> Result<(Observation<'a>, Sharing)> {
-        let (mut obs, maintenance) = self.observe_continuous(key, expected_revision, reference)?;
+        let (obs, maintenance) = self.observe_continuous(key, expected_revision, reference)?;
+        self.share_observation(key, obs, maintenance)
+    }
+
+    /// Use balanced acquisition and the same certified maintenance and
+    /// synthesis as observe_sharing, without another target exam.
+    pub fn observe_sharing_balanced(
+        &mut self,
+        key: u64,
+        expected_revision: usize,
+        reference: &[u8],
+    ) -> Result<(Observation<'a>, Sharing)> {
+        let (obs, maintenance) =
+            self.observe_continuous_balanced(key, expected_revision, reference)?;
+        self.share_observation(key, obs, maintenance)
+    }
+
+    fn share_observation(
+        &mut self,
+        key: u64,
+        mut obs: Observation<'a>,
+        maintenance: Maintenance,
+    ) -> Result<(Observation<'a>, Sharing)> {
         let mut work = Sharing {
             maintenance,
             synthesis: Consolidation::default(),
