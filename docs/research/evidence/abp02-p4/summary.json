@@ -1,0 +1,364 @@
+{
+  "audit": "passed",
+  "protocol": "ABP02-P4-v1",
+  "capture_directory": "/workspace/scratch/f8321c405b54/abp02-p4-capture",
+  "observations": 6480,
+  "measured": 5184,
+  "warmup": 1296,
+  "verified_ranking_traces": 38880,
+  "exactly_reconstructed_full_rankings": 96,
+  "independent_oracle_scores": 1152,
+  "process_cell_scenario_groups": 162,
+  "pairs_per_comparison": 1296,
+  "metadata": {
+    "protocol": "ABP02-P4-v1",
+    "cells": "18",
+    "scenarios": "3",
+    "warmup_quartets": "2",
+    "measured_quartets": "8",
+    "delta_table_bytes": "8184",
+    "compact_table_bytes": "4096",
+    "dense_table_bytes": "2048",
+    "delta_cost_bytes": "200",
+    "compact_cost_bytes": "224",
+    "dense_cost_bytes": "96",
+    "output_slot_bytes": "256",
+    "output_container": "preallocated_outside_clock",
+    "counters": "retained",
+    "mask_additions_per_nonzero_product": "2",
+    "mask_shifts_per_nonzero_product": "1",
+    "mask_ands_per_nonzero_product": "2",
+    "mask_nots_per_nonzero_product": "1",
+    "digest": "fnv64_noncryptographic",
+    "arch": "x86_64",
+    "os": "linux"
+  },
+  "provenance": {
+    "source_root": "/workspace/scratch/f8321c405b54/sml-p3",
+    "sources_sha256": {
+      "crates/sml-core/tests/abp02_posit.rs": "8a365510a416cdcd8bcb97411c900cd218287bdca60e9fea22390229663d471d",
+      "crates/sml-core/tests/support/abp02_qualification.rs": "dade8cb2cf3fcc0be8a54ea8a9e9ceafe991e195447af9e40a07388a47f04a9a",
+      "crates/sml-core/tests/support/abp02_dense.rs": "a3446793c26e0c396e265249e4db21181626161ac80944ad12bc25f5f9d1800c",
+      "crates/sml-core/tests/support/abp02_dense_qualification.rs": "8cc1c076f197b16600503fa12f7e922982477d5f88089117ef18d37a5fbc5824",
+      "crates/sml-core/tests/support/abp02_dense_timing.rs": "268b6b030cd60d1b6efb813a68820d03a6d74bff3a68a9f36f14127580b09ec1",
+      "crates/sml-core/tests/support/abp02_delta.rs": "11bfa7e1008fa49b88a855887d77deac7daf5d8d197b9c34bde5ff3fb0f6daf6",
+      "crates/sml-core/tests/support/abp02_delta_qualification.rs": "ffb7f3d5bb23e06dab1c54dcf04dca3df404694dd7d42b18376cd5bf96e8debd",
+      "crates/sml-core/tests/support/abp02_delta_timing.rs": "8f90f86618eac4585e65aa23d90dfb9e95f914b751f59c63ed319a55c3f04b32",
+      "crates/sml-core/tests/support/abp02_compact.rs": "ea1995bf24e9d8a96d8df37b9603de116d0d1692ee8789304ce413f3a2770fa7",
+      "crates/sml-core/tests/support/abp02_compact_qualification.rs": "def232e0f90bbcb90775edfb2863915b6f5393c78abc134760571c56f345c44a",
+      "crates/sml-core/tests/support/abp02_compact_timing.rs": "55aab89e66fd8c94e189a889a5324e201de8a6b4d1635caaf482dfe927817d3d",
+      "research/boolean-posit/posit8_signed_decode_oracle.rs": "feccb4ec63e03e9d7b834e382acd16547ff1db715cc6a35816a283dc4a04aa64",
+      "docs/research/ABP02_COMPACT_PROTOCOL.md": "417868ce61effcc5dbd0994b7e73d435e8cf5e077cb2f3e9dafba997837ceb92",
+      "scripts/research/abp02-compact-capture.sh": "ba62ded4919ad7d51f91a6603b450333adb48a48302280eda8dbeb7410926365"
+    },
+    "binary_sha256": "2ab5759f4e7cf27ff075ce6e06c0434478555b1262117e5c50961bab2b160324",
+    "input_sha256": {
+      "metadata.txt": "cf03649bb9d57394e8798d3e36ef2335d0db5f3145bcc04b4565e447623c0ad7",
+      "source-SHA256SUMS": "36aa680758734d72831cc3766c1586d0a3ced30078affc9b8b22135c584c7899",
+      "source-verification.txt": "17babfe7a0d5cd9952a8ec10a20fc72aa542e338af24d997b8daf847ce45784e",
+      "binary-SHA256SUMS": "ac8da6d026a82a8913f13f70b324d76b54cc7da1a994a2f90dd791b13d394504",
+      "compile.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "qualification.txt": "c31ddcf7d62bacd32eae4ce9332150ce8e3040fbe2b6dc59d0f5cdc7984d336f",
+      "process-0.txt": "e9e6f8802a68c48836fca975000b506308e5fe1d44c89f5c1277d8a4ca1d1392",
+      "process-0.exit": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "process-1.txt": "2887869e7fc02322321a7bb2ba697d212e0ef3843d1fb49d6d6a0a556a88744e",
+      "process-1.exit": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "process-2.txt": "939cb28f76bc6fa641ec05002492ee8db750d1c2661abc1b038ee362737824aa",
+      "process-2.exit": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    "compiler": "Rust 1.89.0",
+    "recorded_environment": {
+      "affinity_cpu": "0",
+      "source_base_commit": "62f77fc02b622528da8ecc7ac86c0964219190d7",
+      "start_utc": "2026-12-14T23:56:32Z",
+      "finish_utc": "2026-12-14T23:57:20Z"
+    },
+    "qualification_counts": {
+      "passed": 36,
+      "failed": 0,
+      "ignored": 3,
+      "measured": 0,
+      "filtered": 0
+    }
+  },
+  "analyzer_sha256": "9c098bdde5cc791c5e69779825d36505255b16b954411c1ab8a4ea0eb6582f8a",
+  "comparisons": {
+    "compact_branch_over_delta": {
+      "ratios_of_group_medians": {
+        "count": 162,
+        "min": {
+          "numerator": "74153",
+          "denominator": "145582",
+          "decimal": "0.50935555219738704"
+        },
+        "median": {
+          "numerator": "62159785050419",
+          "denominator": "74889144796388",
+          "decimal": "0.83002396701714032"
+        },
+        "max": {
+          "numerator": "159911",
+          "denominator": "165940",
+          "decimal": "0.96366759069543206"
+        },
+        "numerator_faster": 162,
+        "equal": 0,
+        "numerator_slower": 0
+      },
+      "paired_ratios": {
+        "count": 1296,
+        "min": {
+          "numerator": "1814901",
+          "denominator": "15693059",
+          "decimal": "0.11564991885903188"
+        },
+        "median": {
+          "numerator": "1429887830035",
+          "denominator": "1748206880424",
+          "decimal": "0.81791683012264726"
+        },
+        "max": {
+          "numerator": "713232",
+          "denominator": "69605",
+          "decimal": "10.246850082609008"
+        },
+        "numerator_faster": 1194,
+        "equal": 0,
+        "numerator_slower": 102
+      }
+    },
+    "compact_mask_over_compact_branch": {
+      "ratios_of_group_medians": {
+        "count": 162,
+        "min": {
+          "numerator": "182093",
+          "denominator": "316683",
+          "decimal": "0.57500086837626274"
+        },
+        "median": {
+          "numerator": "715073494148893",
+          "denominator": "1004275599538152",
+          "decimal": "0.71202914267531969"
+        },
+        "max": {
+          "numerator": "128145",
+          "denominator": "72952",
+          "decimal": "1.756565961179954"
+        },
+        "numerator_faster": 93,
+        "equal": 0,
+        "numerator_slower": 69
+      },
+      "paired_ratios": {
+        "count": 1296,
+        "min": {
+          "numerator": "64809",
+          "denominator": "653482",
+          "decimal": "0.099174881634077144"
+        },
+        "median": {
+          "numerator": "2159982803",
+          "denominator": "2937163047",
+          "decimal": "0.73539765019384706"
+        },
+        "max": {
+          "numerator": "1908239",
+          "denominator": "70397",
+          "decimal": "27.10682273392332"
+        },
+        "numerator_faster": 774,
+        "equal": 0,
+        "numerator_slower": 522
+      }
+    },
+    "compact_mask_over_delta": {
+      "ratios_of_group_medians": {
+        "count": 162,
+        "min": {
+          "numerator": "2003023",
+          "denominator": "5811675",
+          "decimal": "0.34465502630480888"
+        },
+        "median": {
+          "numerator": "135122895209",
+          "denominator": "221413137261",
+          "decimal": "0.61027496778440127"
+        },
+        "max": {
+          "numerator": "158672",
+          "denominator": "128575",
+          "decimal": "1.2340812755201245"
+        },
+        "numerator_faster": 107,
+        "equal": 0,
+        "numerator_slower": 55
+      },
+      "paired_ratios": {
+        "count": 1296,
+        "min": {
+          "numerator": "1278458",
+          "denominator": "15693059",
+          "decimal": "0.081466462338540879"
+        },
+        "median": {
+          "numerator": "42901229498269",
+          "denominator": "67985087377878",
+          "decimal": "0.63103882267317402"
+        },
+        "max": {
+          "numerator": "1908239",
+          "denominator": "135576",
+          "decimal": "14.075050156369858"
+        },
+        "numerator_faster": 888,
+        "equal": 2,
+        "numerator_slower": 406
+      }
+    },
+    "compact_mask_over_dense": {
+      "ratios_of_group_medians": {
+        "count": 162,
+        "min": {
+          "numerator": "108835",
+          "denominator": "28554",
+          "decimal": "3.8115500455277718"
+        },
+        "median": {
+          "numerator": "379749317",
+          "denominator": "40417440",
+          "decimal": "9.3956796125632902"
+        },
+        "max": {
+          "numerator": "2594141",
+          "denominator": "193924",
+          "decimal": "13.377101338668757"
+        },
+        "numerator_faster": 0,
+        "equal": 0,
+        "numerator_slower": 162
+      },
+      "paired_ratios": {
+        "count": 1296,
+        "min": {
+          "numerator": "1232148",
+          "denominator": "16866215",
+          "decimal": "0.073054209257975192"
+        },
+        "median": {
+          "numerator": "4209823",
+          "denominator": "454968",
+          "decimal": "9.2530090028309679"
+        },
+        "max": {
+          "numerator": "1908239",
+          "denominator": "6570",
+          "decimal": "290.44733637747339"
+        },
+        "numerator_faster": 3,
+        "equal": 0,
+        "numerator_slower": 1293
+      }
+    },
+    "compact_branch_over_dense": {
+      "ratios_of_group_medians": {
+        "count": 162,
+        "min": {
+          "numerator": "69475",
+          "denominator": "28554",
+          "decimal": "2.4331091966099319"
+        },
+        "median": {
+          "numerator": "13182237948943",
+          "denominator": "1397329259848",
+          "decimal": "9.4338809955049179"
+        },
+        "max": {
+          "numerator": "7835333",
+          "denominator": "387848",
+          "decimal": "20.202071430044761"
+        },
+        "numerator_faster": 0,
+        "equal": 0,
+        "numerator_slower": 162
+      },
+      "paired_ratios": {
+        "count": 1296,
+        "min": {
+          "numerator": "1882233",
+          "denominator": "16866215",
+          "decimal": "0.11159783033715626"
+        },
+        "median": {
+          "numerator": "370741694456",
+          "denominator": "38949682833",
+          "decimal": "9.5184778794113889"
+        },
+        "max": {
+          "numerator": "653482",
+          "denominator": "6651",
+          "decimal": "98.253195008269429"
+        },
+        "numerator_faster": 7,
+        "equal": 0,
+        "numerator_slower": 1289
+      }
+    },
+    "delta_over_dense": {
+      "ratios_of_group_medians": {
+        "count": 162,
+        "min": {
+          "numerator": "51603",
+          "denominator": "14447",
+          "decimal": "3.5718834360074756"
+        },
+        "median": {
+          "numerator": "1091883113879",
+          "denominator": "93742472798",
+          "decimal": "11.647688409413234"
+        },
+        "max": {
+          "numerator": "1937225",
+          "denominator": "78596",
+          "decimal": "24.647882843910633"
+        },
+        "numerator_faster": 0,
+        "equal": 0,
+        "numerator_slower": 162
+      },
+      "paired_ratios": {
+        "count": 1296,
+        "min": {
+          "numerator": "2178722",
+          "denominator": "16866215",
+          "decimal": "0.12917670028515585"
+        },
+        "median": {
+          "numerator": "102238813",
+          "denominator": "8738340",
+          "decimal": "11.700026892979674"
+        },
+        "max": {
+          "numerator": "22138017",
+          "denominator": "294917",
+          "decimal": "75.065245475845742"
+        },
+        "numerator_faster": 4,
+        "equal": 0,
+        "numerator_slower": 1292
+      }
+    }
+  },
+  "limits": [
+    "FNV64 is noncryptographic; the logs omit full returned rankings. This audit checks reconstructed traces, not collision-free result equality.",
+    "The direct full-output comparisons belong to the Rust harness; this analyzer does not execute its decoder, generator or selectors.",
+    "Python and Rust signed-field oracles implement the same Posit definition; agreement is not a new independent standard certification.",
+    "The analysis plan, this Python implementation and its synthetic self-test were prepared before capture.",
+    "Metadata and hashes establish consistency of the provided artifacts, not host exclusivity, hardware authenticity or absence of scheduling interference.",
+    "Times retain instrumentation, query decoding and allocations. R16 is a session duration, not sixteen independent latency observations.",
+    "Four balanced orders, not all 24 permutations, are repeated twice per measured group; within-quartet adjacency is balanced but cross-quartet carryover is not controlled.",
+    "Compact branch versus original delta also changes cost layout, constructor checks and helper organization; these timings do not isolate a causal cache or instruction effect.",
+    "Summary medians of ratios are unweighted descriptions of heterogeneous fixed cells, not pooled throughput, statistical superiority or model quality.",
+    "Ratio of medians and median of paired ratios are distinct quantities and are preserved separately with exact rational values.",
+    "All eight measured quartets per group are retained; all warmups are validated and excluded from measured-time summaries."
+  ]
+}

@@ -249,3 +249,6 @@ pub(super) fn select_delta_traced(
 
 #[path = "abp02_delta_qualification.rs"]
 mod qualification;
+
+#[path = "abp02_compact.rs"]
+pub(super) mod compact;

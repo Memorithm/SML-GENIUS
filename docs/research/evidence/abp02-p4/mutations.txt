@@ -1,0 +1,47 @@
+ABP-02-P4 — prospective mutation qualification
+Started UTC: 2026-12-14T23:55:53.024170+00:00
+Finished UTC: 2026-12-14T23:56:17.235245+00:00
+Original engine SHA256: ea1995bf24e9d8a96d8df37b9603de116d0d1692ee8789304ce413f3a2770fa7
+Protocol SHA256: 417868ce61effcc5dbd0994b7e73d435e8cf5e077cb2f3e9dafba997837ceb92
+Repository sources unchanged: True
+All four compile and are detected: True
+
+truncated_sign_mask
+  Compile exit: 0
+  Test exit: 101
+  Detected: True
+  Mutated source SHA256: c9fdcd65d0facf94221092ecfec39700b1fb0a325b4c5b24404930d8d525f66e
+  Binary SHA256: bb057053b70fb6cb1f49faac2b795a5eb55adf34d33c4acbe51f4049dbf1cd2f
+  Compile log SHA256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+  Test log SHA256: ca588d2dc89eea9bae3e0e78bf76e0bfa3fde7e09c442281bfc7e2274ceed658
+  test result: FAILED. 2 passed; 7 failed; 0 ignored; 0 measured; 30 filtered out; finished in 0.38s
+
+reversed_mask_endpoints
+  Compile exit: 0
+  Test exit: 101
+  Detected: True
+  Mutated source SHA256: 6d4302a7e3103dae799ca90177e136c9e93e93dd29a9e48a11ff0bc3098e4ecd
+  Binary SHA256: d8b5f89e1391338511a6c828b11dd82808ae503ee366f0ba7a15aaf8ffca0d08
+  Compile log SHA256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+  Test log SHA256: a451f347dca9812c55a7f76f6720fe116efb45242a11e37f8217207b3d45e65e
+  test result: FAILED. 2 passed; 7 failed; 0 ignored; 0 measured; 30 filtered out; finished in 0.35s
+
+finite_zero_delta_one
+  Compile exit: 0
+  Test exit: 101
+  Detected: True
+  Mutated source SHA256: 5f35c31a720efe584c44c70f756bda5f98b88a45fff49fdb3730407d194077a6
+  Binary SHA256: 97bfe789e0f245fa1f9ce84e4c079fe7b822ccd4c2584bd237988ccc634db833
+  Compile log SHA256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+  Test log SHA256: 6ab6fa93da3f710a947a04603528071204a3005d9c5015fe215859629ec78469
+  test result: FAILED. 2 passed; 7 failed; 0 ignored; 0 measured; 30 filtered out; finished in 0.29s
+
+nar_empty_delta_zero
+  Compile exit: 0
+  Test exit: 101
+  Detected: True
+  Mutated source SHA256: fe1f507d9dfcb60fd844694b4334d8c57060a8410ba6d16fd127a2f19ff132e7
+  Binary SHA256: b27a4ca3bfc9d64b63c302c8cfc309096b9267870896076bed7ebd55b41ba4d1
+  Compile log SHA256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+  Test log SHA256: e91dab469a9117234bd311ab9c3daece1c5efca6e1e6ed712e0fae430c727290
+  test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 30 filtered out; finished in 2.27s
