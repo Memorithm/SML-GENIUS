@@ -440,15 +440,29 @@ fn triple_streams_seeded() {
         (1u32..=16, (36, 7), (48, 16)),
         (17..=80, (151, 29), (188, 60)),
     ] {
-        assert_eq!(stream_outcomes(seeds.clone(), false), baseline);
-        let (retained, merged) = stream_outcomes(seeds, true);
+        assert_eq!(stream_outcomes(seeds.clone(), StudyMode::Mixed), baseline);
+        let (retained, merged) = stream_outcomes(seeds, StudyMode::Discriminating);
         assert!(retained >= improved.0 && merged >= improved.1);
     }
 }
 
-fn stream_outcomes(seeds: std::ops::RangeInclusive<u32>, discriminate: bool) -> (usize, usize) {
+#[test]
+fn balanced_streams() {
+    // The final range was fixed before measuring this policy. It uses the
+    // same generator and bank, not an independent real-world distribution.
+    for (seeds, expected) in [
+        (1..=16, (48, 16)),
+        (17..=80, (192, 64)),
+        (81..=144, (192, 64)),
+    ] {
+        assert_eq!(stream_outcomes(seeds, StudyMode::Balanced), expected);
+    }
+}
+
+fn stream_outcomes(seeds: std::ops::RangeInclusive<u32>, mode: StudyMode) -> (usize, usize) {
     let mut labels = 0;
     let mut peak = 0;
+    let mut handoffs = 0;
     let bank = Bank {
         tables: (0u8..4)
             .map(|op| domain(|a, _| if a >> 6 == op.wrapping_sub(1) { op } else { 0 }))
@@ -475,20 +489,21 @@ fn stream_outcomes(seeds: std::ops::RangeInclusive<u32>, discriminate: bool) -> 
                     0
                 }
             });
-            let r = if discriminate {
-                m.study_discriminating(0, saved.len(), &t)
-            } else {
-                m.study(0, saved.len(), &t)
+            let r = match mode {
+                StudyMode::Mixed => m.study(0, saved.len(), &t),
+                StudyMode::Discriminating => m.study_discriminating(0, saved.len(), &t),
+                StudyMode::Balanced => m.study_balanced(0, saved.len(), &t),
             }
             .unwrap();
             let counts = &r.decision.result.counts;
             labels += counts.labels;
             peak = peak.max(counts.labels);
+            handoffs += usize::from(r.prefix_budget_exhausted);
             assert!(counts.labels <= 192);
             if matches!(r.decision.action, Action::Learned | Action::Reused) {
                 assert_eq!(counts.exam_comparisons, DOMAIN);
                 saved.push(t);
-            } else if discriminate {
+            } else if !matches!(mode, StudyMode::Mixed) {
                 println!(
                     "seed={seed} op={op} mask={mask} action={:?} labels={} prefix={} trace={:?}",
                     r.decision.action, counts.labels, r.prefix_labels, r.expansion
@@ -511,6 +526,6 @@ fn stream_outcomes(seeds: std::ops::RangeInclusive<u32>, discriminate: bool) -> 
         retained += saved.len();
     }
     println!("complete={complete} merged={merged} retained={retained}");
-    println!("discriminate={discriminate} labels={labels} peak={peak}");
+    println!("mode={mode:?} labels={labels} peak={peak} handoffs={handoffs}");
     (retained, merged)
 }

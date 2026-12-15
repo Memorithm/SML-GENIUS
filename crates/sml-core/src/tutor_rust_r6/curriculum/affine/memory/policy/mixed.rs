@@ -3,9 +3,12 @@ use super::*;
 
 pub struct LessonReport<'a> {
     pub decision: Decision<'a>,
-    /// Selection labels through recall and conjunction fitting.
+    /// Selection labels consumed before adaptive selection, including probes.
     pub prefix_labels: usize,
-    /// Present only if the first search space contradicted the evidence.
+    /// True if conjunction selection needed a new label beyond its prefix cap.
+    /// This does not establish that the conjunction family is inconsistent.
+    pub prefix_budget_exhausted: bool,
+    /// Present after contradiction or an opt-in prefix budget handoff.
     pub expansion: Option<adaptive::Trace>,
 }
 
@@ -14,6 +17,7 @@ struct Proposal {
     counts: Counts,
     recall_labels: usize,
     prefix_labels: usize,
+    prefix_budget_exhausted: bool,
     expansion: Option<adaptive::Trace>,
 }
 
@@ -75,6 +79,7 @@ enum Hints {
     Deletions,
     Boundary,
     Affine,
+    Balanced,
 }
 
 #[derive(Clone, Copy)]
@@ -86,6 +91,9 @@ const DEFAULT: Probing = Probing {
     limit: 8,
     hints: Hints::Boundary,
 };
+// Reserve the existing affine selection and challenge envelopes, without
+// increasing the total label budget or tuning a new threshold on test seeds.
+const BALANCED_PREFIX: usize = adaptive::TOTAL_LIMIT - LIMIT - adaptive::CHALLENGES;
 
 impl<'a> Memory<'a> {
     fn contradicted(
@@ -110,7 +118,10 @@ impl<'a> Memory<'a> {
         let end = adaptive::TOTAL_LIMIT.min(counts.labels + probing.limit);
         let hints = if probing.hints != Hints::None {
             boundary_probes(
-                matches!(probing.hints, Hints::Boundary | Hints::Affine),
+                matches!(
+                    probing.hints,
+                    Hints::Boundary | Hints::Affine | Hints::Balanced
+                ),
                 self.bank,
                 c,
                 history,
@@ -149,7 +160,7 @@ impl<'a> Memory<'a> {
             }
             pool.retain(|other| other.leaf_outputs(p, &row).contains(&y));
         }
-        if probing.hints == Hints::Affine && !pool.is_empty() {
+        if matches!(probing.hints, Hints::Affine | Hints::Balanced) && !pool.is_empty() {
             // Reconstruct affine equations from the transcript. A leaf
             // collision imposes no equation. Probe only real disagreements.
             for &(p, y) in history.iter() {
@@ -205,6 +216,21 @@ impl<'a> Memory<'a> {
         )
     }
 
+    pub(in super::super) fn study_balanced(
+        &mut self,
+        overflow: &mut Self,
+        reference: &[u8],
+    ) -> Result<LessonReport<'a>> {
+        self.run_mixed(
+            Some(overflow),
+            reference,
+            Probing {
+                hints: Hints::Balanced,
+                ..DEFAULT
+            },
+        )
+    }
+
     fn propose_mixed(
         &self,
         seed: &[(u16, u8)],
@@ -219,7 +245,8 @@ impl<'a> Memory<'a> {
             coordinates_inspected: seed.len(),
             ..Counts::default()
         };
-        let (mut choice, recall_labels) = self.propose(
+        let balanced = probing.hints == Hints::Balanced;
+        let (mut choice, recall_labels, prefix_budget_exhausted) = self.propose(
             overflow,
             seed,
             |p| {
@@ -229,6 +256,11 @@ impl<'a> Memory<'a> {
             },
             &mut counts,
             true,
+            if balanced {
+                BALANCED_PREFIX
+            } else {
+                adaptive::TOTAL_LIMIT
+            },
         );
         if let Selection::Nominated(ref c) = choice {
             if self.contradicted(c, &mut history, &mut counts, &mut label, probing) {
@@ -236,8 +268,14 @@ impl<'a> Memory<'a> {
             }
         }
         let prefix_labels = counts.labels;
-        let (choice, expansion, counts) = if matches!(choice, Selection::Outside) {
-            let (choice, trace, counts) = adaptive::resume(self.bank, label, history, counts);
+        let handoff = balanced && prefix_budget_exhausted;
+        let (choice, expansion, counts) = if matches!(choice, Selection::Outside) || handoff {
+            let (mut choice, trace, counts) = adaptive::resume(self.bank, label, history, counts);
+            // Exhausting the conjunction budget is not a refutation. Failure
+            // in the adaptive family leaves that earlier uncertainty open.
+            if handoff && matches!(choice, Selection::Outside) {
+                choice = Selection::Unresolved;
+            }
             (choice, Some(trace), counts)
         } else {
             (choice, None, counts)
@@ -247,6 +285,7 @@ impl<'a> Memory<'a> {
             counts,
             recall_labels,
             prefix_labels,
+            prefix_budget_exhausted,
             expansion,
         }
     }
@@ -304,6 +343,7 @@ impl<'a> Memory<'a> {
         Ok(LessonReport {
             decision,
             prefix_labels: p.prefix_labels,
+            prefix_budget_exhausted: p.prefix_budget_exhausted,
             expansion: p.expansion,
         })
     }
@@ -350,3 +390,6 @@ fn affine_probe_transcript() {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod replay_tests;

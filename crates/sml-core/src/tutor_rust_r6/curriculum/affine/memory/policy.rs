@@ -27,7 +27,8 @@ impl<'a> Memory<'a> {
         mut label: impl FnMut(u16) -> u8,
         counts: &mut Counts,
         targeted: bool,
-    ) -> (Selection, usize) {
+        conjunction_limit: usize,
+    ) -> (Selection, usize, bool) {
         debug_assert!(seed.len() <= LIMIT);
         let mut history = seed.to_vec();
         let mut pool = self.pool(overflow);
@@ -49,15 +50,19 @@ impl<'a> Memory<'a> {
         );
         counts.initial_systems = initial;
         let candidate = match prior {
-            Selection::Unresolved => return (Selection::Unresolved, history.len()),
+            Selection::Unresolved => return (Selection::Unresolved, history.len(), false),
             Selection::Outside => None,
             Selection::Nominated(c) => Some(c),
         };
-        (
-            self.bank
-                .challenge(candidate, &history, label, counts, targeted),
-            history.len(),
-        )
+        let (choice, exhausted) = self.bank.challenge(
+            candidate,
+            &history,
+            label,
+            counts,
+            targeted,
+            conjunction_limit,
+        );
+        (choice, history.len(), exhausted)
     }
 
     /// Recall any stored predicate, or learn a new guarded conjunction.
@@ -71,12 +76,13 @@ impl<'a> Memory<'a> {
             return Err("R7x needs a complete byte-pair reference".into());
         }
         let mut counts = Counts::default();
-        let (choice, recall_labels) = self.propose(
+        let (choice, recall_labels, _) = self.propose(
             None,
             &[],
             |p| reference[usize::from(p)],
             &mut counts,
             targeted,
+            192,
         );
         self.finish(None, reference, choice, counts, recall_labels)
     }
@@ -259,7 +265,7 @@ mod tests {
         for original in [&known, &novel] {
             let mut seen = std::collections::BTreeSet::new();
             let mut counts = Counts::default();
-            let (choice, _) = memory.propose(
+            let (choice, _, _) = memory.propose(
                 None,
                 &[],
                 |p| {
@@ -270,6 +276,7 @@ mod tests {
                 },
                 &mut counts,
                 true,
+                192,
             );
             assert!(matches!(choice, Selection::Nominated(_)));
             assert_eq!(counts.labels, seen.len());
