@@ -97,6 +97,14 @@ pub enum StoreError {
     },
     Corrupt(String),
     UnknownVersion(u64),
+    PinMismatch {
+        expected_version: u64,
+        observed_version: u64,
+    },
+    ObjectTooLarge {
+        object: Digest,
+        max_bytes: u32,
+    },
     InjectedFailure(FailPoint),
 }
 
@@ -121,6 +129,16 @@ impl core::fmt::Display for StoreError {
             ),
             StoreError::Corrupt(m) => write!(f, "corrupt store: {m}"),
             StoreError::UnknownVersion(v) => write!(f, "unknown version {v}"),
+            StoreError::PinMismatch {
+                expected_version,
+                observed_version,
+            } => write!(
+                f,
+                "publication pin mismatch (expected version {expected_version}, observed {observed_version})"
+            ),
+            StoreError::ObjectTooLarge { object, max_bytes } => {
+                write!(f, "object {} exceeds {max_bytes} bytes", object.short())
+            }
             StoreError::InjectedFailure(p) => write!(f, "injected failure at {p:?}"),
         }
     }
@@ -146,6 +164,71 @@ pub struct Snapshot {
     pub version: u64,
     pub manifest: Option<Digest>,
     pub entries: BTreeMap<Digest, EntryRecord>,
+}
+
+/// Read-only, manifest-pinned view for a model run or its replay.
+///
+/// Pass an already admitted private workspace, not a path from a model or
+/// teacher. Hashes bind content to the expected manifest; this reader does not
+/// authenticate the operator or sandbox arbitrary filesystems.
+pub struct PinnedKnowledge {
+    root: PathBuf,
+    snapshot: Snapshot,
+}
+
+impl PinnedKnowledge {
+    /// Opens one exact published version. Does not initialize the store, take
+    /// a writer lock, repair it, or fall back to another generation.
+    pub fn open(
+        root: impl Into<PathBuf>,
+        expected_version: u64,
+        expected_manifest: Option<Digest>,
+    ) -> Result<Self, StoreError> {
+        let root = root.into();
+        let store = KnowledgeStore {
+            root: root.clone(),
+            fail_point: None,
+        };
+        let snapshot = store.snapshot()?;
+        if snapshot.version != expected_version || snapshot.manifest != expected_manifest {
+            return Err(StoreError::PinMismatch {
+                expected_version,
+                observed_version: snapshot.version,
+            });
+        }
+        Ok(Self { root, snapshot })
+    }
+
+    pub fn snapshot(&self) -> &Snapshot {
+        &self.snapshot
+    }
+
+    /// Read and authenticate one object from the frozen view. A later HEAD
+    /// never changes this lookup. Oversize or damaged objects are errors, not
+    /// misses; callers must not silently retry through a mutable store.
+    pub fn get(&self, key: &Digest, max_bytes: u32) -> Result<Option<Vec<u8>>, StoreError> {
+        use std::io::Read;
+        let Some(record) = self.snapshot.entries.get(key) else {
+            return Ok(None);
+        };
+        let file = File::open(self.root.join("objects").join(record.object.to_hex()))?;
+        let mut bytes = Vec::new();
+        file.take(u64::from(max_bytes) + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > u64::from(max_bytes) {
+            return Err(StoreError::ObjectTooLarge {
+                object: record.object,
+                max_bytes,
+            });
+        }
+        if Digest::of(&bytes) != record.object {
+            return Err(StoreError::Corrupt(format!(
+                "object {} hash mismatch",
+                record.object.short()
+            )));
+        }
+        Ok(Some(bytes))
+    }
 }
 
 /// Work performed by one complete integrity audit of a pinned HEAD.
@@ -839,6 +922,221 @@ mod tests {
             Digest::of(&i.to_be_bytes()),
             payload.to_vec(),
         )
+    }
+
+    #[test]
+    fn pinned_reader_is_read_only_and_refuses_a_false_manifest_at_the_same_version() {
+        let dir = tmp("pin-empty");
+        assert!(PinnedKnowledge::open(&dir, 0, None).is_err());
+        assert!(!dir.exists());
+        let store = KnowledgeStore::open(&dir).unwrap();
+        store
+            .commit(&Transaction {
+                base_version: 0,
+                entries: vec![entry(1, b"one")],
+            })
+            .unwrap();
+        let pin = store.snapshot().unwrap();
+        assert!(matches!(
+            PinnedKnowledge::open(&dir, pin.version, Some(Digest::of(b"wrong"))),
+            Err(StoreError::PinMismatch {
+                expected_version: 1,
+                observed_version: 1
+            })
+        ));
+        assert_eq!(store.snapshot().unwrap(), pin);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pinned_reader_never_uses_an_entry_added_to_a_later_generation() {
+        let dir = tmp("pin-head");
+        let store = KnowledgeStore::open(&dir).unwrap();
+        store
+            .commit(&Transaction {
+                base_version: 0,
+                entries: vec![entry(1, b"one")],
+            })
+            .unwrap();
+        let pin = store.snapshot().unwrap();
+        let reader = PinnedKnowledge::open(&dir, pin.version, pin.manifest).unwrap();
+        store
+            .commit(&Transaction {
+                base_version: 1,
+                entries: vec![entry(2, b"two")],
+            })
+            .unwrap();
+        assert_eq!(reader.snapshot(), &pin);
+        assert_eq!(
+            reader.get(&Digest::of(&2u64.to_be_bytes()), 16).unwrap(),
+            None
+        );
+        assert_eq!(
+            reader
+                .get(&Digest::of(&1u64.to_be_bytes()), 3)
+                .unwrap()
+                .unwrap(),
+            b"one"
+        );
+        assert!(matches!(
+            PinnedKnowledge::open(&dir, pin.version, pin.manifest),
+            Err(StoreError::PinMismatch {
+                expected_version: 1,
+                observed_version: 2
+            })
+        ));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pinned_reader_reloads_native_skill_and_fails_closed_on_size_or_corruption() {
+        use crate::anf_lesson::{
+            decode_checkpoint, encode_checkpoint, evaluate, learn, monomials, LearnOutcome,
+        };
+        let dir = tmp("pin-native");
+        let store = KnowledgeStore::open(&dir).unwrap();
+        let label = |x: u32| ((x >> 1) ^ x) & 1 == 1;
+        let train = [(0, label(0)), (1, label(1)), (2, label(2)), (4, label(4))];
+        let LearnOutcome::Learned { coeffs } = learn(3, 1, &train) else {
+            panic!("native lesson did not produce a candidate");
+        };
+        let bytes = encode_checkpoint(3, 1, &coeffs);
+        let staged = entry(3, &bytes);
+        let record = *staged.record();
+        store
+            .commit(&Transaction {
+                base_version: 0,
+                entries: vec![staged],
+            })
+            .unwrap();
+        let snap = store.snapshot().unwrap();
+        drop(store);
+        let reader = PinnedKnowledge::open(&dir, snap.version, snap.manifest).unwrap();
+        assert!(matches!(
+            reader.get(&record.key, 2),
+            Err(StoreError::ObjectTooLarge { .. })
+        ));
+        let reloaded = reader.get(&record.key, 1024).unwrap().unwrap();
+        let (inputs, degree, learned) = decode_checkpoint(&reloaded).unwrap();
+        let basis = monomials(inputs, degree);
+        for x in [3, 5, 6, 7] {
+            assert_eq!(evaluate(&basis, &learned, x), label(x));
+        }
+        let mut bad = bytes;
+        bad[0] ^= 1;
+        fs::write(dir.join("objects").join(record.object.to_hex()), bad).unwrap();
+        assert!(matches!(
+            reader.get(&record.key, 1024),
+            Err(StoreError::Corrupt(_))
+        ));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn archived_pin_replays_native_lesson_in_a_fresh_process() {
+        use crate::anf_lesson::{
+            decode_checkpoint, encode_checkpoint, evaluate, learn, monomials, LearnOutcome,
+        };
+        use crate::archive;
+        const CHILD: &str = "SML_TUTOR_ARCHIVE_PIN_TEST_FIXTURE";
+        const CASE: &str = "store::tests::archived_pin_replays_native_lesson_in_a_fresh_process";
+        let label = |x: u32| ((x >> 1) ^ x) & 1 == 1;
+        if let Some(root) = std::env::var_os(CHILD) {
+            let root = PathBuf::from(root);
+            let hex = fs::read_to_string(root.join("expected-manifest")).unwrap();
+            let expected = Digest::from_hex(&hex).unwrap();
+            assert!(!root.join("live").exists());
+            let reader = PinnedKnowledge::open(root.join("restored"), 1, Some(expected)).unwrap();
+            assert_eq!(
+                reader.get(&Digest::of(&4u64.to_be_bytes()), 64).unwrap(),
+                None
+            );
+            let bytes = reader
+                .get(&Digest::of(&3u64.to_be_bytes()), 1024)
+                .unwrap()
+                .unwrap();
+            let (inputs, degree, learned) = decode_checkpoint(&bytes).unwrap();
+            let basis = monomials(inputs, degree);
+            for x in [3, 5, 6, 7] {
+                assert_eq!(evaluate(&basis, &learned, x), label(x));
+            }
+            println!("ARCHIVED_NATIVE_REPLAY_VERIFIED");
+            return;
+        }
+
+        let root = tmp("archived-pin-native");
+        let live = root.join("live");
+        let store = KnowledgeStore::open(&live).unwrap();
+        let train = [(0, label(0)), (1, label(1)), (2, label(2)), (4, label(4))];
+        let LearnOutcome::Learned { coeffs } = learn(3, 1, &train) else {
+            panic!("native lesson did not produce a candidate");
+        };
+        store
+            .commit(&Transaction {
+                base_version: 0,
+                entries: vec![entry(3, &encode_checkpoint(3, 1, &coeffs))],
+            })
+            .unwrap();
+        let pin = store.snapshot().unwrap();
+        let a = root.join("a.smlpack");
+        let a_digest = archive::pack(&live, &a).unwrap();
+        let file_count = archive::verify_against(&a, a_digest, &live).unwrap();
+
+        store
+            .commit(&Transaction {
+                base_version: 1,
+                entries: vec![entry(4, b"generation two")],
+            })
+            .unwrap();
+        assert!(matches!(
+            PinnedKnowledge::open(&live, pin.version, pin.manifest),
+            Err(StoreError::PinMismatch {
+                expected_version: 1,
+                observed_version: 2
+            })
+        ));
+        let b = root.join("b.smlpack");
+        let b_digest = archive::pack(&live, &b).unwrap();
+        assert_ne!(a_digest, b_digest);
+        drop(store);
+        fs::remove_dir_all(&live).unwrap();
+
+        let restored = root.join("restored");
+        let bytes = u32::try_from(fs::metadata(&a).unwrap().len()).unwrap();
+        assert!(matches!(
+            archive::unpack_pinned(&a, a_digest, bytes - 1, &restored),
+            Err(archive::ArchiveError::Refused(_))
+        ));
+        assert!(matches!(
+            archive::unpack_pinned(&b, a_digest, 1 << 20, &restored),
+            Err(archive::ArchiveError::Corrupt(_))
+        ));
+        let damaged = root.join("damaged.smlpack");
+        let mut contents = fs::read(&a).unwrap();
+        contents[0] ^= 1;
+        fs::write(&damaged, contents).unwrap();
+        assert!(matches!(
+            archive::unpack_pinned(&damaged, a_digest, bytes, &restored),
+            Err(archive::ArchiveError::Corrupt(_))
+        ));
+        assert!(!restored.exists());
+        assert_eq!(
+            archive::unpack_pinned(&a, a_digest, bytes, &restored).unwrap(),
+            file_count
+        );
+        fs::write(
+            root.join("expected-manifest"),
+            pin.manifest.unwrap().to_hex(),
+        )
+        .unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", CASE, "--nocapture"])
+            .env(CHILD, &root)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stdout).contains("ARCHIVED_NATIVE_REPLAY_VERIFIED"));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
