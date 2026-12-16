@@ -1033,6 +1033,113 @@ mod tests {
     }
 
     #[test]
+    fn archived_pin_replays_native_lesson_in_a_fresh_process() {
+        use crate::anf_lesson::{
+            decode_checkpoint, encode_checkpoint, evaluate, learn, monomials, LearnOutcome,
+        };
+        use crate::archive;
+        const CHILD: &str = "SML_TUTOR_ARCHIVE_PIN_TEST_FIXTURE";
+        const CASE: &str = "store::tests::archived_pin_replays_native_lesson_in_a_fresh_process";
+        let label = |x: u32| ((x >> 1) ^ x) & 1 == 1;
+        if let Some(root) = std::env::var_os(CHILD) {
+            let root = PathBuf::from(root);
+            let hex = fs::read_to_string(root.join("expected-manifest")).unwrap();
+            let expected = Digest::from_hex(&hex).unwrap();
+            assert!(!root.join("live").exists());
+            let reader = PinnedKnowledge::open(root.join("restored"), 1, Some(expected)).unwrap();
+            assert_eq!(
+                reader.get(&Digest::of(&4u64.to_be_bytes()), 64).unwrap(),
+                None
+            );
+            let bytes = reader
+                .get(&Digest::of(&3u64.to_be_bytes()), 1024)
+                .unwrap()
+                .unwrap();
+            let (inputs, degree, learned) = decode_checkpoint(&bytes).unwrap();
+            let basis = monomials(inputs, degree);
+            for x in [3, 5, 6, 7] {
+                assert_eq!(evaluate(&basis, &learned, x), label(x));
+            }
+            println!("ARCHIVED_NATIVE_REPLAY_VERIFIED");
+            return;
+        }
+
+        let root = tmp("archived-pin-native");
+        let live = root.join("live");
+        let store = KnowledgeStore::open(&live).unwrap();
+        let train = [(0, label(0)), (1, label(1)), (2, label(2)), (4, label(4))];
+        let LearnOutcome::Learned { coeffs } = learn(3, 1, &train) else {
+            panic!("native lesson did not produce a candidate");
+        };
+        store
+            .commit(&Transaction {
+                base_version: 0,
+                entries: vec![entry(3, &encode_checkpoint(3, 1, &coeffs))],
+            })
+            .unwrap();
+        let pin = store.snapshot().unwrap();
+        let a = root.join("a.smlpack");
+        let a_digest = archive::pack(&live, &a).unwrap();
+        let file_count = archive::verify_against(&a, a_digest, &live).unwrap();
+
+        store
+            .commit(&Transaction {
+                base_version: 1,
+                entries: vec![entry(4, b"generation two")],
+            })
+            .unwrap();
+        assert!(matches!(
+            PinnedKnowledge::open(&live, pin.version, pin.manifest),
+            Err(StoreError::PinMismatch {
+                expected_version: 1,
+                observed_version: 2
+            })
+        ));
+        let b = root.join("b.smlpack");
+        let b_digest = archive::pack(&live, &b).unwrap();
+        assert_ne!(a_digest, b_digest);
+        drop(store);
+        fs::remove_dir_all(&live).unwrap();
+
+        let restored = root.join("restored");
+        let bytes = u32::try_from(fs::metadata(&a).unwrap().len()).unwrap();
+        assert!(matches!(
+            archive::unpack_pinned(&a, a_digest, bytes - 1, &restored),
+            Err(archive::ArchiveError::Refused(_))
+        ));
+        assert!(matches!(
+            archive::unpack_pinned(&b, a_digest, 1 << 20, &restored),
+            Err(archive::ArchiveError::Corrupt(_))
+        ));
+        let damaged = root.join("damaged.smlpack");
+        let mut contents = fs::read(&a).unwrap();
+        contents[0] ^= 1;
+        fs::write(&damaged, contents).unwrap();
+        assert!(matches!(
+            archive::unpack_pinned(&damaged, a_digest, bytes, &restored),
+            Err(archive::ArchiveError::Corrupt(_))
+        ));
+        assert!(!restored.exists());
+        assert_eq!(
+            archive::unpack_pinned(&a, a_digest, bytes, &restored).unwrap(),
+            file_count
+        );
+        fs::write(
+            root.join("expected-manifest"),
+            pin.manifest.unwrap().to_hex(),
+        )
+        .unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", CASE, "--nocapture"])
+            .env(CHILD, &root)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stdout).contains("ARCHIVED_NATIVE_REPLAY_VERIFIED"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn commit_idempotence_and_contradiction() {
         let dir = tmp("basic");
         let s = KnowledgeStore::open(&dir).unwrap();

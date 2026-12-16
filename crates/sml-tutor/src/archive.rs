@@ -193,6 +193,10 @@ pub type Members = Vec<(String, Vec<u8>)>;
 pub fn read(archive: &Path) -> Result<(Digest, Members), ArchiveError> {
     let mut data = Vec::new();
     File::open(archive)?.read_to_end(&mut data)?;
+    parse(&data)
+}
+
+fn parse(data: &[u8]) -> Result<(Digest, Members), ArchiveError> {
     if data.len() < MAGIC.len() + 8 + 32 || &data[..8] != MAGIC {
         return Err(ArchiveError::Corrupt("bad magic or truncated".into()));
     }
@@ -282,6 +286,39 @@ pub fn verify_against(archive: &Path, digest: Digest, dir: &Path) -> Result<usiz
 /// leaves a partial tree under the final name.
 pub fn unpack(archive: &Path, dest: &Path) -> Result<usize, ArchiveError> {
     let (_, files) = read(archive)?;
+    publish_members(&files, dest)
+}
+
+/// Restores only an independently pinned archive under a caller-supplied byte
+/// limit. Size and digest are checked on the same captured bytes, before
+/// the destination is created. The budget caps serialized bytes, not RSS:
+/// decoding also owns copies of the members. Use only a trusted workspace.
+pub fn unpack_pinned(
+    archive: &Path,
+    expected: Digest,
+    max_archive_bytes: u32,
+    dest: &Path,
+) -> Result<usize, ArchiveError> {
+    let mut data = Vec::new();
+    File::open(archive)?
+        .take(u64::from(max_archive_bytes) + 1)
+        .read_to_end(&mut data)?;
+    if data.len() as u64 > u64::from(max_archive_bytes) {
+        return Err(ArchiveError::Refused("archive exceeds byte limit".into()));
+    }
+    let trailer_at = data
+        .len()
+        .checked_sub(expected.0.len())
+        .ok_or_else(|| ArchiveError::Corrupt("missing archive trailer".into()))?;
+    if data[trailer_at..] != expected.0 {
+        return Err(ArchiveError::Corrupt("archive pin mismatch".into()));
+    }
+    let (_, files) = parse(&data)?;
+    drop(data);
+    publish_members(&files, dest)
+}
+
+fn publish_members(files: &Members, dest: &Path) -> Result<usize, ArchiveError> {
     if fs::symlink_metadata(dest).is_ok() {
         return Err(ArchiveError::Refused("destination exists".into()));
     }
@@ -289,7 +326,7 @@ pub fn unpack(archive: &Path, dest: &Path) -> Result<usize, ArchiveError> {
     // Exclusive creation: `create_dir` fails on any existing path, including a
     // symlink, so a planted staging directory is never reused or removed.
     fs::create_dir(&staging)?;
-    let result = restore_into(&files, &staging).and_then(|()| {
+    let result = restore_into(files, &staging).and_then(|()| {
         if fs::symlink_metadata(dest).is_ok() {
             return Err(ArchiveError::Refused("destination exists".into()));
         }
