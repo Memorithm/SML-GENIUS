@@ -67,3 +67,7 @@ test = true
 name = "grok_icm_bench"
 required-features = ["icm"]
 test = true
+
+[[example]]
+name = "world_model_testtest_wm01"
+test = true
