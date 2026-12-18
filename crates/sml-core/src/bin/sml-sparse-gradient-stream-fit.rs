@@ -11,7 +11,7 @@ use sml_core::{
     },
 };
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     env,
     error::Error,
     fs::{self, File, OpenOptions},
@@ -484,6 +484,55 @@ struct TrainingMode<'a> {
     epochs: u32,
     parent: Option<&'a Path>,
     anchor: Option<&'a ContinuationAnchor<'a>>,
+    order: Option<TrainOrderInput<'a>>,
+}
+
+const TRAIN_ORDER_SCHEMA: &str = "SML_TUTOR_NATIVE_TRAIN_ORDER_V1";
+
+#[derive(Clone, Copy)]
+struct TrainOrderInput<'a> {
+    path: &'a Path,
+    pin: &'a str,
+}
+
+fn pinned_train_order(
+    input: TrainOrderInput<'_>,
+    roster: &Roster,
+    parent_pin: &str,
+) -> Result<Vec<usize>> {
+    let source = read_checkpoint_receipt(input.path, 8 * 1024 * 1024)?;
+    if hex(&sha256(source.as_bytes())) != input.pin {
+        return Err("training plan does not match independent digest".into());
+    }
+    let mut lines = source
+        .strip_suffix('\n')
+        .ok_or("training plan missing final newline")?
+        .split('\n');
+    if lines.next() != Some(TRAIN_ORDER_SCHEMA)
+        || lines.next() != Some(&roster.manifest_sha)
+        || lines.next() != Some(parent_pin)
+    {
+        return Err("training plan corpus or checkpoint scope mismatch".into());
+    }
+    let mut train: HashMap<_, _> = roster
+        .entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| entry.role == Role::Train)
+        .map(|(i, entry)| (hex(&entry.digest), i))
+        .collect();
+    let mut permutation = Vec::with_capacity(train.len());
+    for line in lines {
+        permutation.push(
+            train
+                .remove(line)
+                .ok_or("invalid or repeated TRAIN document")?,
+        );
+    }
+    if permutation.is_empty() || !train.is_empty() {
+        return Err("training plan must cover every TRAIN document exactly once".into());
+    }
+    Ok(permutation)
 }
 
 fn expected_events(bytes: u64, files: usize, epochs: u32) -> Result<u64> {
@@ -570,6 +619,22 @@ fn train_stream(
         return Err("output must not contaminate the source document tree".into());
     }
     let roster = load_roster(data_root, manifest, limits.min_train, limits.min_dev)?;
+    let train_indices = match mode.order {
+        Some(plan) => pinned_train_order(
+            plan,
+            &roster,
+            mode.anchor
+                .ok_or("plan requires pinned checkpoint")?
+                .parent_metrics_sha,
+        )?,
+        None => roster
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| entry.role == Role::Train)
+            .map(|(i, _)| i)
+            .collect(),
+    };
     let expected_train = expected_events(roster.train_bytes, roster.train_files, epochs)?;
     let expected_dev = expected_events(roster.dev_bytes, roster.dev_files, 1)?;
     let parent_canonical = match parent {
@@ -603,7 +668,8 @@ fn train_stream(
     let mut train_loss = 0f64;
     let mut train_events = 0u64;
     for _epoch in 0..epochs {
-        for entry in roster.entries.iter().filter(|d| d.role == Role::Train) {
+        for &index in &train_indices {
+            let entry = &roster.entries[index];
             let bytes = load_document(entry)?;
             let (loss, events) = atlas.train_document_grouped(&bytes, BATCH_BYTES)?;
             train_loss += loss;
@@ -710,10 +776,15 @@ fn train_stream(
         if items.len() != 2 {
             return Err("internal metric serialization unexpected".into());
         }
+        let schema = if mode.order.is_some() {
+            "SML50M_TUTOR_PLAN_EXPERIMENT_V1"
+        } else {
+            CONTINUE_SCHEMA
+        };
         metric = format!(
             "{}\tparent_metrics_sha256\tparent_q4_sha256\tadditional_epochs\tadditional_train_bytes\tcumulative_exposure_bytes\tadditional_parameter_updates\tnew_distinct_touched\n{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
             items[0],
-            items[1].replacen("SML50M_STREAM_V1", CONTINUE_SCHEMA, 1),
+            items[1].replacen("SML50M_STREAM_V1", schema, 1),
             proof.metrics_sha,
             proof.q4_sha,
             epochs,
@@ -722,7 +793,7 @@ fn train_stream(
             additional_parameter_updates,
             additional_unique_touches,
         );
-        CONTINUE_SCHEMA
+        schema
     } else {
         "SML50M_STREAM_V1"
     };
@@ -732,13 +803,38 @@ fn train_stream(
         .open(output.join("metrics.tsv"))?;
     report.write_all(metric.as_bytes())?;
     report.sync_all()?;
+    let metrics_sha = file_sha(&output.join("metrics.tsv"))?;
+    let (marker, seal) = if let Some(plan) = mode.order {
+        let mut order_receipt = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(output.join("train-order.tsv"))?;
+        writeln!(
+            order_receipt,
+            "SML_TUTOR_NATIVE_TRAIN_RECEIPT_V1\t{}\t{}\t{}\t{}",
+            plan.pin,
+            roster.manifest_sha,
+            mode.anchor
+                .ok_or("plan requires pinned checkpoint")?
+                .parent_metrics_sha,
+            metrics_sha,
+        )?;
+        order_receipt.sync_all()?;
+        let order_sha = file_sha(&output.join("train-order.tsv"))?;
+        // Never allow this pilot to masquerade as an ordinary admitted parent.
+        (
+            "COMPLETE_TUTOR_EXPERIMENT",
+            format!("{schema}\t{metrics_sha}\t{order_sha}\n"),
+        )
+    } else {
+        ("COMPLETE", format!("{schema}\t{metrics_sha}\n"))
+    };
     // MUST be written last; publication/SCIENCE remain deliberately false.
     let mut complete = OpenOptions::new()
         .write(true)
         .create_new(true)
-        .open(output.join("COMPLETE"))?;
-    complete
-        .write_all(format!("{schema}\t{}\n", file_sha(&output.join("metrics.tsv"))?).as_bytes())?;
+        .open(output.join(marker))?;
+    complete.write_all(seal.as_bytes())?;
     complete.sync_all()?;
     File::open(output)?.sync_all()?;
     print!("{metric}");
@@ -756,7 +852,7 @@ fn train_stream(
 }
 
 fn cli(args: &[String]) -> Result<()> {
-    let usage = "usage: sml-sparse-gradient-stream-fit (--stream-50m-msb|--stream-50m-bits) DATA_ROOT MANIFEST.tsv NEW_OUTPUT_DIR | --continue-50m-msb-8 PARENT_MODEL DATA_ROOT MANIFEST.tsv NEW_OUTPUT_DIR | --continue-50m-msb-8-pinned-v1 PARENT_MODEL INDEPENDENT_PARENT_METRICS_SHA BASE_RECEIPT DATA_ROOT MANIFEST.tsv NEW_OUTPUT_DIR | --verify-pinned-continuation-v1 PARENT_RECEIPT INDEPENDENT_PARENT_METRICS_SHA BASE_RECEIPT";
+    let usage = "usage: sml-sparse-gradient-stream-fit (--stream-50m-msb|--stream-50m-bits) DATA_ROOT MANIFEST.tsv NEW_OUTPUT_DIR | --continue-50m-msb-8 PARENT_MODEL DATA_ROOT MANIFEST.tsv NEW_OUTPUT_DIR | --continue-50m-msb-8-pinned-v1 PARENT_MODEL INDEPENDENT_PARENT_METRICS_SHA BASE_RECEIPT DATA_ROOT MANIFEST.tsv NEW_OUTPUT_DIR | --continue-50m-msb-8-tutor-plan-v1 PARENT_MODEL INDEPENDENT_PARENT_METRICS_SHA BASE_RECEIPT DATA_ROOT MANIFEST.tsv PLAN.tsv INDEPENDENT_PLAN_SHA NEW_OUTPUT_DIR | --verify-pinned-continuation-v1 PARENT_RECEIPT INDEPENDENT_PARENT_METRICS_SHA BASE_RECEIPT";
     if let [_, flag, receipt, pin, base] = args {
         if flag == "--verify-pinned-continuation-v1" {
             let raw = read_checkpoint_receipt(Path::new(receipt), 4096)?;
@@ -772,6 +868,7 @@ fn cli(args: &[String]) -> Result<()> {
         }
     }
     let anchor;
+    let mut order = None;
     let (factorization, parent, root, manifest, output, epochs, anchor_ref) = match args {
         [_, flag, root, manifest, output] => {
             let factorization = match flag.as_str() {
@@ -815,6 +912,27 @@ fn cli(args: &[String]) -> Result<()> {
                 Some(&anchor),
             )
         }
+        [_, flag, parent, pin, base, root, manifest, plan, plan_pin, output]
+            if flag == "--continue-50m-msb-8-tutor-plan-v1" =>
+        {
+            anchor = ContinuationAnchor {
+                parent_metrics_sha: pin,
+                base_metrics: Path::new(base),
+            };
+            order = Some(TrainOrderInput {
+                path: Path::new(plan),
+                pin: plan_pin,
+            });
+            (
+                ByteFactorization::MsbTree,
+                Some(Path::new(parent)),
+                root.as_str(),
+                manifest.as_str(),
+                output.as_str(),
+                CONTINUE_EPOCHS,
+                Some(&anchor),
+            )
+        }
         _ => return Err(usage.into()),
     };
     train_stream(
@@ -835,6 +953,7 @@ fn cli(args: &[String]) -> Result<()> {
             epochs,
             parent,
             anchor: anchor_ref,
+            order,
         },
     )
 }
@@ -919,6 +1038,7 @@ mod tests {
                     epochs: 1,
                     parent: None,
                     anchor: None,
+                    order: None,
                 },
             )
         }
@@ -985,6 +1105,7 @@ mod tests {
                 epochs: CONTINUE_EPOCHS,
                 parent: Some(&fx.output),
                 anchor: None,
+                order: None,
             },
         )
         .unwrap();
@@ -1015,6 +1136,7 @@ mod tests {
                 epochs: CONTINUE_EPOCHS,
                 parent: Some(&fx.output),
                 anchor: None,
+                order: None,
             },
         )
         .is_err());
@@ -1047,6 +1169,7 @@ mod tests {
                 epochs: CONTINUE_EPOCHS,
                 parent: Some(&fx.output),
                 anchor: None,
+                order: None,
             },
         )
         .is_err());
@@ -1178,6 +1301,7 @@ mod tests {
                 epochs: CONTINUE_EPOCHS,
                 parent: Some(&fx.output),
                 anchor: None,
+                order: None,
             },
         )
         .unwrap();
@@ -1297,6 +1421,7 @@ mod tests {
                     epochs: CONTINUE_EPOCHS,
                     parent: Some(from),
                     anchor,
+                    order: None,
                 },
             )
         };
@@ -1384,5 +1509,149 @@ mod tests {
             fs::read_to_string(first.join("metrics.tsv")).unwrap(),
             raw_parent
         );
+    }
+    #[test]
+    fn tutor_plan_changes_native_weights_without_changing_corpus() {
+        let fx = Fixture::new();
+        let docs = [
+            std::array::from_fn::<_, 257, _>(|i| b"aaaab"[i % 5]),
+            std::array::from_fn(|i| b"aaaac"[i % 5]),
+            [b'd'; 257],
+        ];
+        let mut rows = fx.make_doc("train1.bin", &docs[0]);
+        rows.push_str(&fx.make_doc("train2.bin", &docs[1]));
+        rows.push_str(&fx.make_doc("dev1.bin", &docs[2]));
+        fx.write_manifest(&rows);
+        fx.run().unwrap();
+        let config = SparseConfig {
+            pages: 8,
+            max_cached_pages: 2,
+            learning_rate: 0.15,
+        };
+        let base = fx.output.join("metrics.tsv");
+        let p0 = fx.home.join("p0");
+        let run = |parent: &Path,
+                   out: &Path,
+                   anchor: Option<&ContinuationAnchor<'_>>,
+                   order: Option<TrainOrderInput<'_>>| {
+            train_stream(
+                &fx.data,
+                &fx.manifest,
+                out,
+                config,
+                ByteFactorization::MsbTree,
+                Limits {
+                    min_train: 256,
+                    min_dev: 128,
+                },
+                TrainingMode {
+                    epochs: CONTINUE_EPOCHS,
+                    parent: Some(parent),
+                    anchor,
+                    order,
+                },
+            )
+        };
+        run(&fx.output, &p0, None, None).unwrap();
+        let parent_pin = file_sha(&p0.join("metrics.tsv")).unwrap();
+        let master = file_sha(&p0.join("master.f32")).unwrap();
+        let corpus = file_sha(&fx.manifest).unwrap();
+        let anchor = ContinuationAnchor {
+            parent_metrics_sha: &parent_pin,
+            base_metrics: &base,
+        };
+        let [a, b, c] = docs.map(|v| hex(&sha256(&v)));
+        let encode = |corpus: &str, parent: &str, orders: &str| {
+            format!("{TRAIN_ORDER_SCHEMA}\n{corpus}\n{parent}\n{orders}")
+        };
+        let plan = fx.home.join("plan.tsv");
+        let off = fx.home.join("off");
+        run(&p0, &off, Some(&anchor), None).unwrap();
+        for bad in [
+            encode(&parent_pin, &parent_pin, &format!("{b}\n{a}\n")),
+            encode(&corpus, &corpus, &format!("{b}\n{a}\n")),
+            encode(&corpus, &parent_pin, &format!("{b}\n{b}\n")),
+            encode(&corpus, &parent_pin, &format!("{b}\n{c}\n")),
+            encode(&corpus, &parent_pin, &format!("{b}\n")),
+        ] {
+            fs::write(&plan, &bad).unwrap();
+            let pin = hex(&sha256(bad.as_bytes()));
+            let denied = fx.home.join("denied");
+            assert!(run(
+                &p0,
+                &denied,
+                Some(&anchor),
+                Some(TrainOrderInput {
+                    path: &plan,
+                    pin: &pin
+                })
+            )
+            .is_err());
+            assert!(!denied.exists());
+        }
+        let good = encode(&corpus, &parent_pin, &format!("{b}\n{a}\n"));
+        fs::write(&plan, &good).unwrap();
+        let pin = hex(&sha256(good.as_bytes()));
+        let denied = fx.home.join("bad-pin");
+        assert!(run(
+            &p0,
+            &denied,
+            Some(&anchor),
+            Some(TrainOrderInput {
+                path: &plan,
+                pin: &parent_pin,
+            })
+        )
+        .is_err());
+        assert!(!denied.exists());
+        let mut masters = Vec::new();
+        for name in ["on1", "on2"] {
+            let path = fx.home.join(name);
+            run(
+                &p0,
+                &path,
+                Some(&anchor),
+                Some(TrainOrderInput {
+                    path: &plan,
+                    pin: &pin,
+                }),
+            )
+            .unwrap();
+            masters.push(file_sha(&path.join("master.f32")).unwrap());
+            assert_eq!(
+                SparseGradientAtlas::reopen(&path, config)
+                    .unwrap()
+                    .counters()
+                    .supervised_bits,
+                SparseGradientAtlas::reopen(&off, config)
+                    .unwrap()
+                    .counters()
+                    .supervised_bits
+            );
+            let metrics = file_sha(&path.join("metrics.tsv")).unwrap();
+            let order_sha = file_sha(&path.join("train-order.tsv")).unwrap();
+            assert!(!path.join("COMPLETE").exists());
+            assert_eq!(
+                fs::read_to_string(path.join("COMPLETE_TUTOR_EXPERIMENT")).unwrap(),
+                format!("SML50M_TUTOR_PLAN_EXPERIMENT_V1\t{metrics}\t{order_sha}\n")
+            );
+            let not_admitted = fx.home.join("not-admitted");
+            let pilot_anchor = ContinuationAnchor {
+                parent_metrics_sha: &metrics,
+                base_metrics: &base,
+            };
+            assert!(run(&path, &not_admitted, Some(&pilot_anchor), None).is_err());
+            assert!(!not_admitted.exists());
+            assert_eq!(
+                fs::read_to_string(path.join("train-order.tsv")).unwrap(),
+                format!(
+                    "SML_TUTOR_NATIVE_TRAIN_RECEIPT_V1\t{pin}\t{corpus}\t{parent_pin}\t{metrics}\n"
+                )
+            );
+        }
+        assert_eq!(masters[0], masters[1]);
+        assert_ne!(masters[0], file_sha(&off.join("master.f32")).unwrap());
+        assert_eq!(file_sha(&p0.join("master.f32")).unwrap(), master);
+        assert_eq!(file_sha(&fx.manifest).unwrap(), corpus);
     }
 }
