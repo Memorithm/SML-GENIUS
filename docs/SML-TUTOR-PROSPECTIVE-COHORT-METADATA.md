@@ -41,3 +41,9 @@ de sources, d’auteurs, de contenu exact ou normalisé et de quasi-doublons.
 Une validation n’ouvre ni TEST ni les poids et n’autorise pas un entraînement.
 Les droits, la qualité des regroupements et l’exhaustivité de l’historique
 restent à attester indépendamment.
+
+## Optional binding to the native TRAIN/DEV manifest
+
+Prepend `--bind-native NATIVE_TSV EXPECTED_SHA256` to the metadata-only invocation. Supply the native manifest seal independently, not a seal computed from an untrusted replacement at execution time. The preflight requires exact equality by content hash, TRAIN/DEV role, byte length, and approved rights label. The native TSV may put TRAIN files in any order before DEV; the companion metadata stays in canonical document-ID order. No source path is opened by this preflight. Use the same immutable and checked manifest for the subsequent trainer; this optional command does not enforce that deployment choice or approve the corpus, TEST, or a run.
+
+**Français.** Avec `--bind-native NATIVE_TSV EXPECTED_SHA256`, donner séparément l’empreinte approuvée du manifeste natif. Le contrôle compare chaque empreinte, rôle TRAIN/DEV, taille et libellé de droits ; il n’ouvre aucun fichier du corpus ni aucun poids. Le formateur devra recevoir le même manifeste immuable. Ce contrôle n’autorise ni le lancement ni l’ouverture du TEST.

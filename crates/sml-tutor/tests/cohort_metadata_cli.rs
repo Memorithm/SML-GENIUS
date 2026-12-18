@@ -29,7 +29,7 @@ fn cli_accepts_only_independently_pinned_and_group_disjoint_metadata() {
     for label in ["TRAIN", "DEV", "TEST", "SEEN"] {
         let sample = Digest::of(label.as_bytes()).to_hex();
         let data = format!(
-            "SML_COHORT_METADATA_V1\t{label}\t{policy}\ndocument\tsource_family\tauthor_group\tcontent_sha256\tnormalized_sha256\tnear_duplicate_group\trights_review\tbytes\n{label}\t{label}\t{label}\t{sample}\t{sample}\t{label}\tfixture-approval\t128\n"
+            "SML_COHORT_METADATA_V1\t{label}\t{policy}\ndocument\tsource_family\tauthor_group\tcontent_sha256\tnormalized_sha256\tnear_duplicate_group\trights_review\tbytes\n{label}\t{label}\t{label}\t{sample}\t{sample}\t{label}\tOWNED_REVIEWED\t128\n"
         );
         let file = dir.0.join(format!("{label}.tsv"));
         fs::write(&file, &data).unwrap();
@@ -46,6 +46,28 @@ fn cli_accepts_only_independently_pinned_and_group_disjoint_metadata() {
     assert!(ok.status.success());
     assert_eq!(ok.stdout, b"SML_COHORT_METADATA_CONSISTENT corpus_opened=false weights_opened=false training_started=false\n");
     assert!(ok.stderr.is_empty());
+    let native = dir.0.join("native.tsv");
+    let make = |train_hash: &str| {
+        let dev_hash = Digest::of(b"DEV").to_hex();
+        format!("role\tpath\tbytes\tsha256\trights_review\nTRAIN\tdoes-not-exist-train\t128\t{train_hash}\tOWNED_REVIEWED\nDEV\tdoes-not-exist-dev\t128\t{dev_hash}\tOWNED_REVIEWED\n")
+    };
+    let bind = |data: String| {
+        fs::write(&native, &data).unwrap();
+        let mut command = vec![
+            "--bind-native".to_owned(),
+            native.to_str().unwrap().to_owned(),
+            Digest::of(data.as_bytes()).to_hex(),
+        ];
+        command.extend_from_slice(&args);
+        run(&command)
+    };
+    let bound = bind(make(&Digest::of(b"TRAIN").to_hex()));
+    assert!(bound.status.success());
+    assert_eq!(bound.stdout, b"SML_COHORT_NATIVE_MANIFEST_MATCH corpus_opened=false weights_opened=false training_started=false\n");
+    assert!(bound.stderr.is_empty());
+    let fake = bind(make(&Digest::of(b"TEST").to_hex()));
+    assert!(!fake.status.success() && fake.stdout.is_empty());
+    assert_eq!(fake.stderr, b"SML_COHORT_METADATA_REFUSED\n");
     let file = dir.0.join("TEST.tsv");
     let clean = fs::read_to_string(&file).unwrap();
     let collision = clean.replace("\nTEST\tTEST\tTEST\t", "\nTEST\tSEEN\tTEST\t");
