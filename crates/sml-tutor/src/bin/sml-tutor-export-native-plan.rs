@@ -159,11 +159,40 @@ fn train_manifest_rows(path: &Path, expected: Digest) -> Result<Vec<Digest>> {
     Ok(train)
 }
 
+fn prospective_train_rows(path: &Path, expected: Digest, revision: &str) -> Result<Vec<Digest>> {
+    use sml_core::prospective_wikimedia::{parse, Role, MAX_MANIFEST};
+
+    if !fs::symlink_metadata(path)?.file_type().is_file() {
+        return Err("Wikimedia manifest must be a regular non-symlink file".into());
+    }
+    let mut raw = Vec::new();
+    File::open(path)?
+        .take(MAX_MANIFEST + 1)
+        .read_to_end(&mut raw)?;
+    Ok(
+        parse(std::str::from_utf8(&raw)?, &expected.to_hex(), revision)?
+            .into_iter()
+            .filter(|row| row.role == Role::Train)
+            .map(|row| Digest(row.digest))
+            .collect(),
+    )
+}
+
 fn cli(args: &[String]) -> Result<()> {
+    // Opt in explicitly. The historic manifest reader never accepts Wikimedia.
+    let (args, revision) = if let [base @ .., flag, revision] = args {
+        if flag == "--prospective-wikimedia-v1" {
+            (base, Some(revision.as_str()))
+        } else {
+            (args, None)
+        }
+    } else {
+        (args, None)
+    };
     let [_, store, version, manifest, key, certificate, corpus_file, corpus_pin, parent_pin, out] =
         args
     else {
-        return Err("usage: sml-tutor-export-native-plan STORE VERSION STORE_MANIFEST_SHA ENTRY_KEY CERTIFICATE_SHA CORPUS.tsv CORPUS_SHA PARENT_METRICS_SHA NEW_PLAN.tsv".into());
+        return Err("usage: sml-tutor-export-native-plan STORE VERSION STORE_MANIFEST_SHA ENTRY_KEY CERTIFICATE_SHA CORPUS.tsv CORPUS_SHA PARENT_METRICS_SHA NEW_PLAN.tsv [--prospective-wikimedia-v1 SOURCE_REV]".into());
     };
     let store = Path::new(store);
     let output = Path::new(out);
@@ -175,7 +204,10 @@ fn cli(args: &[String]) -> Result<()> {
         return Err("export must not write inside the knowledge store".into());
     }
     let corpus = read_digest(corpus_pin)?;
-    let train = train_manifest_rows(Path::new(corpus_file), corpus)?;
+    let train = match revision {
+        Some(revision) => prospective_train_rows(Path::new(corpus_file), corpus, revision)?,
+        None => train_manifest_rows(Path::new(corpus_file), corpus)?,
+    };
     let view = PinnedKnowledge::open(store, version.parse()?, Some(read_digest(manifest)?))?;
     let (_, bytes) = export_certified_plan(
         &view,
@@ -247,6 +279,45 @@ mod tests {
             8 * 252
         );
         fs::read(path.join("master.f32")).unwrap()
+    }
+
+    #[test]
+    fn prospective_exporter_reads_only_pinned_train_rows() {
+        use sml_core::prospective_wikimedia::{HEADER, LICENSE, VERSION};
+
+        let dir = env_dir();
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("wiki.tsv");
+        let revision = "a".repeat(40);
+        let mut text = format!("{VERSION}\n{revision}\n{HEADER}\n");
+        let all: Vec<_> = (1..=8)
+            .map(|n| {
+                let d = Digest::of(&[n]);
+                let role = if n <= 4 { "TRAIN" } else { "DEV" };
+                let lang = if n % 2 == 0 { "en" } else { "fr" };
+                text.push_str(&format!(
+                    "{role}\t{lang}\t{n}\t{n}\tQ{n}\t128\t{}\t{LICENSE}\n",
+                    d.to_hex()
+                ));
+                d
+            })
+            .collect();
+        fs::write(&path, &text).unwrap();
+        let pin = Digest::of(text.as_bytes());
+        assert_eq!(
+            prospective_train_rows(&path, pin, &revision).unwrap(),
+            all[..4]
+        );
+        assert!(train_manifest_rows(&path, pin).is_err());
+        assert!(prospective_train_rows(&path, pin, &"1".repeat(40)).is_err());
+        let bad = text.replacen("DEV", "TEST", 1);
+        fs::write(&path, &bad).unwrap();
+        assert!(prospective_train_rows(&path, Digest::of(bad.as_bytes()), &revision).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn env_dir() -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("sml-certified-wiki-{}", std::process::id()))
     }
 
     #[test]

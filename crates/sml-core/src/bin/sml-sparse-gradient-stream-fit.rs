@@ -20,6 +20,9 @@ use std::{
     time::Instant,
 };
 
+#[path = "sml-sparse-gradient-stream-fit/prospective.rs"]
+mod prospective;
+
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const HEADER: &str = "role\tpath\tbytes\tsha256\trights_review";
 const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
@@ -852,6 +855,12 @@ fn train_stream(
 }
 
 fn cli(args: &[String]) -> Result<()> {
+    if args
+        .get(1)
+        .is_some_and(|flag| flag == "--verify-prospective-wikimedia-v1")
+    {
+        return prospective::cli(args);
+    }
     let usage = "usage: sml-sparse-gradient-stream-fit (--stream-50m-msb|--stream-50m-bits) DATA_ROOT MANIFEST.tsv NEW_OUTPUT_DIR | --continue-50m-msb-8 PARENT_MODEL DATA_ROOT MANIFEST.tsv NEW_OUTPUT_DIR | --continue-50m-msb-8-pinned-v1 PARENT_MODEL INDEPENDENT_PARENT_METRICS_SHA BASE_RECEIPT DATA_ROOT MANIFEST.tsv NEW_OUTPUT_DIR | --continue-50m-msb-8-tutor-plan-v1 PARENT_MODEL INDEPENDENT_PARENT_METRICS_SHA BASE_RECEIPT DATA_ROOT MANIFEST.tsv PLAN.tsv INDEPENDENT_PLAN_SHA NEW_OUTPUT_DIR | --verify-pinned-continuation-v1 PARENT_RECEIPT INDEPENDENT_PARENT_METRICS_SHA BASE_RECEIPT";
     if let [_, flag, receipt, pin, base] = args {
         if flag == "--verify-pinned-continuation-v1" {
