@@ -177,7 +177,7 @@ fn cli(args: &[String]) -> Result<()> {
     let corpus = read_digest(corpus_pin)?;
     let train = train_manifest_rows(Path::new(corpus_file), corpus)?;
     let view = PinnedKnowledge::open(store, version.parse()?, Some(read_digest(manifest)?))?;
-    let (plan, bytes) = export_certified_plan(
+    let (_, bytes) = export_certified_plan(
         &view,
         read_digest(key)?,
         read_digest(certificate)?,
@@ -191,16 +191,15 @@ fn cli(args: &[String]) -> Result<()> {
         .open(output)?;
     f.write_all(&bytes)?;
     f.sync_all()?;
-    println!(
-        "SML_TUTOR_NATIVE_PLAN_EXPORTED version={} manifest={} certificate={} plan_sha256={} train_rows={} training_started=false",
-        plan.version, plan.manifest.to_hex(), plan.certificate.to_hex(), plan.object.to_hex(), plan.train_indices.len(),
-    );
+    // Keep store and corpus provenance in the sealed plan and independently
+    // retained pins, not in terminal or CI logs.
+    println!("SML_TUTOR_NATIVE_PLAN_EXPORTED training_started=false");
     Ok(())
 }
 
 fn main() {
-    if let Err(e) = cli(&std::env::args().collect::<Vec<_>>()) {
-        eprintln!("SML_TUTOR_NATIVE_PLAN_REFUSED {e}");
+    if cli(&std::env::args().collect::<Vec<_>>()).is_err() {
+        eprintln!("SML_TUTOR_NATIVE_PLAN_REFUSED");
         std::process::exit(1);
     }
 }
