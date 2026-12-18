@@ -157,6 +157,7 @@ pub mod pceq3;
 pub mod pceq4;
 pub mod pceq5;
 pub mod pi_boolean;
+pub mod prospective_wikimedia;
 pub mod pvp6_executor;
 pub mod pvp6_recurrent;
 pub mod pvp6_sbg;
