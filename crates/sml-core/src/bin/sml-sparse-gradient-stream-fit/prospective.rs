@@ -53,16 +53,21 @@ fn roster(root: &Path, manifest: &str, manifest_pin: &str, revision_pin: &str) -
     Ok(r)
 }
 
-pub(super) fn cli(args: &[String]) -> Result<()> {
-    let [_, _, root, manifest, manifest_pin, source_rev, parent_pin, plan, plan_pin] = args else {
-        return Err("usage: --verify-prospective-wikimedia-v1 ROOT MANIFEST MANIFEST_SHA SOURCE_REV PARENT_METRICS_SHA PLAN PLAN_SHA".into());
-    };
+fn prepare(
+    root: &str,
+    manifest: &str,
+    manifest_pin: &str,
+    source_rev: &str,
+    parent_pin: &str,
+    plan: &str,
+    plan_pin: &str,
+) -> Result<(Roster, Vec<usize>)> {
     if !canonical_hex(parent_pin, 64) || !canonical_hex(plan_pin, 64) {
         return Err("the planned parent and order must be independently pinned".into());
     }
-    let manifest = read_checkpoint_receipt(Path::new(manifest), MAX_MANIFEST)?;
-    let roster = roster(Path::new(root), &manifest, manifest_pin, source_rev)?;
-    let tutor = pinned_train_order(
+    let raw = read_checkpoint_receipt(Path::new(manifest), MAX_MANIFEST)?;
+    let roster = roster(Path::new(root), &raw, manifest_pin, source_rev)?;
+    let order = pinned_train_order(
         TrainOrderInput {
             path: Path::new(plan),
             pin: plan_pin,
@@ -70,15 +75,34 @@ pub(super) fn cli(args: &[String]) -> Result<()> {
         &roster,
         parent_pin,
     )?;
-    // The control order is the TRAIN prefix of the same manifest.
-    if tutor.iter().copied().eq(0..roster.train_files) {
+    if order.iter().copied().eq(0..roster.train_files) {
         return Err("the proposed Tutor arm does not alter TRAIN order".into());
     }
+    Ok((roster, order))
+}
+
+pub(super) fn cli(args: &[String]) -> Result<()> {
+    let [_, _, root, manifest, manifest_pin, source_rev, parent_pin, plan, plan_pin] = args else {
+        return Err("usage: --verify-prospective-wikimedia-v1 ROOT MANIFEST MANIFEST_SHA SOURCE_REV PARENT_METRICS_SHA PLAN PLAN_SHA".into());
+    };
+    let (roster, _) = prepare(
+        root,
+        manifest,
+        manifest_pin,
+        source_rev,
+        parent_pin,
+        plan,
+        plan_pin,
+    )?;
     let train = expected_events(roster.train_bytes, roster.train_files, 1)?;
     let dev = expected_events(roster.dev_bytes, roster.dev_files, 1)?;
     println!("SML_PROSPECTIVE_WIKIMEDIA_INPUT_OK train_docs={} dev_docs={} train_targets={train} dev_targets={dev} model_opened=false training=false test=UNOPENED", roster.train_files, roster.dev_files);
     Ok(())
 }
+
+#[path = "pair.rs"]
+mod pair;
+pub(super) use pair::run_cli;
 
 #[cfg(test)]
 mod tests {
