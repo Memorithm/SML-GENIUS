@@ -7,6 +7,7 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::Path;
 const MAX_RECEIPT_BYTES: usize = 8 * 1024 * 1024;
+const MAX_NATIVE_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Split {
@@ -229,7 +230,7 @@ fn parse_receipt<'a>(
     Ok(result)
 }
 
-fn read_metadata(path: &Path) -> Result<Vec<u8>, Reject> {
+fn read_metadata(path: &Path, max_bytes: usize) -> Result<Vec<u8>, Reject> {
     if !fs::symlink_metadata(path)
         .map_err(|_| Reject::Io)?
         .is_file()
@@ -241,10 +242,10 @@ fn read_metadata(path: &Path) -> Result<Vec<u8>, Reject> {
         return Err(Reject::Io);
     }
     let mut input = Vec::new();
-    f.take((MAX_RECEIPT_BYTES + 1) as u64)
+    f.take((max_bytes + 1) as u64)
         .read_to_end(&mut input)
         .map_err(|_| Reject::Io)?;
-    if input.len() > MAX_RECEIPT_BYTES {
+    if input.len() > max_bytes {
         return Err(Reject::Budget);
     }
     Ok(input)
@@ -268,8 +269,96 @@ fn verify(input: [&[u8]; 4], pins: [&str; 4], policy: &str) -> Result<Summary, R
     check(&all)
 }
 
-fn run(args: &[String]) -> Result<(), Reject> {
-    let [policy, t, tp, d, dp, s, sp, h, hp] = args else {
+fn cross_check_native_manifest(
+    metadata: [&[u8]; 4],
+    pins: [&str; 4],
+    policy: &str,
+    native: &[u8],
+    native_pin: &str,
+) -> Result<(), Reject> {
+    const NATIVE_COLUMNS: &str = "role\tpath\tbytes\tsha256\trights_review";
+    verify(metadata, pins, policy)?;
+    if native.is_empty() || native.len() > MAX_NATIVE_BYTES {
+        return Err(Reject::Budget);
+    }
+    if Digest::of(native).0 != canonical_pin(native_pin)? {
+        return Err(Reject::Pin);
+    }
+    let mut expected = BTreeMap::new();
+    for (i, split) in [Split::Train, Split::Dev].into_iter().enumerate() {
+        for row in parse_receipt(metadata[i], canonical_pin(pins[i])?, policy, split)? {
+            expected.insert(row.content_sha256, (split, row.bytes, row.rights_review));
+        }
+    }
+    let source = std::str::from_utf8(native).map_err(|_| Reject::Receipt)?;
+    let mut lines = source
+        .strip_suffix('\n')
+        .ok_or(Reject::Receipt)?
+        .split('\n');
+    if lines.next() != Some(NATIVE_COLUMNS) {
+        return Err(Reject::Receipt);
+    }
+    let mut dev_started = false;
+    let mut source_paths = BTreeSet::new();
+    for line in lines {
+        let f = line.split('\t').take(6).collect::<Vec<_>>();
+        let [role, path, size, content, rights] = f.as_slice() else {
+            return Err(Reject::Receipt);
+        };
+        let split = match *role {
+            "TRAIN" if !dev_started => Split::Train,
+            "DEV" => {
+                dev_started = true;
+                Split::Dev
+            }
+            _ => return Err(Reject::Receipt),
+        };
+        if !matches!(
+            *rights,
+            "OWNED_REVIEWED"
+                | "PUBLIC_DOMAIN_REVIEWED"
+                | "CC0_REVIEWED"
+                | "CC_BY_ATTRIBUTION_REVIEWED"
+                | "FR_OPEN_LICENSE_V2_ATTRIBUTION_REVIEWED"
+                | "APACHE_2_0_ATTRIBUTION_REVIEWED"
+                | "MIT_ATTRIBUTION_REVIEWED"
+        ) || path.is_empty()
+            || path.len() > 1024
+            || path.chars().any(char::is_control)
+            || path.contains(['\\', ':'])
+            || path
+                .split('/')
+                .any(|p| p.is_empty() || p == "." || p == "..")
+            || !source_paths.insert(*path)
+        {
+            return Err(Reject::Receipt);
+        }
+        let length: u64 = size.parse().map_err(|_| Reject::Receipt)?;
+        if length.to_string() != *size
+            || !(128..=2 * 1024 * 1024).contains(&length)
+            || expected.remove(content) != Some((split, length, *rights))
+        {
+            return Err(Reject::Metadata);
+        }
+    }
+    if !expected.is_empty() {
+        return Err(Reject::Metadata);
+    }
+    Ok(())
+}
+
+fn run(args: &[String]) -> Result<bool, Reject> {
+    let (meta, bind) = if let [flag, roster, pin, meta @ ..] = args {
+        if flag == "--bind-native" {
+            canonical_pin(pin)?;
+            (meta, Some((roster, pin)))
+        } else {
+            (args, None)
+        }
+    } else {
+        (args, None)
+    };
+    let [policy, t, tp, d, dp, s, sp, h, hp] = meta else {
         return Err(Reject::Receipt);
     };
     canonical_pin(policy)?;
@@ -279,20 +368,32 @@ fn run(args: &[String]) -> Result<(), Reject> {
             return Err(Reject::Pin);
         }
     }
-    let files = [t, d, s, h].map(|p| read_metadata(Path::new(p)));
-    let [a, b, c, d] = files;
-    verify([&a?, &b?, &c?, &d?], [tp, dp, sp, hp], policy)?;
-    Ok(())
+    let [a, b, c, d] = [t, d, s, h].map(|p| read_metadata(Path::new(p), MAX_RECEIPT_BYTES));
+    let input = [&a?[..], &b?[..], &c?[..], &d?[..]];
+    if let Some((path, pin)) = bind {
+        let roster = read_metadata(Path::new(path), MAX_NATIVE_BYTES)?;
+        cross_check_native_manifest(input, [tp, dp, sp, hp], policy, &roster, pin)?;
+    } else {
+        verify(input, [tp, dp, sp, hp], policy)?;
+    }
+    Ok(bind.is_some())
 }
 
 fn main() -> std::process::ExitCode {
-    let args: Vec<_> = std::env::args().skip(1).take(10).collect();
-    if run(&args).is_err() {
-        eprintln!("SML_COHORT_METADATA_REFUSED");
-        std::process::ExitCode::FAILURE
-    } else {
-        println!("SML_COHORT_METADATA_CONSISTENT corpus_opened=false weights_opened=false training_started=false");
-        std::process::ExitCode::SUCCESS
+    let args: Vec<_> = std::env::args().skip(1).take(13).collect();
+    match run(&args) {
+        Ok(true) => {
+            println!("SML_COHORT_NATIVE_MANIFEST_MATCH corpus_opened=false weights_opened=false training_started=false");
+            std::process::ExitCode::SUCCESS
+        }
+        Ok(false) => {
+            println!("SML_COHORT_METADATA_CONSISTENT corpus_opened=false weights_opened=false training_started=false");
+            std::process::ExitCode::SUCCESS
+        }
+        Err(_) => {
+            eprintln!("SML_COHORT_METADATA_REFUSED");
+            std::process::ExitCode::FAILURE
+        }
     }
 }
 
@@ -323,6 +424,46 @@ mod tests {
             })
             .collect()
     }
+    #[test]
+    fn native_manifest_must_match_exact_audited_membership_not_just_totals() {
+        let policy = RAW[0];
+        let split = [Split::Train, Split::Dev, Split::Test, Split::Seen];
+        let rights = "OWNED_REVIEWED";
+        let a: [String; 4] = std::array::from_fn(|i| {
+            format!(
+                "SML_COHORT_METADATA_V1\t{}\t{policy}\n{COLUMNS}\n{}\t{}\t{}\t{}\t{}\t{}\t{rights}\t257\n",
+                split[i].label(), IDS[i], IDS[i], IDS[i], RAW[i], RAW[i], IDS[i],
+            )
+        });
+        let receipt_pins = a.each_ref().map(|s| Digest::of(s.as_bytes()).to_hex());
+        let refs = a.each_ref().map(|s| s.as_bytes());
+        let pins = receipt_pins.each_ref().map(String::as_str);
+        let sample = |training, dev, size, label| {
+            format!("role\tpath\tbytes\tsha256\trights_review\nTRAIN\ttrain.txt\t{size}\t{training}\t{label}\nDEV\tdev.txt\t257\t{dev}\t{rights}\n")
+        };
+        let good = sample(RAW[0], RAW[1], 257, rights);
+        let exact_pin = Digest::of(good.as_bytes()).to_hex();
+        let verify = |native: &str, pin: &str| {
+            cross_check_native_manifest(refs, pins, policy, native.as_bytes(), pin)
+        };
+        assert_eq!(verify(&good, &exact_pin), Ok(()));
+        assert_eq!(verify(&good, RAW[0]), Err(Reject::Pin));
+        for candidate in [
+            sample(RAW[1], RAW[0], 257, rights), // same files/counts, swapped roles
+            sample(RAW[2], RAW[1], 257, rights), // independent TEST document
+            sample(RAW[3], RAW[1], 257, rights), // historical cohort substitution
+            sample(RAW[0], RAW[1], 256, rights), // wrong size
+            sample(RAW[0], RAW[1], 257, "CC0_REVIEWED"), // different rights attestation
+            good.replace("train.txt", "dev.txt"), // duplicate path
+            good.replace("train.txt", "../train.txt"), // traversal not even interpreted
+            good.replace("TRAIN", "TEST"),       // forbidden role
+            good.lines().take(2).collect::<Vec<_>>().join("\n") + "\n", // missing DEV
+        ] {
+            let pin = Digest::of(candidate.as_bytes()).to_hex();
+            assert!(verify(&candidate, &pin).is_err());
+        }
+    }
+
     fn pairwise_oracle(rows: &[Row<'_>]) -> bool {
         for (i, a) in rows.iter().enumerate() {
             for b in &rows[i + 1..] {
