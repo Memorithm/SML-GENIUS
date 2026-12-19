@@ -764,3 +764,7 @@ pub fn active_fraction_within_ppm(active: u64, total: u64, limit_ppm: u32) -> bo
     }
     active as u128 * 1_000_000 <= total as u128 * limit_ppm as u128
 }
+
+pub mod cuda_resident_pipe;
+pub mod cuda_resident_training;
+pub mod rust_train_resident_corpus;

@@ -97,6 +97,55 @@ struct Resident {
     used: u64,
 }
 
+/// A routed training decision. The returned tape stays in CPU grouped order.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RoutedTrainingDecision {
+    pub page: u64,
+    pub byte_position: usize,
+    pub a: u8,
+    pub b: u8,
+    pub head: u16,
+    pub label: bool,
+}
+
+/// Packed byte representation for the CUDA ABI. Integers are always little endian.
+pub fn pack_resident_gpu_tape(
+    tape: &[RoutedTrainingDecision],
+    atlas_pages: u64,
+) -> Result<(Vec<u8>, Vec<u8>)> {
+    if tape.len() > 65_536 || atlas_pages == 0 || atlas_pages > u64::from(u32::MAX) {
+        return Err("unsupported resident GPU tape geometry".into());
+    }
+    let mut events = Vec::with_capacity(tape.len() * 6);
+    let mut spans = Vec::new();
+    let mut begin = 0usize;
+    while begin < tape.len() {
+        let page = tape[begin].page;
+        if page >= atlas_pages || (begin != 0 && tape[begin - 1].page >= page) {
+            return Err("GPU page tapes out of order or out of range".into());
+        }
+        let mut end = begin;
+        while end < tape.len() && tape[end].page == page {
+            let item = tape[end];
+            if item.head > 255 || (end > begin && tape[end - 1].byte_position > item.byte_position)
+            {
+                return Err("GPU page tape decisions out of range or out of order".into());
+            }
+            let offset = feature_slot(item.a, item.b, usize::from(item.head), 0) as u16;
+            let sign_mask = u16::from(item.a) | (u16::from(item.b) << 8);
+            events.extend_from_slice(&offset.to_le_bytes());
+            events.extend_from_slice(&sign_mask.to_le_bytes());
+            events.extend_from_slice(&[u8::from(item.label), 0]);
+            end += 1;
+        }
+        spans.extend_from_slice(&(page as u32).to_le_bytes());
+        spans.extend_from_slice(&(begin as u32).to_le_bytes());
+        spans.extend_from_slice(&(end as u32).to_le_bytes());
+        begin = end;
+    }
+    Ok((events, spans))
+}
+
 /// Train-time disk atlas. Only selected pages participate in a forward/backward
 /// pass. No full model load, no unsafe mmap, no dense attention.
 pub struct SparseGradientAtlas {
@@ -226,6 +275,43 @@ impl SparseGradientAtlas {
             tick: 0,
             counters: SparseCounters::default(),
         })
+    }
+
+    /// Seal a successful resident-backend export in an entirely new directory.
+    /// The caller must pass the complete device readback and verified counters,
+    /// never a partially filled buffer. No existing checkpoint is overwritten.
+    pub fn create_from_resident_export(
+        root: &Path,
+        config: SparseConfig,
+        factorization: ByteFactorization,
+        master: &[u8],
+        touched: &[u8],
+        counters: SparseCounters,
+    ) -> Result<Self> {
+        config.validate()?;
+        if master.len() as u64 != config.train_master_bytes()
+            || touched.len() as u64 != config.pages * TOUCH_BYTES as u64
+            || counters.supervised_bits.checked_mul(FEATURES as u64)
+                != Some(counters.parameter_updates)
+            || counters.distinct_updated_parameters > counters.parameter_updates
+            || touched
+                .iter()
+                .map(|b| u64::from(b.count_ones()))
+                .sum::<u64>()
+                != counters.distinct_updated_parameters
+            || master.chunks_exact(4).any(|p| {
+                let w = f32::from_le_bytes(p.try_into().expect("fixed f32 slice"));
+                !(-4.0..=4.0).contains(&w)
+            })
+        {
+            return Err("invalid resident export dimensions, numerics or counters".into());
+        }
+        let mut atlas = Self::create_with_factorization(root, config, factorization)?;
+        atlas.master.write_all(master)?;
+        atlas.touches.write_all(touched)?;
+        atlas.counters = counters;
+        atlas.checkpoint(root)?;
+        Ok(atlas)
     }
 
     pub fn reopen(root: &Path, config: SparseConfig) -> Result<Self> {
@@ -502,6 +588,38 @@ impl SparseGradientAtlas {
         Ok((loss, predicted_bytes))
     }
 
+    /// Materialize one bounded tape for an out-of-line accelerator. This
+    /// does not load or mutate any weights.
+    pub fn routed_training_tape(
+        &self,
+        document: &[u8],
+        begin: usize,
+        end: usize,
+    ) -> Result<Vec<RoutedTrainingDecision>> {
+        if begin > end || end > document.len().saturating_sub(2) || end - begin > 8192 {
+            return Err("invalid routed training tape bounds".into());
+        }
+        let mut scheduled = Vec::with_capacity((end - begin) * 8);
+        for position in begin..end {
+            let a = document[position];
+            let b = document[position + 1];
+            for (head, label) in self.factorization.decisions(document[position + 2]) {
+                scheduled.push(RoutedTrainingDecision {
+                    page: route(a, b, head, self.config.pages),
+                    byte_position: position,
+                    a,
+                    b,
+                    head: head
+                        .try_into()
+                        .map_err(|_| "training head does not fit u16")?,
+                    label,
+                });
+            }
+        }
+        scheduled.sort_by_key(|event| event.page);
+        Ok(scheduled)
+    }
+
     /// Deterministic bounded block-shuffled SGD. Groups each consecutive
     /// block of token prediction positions by routed page to avoid one
     /// physical page fault per bit. Stable sorting preserves temporal
@@ -522,18 +640,8 @@ impl SparseGradientAtlas {
         let mut loss = 0f64;
         for begin in (0..predicted).step_by(batch_bytes) {
             let end = (begin + batch_bytes).min(predicted);
-            let mut scheduled = Vec::with_capacity((end - begin) * 8);
-            for position in begin..end {
-                let a = document[position];
-                let b = document[position + 1];
-                for (head, label) in self.factorization.decisions(document[position + 2]) {
-                    let page = route(a, b, head, self.config.pages);
-                    scheduled.push((page, position, head, label));
-                }
-            }
-            scheduled.sort_by_key(|entry| entry.0);
-            for (_, position, head, label) in scheduled {
-                loss += self.train_bit(document[position], document[position + 1], head, label)?;
+            for event in self.routed_training_tape(document, begin, end)? {
+                loss += self.train_bit(event.a, event.b, usize::from(event.head), event.label)?;
             }
         }
         if !loss.is_finite() {
@@ -1137,6 +1245,38 @@ mod tests {
         weights.sync_all().unwrap();
         assert!(SparseGradientAtlas::reopen(&dir, cfg(4, 1)).is_err());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn resident_gpu_tape_wire_keeps_unique_pages_and_orders() {
+        let e = RoutedTrainingDecision {
+            page: 1,
+            byte_position: 3,
+            a: 128,
+            b: 3,
+            head: 2,
+            label: true,
+        };
+        let f = RoutedTrainingDecision { page: 3, ..e };
+        let (events, spans) = pack_resident_gpu_tape(&[e, e, f], 4).unwrap();
+        assert_eq!(events.len(), 18);
+        assert_eq!(
+            &events[..2],
+            &(feature_slot(128, 3, 2, 0) as u16).to_le_bytes()
+        );
+        assert_eq!(&events[2..6], &[128, 3, 1, 0]);
+        let span_words: Vec<_> = spans
+            .chunks_exact(4)
+            .map(|p| u32::from_le_bytes(p.try_into().unwrap()))
+            .collect();
+        assert_eq!(span_words, vec![1, 0, 2, 3, 2, 3]);
+        assert!(pack_resident_gpu_tape(&[e, f, e], 4).is_err());
+        let earlier = RoutedTrainingDecision {
+            byte_position: 2,
+            ..e
+        };
+        assert!(pack_resident_gpu_tape(&[e, earlier], 4).is_err());
+        assert!(pack_resident_gpu_tape(&[f], 3).is_err());
     }
 
     #[test]
