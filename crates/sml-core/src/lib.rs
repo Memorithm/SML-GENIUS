@@ -767,4 +767,5 @@ pub fn active_fraction_within_ppm(active: u64, total: u64, limit_ppm: u32) -> bo
 
 pub mod cuda_resident_pipe;
 pub mod cuda_resident_training;
+pub mod rust_train_manifest;
 pub mod rust_train_resident_corpus;
