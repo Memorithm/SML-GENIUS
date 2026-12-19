@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-use sml_tutor::{hash::Digest, store::PinnedKnowledge};
+use sml_tutor::{hash::Digest, lesson::LessonSpec, store::PinnedKnowledge};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File, OpenOptions},
@@ -47,6 +47,9 @@ fn read_certified_plan(
         .ok_or("training plan not published")?;
     if entry.certificate != expected_certificate {
         return Err("wrong training plan certificate".into());
+    }
+    if entry.lesson != LessonSpec::native_train_order_v1(corpus_manifest, entry.object).id() {
+        return Err("training plan certificate lesson does not bind this object".into());
     }
     let bytes = knowledge
         .get(&key, MAX_PLAN_BYTES)?
@@ -333,7 +336,6 @@ mod tests {
         fs::write(&corpus_file, &roster).unwrap();
         let corpus = Digest::of(roster.as_bytes());
         let ckpt = Digest::of(b"synthetic checkpoint receipt");
-        let lesson = Digest::of(b"synthetic examiner for plan adapter test");
         let part = check_partitions(
             &[Digest::of(b"lesson train")],
             &[Digest::of(b"lesson dev")],
@@ -341,36 +343,50 @@ mod tests {
             &[Digest::of(b"lesson testtest")],
         )
         .unwrap();
-        let report = ExamReport {
-            lesson,
-            corpus: part,
-            cohorts: [Cohort::TrainRecall, Cohort::Test, Cohort::Reload]
-                .into_iter()
-                .map(|cohort| CohortResult {
-                    cohort,
-                    correct: 1,
-                    total: 1,
-                    abstained: 0,
-                })
-                .collect(),
+        let make_certificate = |payload: &[u8]| {
+            let lesson = LessonSpec::native_train_order_v1(corpus, Digest::of(payload)).id();
+            let report = ExamReport {
+                lesson,
+                corpus: part,
+                cohorts: [Cohort::TrainRecall, Cohort::Test, Cohort::Reload]
+                    .into_iter()
+                    .map(|cohort| CohortResult {
+                        cohort,
+                        correct: 1,
+                        total: 1,
+                        abstained: 0,
+                    })
+                    .collect(),
+            };
+            certify(lesson, &report, &[]).unwrap()
         };
-        let cert = certify(lesson, &report, &[]).unwrap();
+        let approved = encode(corpus, ckpt, &[b, a]);
+        let cert = make_certificate(&approved);
         let key = Digest::of(b"synthetic certified order");
         let bad_key = Digest::of(b"synthetic out-of-scope order");
         let duplicate_key = Digest::of(b"synthetic duplicate order");
         let omitted_key = Digest::of(b"synthetic missing document");
         let wrong_checkpoint_key = Digest::of(b"synthetic wrong checkpoint");
+        let replacement_key = Digest::of(b"synthetic different but in-scope order");
+        let bad_inputs = [
+            (bad_key, encode(corpus, ckpt, &[a, hold])),
+            (duplicate_key, encode(corpus, ckpt, &[a, a])),
+            (omitted_key, encode(corpus, ckpt, &[a])),
+            (wrong_checkpoint_key, encode(corpus, hold, &[a, b])),
+        ];
         let store = KnowledgeStore::open(dir.join("store")).unwrap();
         store
             .commit(&Transaction {
                 base_version: 0,
-                entries: vec![
-                    StagedEntry::new(&cert, key, encode(corpus, ckpt, &[b, a])),
-                    StagedEntry::new(&cert, bad_key, encode(corpus, ckpt, &[a, hold])),
-                    StagedEntry::new(&cert, duplicate_key, encode(corpus, ckpt, &[a, a])),
-                    StagedEntry::new(&cert, omitted_key, encode(corpus, ckpt, &[a])),
-                    StagedEntry::new(&cert, wrong_checkpoint_key, encode(corpus, hold, &[a, b])),
-                ],
+                entries: [
+                    StagedEntry::new(&cert, key, approved),
+                    StagedEntry::new(&cert, replacement_key, encode(corpus, ckpt, &[a, b])),
+                ]
+                .into_iter()
+                .chain(bad_inputs.iter().map(|(key, payload)| {
+                    StagedEntry::new(&make_certificate(payload), *key, payload.clone())
+                }))
+                .collect(),
             })
             .unwrap();
         let frozen = store.snapshot().unwrap();
@@ -407,15 +423,40 @@ mod tests {
         args[7] = hold.to_hex();
         assert!(cli(&args).is_err());
         assert!(!Path::new(&args[9]).exists());
-        for bad in [
-            bad_key,
-            duplicate_key,
-            omitted_key,
-            wrong_checkpoint_key,
-            Digest::of(b"missing key"),
-        ] {
-            assert!(read_certified_plan(&view, bad, cert.digest(), corpus, ckpt, &[a, b]).is_err());
+        for ((key, payload), expected) in bad_inputs.iter().zip([
+            "unknown, held-out or repeated document",
+            "unknown, held-out or repeated document",
+            "plan omits approved TRAIN documents",
+            "plan scope mismatch",
+        ]) {
+            let pin = make_certificate(payload).digest();
+            assert_eq!(
+                read_certified_plan(&view, *key, pin, corpus, ckpt, &[a, b])
+                    .unwrap_err()
+                    .to_string(),
+                expected
+            );
         }
+        assert_eq!(
+            read_certified_plan(&view, replacement_key, cert.digest(), corpus, ckpt, &[a, b])
+                .unwrap_err()
+                .to_string(),
+            "training plan certificate lesson does not bind this object"
+        );
+        args[5] = replacement_key.to_hex();
+        args[7] = corpus.to_hex();
+        args[9] = dir.join("replacement.tsv").display().to_string();
+        assert!(cli(&args).is_err());
+        assert!(!Path::new(&args[9]).exists());
+        assert!(read_certified_plan(
+            &view,
+            Digest::of(b"missing key"),
+            cert.digest(),
+            corpus,
+            ckpt,
+            &[a, b]
+        )
+        .is_err());
         assert!(read_certified_plan(&view, key, hold, corpus, ckpt, &[a, b]).is_err());
         assert!(read_certified_plan(&view, key, cert.digest(), hold, ckpt, &[a, b]).is_err());
         assert!(read_certified_plan(&view, key, cert.digest(), corpus, ckpt, &[a, a]).is_err());
