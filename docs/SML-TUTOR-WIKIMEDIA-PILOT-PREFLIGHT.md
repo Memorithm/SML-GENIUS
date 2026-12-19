@@ -33,7 +33,12 @@ manifest, texts, planning store or weights through this preflight.
 1. With the verified, versioned Tutor knowledge store, use
    `sml-tutor-export-native-plan ... --prospective-wikimedia-v1 SOURCE_REV`.
    It accepts only the frozen TRAIN digests and keeps existing store
-   version, certificate and plan-object checks.
+   version, certificate and plan-object checks. A plan certificate must
+   name the lesson ID returned by
+   `LessonSpec::native_train_order_v1(corpus_manifest_sha, plan_object_sha).id()`.
+   A certificate for a different object or a generic lesson is not
+   reusable, even for an otherwise valid permutation. This check binds
+   bytes; it neither issues a certificate nor attests model mastery.
 2. Run `sml-sparse-gradient-stream-fit --verify-prospective-wikimedia-v1
    ROOT MANIFEST MANIFEST_SHA SOURCE_REV PARENT_METRICS_SHA PLAN PLAN_SHA`.
    It reads every admitted text by digest, checks UTF-8, and rejects an

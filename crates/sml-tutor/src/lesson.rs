@@ -40,6 +40,30 @@ pub struct LessonSpec {
 }
 
 impl LessonSpec {
+    /// Reconstruct the protocol identity for an exact, pre-serialized TRAIN order.
+    /// The reserved domain and source strings are identity tags, not language,
+    /// license, curriculum metrics or assertions about an exam.
+    pub fn native_train_order_v1(corpus_manifest: Digest, plan_object: Digest) -> Self {
+        Self {
+            domain: Domain::French,
+            level: "SML_TUTOR_NATIVE_TRAIN_ORDER_V1".into(),
+            skill: "native-train-order".into(),
+            prerequisites: Vec::new(),
+            source: SourceRef {
+                name: "pinned-corpus-manifest".into(),
+                version: "1".into(),
+                license: "see-manifest".into(),
+                authors: "see-manifest".into(),
+                sha256: corpus_manifest,
+            },
+            payload: plan_object,
+            difficulty: 0,
+            scientific_value: 0,
+            expected_gain: 0,
+            user_priority: 0,
+        }
+    }
+
     pub fn id(&self) -> LessonId {
         let mut c = Canonical::new("SML_TUTOR_LESSON_SPEC_V1");
         c.str(self.domain.name())
