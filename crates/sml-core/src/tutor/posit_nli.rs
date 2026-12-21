@@ -316,3 +316,4 @@ mod tests {
         assert!(Trainer::default().freeze().is_err());
     }
 }
+pub mod progressive;
