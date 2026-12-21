@@ -231,6 +231,7 @@ struct Member {
 
 /// A candidate generation only. No constructor can promote a bank or issue a certificate.
 pub struct Bank {
+    pin: Digest,
     revision: Digest,
     members: Vec<Member>,
     index: [BTreeMap<String, usize>; 2],
@@ -253,6 +254,7 @@ impl Bank {
             return Err("stage count or pin");
         }
         let mut bank = Self {
+            pin,
             revision: Digest::ZERO,
             members: Vec::new(),
             index: Default::default(),
@@ -361,6 +363,15 @@ impl Bank {
         Ok(())
     }
     fn route(&self, language: usize, keys: &BTreeSet<String>, limit: usize) -> Result<Vec<PageId>> {
+        self.route_with(language, keys, limit, |_, score| score)
+    }
+    fn route_with(
+        &self,
+        language: usize,
+        keys: &BTreeSet<String>,
+        limit: usize,
+        rank: impl Fn(usize, u32) -> u32,
+    ) -> Result<Vec<PageId>> {
         let mut proposals = Vec::new();
         for key in keys {
             let Some(&id) = self.index[language].get(key) else {
@@ -378,7 +389,7 @@ impl Bank {
                 - self.members[id].support;
             proposals.push(ExpertProposal {
                 page_id: PageId(id as u32),
-                score_ppm,
+                score_ppm: rank(id, score_ppm),
             });
         }
         if proposals.is_empty() {
@@ -443,10 +454,19 @@ impl Source for Session<'_> {
     type Error = &'static str;
     fn evaluate(&self, decision: &MorDecision, input: Vector) -> Result<Routed> {
         let prior = self.anchors.evaluate(decision, input)?;
-        let mut value = prior.value;
         let selected = self
             .bank
             .route(prior.page as usize, &self.keys, self.limit)?;
+        let value = self.aggregate(prior.value, &selected)?;
+        Ok(Routed {
+            page: prior.page,
+            value,
+            selected,
+        })
+    }
+}
+impl Session<'_> {
+    fn aggregate(&self, mut value: Vector, selected: &[PageId]) -> Result<Vector> {
         if let Arm::Without(id) = self.arm {
             if !selected.contains(&PageId(id)) {
                 return Err("unselected ablation");
@@ -455,7 +475,7 @@ impl Source for Session<'_> {
         let mut votes = [[0u32; 3]; 8];
         let mut support = [0u32; 8];
         let mut agreement = [0u32; 3];
-        for id in &selected {
+        for id in selected {
             let page = self.bank.members.get(id.0 as usize).ok_or("selection")?;
             let proof = page.weights.vote(&self.x);
             if self.arm == Arm::Without(id.0) {
@@ -506,13 +526,12 @@ impl Source for Session<'_> {
         for (i, v) in extra.iter().enumerate() {
             value[15 + 2 * i..17 + 2 * i].copy_from_slice(&v.to_le_bytes());
         }
-        Ok(Routed {
-            page: prior.page,
-            value,
-            selected,
-        })
+        Ok(value)
     }
 }
+
+pub mod relations;
+
 pub struct Decision {
     pub class: u8,
     pub page: u32,
