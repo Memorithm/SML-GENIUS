@@ -2,6 +2,7 @@
 //! takes only unlabeled inputs and an exact checkpoint. Score never loads a model.
 use sml_core::posit::{coupled::Mode, nli::Inference, DENSE_BYTES};
 use sml_core::tutor::{
+    g25::{ROWS, UNITS},
     hash::Digest,
     posit_nli::{restore, Review, BASE_BYTES, TRIAL_BYTES},
 };
@@ -57,8 +58,21 @@ fn texts(raw: &[u8]) -> Result<Vec<(&str, &str)>> {
     }
     Ok(rows)
 }
-fn train(en: &str, fr: &str, base: &str, trial: &str) -> Result<()> {
+fn train(en: &str, fr: &str, base: &str, trial: &str, g25: bool) -> Result<()> {
+    // The pilot requires the exact TRAIN inputs and parsed annotations from
+    // the frozen split. Neither DEV nor an arbitrary source may fill a slot.
+    const INPUTS: [&str; 2] = [
+        "b4ba8630b87cf9f8bb1e2582dd7a126c3885f8fd5daa098f45ac8f5eb2d05bda",
+        "74ab453c005a5325a5838334df6db22d588655721bca83db57a4892b2de6e03f",
+    ];
+    const LABELS: &str = "ed7498c2598c1dedcb11b7a342772d0aea304532e07d76f887485c45d8ceb287";
     let mut t = Inference::initial_training();
+    let mut dense = if g25 {
+        Some(Inference::initial_training().with_g25()?)
+    } else {
+        None
+    };
+    let mut sources = [Digest::ZERO; 2];
     for (lang, stem) in [en, fr].into_iter().enumerate() {
         let raw = read(&format!("{stem}.input"), 128 << 20)?;
         let rows = texts(&raw)?;
@@ -66,17 +80,41 @@ fn train(en: &str, fr: &str, base: &str, trial: &str) -> Result<()> {
         if rows.len() != y.len() {
             return Err("different input and label counts".into());
         }
+        sources[lang] = Digest::of(&raw);
+        let annotations = Digest::of(&y);
+        if g25 && (sources[lang].to_hex() != INPUTS[lang] || annotations.to_hex() != LABELS) {
+            return Err("unrecognized TRAIN split or annotations".into());
+        }
         println!(
             "train language={lang} rows={} data={} labels_u8={}",
             rows.len(),
-            Digest::of(&raw).to_hex(),
-            Digest::of(&y).to_hex()
+            sources[lang].to_hex(),
+            annotations.to_hex()
         );
         for ((p, h), label) in rows.into_iter().zip(y) {
-            t.teach(lang, p, h, label as usize)?;
+            if let Some(session) = &mut dense {
+                session.teach(lang, p, h, label as usize)?;
+            } else {
+                t.teach(lang, p, h, label as usize)?;
+            }
         }
     }
-    let bytes = t.freeze()?;
+    let bytes = if let Some(session) = dense {
+        let fit = session.freeze(sources, || false)?;
+        println!(
+            "g25 revision={} candidates={} unassigned={} reload_per_unit={ROWS} qualified=0",
+            fit.revision.to_hex(),
+            fit.receipts.len(),
+            UNITS as usize - fit.receipts.len()
+        );
+        for r in fit.receipts {
+            println!("g25 unit={} lesson={} batches={} labels={ROWS} learning_xors={} evidence={} object={}",
+                r.unit(),r.lesson().to_hex(),r.batches(),r.vector_xors(),r.evidence().to_hex(),r.object().to_hex());
+        }
+        fit.bytes
+    } else {
+        t.freeze()?
+    };
     let reference = &bytes[..BASE_BYTES];
     save(base, reference)?;
     save(trial, &bytes)?;
@@ -193,9 +231,9 @@ fn score(stem: &str, outputs: &[String], binary: bool) -> Result<()> {
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.as_slice(){
-        [cmd,en,fr,base,trial] if cmd=="train"=>train(en,fr,base,trial),
+        [cmd,en,fr,base,trial] if cmd=="train" || cmd=="train-g25"=>train(en,fr,base,trial,cmd=="train-g25"),
         [cmd,arm,file,pin,input,out] if cmd=="predict"=>predict(arm,file,pin,input,out),
         [cmd,stem,arms @ ..] if cmd=="score"||cmd=="score-binary"=>score(stem,arms,cmd=="score-binary"),
-        _=>Err("train EN_STEM FR_STEM BASE TRIAL | predict ARM FILE PIN INPUT OUTPUT | score[-binary] STEM OFF OBSERVE APPLY BLIND SHUFFLE".into())
+        _=>Err("train[-g25] EN_STEM FR_STEM BASE TRIAL | predict ARM FILE PIN INPUT OUTPUT | score[-binary] STEM OFF OBSERVE APPLY BLIND SHUFFLE".into())
     }
 }
