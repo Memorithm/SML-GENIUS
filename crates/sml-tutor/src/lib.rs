@@ -25,6 +25,7 @@ pub mod domain;
 pub mod engine;
 pub mod executor;
 pub mod g25;
+pub mod g25_population;
 pub mod gap;
 pub mod graph;
 pub mod hash;
