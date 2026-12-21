@@ -10,6 +10,9 @@ use sml_core::mor::{
 };
 use std::collections::BTreeSet;
 
+pub mod coupled;
+pub mod inventory;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Slot {
     /// Canonical G25 unit; the SML page identity maps to the same integer.
@@ -46,7 +49,7 @@ pub struct ExpertOutput {
     pub value: Vector,
 }
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VectorStep {
     pub catalog: Digest,
     pub outputs: Vec<ExpertOutput>,
