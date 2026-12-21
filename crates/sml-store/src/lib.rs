@@ -22,6 +22,7 @@ pub mod ctx2_infer;
 pub mod dacr_exact;
 pub mod dacr_latent;
 pub mod delta_kv_context;
+pub mod event_observation;
 pub mod g1_latency_aggregate;
 pub mod g1_realtext_corpus;
 pub mod g1_realtext_eval;
