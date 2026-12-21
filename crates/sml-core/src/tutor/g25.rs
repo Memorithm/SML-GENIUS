@@ -10,6 +10,7 @@ pub const UNITS: u32 = 25_000;
 use crate::posit::active_bits;
 pub use crate::posit::{Vector, DENSE_BYTES, ROWS};
 pub const MAX_BATCH: usize = 256;
+pub mod acquisition;
 pub mod review;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

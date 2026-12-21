@@ -8,6 +8,7 @@ use crate::posit::{
 };
 use crate::tutor::{g25::query, hash::Digest};
 use std::collections::BTreeMap;
+pub mod dense;
 
 #[derive(Default)]
 pub struct Trainer {
@@ -106,9 +107,7 @@ impl Trainer {
         Ok(())
     }
 
-    /// The five pairs occupy disjoint one-hot fields. A conjunction activates
-    /// at most one cell per lane. Unseen cells with no evidence contribute zero.
-    pub fn freeze(self) -> Result<Vec<u8>, &'static str> {
+    fn reference_bytes(&self) -> Result<Vec<u8>, &'static str> {
         if self.totals.iter().flatten().any(|&count| count == 0) {
             return Err("incomplete training");
         }
@@ -121,6 +120,12 @@ impl Trainer {
                 bytes.push(best as u8);
             }
         }
+        Ok(bytes)
+    }
+    /// The five pairs occupy disjoint one-hot fields. A conjunction activates
+    /// at most one cell per lane. Unseen cells with no evidence contribute zero.
+    pub fn freeze(self) -> Result<Vec<u8>, &'static str> {
+        let mut bytes = self.reference_bytes()?;
         for cells in self.cells {
             let mut rows = vec![[0; 32]; ROWS as usize];
             for index in 257..ROWS {
