@@ -53,9 +53,27 @@ impl RustTrainPlan {
         order: &[u8],
         order_pin: [u8; 32],
     ) -> io::Result<Self> {
+        Self::from_reviewed_scope(
+            manifest,
+            manifest_pin,
+            expected_attribution,
+            order,
+            order_pin,
+            (MANIFEST, ORDER),
+        )
+    }
+
+    fn from_reviewed_scope(
+        manifest: &[u8],
+        manifest_pin: [u8; 32],
+        expected_attribution: [u8; 32],
+        order: &[u8],
+        order_pin: [u8; 32],
+        headers: (&str, &str),
+    ) -> io::Result<Self> {
         let mut lines = bounded(manifest, MAX_MANIFEST, manifest_pin)?.lines();
-        if lines.next() != Some(MANIFEST) || lines.next() != Some("TRAIN") {
-            return Err(invalid("not a Rust TRAIN-only pack"));
+        if lines.next() != Some(headers.0) || lines.next() != Some("TRAIN") {
+            return Err(invalid("wrong corpus scope or non-TRAIN pack"));
         }
         let ledger = parse_hex(
             lines
@@ -97,7 +115,7 @@ impl RustTrainPlan {
             return Err(invalid("Rust manifest counts disagree"));
         }
         let mut seq = bounded(order, MAX_ORDER, order_pin)?.lines();
-        if seq.next() != Some(ORDER)
+        if seq.next() != Some(headers.1)
             || seq.next().and_then(parse_hex) != Some(manifest_pin)
             || seq.next() != Some("TRAIN")
         {
@@ -147,6 +165,53 @@ impl RustTrainPlan {
         budget: usize,
     ) -> io::Result<ResidentRustTrainCorpus> {
         ResidentRustTrainCorpus::load_serious(reader, &self.docs, budget)
+    }
+}
+
+pub const FRENCH_MANIFEST: &str = "SML_FRENCH_TRAIN_PACK_V1";
+pub const FRENCH_ORDER: &str = "SML_FRENCH_TUTOR_ORDER_V1";
+
+/// Separately versioned byte-training input for a reviewed French corpus.
+/// This does not certify source rights, language quality, or dispatch.
+pub struct FrenchTrainPlan(RustTrainPlan);
+
+impl FrenchTrainPlan {
+    pub fn from_reviewed(
+        manifest: &[u8],
+        manifest_pin: [u8; 32],
+        expected_attribution: [u8; 32],
+        order: &[u8],
+        order_pin: [u8; 32],
+    ) -> io::Result<Self> {
+        RustTrainPlan::from_reviewed_scope(
+            manifest,
+            manifest_pin,
+            expected_attribution,
+            order,
+            order_pin,
+            (FRENCH_MANIFEST, FRENCH_ORDER),
+        )
+        .map(Self)
+    }
+
+    pub fn byte_count(&self) -> usize {
+        self.0.byte_count()
+    }
+    pub fn document_count(&self) -> usize {
+        self.0.document_count()
+    }
+    pub fn byte_targets(&self) -> usize {
+        self.0.byte_targets()
+    }
+    pub fn order(&self) -> &[usize] {
+        self.0.order()
+    }
+    pub fn load_serious(
+        &self,
+        reader: impl Read,
+        budget: usize,
+    ) -> io::Result<ResidentRustTrainCorpus> {
+        self.0.load_serious(reader, budget)
     }
 }
 
@@ -203,5 +268,56 @@ mod tests {
             sha256(o.as_bytes())
         )
         .is_err());
+    }
+
+    #[test]
+    fn french_packs_cannot_cross_the_legacy_rust_entry_point() {
+        let texts = ["Été à Orgeval.", "Données vérifiées."];
+        let ledger = [9; 32];
+        let n: usize = texts.iter().map(|t| t.len()).sum();
+        let data = texts
+            .iter()
+            .map(|t| format!("{}\t{}\n", t.len(), hex(&sha256(t.as_bytes()))))
+            .collect::<String>();
+        let m = format!("{FRENCH_MANIFEST}\nTRAIN\n{}\n{n}\n2\n{data}", hex(&ledger));
+        let m_pin = sha256(m.as_bytes());
+        let o = format!("{FRENCH_ORDER}\n{}\nTRAIN\n1\n0\n", hex(&m_pin));
+        let parse = |m: &str, o: &str, reviewed_ledger| {
+            FrenchTrainPlan::from_reviewed(
+                m.as_bytes(),
+                sha256(m.as_bytes()),
+                reviewed_ledger,
+                o.as_bytes(),
+                sha256(o.as_bytes()),
+            )
+        };
+        let p = parse(&m, &o, ledger).unwrap();
+        assert_eq!(
+            (
+                p.byte_count(),
+                p.document_count(),
+                p.byte_targets(),
+                p.order()
+            ),
+            (n, 2, n - 4, &[1, 0][..])
+        );
+        assert!(p
+            .load_serious(texts.join("").as_bytes(), 2_000_000_000)
+            .is_err());
+        assert!(RustTrainPlan::from_reviewed(
+            m.as_bytes(),
+            m_pin,
+            ledger,
+            o.as_bytes(),
+            sha256(o.as_bytes())
+        )
+        .is_err());
+        assert!(parse(&m, &o, [8; 32]).is_err());
+        assert!(parse(&m, &o.replace(FRENCH_ORDER, ORDER), ledger).is_err());
+        assert!(parse(&m, &o.replace("TRAIN", "DEV"), ledger).is_err());
+        assert!(parse(&m, &o.replace("1\n0\n", "1\n1\n"), ledger).is_err());
+        let changed = m.replace(FRENCH_MANIFEST, MANIFEST);
+        let rebound = o.replace(&hex(&m_pin), &hex(&sha256(changed.as_bytes())));
+        assert!(parse(&changed, &rebound, ledger).is_err());
     }
 }

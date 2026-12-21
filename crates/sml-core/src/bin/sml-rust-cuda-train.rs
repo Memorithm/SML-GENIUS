@@ -8,7 +8,7 @@ use sml_core::{
     cuda_resident_pipe::CudaPipe,
     cuda_resident_training::{train_resident_cuda_epoch, TrainCudaCounters},
     elastic_ngram_paged_sha::{parse_hex, sha256, Sha256},
-    rust_train_manifest::RustTrainPlan,
+    rust_train_manifest::{FrenchTrainPlan, RustTrainPlan},
     sparse_gradient_atlas::{SparseConfig, SparseCounters, SparseGradientAtlas, TOUCH_BYTES},
 };
 use std::fs::{self, File};
@@ -178,10 +178,34 @@ fn verify_epoch(actual: &TrainCudaCounters, docs: usize, targets: usize) -> Res<
     Ok(())
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Lane {
+    Rust,
+    French,
+}
+
+impl Lane {
+    fn marker(self) -> &'static str {
+        match self {
+            Self::Rust => "SML_RUST_CUDA_EPOCH",
+            Self::French => "SML_FRENCH_CUDA_EPOCH",
+        }
+    }
+}
+
+fn lane_args(args: &[String]) -> Res<(Lane, &[String])> {
+    match args.first().map(String::as_str) {
+        Some("--french-train") => Ok((Lane::French, &args[1..])),
+        Some(s) if s.starts_with("--") => Err("unknown TRAIN lane argument".into()),
+        _ => Ok((Lane::Rust, args)),
+    }
+}
+
 fn run() -> Res<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
+    let (lane, args) = lane_args(&args)?;
     let [worker, worker_sha, checkpoint, checkpoint_sha, train, manifest, manifest_sha, ledger, ledger_sha, order, order_sha, byte_cap, output] =
-        args.as_slice()
+        args
     else {
         return Err("expected WORKER WORKER_SHA PARENT PARENT_SHA TRAIN MANIFEST MANIFEST_SHA LEDGER LEDGER_SHA ORDER ORDER_SHA BYTE_CAP NEW_OUTPUT".into());
     };
@@ -209,18 +233,38 @@ fn run() -> Res<()> {
     if digest_file(Path::new(ledger), LEDGER_LIMIT)? != attribution {
         return Err("corpus attribution pin mismatch".into());
     }
-    let plan = RustTrainPlan::from_reviewed(
-        &read_bound(Path::new(manifest), MANIFEST_LIMIT)?,
-        pin(manifest_sha)?,
-        attribution,
-        &read_bound(Path::new(order), ORDER_LIMIT)?,
-        pin(order_sha)?,
-    )?;
+    let manifest_data = read_bound(Path::new(manifest), MANIFEST_LIMIT)?;
+    let order_data = read_bound(Path::new(order), ORDER_LIMIT)?;
+    let mp = pin(manifest_sha)?;
+    let op = pin(order_sha)?;
     let budget: usize = byte_cap.parse()?;
     if budget > 4_000_000_000 || budget.to_string() != *byte_cap {
         return Err("invalid admission RAM ceiling".into());
     }
-    let corpus = plan.load_serious(file(Path::new(train))?, budget)?;
+    let (corpus, docs, targets, position) = match lane {
+        Lane::Rust => {
+            let plan =
+                RustTrainPlan::from_reviewed(&manifest_data, mp, attribution, &order_data, op)?;
+            let corpus = plan.load_serious(file(Path::new(train))?, budget)?;
+            (
+                corpus,
+                plan.document_count(),
+                plan.byte_targets(),
+                plan.order().to_vec(),
+            )
+        }
+        Lane::French => {
+            let plan =
+                FrenchTrainPlan::from_reviewed(&manifest_data, mp, attribution, &order_data, op)?;
+            let corpus = plan.load_serious(file(Path::new(train))?, budget)?;
+            (
+                corpus,
+                plan.document_count(),
+                plan.byte_targets(),
+                plan.order().to_vec(),
+            )
+        }
+    };
     let mut parent = read_parent(checkpoint, pin(checkpoint_sha)?)?;
     fs::DirBuilder::new().mode(0o700).create(&output)?;
     let routing_path = output.join("routing");
@@ -248,12 +292,13 @@ fn run() -> Res<()> {
         &parent.touched,
     )?;
     eprintln!(
-        "SML_RUST_CUDA_EPOCH_STARTED corpus_bytes={} documents={}",
+        "{}_STARTED corpus_bytes={} documents={}",
+        lane.marker(),
         corpus.len_bytes(),
-        plan.document_count()
+        docs
     );
-    let result = train_resident_cuda_epoch(&routing, &mut pipe, &corpus, plan.order(), 8192)?;
-    verify_epoch(&result.counters, plan.document_count(), plan.byte_targets())?;
+    let result = train_resident_cuda_epoch(&routing, &mut pipe, &corpus, &position, 8192)?;
+    verify_epoch(&result.counters, docs, targets)?;
     pipe.export(&mut parent.master, &mut parent.touched)?;
     pipe.stop()?;
     drop(pipe);
@@ -293,8 +338,8 @@ fn run() -> Res<()> {
     fs::remove_dir(routing_path)?;
     File::open(&output)?.sync_all()?;
     File::open(root)?.sync_all()?;
-    println!("SML_RUST_CUDA_EPOCH_OK corpus_bytes={} documents={} byte_targets={} decisions={} updates={} kernel_ns={} worker_wall_ns={} evaluation_opened=false promoted=false",
-        corpus.len_bytes(),actual.documents,actual.next_bytes,actual.decisions,actual.updates,actual.kernel_ns,actual.worker_wall_ns);
+    println!("{}_OK corpus_bytes={} documents={} byte_targets={} decisions={} updates={} kernel_ns={} worker_wall_ns={} evaluation_opened=false promoted=false",
+        lane.marker(),corpus.len_bytes(),actual.documents,actual.next_bytes,actual.decisions,actual.updates,actual.kernel_ns,actual.worker_wall_ns);
     Ok(())
 }
 fn main() -> Res<()> {
@@ -304,6 +349,17 @@ fn main() -> Res<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn french_lane_is_explicit_and_never_uses_legacy_markers() {
+        let legacy = ["/worker".to_owned()];
+        assert_eq!(lane_args(&legacy).unwrap(), (Lane::Rust, legacy.as_slice()));
+        let french = ["--french-train".to_owned(), "/worker".to_owned()];
+        assert_eq!(lane_args(&french).unwrap(), (Lane::French, &french[1..]));
+        assert!(lane_args(&["--fr".to_owned()]).is_err());
+        assert_eq!(Lane::Rust.marker(), "SML_RUST_CUDA_EPOCH");
+        assert_ne!(Lane::Rust.marker(), Lane::French.marker());
+    }
     #[test]
     fn rejects_join_targets_and_truncated_receipts() {
         let mut c = TrainCudaCounters {
