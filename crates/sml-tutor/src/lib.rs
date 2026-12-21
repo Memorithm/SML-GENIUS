@@ -2,7 +2,8 @@
 
 //! SML-TUTOR massive continual-learning engine (P1 foundation).
 //!
-//! The crate is std-only (plus `sml-core` for SHA-256) and separates four roles
+//! The native learning and examination modules live in `sml_core::tutor`.
+//! This crate retains orchestration, storage and compatibility. It separates four roles
 //! that must never be merged:
 //!
 //! * the **scheduler** ([`scheduler`], [`executor`]) decides *what* runs and
@@ -41,3 +42,6 @@ pub mod store;
 pub mod supervisor;
 pub mod teacher;
 pub mod telemetry;
+
+/// Training and experimental replay of SML-Genius's native POSIT inference head.
+pub mod posit_nli;
