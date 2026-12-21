@@ -19,6 +19,7 @@ use std::{
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 pub const PAGE_PARAMETERS: usize = 1024;
 pub const TOUCH_BYTES: usize = PAGE_PARAMETERS / 8;
+pub mod weight_audit;
 const FEATURES: usize = 17;
 const SCALE: f64 = 4.0;
 const VERSION: &str = "SML_SPARSE_GRADIENT_V1";
