@@ -45,8 +45,18 @@ impl Drop for TempRoot {
     }
 }
 
-#[test]
-fn full_catalog_native_route_and_bounded_dense_dispatch() {
+#[path = "g25_population/coupled.rs"]
+mod coupled;
+
+struct Fixture {
+    scratch: TempRoot,
+    slots: Vec<Slot>,
+    manifest: Digest,
+    certified: EntryRecord,
+    trained: Vec<u8>,
+}
+
+fn fixture(a: Vec<u8>) -> Fixture {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap();
@@ -61,8 +71,6 @@ fn full_catalog_native_route_and_bounded_dense_dispatch() {
     for f in ["manifests", "objects"] {
         fs::create_dir(root.join(f)).unwrap();
     }
-    let mut a = vec![0u8; DENSE_BYTES];
-    a[0] = 42;
     let cfg = EngineConfig {
         workers: 1,
         wave: 1,
@@ -80,10 +88,10 @@ fn full_catalog_native_route_and_bounded_dense_dispatch() {
         .values()
         .next()
         .unwrap();
-    let mut b = tutor.store().get(&certified.key).unwrap().unwrap();
+    let b = tutor.store().get(&certified.key).unwrap().unwrap();
     let ad = Digest::of(&a);
     let bd = Digest::of(&b);
-    // This witness uses synthetic metadata and only two real dense payloads.
+    // This witness uses synthetic metadata and two synthetic dense payloads.
     let absent = Digest::of(b"no object on disk");
     let short = Digest::of(b"short");
     fs::write(root.join("objects").join(short.to_hex()), b"short").unwrap();
@@ -118,7 +126,6 @@ fn full_catalog_native_route_and_bounded_dense_dispatch() {
         )
         .unwrap();
         slots.push(Slot { unit, entry: rec });
-        assert_eq!(decision(unit).selected_experts, [PageId(unit)]);
     }
     let m = Digest::of(manifest.as_bytes());
     fs::write(root.join("manifests").join(m.to_hex()), manifest).unwrap();
@@ -127,6 +134,31 @@ fn full_catalog_native_route_and_bounded_dense_dispatch() {
         format!("SML_TUTOR_HEAD_V1\n1 {}\n", m.to_hex()),
     )
     .unwrap();
+    Fixture {
+        scratch,
+        slots,
+        manifest: m,
+        certified,
+        trained: b,
+    }
+}
+
+#[test]
+fn full_catalog_native_route_and_bounded_dense_dispatch() {
+    let mut a = vec![0u8; DENSE_BYTES];
+    a[0] = 42;
+    let Fixture {
+        scratch,
+        slots,
+        manifest: m,
+        certified,
+        trained: mut b,
+    } = fixture(a);
+    let root = &scratch.0;
+    let bd = certified.object;
+    for unit in 0..UNITS {
+        assert_eq!(decision(unit).selected_experts, [PageId(unit)]);
+    }
     assert!(matches!(
         PinnedKnowledge::open(root, 2, Some(m)),
         Err(store::StoreError::PinMismatch { .. })

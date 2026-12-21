@@ -5,8 +5,11 @@ use crate::{
         DeltaKvDynamicCycleEvidence, DeltaKvDynamicRekeyError, DeltaKvDynamicRekeyKernel,
     },
     delta_kv_semantic::DeltaKvSourceProvenance,
+    mor::MorDecision,
     pvp6_sbg_expert_loop::{RoutedExpertError, RoutedExpertSemantic},
-    semantic::{SemanticRewriteStep, SemanticRewriter, SemanticState, SemanticStateDelta},
+    semantic::{
+        SemanticBitField, SemanticRewriteStep, SemanticRewriter, SemanticState, SemanticStateDelta,
+    },
     PageId,
 };
 use std::sync::Arc;
@@ -143,18 +146,36 @@ impl<K: SemanticRewriter<S> + Clone, const S: usize, const D: usize, const Q: us
         state: &SemanticState<S>,
         depth: u32,
     ) -> Result<SemanticRewriteStep<S>, Self::Error> {
+        self.rewrite_with_value(state, depth, |_, _| Ok(()))
+            .map(|(step, ())| step)
+    }
+}
+
+impl<K: SemanticRewriter<S> + Clone, const S: usize, const D: usize, const Q: usize>
+    CoupledSbgLoop<K, S, D, Q>
+{
+    /// Optional value transform after native page execution and before Delta-KV.
+    /// Uses this cycle's decision exactly once. Only the staged value can be edited.
+    /// A refusal or later memory error commits neither the cycle nor its receipt.
+    /// External effects inside the callback cannot be rolled back.
+    pub fn rewrite_with_value<T, E: From<CoupledSbgError<K::Error>>>(
+        &mut self,
+        state: &SemanticState<S>,
+        depth: u32,
+        transform: impl FnOnce(&MorDecision, &mut SemanticBitField<S>) -> Result<T, E>,
+    ) -> Result<(SemanticRewriteStep<S>, T), E> {
         if usize::try_from(depth).ok() != self.cycles.len().checked_add(1) {
-            return Err(CoupledSbgError::Depth);
+            return Err(CoupledSbgError::Depth.into());
         }
         let usage = self
             .usage
             .checked_add(self.per_cycle)
             .ok_or(CoupledSbgError::Overflow)?;
         if !usage.within(self.budget) {
-            return Err(CoupledSbgError::Budget);
+            return Err(CoupledSbgError::Budget.into());
         }
         let mut experts = self.experts.clone();
-        let rewritten = experts
+        let mut rewritten = experts
             .rewrite(state, depth)
             .map_err(CoupledSbgError::Experts)?;
         let decision = &experts
@@ -164,6 +185,7 @@ impl<K: SemanticRewriter<S> + Clone, const S: usize, const D: usize, const Q: us
             .ok_or(CoupledSbgError::Depth)?
             .route
             .decision;
+        let receipt = transform(decision, &mut rewritten.state.value)?;
         let mut memory = self.memory.clone();
         let read = memory
             .rewrite_with_mor(&rewritten.state, depth, decision)
@@ -187,7 +209,7 @@ impl<K: SemanticRewriter<S> + Clone, const S: usize, const D: usize, const Q: us
             || evidence.memory.projection.semantic_coordinates_read
                 != self.per_cycle.projected_coordinates
         {
-            return Err(CoupledSbgError::Accounting);
+            return Err(CoupledSbgError::Accounting.into());
         }
         Arc::make_mut(&mut self.cycles)
             .try_reserve(1)
@@ -196,10 +218,13 @@ impl<K: SemanticRewriter<S> + Clone, const S: usize, const D: usize, const Q: us
         self.experts = experts;
         self.memory = memory;
         self.usage = usage;
-        Ok(SemanticRewriteStep {
-            state: read.state,
-            stability_blocked,
-        })
+        Ok((
+            SemanticRewriteStep {
+                state: read.state,
+                stability_blocked,
+            },
+            receipt,
+        ))
     }
 }
 #[cfg(test)]
