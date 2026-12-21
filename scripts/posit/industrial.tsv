@@ -1,0 +1,20 @@
+roles	The pump powers the press.	The press is powered by the pump.	The press powers the pump.	The pump does not power the press.
+roles	Le robot inspecte le chariot.	Le chariot est inspecté par le robot.	Le chariot inspecte le robot.	Le robot ne contrôle jamais le chariot et ne l’inspecte pas.
+roles	The inspector was trained by the mechanic.	The mechanic trained the inspector.	The inspector trained the mechanic.	The mechanic never trained the inspector.
+roles	La grue a été déplacée par le tracteur.	Le tracteur a déplacé la grue.	La grue a déplacé le tracteur.	Le tracteur n’a jamais déplacé la grue.
+polarity	The relay is open but the valve is not open.	The valve is not open.	The sensor is open.	The relay is not open.
+polarity	Le convoyeur avance mais le moteur auxiliaire ne tourne pas.	Le convoyeur avance.	Le convoyeur avance lentement.	Le moteur auxiliaire tourne.
+polarity	The technician did not stop the pump or the fan.	The technician did not stop the fan.	The pump is new.	The technician stopped the pump.
+polarity	La sonde ne mesure ni la pression ni la vitesse.	La sonde ne mesure pas la vitesse.	La sonde mesure la température.	La sonde mesure la pression.
+quantity	All three valves are sealed.	At least one valve is sealed.	The three valves are red.	No valve is sealed.
+quantity	Aucun des quatre capteurs ne fonctionne.	Un de ces capteurs au moins ne fonctionne pas.	Les quatre capteurs sont neufs.	Tous les quatre fonctionnent.
+quantity	Some welds passed and some failed.	At least one weld failed.	Exactly two welds passed.	Every weld passed.
+quantity	Deux des six pompes, et seulement deux, vibrent.	Au moins une des six pompes vibre.	La première des six pompes vibre.	Les six pompes vibrent.
+condition	If the light is red the line stops. The light is red.	The line stops.	The line is empty.	The line does not stop.
+condition	Si la pression monte, le voyant clignote. La pression monte.	Le voyant clignote.	Le voyant est bleu.	Le voyant ne clignote pas.
+condition	If the fuse melts the alarm rings. The alarm rings.	The alarm rings.	The fuse melts.	The alarm is not ringing.
+condition	Si la porte est ouverte, la presse est arrêtée. La presse est arrêtée.	La presse est arrêtée.	La porte est ouverte.	La presse est en marche.
+cause	The line stopped because the fuse melted.	The melting fuse caused the line to stop.	The fuse was old.	The fuse did not melt.
+cause	La fuite a provoqué une baisse de pression.	La pression a baissé à cause de la fuite.	La fuite était visible.	La pression n’a pas baissé.
+cause	The alarm rang before the shutdown.	The shutdown happened after the alarm rang.	The alarm caused the shutdown.	The shutdown happened before the alarm rang.
+cause	Le filtre a été remplacé avant la panne.	La panne est survenue après le remplacement du filtre.	Le remplacement du filtre a causé la panne.	La panne est survenue avant le remplacement du filtre.

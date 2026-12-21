@@ -423,3 +423,4 @@ fn network(reference: [u8; 16]) -> Model {
     .unwrap();
     CoupledSbgLoop::new(experts, memory).unwrap()
 }
+pub mod progressive;
