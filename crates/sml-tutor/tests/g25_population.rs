@@ -57,6 +57,10 @@ struct Fixture {
 }
 
 fn fixture(a: Vec<u8>) -> Fixture {
+    fixture_for_review(a, None)
+}
+
+fn fixture_for_review(a: Vec<u8>, review_lesson: Option<Digest>) -> Fixture {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap();
@@ -105,10 +109,13 @@ fn fixture(a: Vec<u8>) -> Fixture {
         } else {
             EntryRecord {
                 key: Digest::of(&unit.to_le_bytes()),
-                lesson: Digest::of(b"synthetic lesson"),
+                lesson: review_lesson.unwrap_or_else(|| Digest::of(b"synthetic lesson")),
                 certificate: Digest::of(b"synthetic certificate marker; not mastery"),
                 object: if unit == 0 {
                     ad
+                } else if review_lesson.is_some() {
+                    // Distinct references only. These objects intentionally do not exist.
+                    Digest::of(format!("missing-{unit}").as_bytes())
                 } else if unit == 2 {
                     short
                 } else {
@@ -195,6 +202,10 @@ fn full_catalog_native_route_and_bounded_dense_dispatch() {
         Err(Error::Budget)
     ));
     let p = Population::open(&store, slots, pin, caps).unwrap();
+    let exam_pins = (0..UNITS)
+        .map(|id| Digest::of(&id.to_le_bytes()))
+        .collect::<Vec<_>>();
+    assert!(matches!(p.reexamine(&exam_pins), Err(Error::Catalog)));
     let mut x = [0; 32];
     x[0] = 1;
     let engine = MixtureOfRouters::new(MorPolicy::default()).unwrap();
@@ -258,4 +269,60 @@ fn full_catalog_native_route_and_bounded_dense_dispatch() {
         Err(Error::Store(store::StoreError::Corrupt(_)))
     ));
     println!("G25 slots=25000 native_address_routes=25000 dense_objects=2 tutor_certified_fixture=1 paired_outputs=2 logical_xors=4 checks=12 full_population_weights_verified=false");
+}
+
+#[test]
+fn pinned_review_never_counts_a_partial_synthetic_population() {
+    use sml_tutor::{
+        g25::{review::Evidence, LessonBinding, ROWS},
+        lesson::LessonSpec,
+    };
+    let lesson =
+        LessonSpec::native_train_order_v1(Digest::of(b"synthetic"), Digest::of(b"fixture"));
+    let f = fixture_for_review(vec![0; DENSE_BYTES], Some(lesson.id()));
+    let store = PinnedKnowledge::open(&f.scratch.0, 1, Some(f.manifest)).unwrap();
+    let catalog = catalog_identity(1, f.manifest, &f.slots);
+    let binding = LessonBinding::new(lesson.id(), 0, catalog).unwrap();
+    let basis = vec![[0; 32]; ROWS as usize];
+    let mut evidence = Evidence {
+        lesson: &lesson,
+        basis: &basis,
+        dev: &[([7; 32], [0; 32])],
+        test: &[([11; 32], [0; 32])],
+        testtest: &[([13; 32], [0; 32])],
+        retention: &[([14; 32], [0; 32])],
+    };
+    let mut pins = (0..UNITS)
+        .map(|id| Digest::of(&id.to_le_bytes()))
+        .collect::<Vec<_>>();
+    pins[0] = evidence.identity(binding, f.slots[0].entry.object).unwrap();
+    let pop = Population::open(
+        &store,
+        f.slots,
+        catalog,
+        Limits {
+            active: 1,
+            vector_xors: ROWS as usize,
+            logical_payload_bytes: 2 * DENSE_BYTES,
+        },
+    )
+    .unwrap();
+    assert!(pop.reexamine(&pins[1..]).is_err());
+    let mut session = pop.reexamine(&pins).unwrap();
+    evidence.test = &[([11; 32], [1; 32])];
+    assert!(matches!(
+        session.examine_next(&evidence),
+        Err(Error::Model(g25::Error::Identity))
+    ));
+    evidence.test = &[([11; 32], [0; 32])];
+    let first = session.examine_next(&evidence).unwrap();
+    assert_eq!(
+        (first.unit, first.examined, first.replayed),
+        (0, ROWS as usize + 4, 3)
+    );
+    assert!(matches!(
+        session.examine_next(&evidence),
+        Err(Error::Store(_))
+    ));
+    assert!(matches!(session.finish(), Err(Error::Selection)));
 }

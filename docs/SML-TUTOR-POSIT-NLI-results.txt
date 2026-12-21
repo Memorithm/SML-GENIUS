@@ -1,0 +1,146 @@
+Memorithm SML-Genius • 2026-12-21 • CPU x86_64 • Rust 1.89.0 • dev opt-level=1
+=== train.log ===
+train language=0 rows=82896 data=b4ba8630b87cf9f8bb1e2582dd7a126c3885f8fd5daa098f45ac8f5eb2d05bda labels_u8=ed7498c2598c1dedcb11b7a342772d0aea304532e07d76f887485c45d8ceb287
+train language=1 rows=82896 data=74ab453c005a5325a5838334df6db22d588655721bca83db57a4892b2de6e03f labels_u8=ed7498c2598c1dedcb11b7a342772d0aea304532e07d76f887485c45d8ceb287
+base=ed1d70c093baa6ce749b9d7e550d3dab219d492ef955539833d6f1dbbee763bb trial=ebff3676c63669a137f7c933b2013bbd1d9f396e61e34723728cfc77ace63fc7 bytes=2105424 certified=0
+candidate=0 digest=cb411abc112cfc2efd1a89c9ed5da7398341884d93c13b2dc3f449ad9583f592
+candidate=1 digest=faefe8cd9605eb81a128d0564c987d22ec9550d71666fc39decf8d14e6895d2a
+=== results.log ===
+predict snli
+arm=off n=9824 p50_ns=96696 p95_ns=161995 peak_kib=3732 pages=[9824, 0] terms=0 routes=688ae7f701131e2f4606af966da32713aa95c82eea67d32101d7142dc5d81b10 prediction=cedcdf68e3ed8f1b8ff29715610372c20883875b45ba201ed386c25892ec3232
+arm=observe n=9824 p50_ns=113792 p95_ns=223358 peak_kib=5904 pages=[9824, 0] terms=1018442 routes=688ae7f701131e2f4606af966da32713aa95c82eea67d32101d7142dc5d81b10 prediction=cedcdf68e3ed8f1b8ff29715610372c20883875b45ba201ed386c25892ec3232
+arm=apply n=9824 p50_ns=148765 p95_ns=259142 peak_kib=5904 pages=[9824, 0] terms=1018442 routes=688ae7f701131e2f4606af966da32713aa95c82eea67d32101d7142dc5d81b10 prediction=868f007cc61dd733e1d0262d95c0b177b8d19ab4fd01782927b0b249f2e73afd
+arm=blind n=9824 p50_ns=93772 p95_ns=168355 peak_kib=5888 pages=[9824, 0] terms=778865 routes=688ae7f701131e2f4606af966da32713aa95c82eea67d32101d7142dc5d81b10 prediction=5850e0cd68c5602b170f601f06a0c468c979cea0d62aaaa436c39dc6bb7ce9bc
+arm=shuffle n=9824 p50_ns=104768 p95_ns=238881 peak_kib=5904 pages=[9824, 0] terms=916915 routes=688ae7f701131e2f4606af966da32713aa95c82eea67d32101d7142dc5d81b10 prediction=a22b4e4465705e288dee929e7d68eb1c77dcc7996f7a836873e5774d1de8544b
+predict hans-lexical_overlap
+arm=off n=10000 p50_ns=89496 p95_ns=148004 peak_kib=3508 pages=[10000, 0] terms=0 routes=95b532cc4381affdff0d956e12520a04129ed49d37e154228368fe5621f0b9a2 prediction=76613c187906614d1bd7b3804ac878626100c94b4d230b4b4c6f509f50b3d830
+arm=observe n=10000 p50_ns=92880 p95_ns=193312 peak_kib=5956 pages=[10000, 0] terms=1370000 routes=95b532cc4381affdff0d956e12520a04129ed49d37e154228368fe5621f0b9a2 prediction=76613c187906614d1bd7b3804ac878626100c94b4d230b4b4c6f509f50b3d830
+arm=apply n=10000 p50_ns=92590 p95_ns=174684 peak_kib=5904 pages=[10000, 0] terms=1370000 routes=95b532cc4381affdff0d956e12520a04129ed49d37e154228368fe5621f0b9a2 prediction=76613c187906614d1bd7b3804ac878626100c94b4d230b4b4c6f509f50b3d830
+arm=blind n=10000 p50_ns=84658 p95_ns=166122 peak_kib=5904 pages=[10000, 0] terms=790000 routes=95b532cc4381affdff0d956e12520a04129ed49d37e154228368fe5621f0b9a2 prediction=7dc8ae05264fb8608d0f69061e1c953d12c81a82713d9ddfbc4c0a3b0c2ffc8d
+arm=shuffle n=10000 p50_ns=93201 p95_ns=172311 peak_kib=5904 pages=[10000, 0] terms=1059024 routes=95b532cc4381affdff0d956e12520a04129ed49d37e154228368fe5621f0b9a2 prediction=c288b90302459b7076b08f3f64969f86a5bb574c0194b5a4e8dc26b838a84a39
+predict hans-subsequence
+arm=off n=10000 p50_ns=90226 p95_ns=215597 peak_kib=3416 pages=[10000, 0] terms=0 routes=95b532cc4381affdff0d956e12520a04129ed49d37e154228368fe5621f0b9a2 prediction=0460fdce8c7020e60e794aac733a67c988adab5b10a69ec33f58328101768295
+arm=observe n=10000 p50_ns=96676 p95_ns=191840 peak_kib=5948 pages=[10000, 0] terms=1370000 routes=95b532cc4381affdff0d956e12520a04129ed49d37e154228368fe5621f0b9a2 prediction=0460fdce8c7020e60e794aac733a67c988adab5b10a69ec33f58328101768295
+arm=apply n=10000 p50_ns=143667 p95_ns=171330 peak_kib=5928 pages=[10000, 0] terms=1370000 routes=95b532cc4381affdff0d956e12520a04129ed49d37e154228368fe5621f0b9a2 prediction=0460fdce8c7020e60e794aac733a67c988adab5b10a69ec33f58328101768295
+arm=blind n=10000 p50_ns=139111 p95_ns=196226 peak_kib=5960 pages=[10000, 0] terms=790000 routes=95b532cc4381affdff0d956e12520a04129ed49d37e154228368fe5621f0b9a2 prediction=53fbb47a0d0705db0bf4fece83a4a28753ac86555b7d4922144ae12ddd2d06f2
+arm=shuffle n=10000 p50_ns=146071 p95_ns=169226 peak_kib=5756 pages=[10000, 0] terms=1033430 routes=95b532cc4381affdff0d956e12520a04129ed49d37e154228368fe5621f0b9a2 prediction=9ad30d7e852e1d53a68fd2e2f6b4bebd4284fd34aa840ff6044ca2fcf7fbcef0
+predict hans-constituent
+arm=off n=10000 p50_ns=126712 p95_ns=206713 peak_kib=3532 pages=[10000, 0] terms=0 routes=95b532cc4381affdff0d956e12520a04129ed49d37e154228368fe5621f0b9a2 prediction=0ec0e3f0db7ea60d7a6bce1fee86e70d97af0394984e366f8ec8e6fc95ce017c
+arm=observe n=10000 p50_ns=119160 p95_ns=200052 peak_kib=5940 pages=[10000, 0] terms=1370000 routes=95b532cc4381affdff0d956e12520a04129ed49d37e154228368fe5621f0b9a2 prediction=0ec0e3f0db7ea60d7a6bce1fee86e70d97af0394984e366f8ec8e6fc95ce017c
+arm=apply n=10000 p50_ns=147874 p95_ns=195936 peak_kib=5904 pages=[10000, 0] terms=1370000 routes=95b532cc4381affdff0d956e12520a04129ed49d37e154228368fe5621f0b9a2 prediction=0ec0e3f0db7ea60d7a6bce1fee86e70d97af0394984e366f8ec8e6fc95ce017c
+arm=blind n=10000 p50_ns=142866 p95_ns=218621 peak_kib=5840 pages=[10000, 0] terms=790000 routes=95b532cc4381affdff0d956e12520a04129ed49d37e154228368fe5621f0b9a2 prediction=406d0072234fcceddab2cee320d0ff10db2a0d016942d5b626e2345644e4ce9c
+arm=shuffle n=10000 p50_ns=96496 p95_ns=172411 peak_kib=5904 pages=[10000, 0] terms=1061147 routes=95b532cc4381affdff0d956e12520a04129ed49d37e154228368fe5621f0b9a2 prediction=43cf8bebec23aad377aa4b65e3e5f011204388a9a483ff5fe636361608a9ce45
+predict held-fr
+arm=off n=50000 p50_ns=147483 p95_ns=231721 peak_kib=14648 pages=[402, 49598] terms=0 routes=88833dff8a748430dfbd45f8b421c935e0c371c30fe4204651d57e91e0a27a24 prediction=f49570194e1b3f411316df2527a6d5bb239ce9348e93e9b2395855c79b3ea4c9
+arm=observe n=50000 p50_ns=125019 p95_ns=226663 peak_kib=18044 pages=[402, 49598] terms=5366034 routes=88833dff8a748430dfbd45f8b421c935e0c371c30fe4204651d57e91e0a27a24 prediction=f49570194e1b3f411316df2527a6d5bb239ce9348e93e9b2395855c79b3ea4c9
+arm=apply n=50000 p50_ns=119830 p95_ns=228765 peak_kib=18040 pages=[402, 49598] terms=5366034 routes=88833dff8a748430dfbd45f8b421c935e0c371c30fe4204651d57e91e0a27a24 prediction=da20f6ce4d9b6e527ce28880d2afd76051a3f1e2d45fdbc657abca7c27d60322
+arm=blind n=50000 p50_ns=103146 p95_ns=187374 peak_kib=18092 pages=[1244, 48756] terms=4102880 routes=2c625c506d7bf8f7828b1d06f4005d85a86cd9ecb45f15d919bf93a53a050474 prediction=ab7e074482d6e3e7418c25a6a6a8470ead6fc6b441c142d3e16ab80794480326
+arm=shuffle n=50000 p50_ns=117177 p95_ns=208945 peak_kib=18088 pages=[74, 49926] terms=4634573 routes=b57ca0c15805d2df2345f920a465655026aaabe234d54c32125821a9cde8a72e prediction=aea21d2c2ac6813aeab03301b15e1a431827e4eb8519623ee54da43c8ea0f035
+predict held-en
+arm=off n=50000 p50_ns=111889 p95_ns=198731 peak_kib=13364 pages=[49990, 10] terms=0 routes=0c44b7b90dd97813798fe7dc440b36c414be31f3894fb783aacacde23e319177 prediction=530839d6561af6da230a7c9571d0bb15c456a6ea4fb24962b7fd2bbeda9e31f1
+arm=observe n=50000 p50_ns=159761 p95_ns=215205 peak_kib=16600 pages=[49990, 10] terms=5399440 routes=0c44b7b90dd97813798fe7dc440b36c414be31f3894fb783aacacde23e319177 prediction=530839d6561af6da230a7c9571d0bb15c456a6ea4fb24962b7fd2bbeda9e31f1
+arm=apply n=50000 p50_ns=158650 p95_ns=209667 peak_kib=16632 pages=[49990, 10] terms=5399440 routes=0c44b7b90dd97813798fe7dc440b36c414be31f3894fb783aacacde23e319177 prediction=9805e82ee2446e11134058d26e3fde6d3d3d0eb72bbc78136336855fb7e6e816
+arm=blind n=50000 p50_ns=98649 p95_ns=177899 peak_kib=16644 pages=[49993, 7] terms=4097069 routes=da0c58a3c0ade800d24ed0e61579f802e0c65fbc079877e9b85391b1614dfc82 prediction=4b83ae90be03cf59b718b7299dd0812e2b0e0e4da7ab5b355dd32bc567567380
+arm=shuffle n=50000 p50_ns=114873 p95_ns=213643 peak_kib=16644 pages=[49996, 4] terms=4568039 routes=f24a08beee38a5f2cc6bbfe044b058a8578bea8ac5a94767def776f736b13c79 prediction=8e8bbd921919ff147e586ef5c7ce86b3306047559b1dbe08b13b495a97f41371
+predict xnli-fr
+arm=off n=5010 p50_ns=132851 p95_ns=195876 peak_kib=3416 pages=[12, 4998] terms=0 routes=b822b89b12eca60fc8e3f3224481e6dfebf46dbcd0991ce2878a2cd1aaa06ff0 prediction=3e4b05bb1583558294a662fba9e7fb8d38db6cc6635db980c9dd8ae6ea6dae3b
+arm=observe n=5010 p50_ns=126201 p95_ns=205199 peak_kib=5904 pages=[12, 4998] terms=524104 routes=b822b89b12eca60fc8e3f3224481e6dfebf46dbcd0991ce2878a2cd1aaa06ff0 prediction=3e4b05bb1583558294a662fba9e7fb8d38db6cc6635db980c9dd8ae6ea6dae3b
+arm=apply n=5010 p50_ns=148354 p95_ns=275887 peak_kib=5820 pages=[12, 4998] terms=524104 routes=b822b89b12eca60fc8e3f3224481e6dfebf46dbcd0991ce2878a2cd1aaa06ff0 prediction=025d08717071b12d0a505b080ca56b52dd1d4b1cb72533f171687c850f96b235
+arm=blind n=5010 p50_ns=97317 p95_ns=184939 peak_kib=5904 pages=[114, 4896] terms=411026 routes=6bba0f1534b9f9b0ed3bca601cbd77eaa358e3544ed51dc450370a7a8cf79155 prediction=23e20f9424f34b0e6728e0aec11b92e997e8808a968c7bfcd634206ff3f2928d
+arm=shuffle n=5010 p50_ns=108474 p95_ns=197738 peak_kib=5904 pages=[3, 5007] terms=461122 routes=420e6b44ba4cbfcdd79c70e58c2d0d3b8f1f68f6b33a522fb46549cef498b2ac prediction=fcea27e1f0217693bec926fd261fbc28c94b104e3cfa00005c1baa298890b78d
+predict xnli-en
+arm=off n=5010 p50_ns=131548 p95_ns=253783 peak_kib=3172 pages=[5010, 0] terms=0 routes=022dadf65ccf866e4611f688d15c52c1deae8ef0dabd6d0d58ba5ba4cc36c2bd prediction=5dd5a1d537923a2316c34fe6bf97631ef25695df003909011384ea17fc42a539
+arm=observe n=5010 p50_ns=107682 p95_ns=195886 peak_kib=5820 pages=[5010, 0] terms=531693 routes=022dadf65ccf866e4611f688d15c52c1deae8ef0dabd6d0d58ba5ba4cc36c2bd prediction=5dd5a1d537923a2316c34fe6bf97631ef25695df003909011384ea17fc42a539
+arm=apply n=5010 p50_ns=110186 p95_ns=209226 peak_kib=5904 pages=[5010, 0] terms=531693 routes=022dadf65ccf866e4611f688d15c52c1deae8ef0dabd6d0d58ba5ba4cc36c2bd prediction=1c47794fca3e5c68779e8a97d0407c128a3ca140d976eac9db8d427fd09afe0c
+arm=blind n=5010 p50_ns=91598 p95_ns=172029 peak_kib=5904 pages=[5008, 2] terms=410519 routes=347ca819143252c5cf354fdeadf12639813a74a1dccce0ef5d051335b764dc42 prediction=3869c68e57643c76b133db70d79a215467100db915db8fb9c6e16b63d30dd0f6
+arm=shuffle n=5010 p50_ns=111348 p95_ns=215605 peak_kib=5756 pages=[5010, 0] terms=454942 routes=022dadf65ccf866e4611f688d15c52c1deae8ef0dabd6d0d58ba5ba4cc36c2bd prediction=232efb6c8ada3e90745d2d58ad5ba6b182378cab4e8898523fca9208704123f8
+hans-constituent.input: OK
+hans-lexical_overlap.input: OK
+hans-subsequence.input: OK
+held-en.input: OK
+held-fr.input: OK
+snli.input: OK
+train-en.input: OK
+train-fr.input: OK
+xnli-en.input: OK
+xnli-fr.input: OK
+hans-constituent.gold: OK
+hans-lexical_overlap.gold: OK
+hans-subsequence.gold: OK
+held-en.gold: OK
+held-fr.gold: OK
+snli.gold: OK
+train-en.gold: OK
+train-fr.gold: OK
+xnli-en.gold: OK
+xnli-fr.gold: OK
+score snli
+arm=off n=9824 correct=4339 gains=0 losses=0 changed=0 matrix=[[1941, 979, 448], [862, 1892, 465], [753, 1978, 506]] retention=preserved certified=0
+arm=apply n=9824 correct=4802 gains=1514 losses=1051 changed=3420 matrix=[[2344, 448, 576], [1105, 1412, 702], [987, 1204, 1046]] retention=rejected certified=0
+arm=blind n=9824 correct=3419 gains=1557 losses=2477 changed=5230 matrix=[[0, 2718, 650], [0, 2918, 301], [0, 2736, 501]] retention=rejected certified=0
+arm=shuffle n=9824 correct=3731 gains=1899 losses=2507 changed=5710 matrix=[[203, 1888, 1277], [60, 2452, 707], [107, 2054, 1076]] retention=rejected certified=0
+score hans-lexical_overlap
+arm=off n=10000 correct=5000 gains=0 losses=0 changed=0 matrix=[[5000, 0, 0], [5000, 0, 0], [0, 0, 0]] retention=preserved certified=0
+arm=apply n=10000 correct=5000 gains=0 losses=0 changed=0 matrix=[[5000, 0, 0], [5000, 0, 0], [0, 0, 0]] retention=preserved certified=0
+arm=blind n=10000 correct=5000 gains=5000 losses=5000 changed=10000 matrix=[[0, 5000, 0], [0, 5000, 0], [0, 0, 0]] retention=rejected certified=0
+arm=shuffle n=10000 correct=4893 gains=3784 losses=3891 changed=7675 matrix=[[1109, 3891, 0], [1216, 3784, 0], [0, 0, 0]] retention=rejected certified=0
+score hans-subsequence
+arm=off n=10000 correct=5000 gains=0 losses=0 changed=0 matrix=[[5000, 0, 0], [5000, 0, 0], [0, 0, 0]] retention=preserved certified=0
+arm=apply n=10000 correct=5000 gains=0 losses=0 changed=0 matrix=[[5000, 0, 0], [5000, 0, 0], [0, 0, 0]] retention=preserved certified=0
+arm=blind n=10000 correct=5000 gains=5000 losses=5000 changed=10000 matrix=[[0, 5000, 0], [0, 5000, 0], [0, 0, 0]] retention=rejected certified=0
+arm=shuffle n=10000 correct=5903 gains=3827 losses=2924 changed=6751 matrix=[[2076, 2924, 0], [1173, 3827, 0], [0, 0, 0]] retention=rejected certified=0
+score hans-constituent
+arm=off n=10000 correct=5000 gains=0 losses=0 changed=0 matrix=[[5000, 0, 0], [5000, 0, 0], [0, 0, 0]] retention=preserved certified=0
+arm=apply n=10000 correct=5000 gains=0 losses=0 changed=0 matrix=[[5000, 0, 0], [5000, 0, 0], [0, 0, 0]] retention=preserved certified=0
+arm=blind n=10000 correct=5000 gains=5000 losses=5000 changed=10000 matrix=[[0, 5000, 0], [0, 5000, 0], [0, 0, 0]] retention=rejected certified=0
+arm=shuffle n=10000 correct=5047 gains=2593 losses=2546 changed=5139 matrix=[[2454, 2546, 0], [2407, 2593, 0], [0, 0, 0]] retention=rejected certified=0
+score held-fr
+arm=off n=50000 correct=22626 gains=0 losses=0 changed=0 matrix=[[9247, 5368, 2186], [3372, 11168, 2077], [4919, 9452, 2211]] retention=preserved certified=0
+arm=apply n=50000 correct=27980 gains=9801 losses=4447 changed=18012 matrix=[[10826, 3941, 2034], [3944, 9696, 2977], [4532, 4592, 7458]] retention=rejected certified=0
+arm=blind n=50000 correct=20585 gains=10050 losses=12091 changed=28854 matrix=[[40, 14481, 2280], [8, 14740, 1869], [29, 10748, 5805]] retention=rejected certified=0
+arm=shuffle n=50000 correct=20367 gains=10334 losses=12593 changed=29913 matrix=[[125, 12699, 3977], [65, 13610, 2942], [144, 9806, 6632]] retention=rejected certified=0
+score held-en
+arm=off n=50000 correct=23262 gains=0 losses=0 changed=0 matrix=[[10273, 4106, 2267], [3848, 10422, 2418], [5607, 8492, 2567]] retention=preserved certified=0
+arm=apply n=50000 correct=28778 gains=9735 losses=4219 changed=17463 matrix=[[11113, 3600, 1933], [3747, 9950, 2991], [4331, 4620, 7715]] retention=rejected certified=0
+arm=blind n=50000 correct=21157 gains=11052 losses=13157 changed=31082 matrix=[[1, 13735, 2910], [0, 14511, 2177], [3, 10018, 6645]] retention=rejected certified=0
+arm=shuffle n=50000 correct=20723 gains=10979 losses=13518 changed=31610 matrix=[[62, 12979, 3605], [27, 14031, 2630], [51, 9985, 6630]] retention=rejected certified=0
+score xnli-fr
+arm=off n=5010 correct=2046 gains=0 losses=0 changed=0 matrix=[[537, 897, 236], [165, 1333, 172], [219, 1275, 176]] retention=preserved certified=0
+arm=apply n=5010 correct=2681 gains=1036 losses=401 changed=1880 matrix=[[761, 611, 298], [242, 1121, 307], [243, 628, 799]] retention=rejected certified=0
+arm=blind n=5010 correct=2148 gains=868 losses=766 changed=2142 matrix=[[1, 1447, 222], [0, 1522, 148], [0, 1045, 625]] retention=rejected certified=0
+arm=shuffle n=5010 correct=2088 gains=882 losses=840 changed=2294 matrix=[[9, 1227, 434], [1, 1382, 287], [7, 966, 697]] retention=rejected certified=0
+score xnli-en
+arm=off n=5010 correct=2154 gains=0 losses=0 changed=0 matrix=[[767, 627, 276], [297, 1156, 217], [387, 1052, 231]] retention=preserved certified=0
+arm=apply n=5010 correct=2819 gains=1059 losses=394 changed=1889 matrix=[[879, 480, 311], [276, 1067, 327], [273, 524, 873]] retention=rejected certified=0
+arm=blind n=5010 correct=2204 gains=1048 losses=998 changed=2658 matrix=[[0, 1378, 292], [0, 1511, 159], [0, 977, 693]] retention=rejected certified=0
+arm=shuffle n=5010 correct=2147 gains=1038 losses=1045 changed=2726 matrix=[[4, 1238, 428], [0, 1427, 243], [1, 953, 716]] retention=rejected certified=0
+=== costs.log ===
+round=0 stem=held-en arm=off n=50000 p50_ns=106510 p95_ns=192341 peak_kib=13272 pages=[49990, 10] terms=0 routes=0c44b7b90dd97813798fe7dc440b36c414be31f3894fb783aacacde23e319177 prediction=530839d6561af6da230a7c9571d0bb15c456a6ea4fb24962b7fd2bbeda9e31f1
+round=0 stem=held-en arm=observe n=50000 p50_ns=106811 p95_ns=186651 peak_kib=16656 pages=[49990, 10] terms=5399440 routes=0c44b7b90dd97813798fe7dc440b36c414be31f3894fb783aacacde23e319177 prediction=530839d6561af6da230a7c9571d0bb15c456a6ea4fb24962b7fd2bbeda9e31f1
+round=0 stem=held-en arm=apply n=50000 p50_ns=107852 p95_ns=198060 peak_kib=16648 pages=[49990, 10] terms=5399440 routes=0c44b7b90dd97813798fe7dc440b36c414be31f3894fb783aacacde23e319177 prediction=9805e82ee2446e11134058d26e3fde6d3d3d0eb72bbc78136336855fb7e6e816
+round=0 stem=held-fr arm=off n=50000 p50_ns=104808 p95_ns=182785 peak_kib=14748 pages=[402, 49598] terms=0 routes=88833dff8a748430dfbd45f8b421c935e0c371c30fe4204651d57e91e0a27a24 prediction=f49570194e1b3f411316df2527a6d5bb239ce9348e93e9b2395855c79b3ea4c9
+round=0 stem=held-fr arm=observe n=50000 p50_ns=106751 p95_ns=184339 peak_kib=18052 pages=[402, 49598] terms=5366034 routes=88833dff8a748430dfbd45f8b421c935e0c371c30fe4204651d57e91e0a27a24 prediction=f49570194e1b3f411316df2527a6d5bb239ce9348e93e9b2395855c79b3ea4c9
+round=0 stem=held-fr arm=apply n=50000 p50_ns=105779 p95_ns=186642 peak_kib=18028 pages=[402, 49598] terms=5366034 routes=88833dff8a748430dfbd45f8b421c935e0c371c30fe4204651d57e91e0a27a24 prediction=da20f6ce4d9b6e527ce28880d2afd76051a3f1e2d45fdbc657abca7c27d60322
+round=1 stem=held-en arm=observe n=50000 p50_ns=117457 p95_ns=208705 peak_kib=16644 pages=[49990, 10] terms=5399440 routes=0c44b7b90dd97813798fe7dc440b36c414be31f3894fb783aacacde23e319177 prediction=530839d6561af6da230a7c9571d0bb15c456a6ea4fb24962b7fd2bbeda9e31f1
+round=1 stem=held-en arm=apply n=50000 p50_ns=153823 p95_ns=212551 peak_kib=16692 pages=[49990, 10] terms=5399440 routes=0c44b7b90dd97813798fe7dc440b36c414be31f3894fb783aacacde23e319177 prediction=9805e82ee2446e11134058d26e3fde6d3d3d0eb72bbc78136336855fb7e6e816
+round=1 stem=held-en arm=off n=50000 p50_ns=118028 p95_ns=200744 peak_kib=13320 pages=[49990, 10] terms=0 routes=0c44b7b90dd97813798fe7dc440b36c414be31f3894fb783aacacde23e319177 prediction=530839d6561af6da230a7c9571d0bb15c456a6ea4fb24962b7fd2bbeda9e31f1
+round=1 stem=held-fr arm=observe n=50000 p50_ns=123585 p95_ns=204209 peak_kib=18052 pages=[402, 49598] terms=5366034 routes=88833dff8a748430dfbd45f8b421c935e0c371c30fe4204651d57e91e0a27a24 prediction=f49570194e1b3f411316df2527a6d5bb239ce9348e93e9b2395855c79b3ea4c9
+round=1 stem=held-fr arm=apply n=50000 p50_ns=110897 p95_ns=203336 peak_kib=18060 pages=[402, 49598] terms=5366034 routes=88833dff8a748430dfbd45f8b421c935e0c371c30fe4204651d57e91e0a27a24 prediction=da20f6ce4d9b6e527ce28880d2afd76051a3f1e2d45fdbc657abca7c27d60322
+round=1 stem=held-fr arm=off n=50000 p50_ns=109085 p95_ns=198429 peak_kib=14708 pages=[402, 49598] terms=0 routes=88833dff8a748430dfbd45f8b421c935e0c371c30fe4204651d57e91e0a27a24 prediction=f49570194e1b3f411316df2527a6d5bb239ce9348e93e9b2395855c79b3ea4c9
+round=2 stem=held-en arm=apply n=50000 p50_ns=108673 p95_ns=193883 peak_kib=16668 pages=[49990, 10] terms=5399440 routes=0c44b7b90dd97813798fe7dc440b36c414be31f3894fb783aacacde23e319177 prediction=9805e82ee2446e11134058d26e3fde6d3d3d0eb72bbc78136336855fb7e6e816
+round=2 stem=held-en arm=off n=50000 p50_ns=104598 p95_ns=181253 peak_kib=13368 pages=[49990, 10] terms=0 routes=0c44b7b90dd97813798fe7dc440b36c414be31f3894fb783aacacde23e319177 prediction=530839d6561af6da230a7c9571d0bb15c456a6ea4fb24962b7fd2bbeda9e31f1
+round=2 stem=held-en arm=observe n=50000 p50_ns=108073 p95_ns=195174 peak_kib=16696 pages=[49990, 10] terms=5399440 routes=0c44b7b90dd97813798fe7dc440b36c414be31f3894fb783aacacde23e319177 prediction=530839d6561af6da230a7c9571d0bb15c456a6ea4fb24962b7fd2bbeda9e31f1
+round=2 stem=held-fr arm=apply n=50000 p50_ns=109195 p95_ns=195675 peak_kib=18032 pages=[402, 49598] terms=5366034 routes=88833dff8a748430dfbd45f8b421c935e0c371c30fe4204651d57e91e0a27a24 prediction=da20f6ce4d9b6e527ce28880d2afd76051a3f1e2d45fdbc657abca7c27d60322
+round=2 stem=held-fr arm=off n=50000 p50_ns=106831 p95_ns=189346 peak_kib=14736 pages=[402, 49598] terms=0 routes=88833dff8a748430dfbd45f8b421c935e0c371c30fe4204651d57e91e0a27a24 prediction=f49570194e1b3f411316df2527a6d5bb239ce9348e93e9b2395855c79b3ea4c9
+round=2 stem=held-fr arm=observe n=50000 p50_ns=106040 p95_ns=199311 peak_kib=18044 pages=[402, 49598] terms=5366034 routes=88833dff8a748430dfbd45f8b421c935e0c371c30fe4204651d57e91e0a27a24 prediction=f49570194e1b3f411316df2527a6d5bb239ce9348e93e9b2395855c79b3ea4c9
+=== swap.log ===
+reversed stem=held-en arm=apply n=50000 p50_ns=152861 p95_ns=255435 peak_kib=16672 pages=[49990, 10] terms=5399440 routes=0c44b7b90dd97813798fe7dc440b36c414be31f3894fb783aacacde23e319177 prediction=c8ade146bee1fed554f87efd18117e98bc38a14837a4648ca222bb818f2dc459
+reversed stem=held-fr arm=apply n=50000 p50_ns=114322 p95_ns=211890 peak_kib=18088 pages=[402, 49598] terms=5366034 routes=88833dff8a748430dfbd45f8b421c935e0c371c30fe4204651d57e91e0a27a24 prediction=527048e7f89f436fe3d089dfcf6ffe2789c331b4894cc1061ba6210f752f42da
+reversed stem=xnli-en arm=apply n=5010 p50_ns=107445 p95_ns=217443 peak_kib=5928 pages=[5010, 0] terms=531693 routes=022dadf65ccf866e4611f688d15c52c1deae8ef0dabd6d0d58ba5ba4cc36c2bd prediction=207b4d7a9b079ed0fea846699b5b8cd22b74c6cc80917f9733a6c931bf5270a3
+reversed stem=xnli-fr arm=apply n=5010 p50_ns=103308 p95_ns=173776 peak_kib=5960 pages=[12, 4998] terms=524104 routes=b822b89b12eca60fc8e3f3224481e6dfebf46dbcd0991ce2878a2cd1aaa06ff0 prediction=18bae25c0189622f1ac95cc99f616ef04c8feb1c2cf7ca4099b22c67013e9db7
+reversed stem=snli arm=apply n=9824 p50_ns=99450 p95_ns=187733 peak_kib=5956 pages=[9824, 0] terms=1018442 routes=688ae7f701131e2f4606af966da32713aa95c82eea67d32101d7142dc5d81b10 prediction=599d62a35ffd7508845b847385e34148615a967dfeca80fff0d75c8cc849fc21
+reversed vs off stem=held-en arm=apply n=50000 correct=28259 gains=9997 losses=5000 changed=18870 matrix=[[12254, 2506, 1886], [5025, 8187, 3476], [5378, 3470, 7818]] retention=rejected certified=0
+reversed vs off stem=held-fr arm=apply n=50000 correct=27781 gains=9144 losses=3989 changed=16699 matrix=[[9789, 5202, 1810], [3042, 11187, 2388], [3788, 5989, 6805]] retention=rejected certified=0
+reversed vs off stem=xnli-en arm=apply n=5010 correct=2841 gains=1175 losses=488 changed=2114 matrix=[[1039, 334, 297], [397, 887, 386], [363, 392, 915]] retention=rejected certified=0
+reversed vs off stem=xnli-fr arm=apply n=5010 correct=2618 gains=909 losses=337 changed=1640 matrix=[[627, 770, 273], [173, 1259, 238], [185, 753, 732]] retention=rejected certified=0
+reversed vs off stem=snli arm=apply n=9824 correct=4605 gains=1552 losses=1286 changed=3888 matrix=[[2573, 326, 469], [1483, 1114, 622], [1358, 961, 918]] retention=rejected certified=0

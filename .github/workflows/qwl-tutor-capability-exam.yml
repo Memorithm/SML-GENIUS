@@ -6,13 +6,14 @@ on:
       - 'crates/sml-tutor/src/qwl_exam.rs'
       - 'crates/sml-tutor/src/lib.rs'
       - 'crates/sml-tutor/src/mastery.rs'
+      - 'crates/sml-core/src/tutor/mastery.rs'
       - 'docs/QWL-TUTOR-SELF-IMPROVEMENT.md'
 permissions:
   contents: read
 jobs:
   exam:
-    # Same disposable Dell build plane as ordinary CI.
-    runs-on: [self-hosted, Linux, X64, remoteops, ci-isolated]
+    # Same routing as the bilingual engine. Public code stays off private machines.
+    runs-on: ${{ fromJSON(toJSON(github.event.repository.private) == 'false' && '["ubuntu-24.04"]' || '["self-hosted","Linux","X64","remoteops","ci-isolated"]') }}
     timeout-minutes: 90
     env:
       CARGO_BUILD_JOBS: "1"
@@ -20,6 +21,7 @@ jobs:
       CARGO_INCREMENTAL: "0"
     steps:
       - name: Admit bounded isolated guest
+        if: toJSON(github.event.repository.private) != 'false'
         shell: bash
         run: |
           set -euo pipefail
@@ -42,4 +44,4 @@ jobs:
       - name: Test native exact mastery boundary
         run: |
           cargo test --locked -p sml-tutor --lib qwl_exam
-          cargo test --locked -p sml-tutor --lib mastery
+          cargo test --locked -p sml-core --lib tutor::mastery

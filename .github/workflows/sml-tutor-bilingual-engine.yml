@@ -4,6 +4,9 @@ on:
     branches: [main]
     paths:
       - 'crates/sml-tutor/**'
+      - 'crates/sml-core/src/tutor/**'
+      - 'crates/sml-core/src/posit.rs'
+      - 'crates/sml-core/src/posit/**'
       - 'crates/sml-core/examples/sml_tutor_linguistic_roles.rs'
       - 'crates/sml-core/examples/sml_tutor_dialogue/**'
       - 'crates/sml-core/fixtures/tutor-l1/**'
@@ -13,6 +16,9 @@ on:
     branches: [main]
     paths:
       - 'crates/sml-tutor/**'
+      - 'crates/sml-core/src/tutor/**'
+      - 'crates/sml-core/src/posit.rs'
+      - 'crates/sml-core/src/posit/**'
       - 'crates/sml-core/examples/sml_tutor_linguistic_roles.rs'
       - 'crates/sml-core/examples/sml_tutor_dialogue/**'
       - 'crates/sml-core/fixtures/tutor-l1/**'

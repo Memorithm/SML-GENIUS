@@ -4,11 +4,17 @@ on:
     branches: [main]
     paths:
       - 'crates/sml-tutor/**'
+      - 'crates/sml-core/src/tutor/**'
+      - 'crates/sml-core/src/posit.rs'
+      - 'crates/sml-core/src/posit/**'
       - '.github/workflows/sml-tutor-cumulative-supervisor.yml'
   push:
     branches: [main]
     paths:
       - 'crates/sml-tutor/**'
+      - 'crates/sml-core/src/tutor/**'
+      - 'crates/sml-core/src/posit.rs'
+      - 'crates/sml-core/src/posit/**'
       - '.github/workflows/sml-tutor-cumulative-supervisor.yml'
 permissions:
   contents: read
