@@ -1,0 +1,47 @@
+# Original bilingual demonstrations. A cue string is followed by a sequence of evidence roles.
+plan|fr|résume présente synthèse projet dossier objectif situation|goal lead place date result block next
+plan|fr|bilan projet point complet général état synthétise|goal lead result date place block next
+plan|fr|résume projet dossier où en est le projet|goal lead result block next date place
+plan|fr|explique les blocages risques obstacle priorité risques urgence|block next date lead goal place result
+plan|fr|résume risques obstacles difficultés urgences actions|block next lead date result goal place
+plan|fr|quel est le calendrier échéances dates délai échéance planning|date place lead next block result goal
+plan|fr|présente résultats progrès avancement résultats acquis|result goal block next lead date place
+plan|en|summarize summarise outline brief project overview report status|goal lead place date result block next
+plan|en|project brief summary overall progress overview|goal lead result date place block next
+plan|en|summarize project explain status project|goal lead result block next date place
+plan|en|risks obstacles urgent risks issues blockers focus|block next date lead goal place result
+plan|en|describe blockers risks obstacles priorities actions|block next lead date result goal place
+plan|en|timing schedule timeline dates deadlines date deadline|date place lead next block result goal
+plan|en|progress outcomes achievements results results|result goal block next lead date place
+# A recorded sentence and its grounded paraphrase. @ binds the project name and $ the payload.
+pair|fr|goal|Le projet @ vise à $|Le projet @ a pour objectif de $ .
+pair|fr|goal|L’objectif de @ est de $|Le projet @ vise à $ .
+pair|fr|goal|Le projet @ a pour but de $|Le projet @ vise à $ .
+pair|fr|lead|Le projet @ est piloté par $|$ pilote le projet @ .
+pair|fr|lead|Le responsable de @ est $|$ est responsable du projet @ .
+pair|fr|lead|@ est dirigé par $|$ pilote le projet @ .
+pair|fr|place|Le projet @ se déroule à $|Le site retenu pour @ se trouve à $ .
+pair|fr|place|Le site de @ est à $|Le site de @ se trouve à $ .
+pair|fr|date|La livraison de @ est prévue le $|La livraison de @ est prévue pour le $ .
+pair|fr|date|La date de livraison prévue pour @ est le $|Pour @ , la livraison est prévue le $ .
+pair|fr|result|Le projet @ a déjà obtenu $|Le projet @ a déjà obtenu $ .
+pair|fr|result|@ a obtenu $|Le projet @ a obtenu $ .
+pair|fr|block|Le projet @ est bloqué par $|$ bloque le projet @ .
+pair|fr|block|Le blocage de @ vient de $|Le projet @ est bloqué par $ .
+pair|fr|block|@ est bloqué par $|Le projet @ est bloqué par $ .
+pair|fr|next|La prochaine étape de @ est de $|La prochaine étape pour @ consiste à $ .
+pair|fr|next|Pour @, il reste à $|Pour @ , il reste à $ .
+pair|en|goal|Project @ aims to $|The goal of @ is to $ .
+pair|en|goal|The goal of @ is to $|Project @ aims to $ .
+pair|en|lead|Project @ is led by $|$ leads project @ .
+pair|en|lead|The lead for @ is $|$ leads project @ .
+pair|en|place|Project @ is based in $|Project @ is based in $ .
+pair|en|place|The site for @ is in $|The site for @ is in $ .
+pair|en|date|Delivery of @ is scheduled for $|For @ , delivery is scheduled for $ .
+pair|en|date|The delivery date for @ is $|Delivery of @ is scheduled for $ .
+pair|en|result|Project @ has achieved $|Project @ has achieved $ .
+pair|en|result|@ has already achieved $|Project @ has achieved $ .
+pair|en|block|Project @ is blocked by $|Project @ is held up by $ .
+pair|en|block|The blocker for @ is $|$ is holding up project @ .
+pair|en|next|The next step for @ is to $|The next step for @ is to $ .
+pair|en|next|For @ we still need to $|For @ , the next step is to $ .

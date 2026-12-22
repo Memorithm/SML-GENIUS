@@ -1,0 +1,81 @@
+# Bilingual annotated examples. @ binds a topic. Brackets mark a copied span.
+fact|fr|lead|[Lina] coordonne le projet @
+fact|fr|lead|[André] dirige @
+fact|fr|lead|[Samia] pilote le projet @
+fact|fr|lead|[Maria] assure la coordination de @
+fact|fr|lead|La direction du projet @ revient à [Yann]
+fact|fr|goal|Avec le projet @, nous voulons [améliorer la qualité]
+fact|fr|goal|Avec @, on cherche à [réduire le bruit]
+fact|fr|goal|Notre objectif pour @ est de [réduire la consommation]
+fact|fr|goal|Nous souhaitons [augmenter la production] grâce à @
+fact|fr|goal|@ a pour objectif de [doubler les ventes]
+fact|fr|date|Le projet @ sera livré le [jeudi 10 août]
+fact|fr|date|La livraison du projet @ aura lieu le [18 septembre]
+fact|fr|date|Nous livrerons @ le [3 juillet]
+fact|fr|date|[12 janvier] est la date de livraison de @
+fact|fr|block|Pour le projet @, [une avarie] freine tout
+fact|fr|block|[la grève] ralentit le projet @
+fact|fr|block|[un incendie] bloque @
+fact|fr|block|Ce qui bloque @ est [une panne]
+fact|fr|block|Le principal obstacle pour @ est [la pluie]
+fact|fr|place|@ se situe à [Arles]
+fact|fr|next|La suite pour @ consiste à [mesurer le débit]
+fact|fr|result|Le projet @ a obtenu [une aide locale]
+fact|en|lead|[Ana] runs project @
+fact|en|lead|[Bruno] heads @
+fact|en|lead|[Tara] manages project @
+fact|en|lead|[Al] leads @
+fact|en|lead|[Ali] coordinates project @
+fact|en|goal|With project @ we want to [raise yields]
+fact|en|goal|With @ we plan to [improve quality]
+fact|en|goal|Our objective for @ is to [reduce noise]
+fact|en|goal|We aim to [cut costs] with @
+fact|en|goal|@ is designed to [limit errors]
+fact|en|date|We will deliver project @ on [May 4]
+fact|en|date|Project @ will be delivered on [August 30]
+fact|en|date|We expect to deliver @ on [January 2]
+fact|en|date|Delivery for @ is set for [July 18]
+fact|en|block|What holds project @ back is [a power outage]
+fact|en|block|[A strike] is slowing down @
+fact|en|block|[A storm] is blocking project @
+fact|en|block|The main obstacle for @ is [a missed deadline]
+fact|en|block|@ is held up by [a late payment]
+fact|en|place|The team for @ is based in [Dublin]
+fact|en|next|For @ our next step is to [test the sensor]
+fact|en|result|@ has secured [approval]
+request|fr|summary|point sur
+request|fr|summary|le reste
+request|fr|summary|tour d horizon
+request|fr|summary|vue d ensemble
+request|fr|summary|note de synthèse
+request|fr|summary|récapitulatif
+request|fr|goal|le but
+request|fr|goal|l objectif
+request|fr|goal|la finalité
+request|fr|block|qui bloque
+request|fr|block|les difficultés
+request|fr|block|les freins
+request|fr|block|les obstacles
+request|fr|date|la date
+request|fr|date|quand
+request|fr|date|les échéances
+request|fr|lead|qui dirige
+request|fr|lead|qui pilote
+request|en|summary|the rest
+request|en|summary|catch me up
+request|en|summary|overview
+request|en|summary|bring me up to date
+request|en|summary|roundup
+request|en|summary|full picture
+request|en|goal|the goal
+request|en|goal|the purpose
+request|en|goal|the objective
+request|en|block|is holding
+request|en|block|is blocking
+request|en|block|the obstacles
+request|en|block|the problems
+request|en|date|due date
+request|en|date|delivery date
+request|en|date|milestones
+request|en|lead|who leads
+request|en|lead|who runs

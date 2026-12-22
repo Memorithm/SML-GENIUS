@@ -44,14 +44,14 @@ pub(crate) fn request(q: &str) -> bool {
         )
     )
 }
-fn missing_text(fr: bool) -> &'static str {
+pub(super) fn missing_text(fr: bool) -> &'static str {
     if fr {
         UNKNOWN
     } else {
         "I don't know."
     }
 }
-fn language(q: &str) -> bool {
+pub(super) fn language(q: &str) -> bool {
     let first = words(q).next();
     match first.as_deref() {
         Some(
@@ -65,7 +65,7 @@ fn language(q: &str) -> bool {
         _ => french(q),
     }
 }
-fn body(s: &str) -> (&str, Option<bool>) {
+pub(super) fn body(s: &str) -> (&str, Option<bool>) {
     if s.as_bytes().get(4) == Some(&b'/')
         && s.get(..10)
             .is_some_and(|d| history::date(&d.replace('/', "-")))
@@ -78,7 +78,7 @@ fn body(s: &str) -> (&str, Option<bool>) {
     }
     (s, None)
 }
-fn compatible(q: &str, s: &str, span: &str) -> bool {
+pub(super) fn compatible(q: &str, s: &str, span: &str) -> bool {
     let question = words(q).collect::<Vec<_>>();
     let sentence = words(s).collect::<Vec<_>>();
     if question
@@ -191,7 +191,26 @@ impl Generator {
         x: &Index,
         h: Option<&history::History>,
         q: &str,
+        rank: impl FnMut(&str) -> Result<Vec<u64>>,
+    ) -> Result<String> {
+        self.dialogue_inner(x, h, q, rank, true)
+    }
+    pub(crate) fn baseline_dialogue(
+        &self,
+        x: &Index,
+        h: Option<&history::History>,
+        q: &str,
+        rank: impl FnMut(&str) -> Result<Vec<u64>>,
+    ) -> Result<String> {
+        self.dialogue_inner(x, h, q, rank, false)
+    }
+    fn dialogue_inner(
+        &self,
+        x: &Index,
+        h: Option<&history::History>,
+        q: &str,
         mut rank: impl FnMut(&str) -> Result<Vec<u64>>,
+        trained: bool,
     ) -> Result<String> {
         let parts = prompt(q);
         let count = parts.len();
@@ -200,7 +219,12 @@ impl Generator {
         for (i, part) in parts.iter().enumerate() {
             let ids = rank(part)?;
             let cap = available / (count - i);
-            let (text, used) = self.resolve(x, h, part, &ids, cap);
+            let (text, used) = if let Some(decoder) = self.decoder.as_ref().filter(|_| trained) {
+                let baseline = self.resolve(x, h, part, &ids, cap);
+                decoder.answer(x, part, &ids, cap, baseline).verified
+            } else {
+                self.resolve(x, h, part, &ids, cap)
+            };
             available = available.checked_sub(used).ok_or("A12 evidence overflow")?;
             if count == 1 {
                 return Ok(text);
@@ -209,7 +233,7 @@ impl Generator {
         }
         Ok(output.join(" "))
     }
-    fn resolve(
+    pub(crate) fn resolve(
         &self,
         x: &Index,
         h: Option<&history::History>,

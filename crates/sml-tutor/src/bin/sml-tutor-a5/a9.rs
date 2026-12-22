@@ -334,7 +334,7 @@ impl Router {
                             row.push('\t');
                             row.push_str(&g.protected(&x, None, s, &out.ids, g.limit).text);
                             if g.enabled() {
-                                let result = g.dialogue(&x, None, s, |part| {
+                                let result = g.baseline_dialogue(&x, None, s, |part| {
                                     if part == s {
                                         return Ok(out.ids.clone());
                                     }
@@ -343,6 +343,27 @@ impl Router {
                                 })?;
                                 row.push('\t');
                                 row.push_str(&result);
+                                if let Some(decoder) = &g.decoder {
+                                    let response = decoder.answer(
+                                        &x,
+                                        s,
+                                        &out.ids,
+                                        g.limit,
+                                        g.resolve(&x, None, s, &out.ids, g.limit),
+                                    );
+                                    let verified = if s.matches('?').count() > 1 {
+                                        g.dialogue(&x, None, s, |part| {
+                                            if part == s {
+                                                return Ok(out.ids.clone());
+                                            }
+                                            let (_, ids) = self.ranked(w, &x, part)?;
+                                            Ok(r.run(&x, part, &ids).ids)
+                                        })?
+                                    } else {
+                                        response.verified.0
+                                    };
+                                    row.push_str(&format!("\t{}\t{}", response.raw, verified));
+                                }
                             }
                             println!("{row}");
                         } else {
