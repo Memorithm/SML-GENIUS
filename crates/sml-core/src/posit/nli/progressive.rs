@@ -530,6 +530,7 @@ impl Session<'_> {
     }
 }
 
+pub mod gpu;
 pub mod relations;
 
 pub struct Decision {
