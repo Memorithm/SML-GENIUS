@@ -257,3 +257,25 @@ pub(super) fn choose(m: &Memory, q: &str, fr: bool, proof: &mut Proof) -> Option
     }
     Some(sentences.join(" "))
 }
+
+// The question often names only the alternatives. Read the corresponding
+// fields independently of the lexical ranking, even after a restart. Never
+// truncate a crowded posting list: that could suppress a conflicting limit.
+pub(super) fn recall(x: &Index, ranked: &[u64]) -> Option<Vec<u64>> {
+    const FIELDS: &[&str] = &[
+        "budget", "deadline", "délai", "durée", "duration", "coût", "tarif", "prix", "cost",
+        "price", "coûte", "costs", "prend", "takes", "dure", "lasts",
+    ];
+    let mut extra = BTreeSet::new();
+    for postings in FIELDS.iter().filter_map(|&t| x.lists.get(t)) {
+        for &id in postings.keys() {
+            extra.insert(id);
+            if extra.len() > 512 {
+                return None;
+            }
+        }
+    }
+    let mut result = ranked.to_vec();
+    result.extend(extra);
+    Some(result)
+}

@@ -365,7 +365,17 @@ pub(super) fn run(
     if !causal && !choice && !report {
         return None;
     }
-    let memory = Memory::collect(x, h, ids, causal);
+    let additional;
+    let candidates = if choice {
+        let Some(expanded) = decision::recall(x, ids) else {
+            return Some(unknown(fr));
+        };
+        additional = expanded;
+        additional.as_slice()
+    } else {
+        ids
+    };
+    let memory = Memory::collect(x, h, candidates, causal);
     let mut proof = Proof::default();
     let answer = if choice && decision::relevant(&memory, q) {
         decision::choose(&memory, q, fr, &mut proof)

@@ -233,3 +233,52 @@ fn aggregate_separate_durations() {
         "I don't know."
     );
 }
+#[test]
+fn distant_constraints_can_be_absent_from_the_question_and_initial_ranking() {
+    let mut x = index(&[
+        "My budget is 900 USD.",
+        "The deadline is 4 days.",
+        "Oslo costs 780 USD.",
+        "Riga takes 2 days.",
+        "Riga costs 890 USD.",
+        "Oslo takes 4 days.",
+    ]);
+    for i in 0..180 {
+        x.restore(frame(&format!("Stored record {i}."), "OK", false))
+            .unwrap();
+    }
+    let ask = |x: &Index, q: &str| reason::run(x, None, q, &[], 1024, false).unwrap().0;
+    let q = "Compare Oslo and Riga and choose the fastest?";
+    assert!(ask(&x, q).contains("I recommend Riga"));
+    assert!(ask(
+        &x,
+        "If my budget is 800 USD, compare Oslo and Riga and choose the fastest?"
+    )
+    .contains("I recommend Oslo"));
+    assert!(ask(&x, q).contains("900 $"));
+    x.restore(frame("My budget is 790 USD.", "OK", false))
+        .unwrap();
+    assert_eq!(ask(&x, q), "I don't know.");
+}
+#[test]
+fn excessive_constraint_candidates_do_not_silently_hide_conflicts() {
+    let mut x = index(&[
+        "Mon budget est de 500 €.",
+        "Le délai maximal est de 4 jours.",
+        "Est coûte 600 €.",
+        "Ouest coûte 800 €.",
+        "Est prend 3 jours.",
+        "Ouest prend 2 jours.",
+    ]);
+    for i in 0..513 {
+        x.restore(frame(&format!("Note sur le budget {i}."), "OK", false))
+            .unwrap();
+    }
+    x.restore(frame("Mon budget est de 900 €.", "OK", false))
+        .unwrap();
+    let q = "Compare Est et Ouest et choisis le plus rapide ?";
+    assert_eq!(
+        reason::run(&x, None, q, &[], 1024, true).unwrap().0,
+        UNKNOWN
+    );
+}

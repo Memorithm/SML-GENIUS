@@ -23,7 +23,7 @@ Préparer les banques et le processus CCOS décrits dans [A11](SML-TUTOR-A11.md)
     Si mon budget passe à 1000 €, compare Atlas et Boréal et choisis le plus rapide ?
     Compare Atlas et Boréal et choisis le plus rapide.
 
-Les choix attendus sont Boréal, Atlas, Boréal. La simulation n’écrit aucun fait. La comparaison admet deux à six solutions nommées, un budget, une échéance et un coût et une durée par option. Indiquer explicitement les unités. Sans préférence, le moteur conserve les solutions que les autres ne dominent pas à la fois sur le prix et le délai.
+Les choix attendus sont Boréal, Atlas, Boréal. La simulation n’écrit aucun fait. La comparaison admet deux à six solutions nommées, un budget, une échéance et un coût et une durée par option. Indiquer explicitement les unités. Une comparaison consulte aussi les entrées de l’index portant sur les contraintes, les prix et les durées, même quand les termes « budget » et « délai » sont absents de la question. Au-delà de 512 passages distincts pour ces termes, elle s’abstient afin de ne pas écarter silencieusement une contrainte contradictoire. Cette limite du nombre de candidats est indépendante du plafond de 1 024 octets des justificatifs. Sans préférence, le moteur conserve les solutions que les autres ne dominent pas à la fois sur le prix et le délai.
 
 ### Essai d’explication
 
