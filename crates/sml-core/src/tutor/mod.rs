@@ -10,3 +10,8 @@ pub mod lesson;
 pub mod mastery;
 pub mod posit_nli;
 pub mod teacher;
+
+// Opt-in bounded local tool and evidence contracts.
+pub mod agentic_evidence;
+pub mod agentic_tools;
+pub mod evidence_deliberation;

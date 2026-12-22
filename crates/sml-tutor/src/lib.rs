@@ -47,3 +47,6 @@ pub mod telemetry;
 
 /// Training and experimental replay of SML-Genius's native POSIT inference head.
 pub mod posit_nli;
+
+// Read-only, opt-in local tools and evidence screening.
+pub use sml_core::tutor::{agentic_evidence, agentic_tools, evidence_deliberation};
