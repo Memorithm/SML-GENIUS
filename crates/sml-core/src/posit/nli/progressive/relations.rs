@@ -8,6 +8,7 @@ use crate::tutor::posit_nli::{
     abstention::Abstention,
     relations::{Coach, Policy},
 };
+pub mod justification;
 pub(crate) mod syntax;
 use syntax::{evidence, Evidence};
 
@@ -332,7 +333,24 @@ mod tests {
         let after = run(cal.freeze().unwrap());
         assert_eq!((after.raw.class, after.class), (0, 1));
         assert_eq!(before.raw.original, after.raw.original);
+        let strict = model.predict_justified(p, h, &b, &policy).unwrap();
+        assert_eq!(strict.raw.class, before.raw.class);
+        assert_eq!(strict.raw.original, before.raw.original);
+        assert_eq!(strict.class, 1);
+        assert!(strict.proof.is_none());
+        let h = "The crane did not lift the load near the tower.";
+        let cited = model.predict_justified(p, h, &b, &policy).unwrap();
+        let same = model
+            .predict_relations(p, h, &b, &policy, Variant::Relations)
+            .unwrap();
+        assert_eq!(cited.raw.original, same.original);
+        assert_eq!(cited.raw.class, same.class);
+        assert_eq!(cited.class, 2);
+        let proof = cited.proof.unwrap();
+        assert_eq!(proof.passage(p), Some(p));
+        assert!(proof.verify(p, h));
         b.pin = Digest::of(b"other");
+        assert!(model.predict_justified(p, h, &b, &policy).is_err());
         assert!(Policy::restore(&b, &data, pin).is_err());
         assert!(model
             .predict_relations(p, h, &b, &coach, Variant::Joint)
