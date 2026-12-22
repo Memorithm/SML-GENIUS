@@ -1,0 +1,20 @@
+[workspace]
+
+[package]
+name = "posit-inference-gpu"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+license = "PolyForm-Noncommercial-1.0.0"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[dependencies]
+sml-core = { path = "../../crates/sml-core" }
+wgpu = { version = "=25.0.2", default-features = false, features = ["vulkan", "wgsl", "counters"] }
+pollster = "=0.4.0"
+
+[dev-dependencies]
+naga = { version = "=25.0.1", features = ["wgsl-in", "spv-out"] }
