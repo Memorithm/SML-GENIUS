@@ -1,0 +1,361 @@
+// A13. All statistical decisions run locally. Neither candidate answers nor
+// verifier outputs are fed into the index as observations.
+use super::a12::{body, language, missing_text};
+use super::*;
+#[path = "span13.rs"]
+mod span;
+#[path = "writer13.rs"]
+mod writer;
+use span::{norm, Query, Sample, Weights};
+pub(crate) struct Decoder {
+    models: [Weights; 2],
+    writer: writer::Writer,
+    specific: [span::Specificity; 2],
+}
+pub(crate) struct Reply {
+    pub(crate) raw: String,
+    pub(crate) verified: (String, usize),
+}
+pub(super) fn load(root: &Path) -> Result<Decoder> {
+    let p = root.join("spans.bin");
+    let size = 8 + 8 * (3 * span::DIM + span::SUPPORT + 1);
+    if !fs::symlink_metadata(root)?.is_dir()
+        || !fs::symlink_metadata(&p)?.is_file()
+        || fs::metadata(&p)?.len() != size as u64
+    {
+        return Err("bad A13 weights".into());
+    }
+    let b = fs::read(&p)?;
+    if Digest::of(&b).to_hex() != "857e3d843c5ed4bc555f2c2fe31fd8271a85533372827906a808677aaaa9c7aa"
+        || !b.starts_with(b"SML13J01")
+    {
+        return Err("unknown A13 weights".into());
+    }
+    let mut v = b[8..]
+        .chunks_exact(4)
+        .map(|a| f32::from_le_bytes(a.try_into().unwrap()));
+    let models = std::array::from_fn(|_| Weights {
+        span: v.by_ref().take(3 * span::DIM).collect(),
+        verify: std::array::from_fn(|_| v.next().unwrap()),
+        cutoff: v.next().unwrap(),
+    });
+    let f = root.join("anchors.bin");
+    if !fs::symlink_metadata(&f)?.is_file() || fs::metadata(&f)?.len() != 2097168 {
+        return Err("bad A13 frequencies".into());
+    }
+    let b = fs::read(&f)?;
+    if Digest::of(&b).to_hex() != "63c6d050780a053aa6a44623ba666c59346b7848a8d3aa9628d8567829ae51da"
+    {
+        return Err("unknown A13 frequencies".into());
+    }
+    let mut v = b[8..]
+        .chunks_exact(4)
+        .map(|a| f32::from_le_bytes(a.try_into().unwrap()));
+    let specific = std::array::from_fn(|_| span::Specificity {
+        idf: v.by_ref().take(span::VOCAB).collect(),
+        cutoff: v.next().unwrap(),
+    });
+    Ok(Decoder {
+        models,
+        writer: writer::Writer::load(&root.join("discourse.bin"))?,
+        specific,
+    })
+}
+fn has(q: &str, terms: &[&str]) -> bool {
+    q.split_whitespace().any(|w| terms.contains(&w))
+}
+fn abstain(s: &str) -> bool {
+    matches!(s, UNKNOWN | "I don't know.")
+}
+fn guarded(q: &str, s: &str) -> bool {
+    let q = norm(q);
+    let compact = s.split(" [").next().unwrap_or("");
+    let v = norm(compact);
+    let amount = has(
+        &q,
+        &[
+            "total",
+            "sum",
+            "somme",
+            "difference",
+            "différence",
+            "écart",
+            "combien",
+            "cost",
+            "price",
+            "coût",
+            "prix",
+            "amount",
+        ],
+    ) || q.contains("how many");
+    if amount
+        && !compact.chars().any(|c| c.is_ascii_digit())
+        && !has(
+            &v,
+            &[
+                "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+                "zero", "deux", "trois", "quatre", "cinq", "aucun", "none",
+            ],
+        )
+    {
+        return false;
+    }
+    true
+}
+fn aggregation(q: &str) -> bool {
+    has(
+        q,
+        &[
+            "total",
+            "combined",
+            "ensemble",
+            "solde",
+            "écart",
+            "altogether",
+            "différence",
+            "difference",
+            "restant",
+            "remaining",
+            "somme",
+            "cumul",
+        ],
+    )
+}
+fn time_scoped(q: &str) -> bool {
+    has(
+        q,
+        &[
+            "during", "before", "after", "between", "durant", "pendant", "entre", "avant", "après",
+        ],
+    ) || (has(
+        q,
+        &[
+            "first",
+            "last",
+            "premiers",
+            "premières",
+            "derniers",
+            "dernières",
+        ],
+    ) && has(
+        q,
+        &[
+            "days", "weeks", "months", "years", "jours", "semaines", "mois", "ans",
+        ],
+    ))
+}
+struct Proposal<'a> {
+    id: u64,
+    s: &'a str,
+    doc: &'a str,
+    text: &'a str,
+    score: f32,
+    m: usize,
+
+    p: f32,
+}
+impl Decoder {
+    pub(crate) fn answer(
+        &self,
+        x: &Index,
+        q: &str,
+        ids: &[u64],
+        cap: usize,
+        base: (String, usize),
+    ) -> Reply {
+        let fr = language(q);
+        let na = missing_text(fr);
+        let query = norm(q);
+        let qa = Query::new(q);
+        let personal = has(
+            &query,
+            &["my", "i", "me", "mon", "ma", "mes", "je", "j", "mine"],
+        );
+        let model = &self.models[usize::from(!fr)];
+        let mut proposals = vec![];
+        let mut seen = BTreeSet::new();
+        for &id in ids.iter().take(16) {
+            let (doc, user) = body(&x.docs[&id].text);
+            if user == Some(false) && personal {
+                continue;
+            }
+            for s in selector::phrases(doc) {
+                if s.len() > cap || !seen.insert(s) {
+                    continue;
+                }
+                let (m, _) = qa.overlap(s);
+                if m == 0 {
+                    continue;
+                }
+                let Some((lo, hi, p)) = Sample::new(&qa, s).prediction(&model.span) else {
+                    continue;
+                };
+                let text = &s[lo..hi];
+                if text.len() > 128 || norm(text).is_empty() {
+                    continue;
+                }
+                let z = span::evidence(&qa, s);
+                let score = span::logit(&model.verify, &z) + 1.2 * p.max(1e-6).ln();
+                proposals.push(Proposal {
+                    id,
+                    s,
+                    doc: if doc.len() <= cap { doc } else { s },
+                    text,
+                    score,
+                    m,
+
+                    p,
+                });
+            }
+        }
+        proposals.sort_by(|x, y| y.score.total_cmp(&x.score));
+        let raw = proposals
+            .first()
+            .map_or_else(|| na.to_owned(), |p| format!("{} [#{}]", p.text, p.id));
+        let suffix = base.0.split_once(" [").map_or("", |(_, s)| s);
+        let computed = !abstain(&base.0)
+            && (!suffix.starts_with('#') || suffix.contains(" • ") || base.0.starts_with("1. "));
+        let skip = aggregation(&query)
+            || has(
+                &query,
+                &[
+                    "why",
+                    "pourquoi",
+                    "deduce",
+                    "infer",
+                    "déduire",
+                    "choisir",
+                    "choose",
+                    "compare",
+                    "résume",
+                    "summarize",
+                ],
+            );
+        let scoped =
+            time_scoped(&query) && has(&query, &["many", "much", "combien", "total", "amount"]);
+        let verified = if let Some(report) = self.writer.report(x, q, cap) {
+            report
+        } else if computed {
+            base
+        } else if scoped || skip {
+            (na.into(), 0)
+        } else if !abstain(&base.0) && guarded(q, &base.0) {
+            base
+        } else {
+            self.accept(&proposals, q, model, personal)
+                .unwrap_or_else(|| (na.into(), 0))
+        };
+        Reply { raw, verified }
+    }
+    fn accept(
+        &self,
+        ps: &[Proposal<'_>],
+        q: &str,
+        w: &Weights,
+        personal: bool,
+    ) -> Option<(String, usize)> {
+        let content = Query::new(q);
+        let idf = &self.specific[usize::from(!language(q))];
+        let top = ps.first()?;
+        let key = norm(top.text);
+        let (found, ratio) = idf.alignment(&content, top.s);
+        let (article, coverage) = idf.alignment(&content, top.doc);
+        let document_backing = top.doc.len() <= 1024 && article >= idf.cutoff;
+        let names = q
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .skip(1)
+            .filter(|w| w.chars().count() >= 3 && w.chars().next().is_some_and(char::is_uppercase))
+            .map(str::to_lowercase)
+            .collect::<BTreeSet<_>>();
+        let mut present = 0;
+        for n in &names {
+            if words(top.doc).any(|w| w == *n) {
+                present += 1
+            }
+        }
+        let anchored = present > 0 && present == names.len();
+        let topic_named = anchored && (top.m >= 2 || found >= 0.65 * idf.cutoff);
+        let topical = (found >= idf.cutoff && top.m >= 2)
+            || (document_backing && top.m >= 2 && found >= 0.6 * idf.cutoff)
+            || (topic_named && (coverage >= 0.45 || found >= 0.72 * idf.cutoff));
+        if !topical
+            || top.p < 0.03
+            || top.score < w.cutoff - 5.0
+            || format!(" {} ", norm(q)).contains(&format!(" {key} "))
+            || !guarded(q, top.text)
+        {
+            return None;
+        }
+        let query = norm(q);
+        if has(&query, &["remaining", "left", "restant", "reste"])
+            && !has(&norm(top.s), &["remaining", "left", "restant", "reste"])
+        {
+            return None;
+        }
+        if personal {
+            if present != names.len()
+                || top.p < 0.12
+                || top.m < 2
+                || !admissible(q, top.s, top.text)
+            {
+                return None;
+            }
+            // For a duration question, check that the object itself is grounded.
+            // Shared adjectives or verbs alone do not identify the activity.
+            let duration = query.starts_with("how long ") || query.starts_with("combien de temps ");
+            if (duration || query.starts_with("when ") || query.starts_with("quand "))
+                && !content.final_topic(top.s)
+            {
+                return None;
+            }
+            if (ratio < 0.72 && (!anchored || coverage < 0.82 || !document_backing))
+                || !a12::compatible(q, top.s, top.text)
+            {
+                return None;
+            }
+        }
+        if ps
+            .iter()
+            .skip(1)
+            .any(|t| top.score - t.score < 0.2 && norm(t.text) != key)
+        {
+            return None;
+        }
+        Some((format!("{} [#{}]", top.text, top.id), top.doc.len()))
+    }
+}
+
+pub(crate) fn imperative(q: &str) -> bool {
+    matches!(
+        words(q).next().as_deref(),
+        Some("présente" | "outline" | "brief" | "describe" | "report" | "bilan")
+    )
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn confidence_is_normalized_and_uses_source_offsets() {
+        let s = "Sur l’île, Zoé a reçu 20 €. ";
+        let q = Query::new("Qui a reçu 20 € ?");
+        let sample = Sample::new(&q, s);
+        let ps = sample.distribution(&vec![0.; 3 * span::DIM]);
+        let total = ps.iter().map(|t| t.2).sum::<f32>();
+        assert!((total - 1.).abs() < 1e-5);
+        assert!(ps
+            .iter()
+            .any(|(a, b, _)| &s[sample.seq[*a].lo..sample.seq[*b].hi] == "Zoé"));
+        assert!(ps.iter().all(|(a, b, _)| b - a < span::MAX))
+    }
+    #[test]
+    fn amount_period_and_topic_are_checked() {
+        assert!(!guarded("What is the total cost?", "the train [#0]"));
+        assert!(guarded("Combien de livres ?", "12 [#4]"));
+        assert!(time_scoped("how many books in the last two weeks"));
+        assert!(!time_scoped("how many books since my retirement"));
+        let q = Query::new("How long have I owned old paintings?");
+        assert!(!q.final_topic("I have owned old cars for a year."));
+        assert!(q.final_topic("I have owned old paintings for a year."));
+    }
+}

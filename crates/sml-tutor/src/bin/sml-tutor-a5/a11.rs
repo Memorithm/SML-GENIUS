@@ -3,6 +3,8 @@
 use super::*;
 #[path = "a12.rs"]
 mod a12;
+#[path = "a13.rs"]
+pub(super) mod a13;
 #[path = "compose.rs"]
 mod compose;
 #[path = "reader.rs"]
@@ -16,6 +18,7 @@ const UNKNOWN: &str = "Je ne sais pas.";
 pub(crate) struct Generator {
     pointer: Pointer,
     selector: Option<selector::Selector>,
+    pub(super) decoder: Option<a13::Decoder>,
     pub(crate) limit: usize,
 }
 #[derive(PartialEq)]
@@ -280,13 +283,19 @@ fn prompt(q: &str) -> Vec<&str> {
     }
 }
 impl Generator {
-    pub(crate) fn load(p: &Path, n: usize, selector: Option<&Path>) -> Result<Self> {
+    pub(crate) fn load(
+        p: &Path,
+        n: usize,
+        selector: Option<&Path>,
+        decoder: Option<&Path>,
+    ) -> Result<Self> {
         if !matches!(n, 256 | 512 | 1024) || digest(p, 3145736)? != PIN {
             return Err("invalid A11 window or pointer".into());
         }
         Ok(Self {
             pointer: Pointer::load(p)?,
             selector: selector.map(a12::load).transpose()?,
+            decoder: decoder.map(a13::load).transpose()?,
             limit: n,
         })
     }

@@ -197,6 +197,7 @@ fn selector_rejects_bad_data() {
 #[test]
 fn independent_retrieval_per_clause() {
     let g = Generator {
+        decoder: None,
         pointer: Pointer {
             weights: vec![0.; 3 * 262144],
         },
