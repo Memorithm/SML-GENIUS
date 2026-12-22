@@ -1,15 +1,21 @@
 //! A11 composes dated facts first, then uses a grounded span decoder.
 //! The buffer is independent of the frozen exact-suffix predictor.
 use super::*;
+#[path = "a12.rs"]
+mod a12;
 #[path = "compose.rs"]
 mod compose;
 #[path = "reader.rs"]
 mod reader;
+#[path = "selector.rs"]
+mod selector;
+pub(crate) use a12::request;
 use reader::Pointer;
 const PIN: &str = "4a3d9d02025b7c6e7873fd1677215528a97d05b1c3fd0761fbbed7b79773acbf";
 const UNKNOWN: &str = "Je ne sais pas.";
 pub(crate) struct Generator {
     pointer: Pointer,
+    selector: Option<selector::Selector>,
     pub(crate) limit: usize,
 }
 #[derive(PartialEq)]
@@ -274,12 +280,13 @@ fn prompt(q: &str) -> Vec<&str> {
     }
 }
 impl Generator {
-    pub(crate) fn load(p: &Path, n: usize) -> Result<Self> {
+    pub(crate) fn load(p: &Path, n: usize, selector: Option<&Path>) -> Result<Self> {
         if !matches!(n, 256 | 512 | 1024) || digest(p, 3145736)? != PIN {
             return Err("invalid A11 window or pointer".into());
         }
         Ok(Self {
             pointer: Pointer::load(p)?,
+            selector: selector.map(a12::load).transpose()?,
             limit: n,
         })
     }

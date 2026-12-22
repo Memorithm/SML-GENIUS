@@ -1,7 +1,7 @@
 //! Constrained bilingual generation from scoped user statements. Never execute text.
 use super::*;
 type Records = BTreeMap<String, BTreeMap<String, BTreeSet<String>>>;
-fn compact(s: &str) -> Vec<String> {
+pub(super) fn compact(s: &str) -> Vec<String> {
     words(s)
         .filter(|w| {
             !matches!(
@@ -38,7 +38,7 @@ fn compact(s: &str) -> Vec<String> {
         })
         .collect()
 }
-fn value(s: &str) -> Option<(i64, String)> {
+pub(super) fn value(s: &str) -> Option<(i64, String)> {
     let s = s.trim();
     let mut it = s.split_whitespace();
     let v = it.next()?;
@@ -73,7 +73,7 @@ fn value(s: &str) -> Option<(i64, String)> {
         unit.to_string(),
     ))
 }
-fn show(n: i64, unit: &str, fr: bool) -> String {
+pub(super) fn show(n: i64, unit: &str, fr: bool) -> String {
     let x = n.unsigned_abs();
     let mut out = format!("{}{}", if n < 0 { "-" } else { "" }, x / 100);
     if x % 100 != 0 {
@@ -86,7 +86,7 @@ fn show(n: i64, unit: &str, fr: bool) -> String {
     }
     out
 }
-fn day(t: &str) -> Option<i64> {
+pub(super) fn day(t: &str) -> Option<i64> {
     if !history::date(t) {
         return None;
     }
@@ -102,7 +102,7 @@ fn day(t: &str) -> Option<i64> {
             + d,
     )
 }
-fn parse_fact(s: &str) -> Option<(String, String, String)> {
+pub(super) fn parse_fact(s: &str) -> Option<(String, String, String)> {
     let mut body = s;
     let mut when = String::new();
     if let Some(first) = body.split_whitespace().next() {
