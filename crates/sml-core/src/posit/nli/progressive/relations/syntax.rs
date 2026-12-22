@@ -4,6 +4,7 @@ use super::super::{flag, polarity, quantifier, tokens, Encoding};
 
 pub(crate) const WIDTH: usize = 1 << 18;
 pub(crate) struct Evidence {
+    pub introduced: bool,
     pub features: Vec<u32>,
     pub family: usize,
     pub direct: Option<u8>,
@@ -388,6 +389,7 @@ pub(crate) fn evidence(p: &str, h: &str, e: &Encoding) -> Evidence {
     features.sort_unstable();
     features.dedup();
     Evidence {
+        introduced: novel != 0,
         features,
         family,
         direct,

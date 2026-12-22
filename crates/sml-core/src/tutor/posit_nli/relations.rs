@@ -285,6 +285,7 @@ mod tests {
         Lesson {
             x: [[1, 2]; 8],
             e: Evidence {
+                introduced: false,
                 features: vec![10, 20],
                 family: 1,
                 fold,
