@@ -45,8 +45,8 @@ fn inspect() -> Result<bool, &'static str> {
     };
     let pop = Population::open(&pinned, slots, catalog, limits).map_err(|_| "catalog binding")?;
     let inv = pop.inventory().map_err(|_| "object read")?;
-    println!("G25 slots={} lesson_ids={} certificate_ids={} objects={} aliases={} dense={} missing={} malformed={} corrupt={} provenance=unchecked mastery=unchecked",
-        inv.slots, inv.lesson_ids, inv.certificate_ids, inv.referenced_objects,
+    println!("G25 slots={} lesson_ids={} objects={} aliases={} dense={} missing={} malformed={} corrupt={} provenance=unchecked mastery=unchecked",
+        inv.slots, inv.lesson_ids, inv.referenced_objects,
         inv.slots - inv.referenced_objects, inv.dense_objects, inv.missing_objects,
         inv.malformed_objects, inv.corrupt_objects);
     Ok(inv.dense_objects == inv.slots)
