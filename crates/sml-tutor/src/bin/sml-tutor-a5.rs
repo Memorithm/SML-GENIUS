@@ -350,8 +350,27 @@ fn run(manifest: &Path, stream: &Path, dir: &Path, out: &Path) -> Result<()> {
     )?;
     Ok(())
 }
+#[path = "sml-tutor-a5/a6.rs"]
+mod a6;
 fn main() -> Result<()> {
     let a: Vec<_> = env::args_os().collect();
+    if let [_, flag, manifest, stream, out] = a.as_slice() {
+        if flag == "--a6-fit" {
+            return a6::fit(manifest.as_ref(), stream.as_ref(), out.as_ref());
+        }
+    }
+    if let [_, flag, manifest, root, pin, a5, dev, out] = a.as_slice() {
+        if flag == "--a6-score" {
+            return a6::evaluate(
+                manifest.as_ref(),
+                root.as_ref(),
+                pin.to_str().ok_or("invalid pin")?,
+                a5.as_ref(),
+                dev.as_ref(),
+                out.as_ref(),
+            );
+        }
+    }
     let [_, manifest, stream, dir, out] = a.as_slice() else {
         return Err("ROSTER TRAIN_BIN DEV_DOCS NEW_OUTPUT".into());
     };
