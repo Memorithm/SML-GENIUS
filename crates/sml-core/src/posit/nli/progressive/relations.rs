@@ -4,7 +4,10 @@ use super::{
     describe, run_semantic_recurrent, winner, Arm, Bank, Digest, Encoding, Features, HaltingPolicy,
     Inference, Mode, MorDecision, PageId, PositLoop, Receipt, Result, Session, Source, Vector,
 };
-use crate::tutor::posit_nli::relations::{Coach, Policy};
+use crate::tutor::posit_nli::{
+    abstention::Abstention,
+    relations::{Coach, Policy},
+};
 pub(crate) mod syntax;
 use syntax::{evidence, Evidence};
 
@@ -118,6 +121,23 @@ pub struct Answer {
     pub applied: bool,
     pub direct: Option<u8>,
 }
+/// The hypothesis must introduce content beyond the premise. Preserve a
+/// direct grammatical decision. Never change a conclusion shared by #1297.
+pub struct Selective {
+    pub raw: Answer,
+    pub reference: u8,
+    pub margin: Option<u16>,
+    pub class: u8,
+}
+fn neutral_margin(
+    prior: u8,
+    scores: [u16; 3],
+    introduced: bool,
+    direct: Option<u8>,
+) -> Option<u16> {
+    let c = winner(scores);
+    (prior == 1 && c != 1 && introduced && direct.is_none()).then(|| scores[c] - scores[1])
+}
 impl Inference {
     pub fn relation_tutor<'a>(&self, bank: &'a Bank) -> Result<Coach<'a>> {
         if self.candidates.is_none() {
@@ -133,6 +153,31 @@ impl Inference {
         policy: &Policy,
         variant: Variant,
     ) -> Result<Answer> {
+        Ok(self.scored(p, h, bank, policy, variant)?.raw)
+    }
+
+    /// Same SBG readout, same routes, optional neutral decision after Delta-KV.
+    pub fn predict_abstaining(
+        &self,
+        p: &str,
+        h: &str,
+        bank: &Bank,
+        policy: &Policy,
+        rule: Abstention,
+    ) -> Result<Selective> {
+        let mut d = self.scored(p, h, bank, policy, Variant::Relations)?;
+        d.class = rule.apply(d.raw.class, d.margin);
+        Ok(d)
+    }
+
+    fn scored(
+        &self,
+        p: &str,
+        h: &str,
+        bank: &Bank,
+        policy: &Policy,
+        variant: Variant,
+    ) -> Result<Selective> {
         if !policy.matches(bank) {
             return Err("wrong generation");
         }
@@ -166,17 +211,32 @@ impl Inference {
         let r = k.last().ok_or("no receipt")?;
         let byte = |i: usize| ((end.state.value.words()[i / 8] >> (8 * (i % 8))) & 255) as u16;
         let pair = |i: usize| byte(i) + 256 * byte(i + 1);
-        let scores = std::array::from_fn(|c| {
-            (0..5).map(|g| byte(g * 3 + c)).sum::<u16>() + pair(15 + 2 * c) + pair(21 + 2 * c)
+        let base: [u16; 3] = std::array::from_fn(|c| {
+            (0..5).map(|g| byte(g * 3 + c)).sum::<u16>() + pair(15 + 2 * c)
         });
-        Ok(Answer {
-            class: winner(scores) as u8,
+        let scores = std::array::from_fn(|c| base[c] + pair(21 + 2 * c));
+        let class = winner(scores) as u8;
+        let reference = winner(base) as u8;
+        let margin = neutral_margin(
+            reference,
+            scores,
+            trial.evidence.introduced,
+            trial.evidence.direct,
+        );
+        let raw = Answer {
+            class,
             page: r.page,
             original: r.original.clone(),
             learned: r.learned.clone(),
             switched: r.switched,
             applied: r.applied,
             direct: trial.evidence.direct,
+        };
+        Ok(Selective {
+            raw,
+            reference,
+            margin,
+            class,
         })
     }
 }
@@ -187,6 +247,16 @@ mod tests {
     use super::*;
     use crate::posit::{Posit256, DENSE_BYTES};
     use crate::tutor::posit_nli::relations::fixture;
+    #[test]
+    fn only_neutral_restoration_with_new_unsupported_content() {
+        assert_eq!(neutral_margin(1, [12, 10, 1], true, None), Some(2));
+        assert_eq!(neutral_margin(1, [8, 10, 13], true, None), Some(3));
+        assert_eq!(neutral_margin(1, [12, 10, 1], false, None), None);
+        assert_eq!(neutral_margin(1, [12, 10, 1], true, Some(0)), None);
+        assert_eq!(neutral_margin(0, [12, 10, 1], true, None), None);
+        assert_eq!(neutral_margin(2, [12, 10, 1], true, None), None);
+        assert_eq!(neutral_margin(1, [10, 11, 1], true, None), None);
+    }
     #[test]
     fn matched_native_readout_and_generation_binding() {
         let prior = || Posit256::restore(&vec![0; DENSE_BYTES], DENSE_BYTES).unwrap();
@@ -233,6 +303,35 @@ mod tests {
             0
         );
         assert!(model.relation_tutor(&b).unwrap().freeze().is_err());
+        // Make one known route favour neutral, then add a small entailment
+        // score at the constant relation feature. Calibration must be the
+        // only reason the second call restores the original decision.
+        let h = "A load near a red crane";
+        let (x, _) = describe(p, h, &Encoding::from_text(p, h).unwrap());
+        b.index[0].clear();
+        b.index[0].insert("h:load".into(), 0);
+        b.members[0].weights = Sparse((0..8).map(|i| (term(&x, i), [0, 5, 0, 32])).collect());
+        let mut bytes = fixture(&b, 0);
+        let at = bytes.len() - (syntax::DIM - syntax::WIDTH) * 6;
+        bytes[at..at + 2].copy_from_slice(&(12i16 * 64).to_le_bytes());
+        let policy = Policy::restore(&b, &bytes, Digest::of(&bytes)).unwrap();
+        let run = |rule| model.predict_abstaining(p, h, &b, &policy, rule).unwrap();
+        let before = run(Abstention::default());
+        assert_eq!((before.reference, before.class), (1, 0));
+        assert_eq!(before.raw.original, vec![PageId(0)]);
+        let mut cal = crate::tutor::posit_nli::abstention::Calibration::default();
+        for language in 0..2 {
+            cal.observe(language, 1, &before).unwrap();
+            let other = model
+                .predict_abstaining(p, p, &b, &policy, Abstention::default())
+                .unwrap();
+            for label in [0, 2] {
+                cal.observe(language, label, &other).unwrap();
+            }
+        }
+        let after = run(cal.freeze().unwrap());
+        assert_eq!((after.raw.class, after.class), (0, 1));
+        assert_eq!(before.raw.original, after.raw.original);
         b.pin = Digest::of(b"other");
         assert!(Policy::restore(&b, &data, pin).is_err());
         assert!(model
