@@ -8,6 +8,7 @@ use crate::posit::{
 };
 use crate::tutor::{g25::query, hash::Digest};
 use std::collections::BTreeMap;
+pub mod a1;
 pub mod abstention;
 pub mod dense;
 
