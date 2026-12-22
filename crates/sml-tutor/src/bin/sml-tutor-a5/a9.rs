@@ -333,6 +333,17 @@ impl Router {
                             }
                             row.push('\t');
                             row.push_str(&g.protected(&x, None, s, &out.ids, g.limit).text);
+                            if g.enabled() {
+                                let result = g.dialogue(&x, None, s, |part| {
+                                    if part == s {
+                                        return Ok(out.ids.clone());
+                                    }
+                                    let (_, ids) = self.ranked(w, &x, part)?;
+                                    Ok(r.run(&x, part, &ids).ids)
+                                })?;
+                                row.push('\t');
+                                row.push_str(&result);
+                            }
                             println!("{row}");
                         } else {
                             println!(

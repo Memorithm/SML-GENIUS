@@ -10,6 +10,7 @@ mod history;
 pub(crate) struct Config<'a> {
     pub(crate) base: &'a Path,
     pub(crate) pin: &'a str,
+    pub(crate) selector: Option<&'a Path>,
     pub(crate) generation: Option<(&'a Path, usize)>,
 }
 use std::collections::BTreeMap;
@@ -395,7 +396,7 @@ pub(crate) fn run(
     let generator = pretraining
         .as_ref()
         .and_then(|c| c.generation)
-        .map(|(p, n)| a11::Generator::load(p, n))
+        .map(|(p, n)| a11::Generator::load(p, n, pretraining.as_ref().and_then(|c| c.selector)))
         .transpose()?;
     let reader = pretraining
         .map(|c| a9::a10::Reader::load(c.base, c.pin))
@@ -448,6 +449,23 @@ pub(crate) fn run(
                     .text
             );
             continue;
+        }
+        if let (Some(g), Some(model), Some(router)) = (&generator, &reader, &ext) {
+            if g.enabled() && (q.ends_with('?') || a11::request(q)) && !q.starts_with('/') {
+                store.index.reserve(tokens(q) + 4)?;
+                let answer = g.dialogue(&store.index, history.as_ref(), q, |part| {
+                    let (_, ids) = router.ranked(&mut worker, &store.index, part)?;
+                    Ok(model.run(&store.index, part, &ids).ids)
+                })?;
+                let record = if q.ends_with('?') {
+                    q.to_owned()
+                } else {
+                    format!("{q} ?")
+                };
+                store.add(&record, &answer, false)?;
+                println!("{answer}");
+                continue;
+            }
         }
         if let Some(h) = &mut history {
             if let Some(msg) = h.command(q)? {
