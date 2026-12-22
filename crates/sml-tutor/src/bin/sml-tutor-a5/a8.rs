@@ -1,6 +1,8 @@
 //! A8. One private journal per conversation. Persist each passage's
 //! frequencies so restart never tokenizes the conversation again.
 use super::*;
+#[path = "a9.rs"]
+mod a9;
 use std::collections::BTreeMap;
 use std::fs::OpenOptions;
 use std::process::{Child, ChildStdin, ChildStdout};
@@ -362,14 +364,34 @@ fn reply(engine: &Engine, df: &[u32], worker: &mut Worker, x: &Index, q: &str) -
     Ok(answer)
 }
 pub(crate) fn chat8(m: &Path, r: &Path, x: &Path, p: &OsString, dir: &Path) -> Result<()> {
+    run(m, r, x, p, dir, None)
+}
+pub(crate) fn run(
+    m: &Path,
+    r: &Path,
+    x: &Path,
+    p: &OsString,
+    dir: &Path,
+    extension: Option<(&Path, &Path, bool)>,
+) -> Result<()> {
     verify8(x)?;
-    let mut store = Store::open(dir)?;
+
     let engine = Engine::load(m, r, x, p)?;
     let df = fs::read(x.join("triples.df"))?
         .chunks_exact(4)
         .map(|a| u32::from_le_bytes(a.try_into().unwrap()))
         .collect::<Vec<_>>();
     let mut worker = Worker::start(p)?;
+    let ext = if let Some((b, n, bench)) = extension {
+        let a = a9::Router::load(b, n)?;
+        if bench {
+            return a.benchmark(&engine, &df, &mut worker, dir);
+        }
+        Some(a)
+    } else {
+        None
+    };
+    let mut store = Store::open(dir)?;
     for line in std::io::stdin().lock().lines() {
         let line = line?;
         let q = line.trim();
@@ -392,9 +414,35 @@ pub(crate) fn chat8(m: &Path, r: &Path, x: &Path, p: &OsString, dir: &Path) -> R
                     println!("SAVED");
                     continue;
                 }
+                if let Some(ext) = &ext {
+                    if let Some(s) = q.strip_prefix("/sources ") {
+                        ext.sources(&mut worker, &store.index, s)?;
+                        continue;
+                    }
+                    if let Some(s) = q.strip_prefix("/correct ") {
+                        let (key, value) = s.split_once('=').ok_or("expected key = value")?;
+                        if !store.index.keys.contains_key(&key.trim().to_lowercase())
+                            || value.trim().is_empty()
+                            || s.ends_with('?')
+                        {
+                            return Err("unknown key or invalid correction".into());
+                        }
+                        store.add(s, "CORRECTED", false)?;
+                        println!("CORRECTED");
+                        continue;
+                    }
+                }
                 store.index.reserve(tokens(q) + 4)?;
                 let a = if q.ends_with('?') {
-                    reply(&engine, &df, &mut worker, &store.index, q)?
+                    if let Some(a) = &ext {
+                        a9::guard(
+                            reply(&engine, &df, &mut worker, &store.index, q)?,
+                            a.answer(&engine, &df, &mut worker, &store.index, q)?,
+                            q,
+                        )
+                    } else {
+                        reply(&engine, &df, &mut worker, &store.index, q)?
+                    }
                 } else {
                     "OK".to_owned()
                 };
