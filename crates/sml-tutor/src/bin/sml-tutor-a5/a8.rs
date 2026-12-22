@@ -1,10 +1,17 @@
 //! A8. One private journal per conversation. Persist each passage's
 //! frequencies so restart never tokenizes the conversation again.
 use super::*;
+#[path = "a11.rs"]
+mod a11;
 #[path = "a9.rs"]
 mod a9;
 #[path = "history.rs"]
 mod history;
+pub(crate) struct Config<'a> {
+    pub(crate) base: &'a Path,
+    pub(crate) pin: &'a str,
+    pub(crate) generation: Option<(&'a Path, usize)>,
+}
 use std::collections::BTreeMap;
 use std::fs::OpenOptions;
 use std::process::{Child, ChildStdin, ChildStdout};
@@ -375,7 +382,7 @@ pub(crate) fn run(
     p: &OsString,
     dir: &Path,
     extension: Option<(&Path, &Path, bool)>,
-    pretraining: Option<(&Path, &str)>,
+    pretraining: Option<Config<'_>>,
 ) -> Result<()> {
     verify8(x)?;
 
@@ -385,13 +392,25 @@ pub(crate) fn run(
         .map(|a| u32::from_le_bytes(a.try_into().unwrap()))
         .collect::<Vec<_>>();
     let mut worker = Worker::start(p)?;
+    let generator = pretraining
+        .as_ref()
+        .and_then(|c| c.generation)
+        .map(|(p, n)| a11::Generator::load(p, n))
+        .transpose()?;
     let reader = pretraining
-        .map(|(base, pin)| a9::a10::Reader::load(base, pin))
+        .map(|c| a9::a10::Reader::load(c.base, c.pin))
         .transpose()?;
     let ext = if let Some((b, n, bench)) = extension {
         let a = a9::Router::load(b, n)?;
         if bench {
-            return a.benchmark(&engine, &df, &mut worker, dir, reader.as_ref());
+            return a.benchmark(
+                &engine,
+                &df,
+                &mut worker,
+                dir,
+                reader.as_ref(),
+                generator.as_ref(),
+            );
         }
         Some(a)
     } else {
@@ -416,6 +435,18 @@ pub(crate) fn run(
         {
             let (_, ids) = router.ranked(&mut worker, &store.index, query)?;
             println!("{}", model.run(&store.index, query, &ids).text);
+            continue;
+        }
+        if let (Some(g), Some(model), Some(router), Some(query)) =
+            (&generator, &reader, &ext, q.strip_prefix("/explore "))
+        {
+            let (_, ids) = router.ranked(&mut worker, &store.index, query)?;
+            let out = model.run(&store.index, query, &ids);
+            println!(
+                "{}",
+                g.answer(&store.index, history.as_ref(), query, &out.ids, g.limit)
+                    .text
+            );
             continue;
         }
         if let Some(h) = &mut history {
@@ -460,7 +491,13 @@ pub(crate) fn run(
                 }
                 store.index.reserve(tokens(q) + 4)?;
                 let a = if q.ends_with('?') {
-                    if let (Some(a), Some(r)) = (&ext, &reader) {
+                    if let (Some(a), Some(r), Some(g)) = (&ext, &reader, &generator) {
+                        let (_, ids) = a.ranked(&mut worker, &store.index, q)?;
+                        let out = r.run(&store.index, q, &ids);
+                        let generated =
+                            g.protected(&store.index, history.as_ref(), q, &out.ids, g.limit);
+                        generated.text
+                    } else if let (Some(a), Some(r)) = (&ext, &reader) {
                         let (_, ids) = a.ranked(&mut worker, &store.index, q)?;
                         if store
                             .index

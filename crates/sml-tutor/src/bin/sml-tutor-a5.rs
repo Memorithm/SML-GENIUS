@@ -359,6 +359,7 @@ fn main() -> Result<()> {
             || x.to_string_lossy().starts_with("--a8-")
             || x.to_string_lossy().starts_with("--a9-")
             || x.to_string_lossy().starts_with("--a10-")
+            || x.to_string_lossy().starts_with("--a11-")
     }) {
         return a6::a7::cli(&a[1..]);
     }

@@ -15,7 +15,7 @@ pub(super) struct Router {
     models: Vec<Model>,
     graph: BTreeMap<String, Vec<(String, f64)>>,
 }
-fn keywords(q: &str) -> Vec<String> {
+pub(super) fn keywords(q: &str) -> Vec<String> {
     let mut used = BTreeSet::new();
     terms(q)
         .into_iter()
@@ -77,7 +77,7 @@ fn route(models: &[Model], q: &str) -> usize {
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map_or(0, |(i, _)| i)
 }
-fn variants(w: &str) -> Vec<String> {
+pub(super) fn variants(w: &str) -> Vec<String> {
     let mut v = vec![];
     if w.len() > 4 {
         for ending in ["s", "ed", "ing"] {
@@ -275,6 +275,7 @@ impl Router {
         w: &mut Worker,
         path: &Path,
         reader: Option<&a10::Reader>,
+        generator: Option<&a11::Generator>,
     ) -> Result<()> {
         let mut x = Index::default();
         let mut origin = BTreeMap::new();
@@ -314,17 +315,38 @@ impl Router {
                     let safe = guard(baseline.clone(), answer.clone(), s);
                     if let Some(r) = reader {
                         let out = r.run(&x, s, &ids);
-                        println!(
-                            "{i}\t{}\t{}\t{}\t{}\t{}\t{safe}\t{}\t{}\t{}",
-                            x.used + tokens(s) + 4,
-                            sessions(&ids, &origin),
-                            sessions(&out.ids, &origin),
-                            sessions(&out.no_vector, &origin),
-                            sessions(&out.no_cost, &origin),
-                            out.plain,
-                            out.text,
-                            a10::protect(&safe, &out.text)
-                        );
+                        if let Some(g) = generator {
+                            let mut row = format!(
+                                "{i}\t{}\t{}\t{}",
+                                x.used + tokens(s) + 4,
+                                sessions(&out.ids, &origin),
+                                a10::protect(&safe, &out.text)
+                            );
+                            for cap in [256, 512, 1024] {
+                                let result = g.answer(&x, None, s, &out.ids, cap);
+                                row.push_str(&format!(
+                                    "\t{}\t{}\t{}",
+                                    result.used,
+                                    sessions(&result.evidence, &origin),
+                                    result.text
+                                ));
+                            }
+                            row.push('\t');
+                            row.push_str(&g.protected(&x, None, s, &out.ids, g.limit).text);
+                            println!("{row}");
+                        } else {
+                            println!(
+                                "{i}\t{}\t{}\t{}\t{}\t{}\t{safe}\t{}\t{}\t{}",
+                                x.used + tokens(s) + 4,
+                                sessions(&ids, &origin),
+                                sessions(&out.ids, &origin),
+                                sessions(&out.no_vector, &origin),
+                                sessions(&out.no_cost, &origin),
+                                out.plain,
+                                out.text,
+                                a10::protect(&safe, &out.text)
+                            );
+                        }
                     } else {
                         let (_, flat) = self.variant(w, &x, s, false, true)?;
                         let (_, plain) = self.variant(w, &x, s, true, false)?;

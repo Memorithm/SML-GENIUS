@@ -89,8 +89,29 @@ fn train7(manifest: &Path, stream: &Path, out: &Path) -> Result<()> {
     println!("A7_COMPLETE {}", Digest::of(s.as_bytes()).to_hex());
     Ok(())
 }
+#[path = "depth.rs"]
+mod depth;
 pub(crate) fn cli(a: &[OsString]) -> Result<()> {
     match a {
+        [f, b, t, d] if f == "--a11-depth" => depth::trial(b.as_ref(), t.as_ref(), d.as_ref()),
+        [f, m, r, x, w, b, n, z, pin, weights, size, d]
+            if f == "--a11-chat" || f == "--a11-bench" =>
+        {
+            let size = size.to_str().ok_or("size")?.parse::<usize>()?;
+            dialogue::a8::run(
+                m.as_ref(),
+                r.as_ref(),
+                x.as_ref(),
+                w,
+                d.as_ref(),
+                Some((b.as_ref(), n.as_ref(), f == "--a11-bench")),
+                Some(dialogue::a8::Config {
+                    base: z.as_ref(),
+                    pin: pin.to_str().ok_or("invalid pin")?,
+                    generation: Some((weights.as_ref(), size)),
+                }),
+            )
+        }
         [f, m, r, x, w, b, n, z, pin, d] if f == "--a10-chat" || f == "--a10-bench" => {
             dialogue::a8::run(
                 m.as_ref(),
@@ -99,7 +120,11 @@ pub(crate) fn cli(a: &[OsString]) -> Result<()> {
                 w,
                 d.as_ref(),
                 Some((b.as_ref(), n.as_ref(), f == "--a10-bench")),
-                Some((z.as_ref(), pin.to_str().ok_or("invalid pin")?)),
+                Some(dialogue::a8::Config {
+                    base: z.as_ref(),
+                    pin: pin.to_str().ok_or("invalid pin")?,
+                    generation: None,
+                }),
             )
         }
         [f, m, r, x, w, b, n, d] if f == "--a9-chat" || f == "--a9-bench" => dialogue::a8::run(
