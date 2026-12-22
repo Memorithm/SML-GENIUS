@@ -1,11 +1,14 @@
 // Constrained decoding over a learned role order and word transitions.
-// The only copy operations allowed are a topic name and a witnessed payload.
+// In A14 an unaligned statement may be quoted verbatim with its witnessed role.
 use super::*;
 #[path = "flex13.rs"]
 mod flex;
+#[path = "roles14.rs"]
+mod roles;
 type Map = BTreeMap<String, u32>;
 #[derive(Default)]
 pub(super) struct Writer {
+    roles: Option<roles::Roles>,
     alignment: Option<flex::Alignment>,
     order: Map,
     words: BTreeMap<String, Map>,
@@ -14,10 +17,11 @@ pub(super) struct Writer {
 struct Fact<'a> {
     id: u64,
     source: &'a str,
+    quotation: bool,
     value: &'a str,
 }
 impl Writer {
-    pub(super) fn load(path: &Path, flex: bool) -> Result<Self> {
+    pub(super) fn load(path: &Path, mode: Mode) -> Result<Self> {
         if !fs::symlink_metadata(path)?.is_file() || fs::metadata(path)?.len() != 17288 {
             return Err("invalid phrase model".into());
         }
@@ -28,7 +32,10 @@ impl Writer {
             return Err("unknown phrase model".into());
         }
         let mut m = Self::parse(std::str::from_utf8(&bytes)?)?;
-        if flex {
+        if matches!(mode, Mode::A14 | Mode::A14Wide) {
+            m.roles = Some(roles::Roles::fit(include_str!("roles14.txt")));
+        }
+        if mode != Mode::A13 {
             m.alignment = Some(flex::Alignment::fit(include_str!("flex13.txt")));
         }
         Ok(m)
@@ -192,6 +199,11 @@ impl Writer {
                     .iter()
                     .find_map(|(r, h)| plain.strip_prefix(h).map(|v| (*r, v.trim())));
                 let pair = legacy.or_else(|| self.alignment.as_ref()?.extract(lang, name, source));
+                let quotation = pair.is_none();
+                let pair = pair.or_else(|| {
+                    let r = self.roles.as_ref()?.classify(lang, name, source)?;
+                    Some((r, plain))
+                });
                 let Some((role, value)) = pair else {
                     // Unknown statements about this same topic may retract a previous fact.
                     if self.alignment.is_some() && words(source).any(|w| w == name.to_lowercase()) {
@@ -249,7 +261,15 @@ impl Writer {
                 {
                     return None;
                 }
-                facts.insert(role, Fact { id, value, source });
+                facts.insert(
+                    role,
+                    Fact {
+                        id,
+                        value,
+                        source,
+                        quotation,
+                    },
+                );
             }
         }
         if focus.is_some_and(|f| !facts.contains_key(f)) {
@@ -303,7 +323,16 @@ impl Writer {
             {
                 return None;
             }
-            let sentence = self.render(lang, role, name, f.value)?;
+            let sentence = if f.quotation {
+                let title = self.roles.as_ref()?.title(lang, role)?;
+                if lang == "fr" {
+                    format!("{title} — « {} »", f.source)
+                } else {
+                    format!("{title} — “{}”", f.source)
+                }
+            } else {
+                self.render(lang, role, name, f.value)?
+            };
             let marked = format!("{sentence} [#{}]", f.id);
             spent += f.source.len() + format!(" [#{}]", f.id).len();
             if spent > cap {
@@ -512,5 +541,25 @@ mod tests {
             x.restore(frame(note, "OK", false)).unwrap();
             assert_eq!(m.report(&x, q, 1024).unwrap().0, "I don't know.");
         }
+    }
+    #[test]
+    fn mixed_report_preserves_source_and_never_uses_a_quote_as_a_slot() {
+        let mut m = demo();
+        m.alignment = Some(flex::Alignment::fit(include_str!("flex13.txt")));
+        m.roles = Some(roles::Roles::fit(include_str!("roles14.txt")));
+        let mut x = memory();
+        let q = "Summarize project Alpha.";
+        x.restore(frame("For Alpha the handover is due in June.", "OK", false))
+            .unwrap();
+        let (s, bytes) = m.report(&x, q, 1024).unwrap();
+        assert!(
+            s.contains("Schedule — “For Alpha the handover is due in June.” [#3]"),
+            "{s}"
+        );
+        assert!(s.contains("Léo leads Alpha. [#0]"));
+        assert_eq!(m.report(&x, q, bytes - 1).unwrap().0, "I don't know.");
+        x.restore(frame("Alpha has a release by September.", "OK", false))
+            .unwrap();
+        assert_eq!(m.report(&x, q, 1024).unwrap().0, "I don't know.");
     }
 }

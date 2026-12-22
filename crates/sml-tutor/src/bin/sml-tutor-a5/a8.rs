@@ -7,11 +7,18 @@ mod a11;
 mod a9;
 #[path = "history.rs"]
 mod history;
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mode {
+    A13,
+    Flex,
+    A14,
+    A14Wide,
+}
 pub(crate) struct Config<'a> {
     pub(crate) base: &'a Path,
     pub(crate) pin: &'a str,
     pub(crate) selector: Option<&'a Path>,
-    pub(crate) decoder: Option<(&'a Path, bool)>,
+    pub(crate) decoder: Option<(&'a Path, Mode)>,
     pub(crate) generation: Option<(&'a Path, usize)>,
 }
 use std::collections::BTreeMap;

@@ -95,7 +95,18 @@ pub(crate) fn cli(a: &[OsString]) -> Result<()> {
     match a {
         [f, b, t, d] if f == "--a11-depth" => depth::trial(b.as_ref(), t.as_ref(), d.as_ref()),
         [f, m, r, x, w, b, n, z, pin, weights, selector, decoder, size, d]
-            if f == "--a13-chat" || f == "--a13-bench" || f == "--a13-flex-chat" =>
+            if matches!(
+                f.to_str(),
+                Some(
+                    "--a13-chat"
+                        | "--a13-bench"
+                        | "--a13-flex-chat"
+                        | "--a14-chat"
+                        | "--a14-bench"
+                        | "--a14-wide-chat"
+                        | "--a14-wide-bench"
+                )
+            ) =>
         {
             let size = size.to_str().ok_or("size")?.parse::<usize>()?;
             dialogue::a8::run(
@@ -104,12 +115,26 @@ pub(crate) fn cli(a: &[OsString]) -> Result<()> {
                 x.as_ref(),
                 w,
                 d.as_ref(),
-                Some((b.as_ref(), n.as_ref(), f == "--a13-bench")),
+                Some((
+                    b.as_ref(),
+                    n.as_ref(),
+                    f == "--a13-bench" || f == "--a14-bench" || f == "--a14-wide-bench",
+                )),
                 Some(dialogue::a8::Config {
                     base: z.as_ref(),
                     pin: pin.to_str().ok_or("invalid pin")?,
                     selector: Some(selector.as_ref()),
-                    decoder: Some((decoder.as_ref(), f == "--a13-flex-chat")),
+                    decoder: Some((
+                        decoder.as_ref(),
+                        match f.to_str() {
+                            Some("--a14-chat" | "--a14-bench") => dialogue::a8::Mode::A14,
+                            Some("--a14-wide-chat" | "--a14-wide-bench") => {
+                                dialogue::a8::Mode::A14Wide
+                            }
+                            Some("--a13-flex-chat") => dialogue::a8::Mode::Flex,
+                            _ => dialogue::a8::Mode::A13,
+                        },
+                    )),
                     generation: Some((weights.as_ref(), size)),
                 }),
             )
