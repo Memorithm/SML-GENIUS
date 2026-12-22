@@ -91,6 +91,17 @@ fn train7(manifest: &Path, stream: &Path, out: &Path) -> Result<()> {
 }
 pub(crate) fn cli(a: &[OsString]) -> Result<()> {
     match a {
+        [f, m, r, x, w, b, n, z, pin, d] if f == "--a10-chat" || f == "--a10-bench" => {
+            dialogue::a8::run(
+                m.as_ref(),
+                r.as_ref(),
+                x.as_ref(),
+                w,
+                d.as_ref(),
+                Some((b.as_ref(), n.as_ref(), f == "--a10-bench")),
+                Some((z.as_ref(), pin.to_str().ok_or("invalid pin")?)),
+            )
+        }
         [f, m, r, x, w, b, n, d] if f == "--a9-chat" || f == "--a9-bench" => dialogue::a8::run(
             m.as_ref(),
             r.as_ref(),
@@ -98,6 +109,7 @@ pub(crate) fn cli(a: &[OsString]) -> Result<()> {
             w,
             d.as_ref(),
             Some((b.as_ref(), n.as_ref(), f == "--a9-bench")),
+            None,
         ),
         [f, m, r, x, w, d] if f == "--a8-chat" => {
             dialogue::a8::chat8(m.as_ref(), r.as_ref(), x.as_ref(), w, d.as_ref())

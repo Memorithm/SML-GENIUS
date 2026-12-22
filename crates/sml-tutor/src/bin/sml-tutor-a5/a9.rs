@@ -1,5 +1,7 @@
 //! A9 opt-in routing and retrieval over the A8 index.
 use super::*;
+#[path = "a10.rs"]
+pub(super) mod a10;
 const MODELS: [&str; 7] = [
     "francais",
     "new",
@@ -168,7 +170,7 @@ impl Router {
         }
         Ok(Self { models, graph })
     }
-    fn ranked(&self, w: &mut Worker, x: &Index, q: &str) -> Result<(usize, Vec<u64>)> {
+    pub(super) fn ranked(&self, w: &mut Worker, x: &Index, q: &str) -> Result<(usize, Vec<u64>)> {
         self.variant(w, x, q, true, true)
     }
     fn variant(
@@ -272,6 +274,7 @@ impl Router {
         df: &[u32],
         w: &mut Worker,
         path: &Path,
+        reader: Option<&a10::Reader>,
     ) -> Result<()> {
         let mut x = Index::default();
         let mut origin = BTreeMap::new();
@@ -309,17 +312,32 @@ impl Router {
                     let baseline = reply(e, df, w, &x, s)?;
                     let answer = self.answer(e, df, w, &x, s)?;
                     let safe = guard(baseline.clone(), answer.clone(), s);
-                    let (_, flat) = self.variant(w, &x, s, false, true)?;
-                    let (_, plain) = self.variant(w, &x, s, true, false)?;
-                    let flat = sessions(&flat, &origin);
-                    let plain = sessions(&plain, &origin);
-                    println!(
-                        "{i}\t{}\t{}\t{}\t{}\t{baseline}\t{answer}\t{safe}\t{flat}\t{plain}",
-                        x.used + tokens(s) + 4,
-                        MODELS[k],
-                        sessions(&raw, &origin),
-                        sessions(&ids, &origin)
-                    );
+                    if let Some(r) = reader {
+                        let out = r.run(&x, s, &ids);
+                        println!(
+                            "{i}\t{}\t{}\t{}\t{}\t{}\t{safe}\t{}\t{}\t{}",
+                            x.used + tokens(s) + 4,
+                            sessions(&ids, &origin),
+                            sessions(&out.ids, &origin),
+                            sessions(&out.no_vector, &origin),
+                            sessions(&out.no_cost, &origin),
+                            out.plain,
+                            out.text,
+                            a10::protect(&safe, &out.text)
+                        );
+                    } else {
+                        let (_, flat) = self.variant(w, &x, s, false, true)?;
+                        let (_, plain) = self.variant(w, &x, s, true, false)?;
+                        let flat = sessions(&flat, &origin);
+                        let plain = sessions(&plain, &origin);
+                        println!(
+                            "{i}\t{}\t{}\t{}\t{}\t{baseline}\t{answer}\t{safe}\t{flat}\t{plain}",
+                            x.used + tokens(s) + 4,
+                            MODELS[k],
+                            sessions(&raw, &origin),
+                            sessions(&ids, &origin)
+                        );
+                    }
                     count += 1;
                     x = Index::default();
                     origin.clear();
