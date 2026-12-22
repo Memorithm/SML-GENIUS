@@ -1,0 +1,150 @@
+#[path = "dialogue.rs"]
+mod dialogue;
+use super::*;
+use std::ffi::OsString;
+const A6: &str = "8bdaf284069a88504c2ce4ff11eecdcdee3a6ed9361a5f679568ae76b029add7";
+const EXTRA: [usize; 2] = [128, 256];
+const WIDTH: usize = 1 << 20;
+fn term(mut h: usize, w: &str) -> usize {
+    for b in w.bytes() {
+        h = (h.wrapping_mul(16777619) ^ usize::from(b)) & (WIDTH - 1);
+    }
+    h
+}
+fn words(s: &str) -> impl Iterator<Item = String> + '_ {
+    s.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+}
+fn lexical(part: &[Vec<u8>], path: &Path) -> Result<()> {
+    let mut freq = vec![0u32; WIDTH];
+    for b in part {
+        let mut prev = 0;
+        for w in words(std::str::from_utf8(b)?) {
+            let key = term(1, &w);
+            freq[key] += 1;
+            if prev != 0 {
+                freq[term(prev ^ 0x80000, &w)] += 1;
+            }
+            prev = key;
+        }
+    }
+    let mut f = BufWriter::new(File::create_new(path)?);
+    for n in freq {
+        f.write_all(&n.to_le_bytes())?;
+    }
+    f.flush()?;
+    Ok(())
+}
+fn bank(l: usize, d: usize) -> String {
+    format!("{}-{d}.bank", LANGS[l])
+}
+fn seal(root: &Path) -> Result<String> {
+    let mut s = format!("A7_V1\t{SCIENCE}\t{A6}\tTRAIN_ONLY\n");
+    for l in 0..2 {
+        for d in [0, 128, 256] {
+            let name = bank(l, d);
+            let n = if d == 0 {
+                WIDTH * 4
+            } else {
+                10 + (19 + d) * SLOTS
+            };
+            s.push_str(&format!(
+                "{name}\t{}\n",
+                digest(&root.join(&name), n as u64)?
+            ));
+        }
+    }
+    Ok(s)
+}
+fn train7(manifest: &Path, stream: &Path, out: &Path) -> Result<()> {
+    let (train, _, _) = input(manifest)?;
+    fs::create_dir(out)?;
+    let mut docs: [Vec<Vec<u8>>; 2] = [vec![], vec![]];
+    visit(&train, stream, |d, b| docs[lane(d)].push(b.to_vec()))?;
+    thread::scope(|s| -> Result<()> {
+        let mut jobs = vec![];
+        for (l, part) in docs.iter().enumerate() {
+            for d in [0, 128, 256] {
+                let p = out.join(bank(l, d));
+                jobs.push(s.spawn(move || {
+                    if d == 0 {
+                        return lexical(part, &p).map_err(|e| e.to_string());
+                    }
+                    let mut t = Table::new(d);
+                    for b in part {
+                        t.train(b);
+                    }
+                    t.save(&p, l).map_err(|e| e.to_string())
+                }));
+            }
+        }
+        for j in jobs {
+            j.join().map_err(|_| "A7 training failed")??;
+        }
+        Ok(())
+    })?;
+    let s = seal(out)?;
+    File::create_new(out.join("COMPLETE"))?.write_all(s.as_bytes())?;
+    println!("A7_COMPLETE {}", Digest::of(s.as_bytes()).to_hex());
+    Ok(())
+}
+pub(crate) fn cli(a: &[OsString]) -> Result<()> {
+    match a {
+        [f, m, r, x, w] if f == "--a7-bench" => {
+            dialogue::bench(m.as_ref(), r.as_ref(), x.as_ref(), w)
+        }
+        [f, m, r, x, w, d] if f == "--a7-chat" => {
+            dialogue::chat(m.as_ref(), r.as_ref(), x.as_ref(), w, d.as_ref())
+        }
+        [f, m, r, x, d, o] if f == "--a7-score" => {
+            evaluate7(m.as_ref(), r.as_ref(), x.as_ref(), d.as_ref(), o.as_ref())
+        }
+        [f, m, s, o] if f == "--a7-fit" => train7(m.as_ref(), s.as_ref(), o.as_ref()),
+        _ => Err("invalid A7 options".into()),
+    }
+}
+fn load7(m: &Path, r: &Path, x: &Path) -> Result<[Lane; 2]> {
+    let (_, _, id) = input(m)?;
+    verify(r, id, A6)?;
+    let s = seal(x)?;
+    if fs::read_to_string(x.join("COMPLETE"))? != s
+        || Digest::of(s.as_bytes()).to_hex()
+            != "5c5215f12162ebe9e4a41d0fec4301ce0c03a06d4d47d16823b8efa8625c062a"
+    {
+        return Err("invalid A7 weights".into());
+    }
+    let mut lanes = [Lane::load(r, 0)?, Lane::load(r, 1)?];
+    for (l, model) in lanes.iter_mut().enumerate() {
+        for d in EXTRA {
+            model.long.push(Table::restore(&x.join(bank(l, d)), d, l)?);
+        }
+    }
+    Ok(lanes)
+}
+fn evaluate7(m: &Path, r: &Path, x: &Path, devdir: &Path, out: &Path) -> Result<()> {
+    let (_, dev, _) = input(m)?;
+    let lanes = load7(m, r, x)?;
+    let mut f = BufWriter::new(File::create_new(out)?);
+    writeln!(f,"language\tcohort\tsha256\tevents\tmix_64\tmix_128\tmix_256\thits128_fr\thits256_fr\thits128_en\thits256_en")?;
+    for (i, d) in dev.iter().enumerate() {
+        let name = d.id.to_hex();
+        let path = devdir.join(format!("{name}.md"));
+        let md = fs::symlink_metadata(&path)?;
+        if !md.is_file() || md.len() != d.len as u64 {
+            return Err("invalid DEV file".into());
+        }
+        let b = checked(d, File::open(path)?)?;
+        let n = b.len() - 2;
+        let (a, h) = lanes[0].measure::<6, 5>(&b);
+        let (c, k) = lanes[1].measure::<6, 5>(&b);
+        let cohort = if i < 83 { "pilot" } else { "extra" };
+        write!(f, "{}\t{cohort}\t{name}\t{n}", d.lang)?;
+        for j in 3..6 {
+            write!(f, "\t{:.12}", mixture(a[j], c[j]) / n as f64)?;
+        }
+        writeln!(f, "\t{}\t{}\t{}\t{}", h[3], h[4], k[3], k[4])?;
+    }
+    f.flush()?;
+    Ok(())
+}
