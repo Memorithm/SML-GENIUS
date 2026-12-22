@@ -1,4 +1,6 @@
-//! A7 bounded, extractive dialogue. Only explicit notes outlive a session.
+#[path = "a8.rs"]
+pub(super) mod a8;
+// A7 bounded, extractive dialogue. Only explicit notes outlive a session.
 use super::*;
 use std::collections::VecDeque;
 use std::io::BufRead;

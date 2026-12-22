@@ -91,6 +91,14 @@ fn train7(manifest: &Path, stream: &Path, out: &Path) -> Result<()> {
 }
 pub(crate) fn cli(a: &[OsString]) -> Result<()> {
     match a {
+        [f, m, r, x, w, d] if f == "--a8-chat" => {
+            dialogue::a8::chat8(m.as_ref(), r.as_ref(), x.as_ref(), w, d.as_ref())
+        }
+        [f, m, s, o] if f == "--a8-fit" => fit8(m.as_ref(), s.as_ref(), o.as_ref()),
+        [f, m, r, x, d, o] if f == "--a8-score" => {
+            verify8(x.as_ref())?;
+            evaluate7(m.as_ref(), r.as_ref(), x.as_ref(), d.as_ref(), o.as_ref())
+        }
         [f, m, r, x, w] if f == "--a7-bench" => {
             dialogue::bench(m.as_ref(), r.as_ref(), x.as_ref(), w)
         }
@@ -146,5 +154,47 @@ fn evaluate7(m: &Path, r: &Path, x: &Path, devdir: &Path, out: &Path) -> Result<
         writeln!(f, "\t{}\t{}\t{}\t{}", h[3], h[4], k[3], k[4])?;
     }
     f.flush()?;
+    Ok(())
+}
+// A8 adds document-frequency weights for ordered triples, independently
+// of the fixed A7 byte model. One vote per hash bucket per document.
+fn triple(w: &[String]) -> usize {
+    term(term(term(17, &w[0]) ^ 31, &w[1]) ^ 97, &w[2])
+}
+fn fit8(m: &Path, s: &Path, out: &Path) -> Result<()> {
+    train7(m, s, out)?;
+    let (docs, _, _) = input(m)?;
+    let mut df = vec![0u32; WIDTH];
+    let mut last = vec![0u32; WIDTH];
+    let mut seq = 0u32;
+    visit(&docs, s, |_, b| {
+        seq += 1;
+        let w = words(&String::from_utf8_lossy(b)).collect::<Vec<_>>();
+        for t in w.windows(3) {
+            let k = triple(t);
+            if last[k] != seq {
+                df[k] += 1;
+                last[k] = seq;
+            }
+        }
+    })?;
+    let p = out.join("triples.df");
+    let mut f = BufWriter::new(File::create_new(&p)?);
+    for n in df {
+        f.write_all(&n.to_le_bytes())?;
+    }
+    f.flush()?;
+    let id = digest(&p, 4 * WIDTH as u64)?;
+    File::create_new(out.join("A8_COMPLETE"))?.write_all(id.as_bytes())?;
+    println!("A8_COMPLETE {id}");
+    Ok(())
+}
+fn verify8(x: &Path) -> Result<()> {
+    let id = digest(&x.join("triples.df"), 4 * WIDTH as u64)?;
+    if id != "f59ca0decb8ec4e9ad109524f2645d2e49e8d119f29586af35886ecac81af170"
+        || fs::read_to_string(x.join("A8_COMPLETE"))? != id
+    {
+        return Err("invalid phrase bank".into());
+    }
     Ok(())
 }
