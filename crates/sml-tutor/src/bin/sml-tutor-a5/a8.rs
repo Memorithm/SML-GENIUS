@@ -3,6 +3,8 @@
 use super::*;
 #[path = "a9.rs"]
 mod a9;
+#[path = "history.rs"]
+mod history;
 use std::collections::BTreeMap;
 use std::fs::OpenOptions;
 use std::process::{Child, ChildStdin, ChildStdout};
@@ -364,7 +366,7 @@ fn reply(engine: &Engine, df: &[u32], worker: &mut Worker, x: &Index, q: &str) -
     Ok(answer)
 }
 pub(crate) fn chat8(m: &Path, r: &Path, x: &Path, p: &OsString, dir: &Path) -> Result<()> {
-    run(m, r, x, p, dir, None)
+    run(m, r, x, p, dir, None, None)
 }
 pub(crate) fn run(
     m: &Path,
@@ -373,6 +375,7 @@ pub(crate) fn run(
     p: &OsString,
     dir: &Path,
     extension: Option<(&Path, &Path, bool)>,
+    pretraining: Option<(&Path, &str)>,
 ) -> Result<()> {
     verify8(x)?;
 
@@ -382,21 +385,44 @@ pub(crate) fn run(
         .map(|a| u32::from_le_bytes(a.try_into().unwrap()))
         .collect::<Vec<_>>();
     let mut worker = Worker::start(p)?;
+    let reader = pretraining
+        .map(|(base, pin)| a9::a10::Reader::load(base, pin))
+        .transpose()?;
     let ext = if let Some((b, n, bench)) = extension {
         let a = a9::Router::load(b, n)?;
         if bench {
-            return a.benchmark(&engine, &df, &mut worker, dir);
+            return a.benchmark(&engine, &df, &mut worker, dir, reader.as_ref());
         }
         Some(a)
     } else {
         None
     };
     let mut store = Store::open(dir)?;
+    let mut history = reader
+        .as_ref()
+        .map(|_| history::History::open(dir))
+        .transpose()?;
     for line in std::io::stdin().lock().lines() {
         let line = line?;
         let q = line.trim();
         if !valid_line(q) {
             return Err("one message per line".into());
+        }
+        if let (Some(model), Some(query)) = (&reader, q.strip_prefix("/related ")) {
+            model.related(&store.index, query);
+            continue;
+        }
+        if let (Some(model), Some(router), Some(query)) = (&reader, &ext, q.strip_prefix("/synth "))
+        {
+            let (_, ids) = router.ranked(&mut worker, &store.index, query)?;
+            println!("{}", model.run(&store.index, query, &ids).text);
+            continue;
+        }
+        if let Some(h) = &mut history {
+            if let Some(msg) = h.command(q)? {
+                println!("{msg}");
+                continue;
+            }
         }
         match q {
             "/usage" => println!("{}", store.index.used),
@@ -434,7 +460,23 @@ pub(crate) fn run(
                 }
                 store.index.reserve(tokens(q) + 4)?;
                 let a = if q.ends_with('?') {
-                    if let Some(a) = &ext {
+                    if let (Some(a), Some(r)) = (&ext, &reader) {
+                        let (_, ids) = a.ranked(&mut worker, &store.index, q)?;
+                        if store
+                            .index
+                            .keys
+                            .contains_key(&q.trim_end_matches('?').trim().to_lowercase())
+                        {
+                            reply(&engine, &df, &mut worker, &store.index, q)?
+                        } else {
+                            let safe = a9::guard(
+                                reply(&engine, &df, &mut worker, &store.index, q)?,
+                                a.answer(&engine, &df, &mut worker, &store.index, q)?,
+                                q,
+                            );
+                            a9::a10::protect(&safe, &r.run(&store.index, q, &ids).text).to_owned()
+                        }
+                    } else if let Some(a) = &ext {
                         a9::guard(
                             reply(&engine, &df, &mut worker, &store.index, q)?,
                             a.answer(&engine, &df, &mut worker, &store.index, q)?,
