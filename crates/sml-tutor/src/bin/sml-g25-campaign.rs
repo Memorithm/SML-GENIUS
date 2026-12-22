@@ -77,6 +77,7 @@ fn pinned(name: &str) -> Result<String> {
         .chain(include_str!("../../../../scripts/posit/paired.sha256").lines())
         .chain(include_str!("../../../../scripts/posit/abstention.sha256").lines())
         .chain(include_str!("../../../../scripts/posit/evidence.sha256").lines())
+        .chain(include_str!("../../../../scripts/posit/diagnosis.sha256").lines())
         .any(|line| line.split_once("  ") == Some((&pin, name)))
     {
         return Err("unreviewed split".into());
@@ -260,6 +261,8 @@ mod abstention;
 mod evidence;
 #[path = "g25_campaign/individual.rs"]
 mod individual;
+#[path = "g25_campaign/passage.rs"]
+mod passage;
 #[path = "g25_campaign/relations.rs"]
 mod relations;
 #[path = "g25_campaign/review.rs"]
@@ -272,6 +275,7 @@ fn main() -> Result<()> {
             .ok_or("invalid pin")
     };
     match args.as_slice() {
+        [cmd, dir] if cmd=="diagnose-passage"=>passage::run(Path::new(dir)),
         [cmd, dir] if cmd=="study-evidence"=>evidence::run(Path::new(dir)),
         [cmd, dir] if cmd=="study-abstention"=>abstention::run(Path::new(dir)),
         [cmd, dir] if cmd=="fit-relations"=>relations::fit(Path::new(dir)),
@@ -294,7 +298,7 @@ fn main() -> Result<()> {
         [cmd, dir, pin] if cmd == "mask" => individual::mask(Path::new(dir), parse(pin)?),
         [cmd, pin] if cmd == "review" => review::check(parse(pin)?),
         _ => Err(
-            "train NEW_DIR WORKERS END | inspect DIR END PIN | predict DIR PIN ARM | mask DIR PIN | review PIN | fit-relations DIR | test-relations DIR PIN ARM | review-relations PIN | study-abstention DIR | study-evidence DIR"
+            "train NEW_DIR WORKERS END | inspect DIR END PIN | predict DIR PIN ARM | mask DIR PIN | review PIN | fit-relations DIR | test-relations DIR PIN ARM | review-relations PIN | study-abstention DIR | study-evidence DIR | diagnose-passage DIR"
                 .into(),
         ),
     }
