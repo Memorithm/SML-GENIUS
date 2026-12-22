@@ -354,6 +354,11 @@ fn run(manifest: &Path, stream: &Path, dir: &Path, out: &Path) -> Result<()> {
 mod a6;
 fn main() -> Result<()> {
     let a: Vec<_> = env::args_os().collect();
+    if a.get(1)
+        .is_some_and(|x| x.to_string_lossy().starts_with("--a7-"))
+    {
+        return a6::a7::cli(&a[1..]);
+    }
     if let [_, flag, manifest, stream, out] = a.as_slice() {
         if flag == "--a6-fit" {
             return a6::fit(manifest.as_ref(), stream.as_ref(), out.as_ref());

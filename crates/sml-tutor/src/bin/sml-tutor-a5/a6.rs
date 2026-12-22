@@ -1,12 +1,22 @@
 //! A6. Language is supplied by the pinned roster. No automatic detection.
 //! Fit only consumes TRAIN. The scoring command never trains.
 use super::*;
+#[path = "a7.rs"]
+pub(crate) mod a7;
 use std::thread;
 
 const SLOTS: usize = 1 << 18;
 const LANGS: [&str; 2] = ["fr", "en"];
 const DEPTHS_LONG: [usize; 3] = [16, 32, 64];
 const MAGIC: &[u8; 8] = b"SML-A6-1";
+// In A7 only, zero in the one-byte depth field denotes 256.
+fn table_magic(depth: usize) -> &'static [u8; 8] {
+    if depth > 64 {
+        b"SML-A7-1"
+    } else {
+        MAGIC
+    }
+}
 const BANK_LEN: u64 = 138_150_985;
 
 fn input(p: &Path) -> Result<(Vec<Doc>, Vec<Doc>, Digest)> {
@@ -68,7 +78,7 @@ impl Table {
     }
     fn save(&self, p: &Path, lang: usize) -> Result<()> {
         let mut f = BufWriter::new(File::create_new(p)?);
-        f.write_all(MAGIC)?;
+        f.write_all(table_magic(self.depth))?;
         f.write_all(&[lang as u8, self.depth as u8])?;
         f.write_all(&self.keys)?;
         for c in &self.cells {
@@ -153,7 +163,7 @@ impl Table {
         let mut f = BufReader::new(File::open(p)?);
         let mut header = [0; 10];
         f.read_exact(&mut header)?;
-        if &header[..8] != MAGIC || header[8..] != [lang as u8, depth as u8] {
+        if &header[..8] != table_magic(depth) || header[8..] != [lang as u8, depth as u8] {
             return Err("wrong lane or window".into());
         }
         let mut table = Self::new(depth);
@@ -200,8 +210,12 @@ impl Lane {
         Ok(Self { short, long })
     }
     fn score(&self, b: &[u8]) -> ([f64; 4], [usize; 3]) {
-        let mut losses = [0.; 4];
-        let mut matched = [0; 3];
+        self.measure::<4, 3>(b)
+    }
+    fn measure<const N: usize, const M: usize>(&self, b: &[u8]) -> ([f64; N], [usize; M]) {
+        assert_eq!((N, M), (self.long.len() + 1, self.long.len()));
+        let mut losses = [0.; N];
+        let mut matched = [0; M];
         let mut h = 0;
         for (i, &y) in b.iter().enumerate() {
             if i >= 2 {
