@@ -42,7 +42,7 @@ impl Bank {
     }
 }
 pub(crate) struct Output {
-    pub(super) ids: Vec<u64>,
+    pub(crate) ids: Vec<u64>,
     pub(super) no_vector: Vec<u64>,
     pub(super) no_cost: Vec<u64>,
     pub(super) plain: String,

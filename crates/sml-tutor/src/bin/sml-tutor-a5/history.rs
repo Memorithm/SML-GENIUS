@@ -2,11 +2,11 @@
 use super::*;
 type Facts = BTreeMap<String, BTreeMap<String, BTreeSet<String>>>;
 pub(super) struct History {
-    entries: Facts,
+    pub(super) entries: Facts,
     log: File,
 }
 const UNKNOWN: &str = "Je ne sais pas.";
-fn date(s: &str) -> bool {
+pub(super) fn date(s: &str) -> bool {
     if s.len() != 10
         || !s.bytes().enumerate().all(|(i, b)| {
             if i == 4 || i == 7 {
