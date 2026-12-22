@@ -1,0 +1,192 @@
+en	roles	The race ended at noon. Rina photographed Damon at the finish line.	Rina photographed Damon.	0	Rina photographed Damon at the finish line.
+en	roles	The race ended at noon. Rina photographed Damon at the finish line.	Damon photographed Rina.	1	-
+en	roles	The drummer thanked the violinist. The audience stood up.	The violinist thanked the drummer.	1	-
+en	roles	The violinist thanked the drummer. The audience stood up.	The violinist thanked the drummer.	0	The violinist thanked the drummer.
+en	roles	The baker was interviewed by the florist.	The florist interviewed the baker.	0	The baker was interviewed by the florist.
+en	roles	The florist was interviewed by the baker.	The florist interviewed the baker.	1	-
+en	roles	The village had no bus service. Lydia lent Caleb a bicycle.	Caleb lent Lydia a bicycle.	1	-
+en	roles	The village had no bus service. Lydia lent Caleb a bicycle.	Lydia lent Caleb a bicycle.	0	Lydia lent Caleb a bicycle.
+en	roles	The ranger spotted the hiker near the waterfall.	The ranger was spotted by the hiker.	1	-
+en	roles	The ranger spotted the hiker near the waterfall.	The hiker was spotted by the ranger.	0	The ranger spotted the hiker near the waterfall.
+en	roles	Ben pushed Jack on the swing. The playground closed at dusk.	Ben pushed Jack on the swing.	0	Ben pushed Jack on the swing.
+en	roles	Jack pushed Ben on the swing. The playground closed at dusk.	Ben pushed Jack on the swing.	1	-
+en	roles	The umpire called the coach after the game.	The umpire called the coach.	0	The umpire called the coach after the game.
+en	roles	The umpire called the coach after the game.	The coach called the umpire.	1	-
+en	roles	The gallery was ready. Tessa invited Omar to the opening.	Omar invited Tessa to the opening.	1	-
+en	roles	The gallery was ready. Omar invited Tessa to the opening.	Omar invited Tessa to the opening.	0	Omar invited Tessa to the opening.
+en	roles	Mira did not visit Hugh on Sunday.	Mira visited Hugh on Sunday.	2	Mira did not visit Hugh on Sunday.
+en	roles	Mira did not visit Hugh on Sunday.	Hugh visited Mira on Sunday.	1	-
+en	roles	The sculptor did not hire the painter. The studio remained open.	The painter hired the sculptor.	1	-
+en	roles	The painter did not hire the sculptor. The studio remained open.	The painter hired the sculptor.	2	The painter did not hire the sculptor.
+en	roles	The diver was not rescued by the sailor.	The sailor rescued the diver.	2	The diver was not rescued by the sailor.
+en	roles	The diver was not rescued by the sailor.	The diver rescued the sailor.	1	-
+en	roles	Lin never coached Oscar. They both played chess.	Lin was coached by Oscar.	1	-
+en	roles	Lin never coached Oscar. They both played chess.	Oscar was coached by Lin.	2	Lin never coached Oscar.
+en	roles	The mayor did not endorse the senator.	The mayor endorsed the senator.	2	The mayor did not endorse the senator.
+en	roles	The senator did not endorse the mayor.	The mayor endorsed the senator.	1	-
+en	roles	The lobby was crowded. Noah did not greet Marta at the door.	Marta greeted Noah at the door.	1	-
+en	roles	The lobby was crowded. Noah did not greet Marta at the door.	Noah greeted Marta at the door.	2	Noah did not greet Marta at the door.
+en	roles	The pianist was not introduced by the singer.	The singer introduced the pianist.	2	The pianist was not introduced by the singer.
+en	roles	The singer was not introduced by the pianist.	The singer introduced the pianist.	1	-
+en	roles	Evan never employed Ruth. Both lived in York.	Ruth employed Evan.	1	-
+en	roles	Ruth never employed Evan. Both lived in York.	Ruth employed Evan.	2	Ruth never employed Evan.
+en	negation	The kitchen is open. The patio is not open.	The patio is open.	2	The patio is not open.
+en	negation	The kitchen is not open. The patio is open.	The patio is open.	0	The patio is open.
+en	negation	The van was washed. The truck was not repaired.	The van was washed.	0	The van was washed.
+en	negation	The van was not washed. The truck was repaired.	The van was washed.	2	The van was not washed.
+en	negation	The rug is not wet, but the curtain is wet.	The curtain is wet.	0	The rug is not wet, but the curtain is wet.
+en	negation	The rug is wet, but the curtain is not wet.	The curtain is wet.	2	The rug is wet, but the curtain is not wet.
+en	negation	Nell did not call home, but she did write a letter.	Nell called home.	2	Nell did not call home, but she did write a letter.
+en	negation	Nell did call home, but she did not write a letter.	Nell called home.	0	Nell did call home, but she did not write a letter.
+en	negation	The lift has stopped. The fan has not stopped.	The lift has not stopped.	2	The lift has stopped.
+en	negation	The lift has not stopped. The fan has stopped.	The lift has not stopped.	0	The lift has not stopped.
+en	negation	The pears are ripe and the plums are not ripe.	The plums are not ripe.	0	The pears are ripe and the plums are not ripe.
+en	negation	The pears are not ripe and the plums are ripe.	The plums are not ripe.	2	The pears are not ripe and the plums are ripe.
+en	negation	Leo was not late. June was late.	June was not late.	2	June was late.
+en	negation	Leo was late. June was not late.	June was not late.	0	June was not late.
+en	negation	The shop does not sell pens, but it does sell paper.	The shop does not sell pens.	0	The shop does not sell pens, but it does sell paper.
+en	negation	The shop does sell pens, but it does not sell paper.	The shop does not sell pens.	2	The shop does sell pens, but it does not sell paper.
+en	negation	An order arrived on Friday. The parcel was collected, but the invoice was not signed.	The parcel was collected, but the invoice was not signed.	0	The parcel was collected, but the invoice was not signed.
+en	negation	An order arrived on Friday. The parcel was collected, but the invoice was not signed.	The parcel was not collected, but the invoice was signed.	2	The parcel was collected, but the invoice was not signed.
+en	negation	The tenants have just moved in. The radio is not working. The kettle is working.	The radio is working. The kettle is not working.	2	The radio is not working. The kettle is working.
+en	negation	The tenants have just moved in. The radio is not working. The kettle is working.	The radio is not working. The kettle is working.	0	The radio is not working. The kettle is working.
+en	negation	The flat is on the third floor. Mona has paid the deposit but has not signed the lease.	Mona has not paid the deposit but has signed the lease.	2	Mona has paid the deposit but has not signed the lease.
+en	negation	The flat is on the third floor. Mona has paid the deposit but has not signed the lease.	Mona has paid the deposit but has not signed the lease.	0	Mona has paid the deposit but has not signed the lease.
+en	negation	The fence was painted. The shed was not painted.	The shed was not painted. The fence was painted.	0	The fence was painted. The shed was not painted.
+en	negation	The fence was painted. The shed was not painted.	The shed was painted. The fence was not painted.	2	The fence was painted. The shed was not painted.
+en	negation	A ticket is required, but a reservation is not required.	A reservation is required and a ticket is not required.	2	A ticket is required, but a reservation is not required.
+en	negation	A ticket is required, but a reservation is not required.	A reservation is not required and a ticket is required.	0	A ticket is required, but a reservation is not required.
+en	negation	The printer is connected and the scanner is not connected.	The printer is connected. The scanner is not connected.	0	The printer is connected and the scanner is not connected.
+en	negation	The printer is connected and the scanner is not connected.	The printer is not connected. The scanner is connected.	2	The printer is connected and the scanner is not connected.
+en	negation	The swan was not fed. The goose was fed.	The goose was fed and the swan was not fed.	0	The swan was not fed. The goose was fed.
+en	negation	The swan was not fed. The goose was fed.	The goose was not fed and the swan was fed.	2	The swan was not fed. The goose was fed.
+en	negation	The door was closed, but the window was not closed.	The window was closed and the door was not closed.	2	The door was closed, but the window was not closed.
+en	negation	The door was closed, but the window was not closed.	The window was not closed and the door was closed.	0	The door was closed, but the window was not closed.
+en	cause	The house was empty. The lights went out after the storm began.	The lights went out because the storm began.	1	-
+en	cause	The house was empty. The lights went out because the storm began.	The lights went out because the storm began.	0	The lights went out because the storm began.
+en	cause	The footpath flooded because the river rose.	The rise of the river caused the footpath to flood.	0	The footpath flooded because the river rose.
+en	cause	The footpath flooded as soon as the river rose.	The rise of the river caused the footpath to flood.	1	-
+en	cause	The concert was cancelled due to the strike. Tickets were refunded.	The strike caused the cancellation of the concert.	0	The concert was cancelled due to the strike.
+en	cause	The concert was cancelled during the strike. Tickets were refunded.	The strike caused the cancellation of the concert.	1	-
+en	cause	The bus stopped when the alarm sounded. The passengers stayed on board.	The bus stopped because the alarm sounded.	1	-
+en	cause	The bus stopped because the alarm sounded. The passengers stayed on board.	The bus stopped because the alarm sounded.	0	The bus stopped because the alarm sounded.
+en	cause	It was a cold spring. The frost damaged the orchard.	The frost damaged the orchard.	0	The frost damaged the orchard.
+en	cause	It was a cold spring. The frost may have damaged the orchard.	The frost damaged the orchard.	1	-
+en	cause	The shop sold hats. The new rent could have caused the shop to close.	The new rent caused the shop to close.	1	-
+en	cause	The shop sold hats. The new rent caused the shop to close.	The new rent caused the shop to close.	0	The new rent caused the shop to close.
+en	cause	The broken seal might have caused the leak. The tank was empty.	The leak was caused by the broken seal.	1	-
+en	cause	The broken seal caused the leak. The tank was empty.	The leak was caused by the broken seal.	0	The broken seal caused the leak.
+en	cause	The fog delayed the flight. The passengers waited inside.	The fog delayed the flight.	0	The fog delayed the flight.
+en	cause	The fog possibly delayed the flight. The passengers waited inside.	The fog delayed the flight.	1	-
+en	cause	The train was late after the snowfall.	The snowfall did not cause the train to be late.	1	-
+en	cause	The train was late because of the snowfall.	The snowfall did not cause the train to be late.	2	The train was late because of the snowfall.
+en	cause	A gust swept through the yard. The wind caused the gate to slam.	The wind did not cause the gate to slam.	2	The wind caused the gate to slam.
+en	cause	A gust swept through the yard. The wind may have caused the gate to slam.	The wind did not cause the gate to slam.	1	-
+en	cause	The park closed because of the fire.	The fire did not cause the closure of the park.	2	The park closed because of the fire.
+en	cause	The park closed during the fire.	The fire did not cause the closure of the park.	1	-
+en	cause	The burst pipe might have caused the drop in pressure. The supply was restored at noon.	The burst pipe did not cause the drop in pressure.	1	-
+en	cause	The burst pipe caused the drop in pressure. The supply was restored at noon.	The burst pipe did not cause the drop in pressure.	2	The burst pipe caused the drop in pressure.
+en	cause	The detergent did not cause the rash.	The detergent caused the rash.	2	The detergent did not cause the rash.
+en	cause	The detergent could have caused the rash.	The detergent caused the rash.	1	-
+en	cause	The power cut was a possible cause of the data loss.	The power cut caused the data loss.	1	-
+en	cause	The power cut was not a cause of the data loss.	The power cut caused the data loss.	2	The power cut was not a cause of the data loss.
+en	cause	The road was impassable. The landslide may have blocked the road.	The landslide blocked the road.	1	-
+en	cause	The road was impassable. The landslide did not block the road.	The landslide blocked the road.	2	The landslide did not block the road.
+en	cause	The collision was not caused by the ice.	The ice caused the collision.	2	The collision was not caused by the ice.
+en	cause	The collision was possibly caused by the ice.	The ice caused the collision.	1	-
+fr	roles	La famille était présente. Maëlle a félicité Idriss après la remise des diplômes.	Idriss a félicité Maëlle.	1	-
+fr	roles	La famille était présente. Maëlle a félicité Idriss après la remise des diplômes.	Maëlle a félicité Idriss.	0	Maëlle a félicité Idriss après la remise des diplômes.
+fr	roles	Le gardien a prévenu le locataire. La fuite a été réparée.	Le gardien a prévenu le locataire.	0	Le gardien a prévenu le locataire.
+fr	roles	Le locataire a prévenu le gardien. La fuite a été réparée.	Le gardien a prévenu le locataire.	1	-
+fr	roles	La chorégraphe a été filmée par la journaliste.	La chorégraphe a filmé la journaliste.	1	-
+fr	roles	La chorégraphe a été filmée par la journaliste.	La journaliste a filmé la chorégraphe.	0	La chorégraphe a été filmée par la journaliste.
+fr	roles	Le départ était prévu pour mardi. Anaïs a prêté une valise à Malik.	Anaïs a prêté une valise à Malik.	0	Anaïs a prêté une valise à Malik.
+fr	roles	Le départ était prévu pour mardi. Malik a prêté une valise à Anaïs.	Anaïs a prêté une valise à Malik.	1	-
+fr	roles	Le libraire a reconnu le dentiste dans la foule.	Le dentiste a été reconnu par le libraire.	0	Le libraire a reconnu le dentiste dans la foule.
+fr	roles	Le libraire a reconnu le dentiste dans la foule.	Le libraire a été reconnu par le dentiste.	1	-
+fr	roles	Léon a guidé Sami vers le refuge. La nuit tombait.	Sami a guidé Léon vers le refuge.	1	-
+fr	roles	Sami a guidé Léon vers le refuge. La nuit tombait.	Sami a guidé Léon vers le refuge.	0	Sami a guidé Léon vers le refuge.
+fr	roles	La vétérinaire a appelé la fermière avant midi.	La fermière a appelé la vétérinaire.	1	-
+fr	roles	La vétérinaire a appelé la fermière avant midi.	La vétérinaire a appelé la fermière.	0	La vétérinaire a appelé la fermière avant midi.
+fr	roles	Le tram avait du retard. Clara a salué Luc à la station.	Clara a salué Luc.	0	Clara a salué Luc à la station.
+fr	roles	Le tram avait du retard. Luc a salué Clara à la station.	Clara a salué Luc.	1	-
+fr	roles	Jules n’a pas hébergé Elsa en août.	Elsa a hébergé Jules en août.	1	-
+fr	roles	Jules n’a pas hébergé Elsa en août.	Jules a hébergé Elsa en août.	2	Jules n’a pas hébergé Elsa en août.
+fr	roles	Le capitaine n’a pas contacté le pilote. La radio fonctionnait.	Le capitaine a contacté le pilote.	2	Le capitaine n’a pas contacté le pilote.
+fr	roles	Le pilote n’a pas contacté le capitaine. La radio fonctionnait.	Le capitaine a contacté le pilote.	1	-
+fr	roles	La nageuse n’a pas été suivie par la monitrice.	La nageuse a suivi la monitrice.	1	-
+fr	roles	La nageuse n’a pas été suivie par la monitrice.	La monitrice a suivi la nageuse.	2	La nageuse n’a pas été suivie par la monitrice.
+fr	roles	Sarah n’a jamais formé Nina. Les deux travaillent à la mairie.	Nina a été formée par Sarah.	2	Sarah n’a jamais formé Nina.
+fr	roles	Sarah n’a jamais formé Nina. Les deux travaillent à la mairie.	Sarah a été formée par Nina.	1	-
+fr	roles	Le directeur n’a pas recommandé le comptable.	Le comptable a recommandé le directeur.	1	-
+fr	roles	Le comptable n’a pas recommandé le directeur.	Le comptable a recommandé le directeur.	2	Le comptable n’a pas recommandé le directeur.
+fr	roles	La salle était pleine. Rose n’a pas applaudi Marc au concert.	Rose a applaudi Marc au concert.	2	Rose n’a pas applaudi Marc au concert.
+fr	roles	La salle était pleine. Rose n’a pas applaudi Marc au concert.	Marc a applaudi Rose au concert.	1	-
+fr	roles	Le cuisinier n’a pas été remplacé par le serveur.	Le cuisinier a remplacé le serveur.	1	-
+fr	roles	Le serveur n’a pas été remplacé par le cuisinier.	Le cuisinier a remplacé le serveur.	2	Le serveur n’a pas été remplacé par le cuisinier.
+fr	roles	Inès n’a jamais consulté Farid. Le cabinet est au premier étage.	Inès a consulté Farid.	2	Inès n’a jamais consulté Farid.
+fr	roles	Farid n’a jamais consulté Inès. Le cabinet est au premier étage.	Inès a consulté Farid.	1	-
+fr	negation	La salle est libre. La cour n’est pas libre.	La salle est libre.	0	La salle est libre.
+fr	negation	La salle n’est pas libre. La cour est libre.	La salle est libre.	2	La salle n’est pas libre.
+fr	negation	Le plafond a été repeint. Le parquet n’a pas été poncé.	Le parquet a été poncé.	2	Le parquet n’a pas été poncé.
+fr	negation	Le plafond n’a pas été repeint. Le parquet a été poncé.	Le parquet a été poncé.	0	Le parquet a été poncé.
+fr	negation	Le bol est chaud, mais la tasse n’est pas chaude.	La tasse est chaude.	2	Le bol est chaud, mais la tasse n’est pas chaude.
+fr	negation	Le bol n’est pas chaud, mais la tasse est chaude.	La tasse est chaude.	0	Le bol n’est pas chaud, mais la tasse est chaude.
+fr	negation	Élodie a fait les courses, mais elle n’a pas préparé le repas.	Élodie a fait les courses.	0	Élodie a fait les courses, mais elle n’a pas préparé le repas.
+fr	negation	Élodie n’a pas fait les courses, mais elle a préparé le repas.	Élodie a fait les courses.	2	Élodie n’a pas fait les courses, mais elle a préparé le repas.
+fr	negation	Le texto est arrivé. Le colis n’est pas arrivé.	Le colis n’est pas arrivé.	0	Le colis n’est pas arrivé.
+fr	negation	Le texto n’est pas arrivé. Le colis est arrivé.	Le colis n’est pas arrivé.	2	Le colis est arrivé.
+fr	negation	Les cartes sont valables et les billets ne sont pas valables.	Les cartes ne sont pas valables.	2	Les cartes sont valables et les billets ne sont pas valables.
+fr	negation	Les cartes ne sont pas valables et les billets sont valables.	Les cartes ne sont pas valables.	0	Les cartes ne sont pas valables et les billets sont valables.
+fr	negation	Nicolas n’est pas inscrit. Louise est inscrite.	Nicolas n’est pas inscrit.	0	Nicolas n’est pas inscrit.
+fr	negation	Nicolas est inscrit. Louise n’est pas inscrite.	Nicolas n’est pas inscrit.	2	Nicolas est inscrit.
+fr	negation	Le musée ne vend pas de livres, mais il vend des affiches.	Le musée ne vend pas d’affiches.	2	Le musée ne vend pas de livres, mais il vend des affiches.
+fr	negation	Le musée vend des livres, mais il ne vend pas d’affiches.	Le musée ne vend pas d’affiches.	0	Le musée vend des livres, mais il ne vend pas d’affiches.
+fr	negation	Le bâtiment date de 1910. Le toit a été réparé, mais la façade n’a pas été rénovée.	Le toit n’a pas été réparé, mais la façade a été rénovée.	2	Le toit a été réparé, mais la façade n’a pas été rénovée.
+fr	negation	Le bâtiment date de 1910. Le toit a été réparé, mais la façade n’a pas été rénovée.	Le toit a été réparé, mais la façade n’a pas été rénovée.	0	Le toit a été réparé, mais la façade n’a pas été rénovée.
+fr	negation	La fontaine ne fonctionne pas. La pompe fonctionne.	La pompe fonctionne. La fontaine ne fonctionne pas.	0	La fontaine ne fonctionne pas. La pompe fonctionne.
+fr	negation	La fontaine ne fonctionne pas. La pompe fonctionne.	La pompe ne fonctionne pas. La fontaine fonctionne.	2	La fontaine ne fonctionne pas. La pompe fonctionne.
+fr	negation	La réunion a duré deux heures. Rachid a bouclé le budget mais n’a pas validé le calendrier.	Rachid a bouclé le budget mais n’a pas validé le calendrier.	0	Rachid a bouclé le budget mais n’a pas validé le calendrier.
+fr	negation	La réunion a duré deux heures. Rachid a bouclé le budget mais n’a pas validé le calendrier.	Rachid n’a pas bouclé le budget mais a validé le calendrier.	2	Rachid a bouclé le budget mais n’a pas validé le calendrier.
+fr	negation	Le pain a été livré. Le lait n’a pas été livré.	Le lait a été livré. Le pain n’a pas été livré.	2	Le pain a été livré. Le lait n’a pas été livré.
+fr	negation	Le pain a été livré. Le lait n’a pas été livré.	Le lait n’a pas été livré. Le pain a été livré.	0	Le pain a été livré. Le lait n’a pas été livré.
+fr	negation	Le casque est obligatoire, mais le gilet n’est pas obligatoire.	Le gilet n’est pas obligatoire et le casque est obligatoire.	0	Le casque est obligatoire, mais le gilet n’est pas obligatoire.
+fr	negation	Le casque est obligatoire, mais le gilet n’est pas obligatoire.	Le gilet est obligatoire et le casque n’est pas obligatoire.	2	Le casque est obligatoire, mais le gilet n’est pas obligatoire.
+fr	negation	La serrure est bloquée et la poignée n’est pas bloquée.	La serrure n’est pas bloquée. La poignée est bloquée.	2	La serrure est bloquée et la poignée n’est pas bloquée.
+fr	negation	La serrure est bloquée et la poignée n’est pas bloquée.	La serrure est bloquée. La poignée n’est pas bloquée.	0	La serrure est bloquée et la poignée n’est pas bloquée.
+fr	negation	Le chiot n’a pas été nourri. Le chaton a été nourri.	Le chaton n’a pas été nourri et le chiot a été nourri.	2	Le chiot n’a pas été nourri. Le chaton a été nourri.
+fr	negation	Le chiot n’a pas été nourri. Le chaton a été nourri.	Le chaton a été nourri et le chiot n’a pas été nourri.	0	Le chiot n’a pas été nourri. Le chaton a été nourri.
+fr	negation	La grille était verrouillée, mais la porte n’était pas verrouillée.	La porte n’était pas verrouillée et la grille était verrouillée.	0	La grille était verrouillée, mais la porte n’était pas verrouillée.
+fr	negation	La grille était verrouillée, mais la porte n’était pas verrouillée.	La porte était verrouillée et la grille n’était pas verrouillée.	2	La grille était verrouillée, mais la porte n’était pas verrouillée.
+fr	cause	Le village dormait. La cloche a sonné parce que le vent s’est levé.	La cloche a sonné parce que le vent s’est levé.	0	La cloche a sonné parce que le vent s’est levé.
+fr	cause	Le village dormait. La cloche a sonné après que le vent s’est levé.	La cloche a sonné parce que le vent s’est levé.	1	-
+fr	cause	La cave a été inondée au moment de la crue.	La crue a provoqué l’inondation de la cave.	1	-
+fr	cause	La cave a été inondée à cause de la crue.	La crue a provoqué l’inondation de la cave.	0	La cave a été inondée à cause de la crue.
+fr	cause	Le spectacle a été interrompu pendant la panne. Les spectateurs ont attendu dehors.	La panne a provoqué l’interruption du spectacle.	1	-
+fr	cause	Le spectacle a été interrompu en raison de la panne. Les spectateurs ont attendu dehors.	La panne a provoqué l’interruption du spectacle.	0	Le spectacle a été interrompu en raison de la panne.
+fr	cause	La barrière s’est levée parce que le camion est arrivé. Le portail était ouvert.	La barrière s’est levée parce que le camion est arrivé.	0	La barrière s’est levée parce que le camion est arrivé.
+fr	cause	La barrière s’est levée quand le camion est arrivé. Le portail était ouvert.	La barrière s’est levée parce que le camion est arrivé.	1	-
+fr	cause	Le ciel était noir. La grêle a peut-être détruit les récoltes.	La grêle a détruit les récoltes.	1	-
+fr	cause	Le ciel était noir. La grêle a détruit les récoltes.	La grêle a détruit les récoltes.	0	La grêle a détruit les récoltes.
+fr	cause	La boutique vend du tissu. La hausse des tarifs a entraîné la baisse des ventes.	La hausse des tarifs a entraîné la baisse des ventes.	0	La hausse des tarifs a entraîné la baisse des ventes.
+fr	cause	La boutique vend du tissu. La hausse des tarifs pourrait avoir entraîné la baisse des ventes.	La hausse des tarifs a entraîné la baisse des ventes.	1	-
+fr	cause	La fissure a causé le dégât des eaux. Le couloir était trempé.	Le dégât des eaux a été causé par la fissure.	0	La fissure a causé le dégât des eaux.
+fr	cause	La fissure pourrait avoir causé le dégât des eaux. Le couloir était trempé.	Le dégât des eaux a été causé par la fissure.	1	-
+fr	cause	Le brouillard a peut-être retardé le départ. Les voyageurs sont restés à quai.	Le brouillard a retardé le départ.	1	-
+fr	cause	Le brouillard a retardé le départ. Les voyageurs sont restés à quai.	Le brouillard a retardé le départ.	0	Le brouillard a retardé le départ.
+fr	cause	La course a été annulée à cause de la canicule.	La canicule n’a pas provoqué l’annulation de la course.	2	La course a été annulée à cause de la canicule.
+fr	cause	La course a été annulée pendant la canicule.	La canicule n’a pas provoqué l’annulation de la course.	1	-
+fr	cause	Le sol était mouillé. La pluie a peut-être causé la chute.	La pluie n’a pas causé la chute.	1	-
+fr	cause	Le sol était mouillé. La pluie a causé la chute.	La pluie n’a pas causé la chute.	2	La pluie a causé la chute.
+fr	cause	La sirène a retenti après la coupure de courant.	La coupure de courant n’a pas déclenché la sirène.	1	-
+fr	cause	La sirène a retenti à cause de la coupure de courant.	La coupure de courant n’a pas déclenché la sirène.	2	La sirène a retenti à cause de la coupure de courant.
+fr	cause	Le gel a provoqué la rupture du tuyau. Un voisin a appelé le plombier.	Le gel n’a pas provoqué la rupture du tuyau.	2	Le gel a provoqué la rupture du tuyau.
+fr	cause	Le gel pourrait avoir provoqué la rupture du tuyau. Un voisin a appelé le plombier.	Le gel n’a pas provoqué la rupture du tuyau.	1	-
+fr	cause	La peinture a peut-être causé les maux de tête.	La peinture a causé les maux de tête.	1	-
+fr	cause	La peinture n’a pas causé les maux de tête.	La peinture a causé les maux de tête.	2	La peinture n’a pas causé les maux de tête.
+fr	cause	Le surmenage n’est pas une cause de ce malaise.	Le surmenage a causé ce malaise.	2	Le surmenage n’est pas une cause de ce malaise.
+fr	cause	Le surmenage est une cause possible de ce malaise.	Le surmenage a causé ce malaise.	1	-
+fr	cause	Le col était fermé. La neige n’a pas bloqué le col.	La neige a bloqué le col.	2	La neige n’a pas bloqué le col.
+fr	cause	Le col était fermé. La neige a peut-être bloqué le col.	La neige a bloqué le col.	1	-
+fr	cause	Le retard a peut-être été causé par la manifestation.	La manifestation a causé le retard.	1	-
+fr	cause	Le retard n’a pas été causé par la manifestation.	La manifestation a causé le retard.	2	Le retard n’a pas été causé par la manifestation.

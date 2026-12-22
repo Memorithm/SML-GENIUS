@@ -12,21 +12,21 @@ use sml_core::PageId;
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-const BANK: &str = "6688ab5b5e21c209883cb1b9428c9af77717b9396611b9b4199dd374633ddd62";
-const REL: &str = "5ec8e9372668f4b1eb2fd6154e5c5f47661882618f08f9100846d8f2f8ee5984";
+pub(super) const BANK: &str = "6688ab5b5e21c209883cb1b9428c9af77717b9396611b9b4199dd374633ddd62";
+pub(super) const REL: &str = "5ec8e9372668f4b1eb2fd6154e5c5f47661882618f08f9100846d8f2f8ee5984";
 const HISTORY: &str = "b0c6ca6888dbb393fffabc9b359a5ce2de8ae2cf4d5d2dba728182f6d294db28";
 const DEV: [&str; 4] = ["dev-sick-en", "dev-sick-fr", "dev-rte3-en", "dev-rte3-fr"];
 const MODES: [&str; 4] = ["full", "shadow", "relations", "abstain"];
 // Each mode occupies every position once and follows every other mode once.
-const ORDER: [[usize; 4]; 4] = [[0, 1, 3, 2], [1, 2, 0, 3], [2, 3, 1, 0], [3, 0, 2, 1]];
+pub(super) const ORDER: [[usize; 4]; 4] = [[0, 1, 3, 2], [1, 2, 0, 3], [2, 3, 1, 0], [3, 0, 2, 1]];
 
-struct Study {
-    model: Inference,
-    bank: Bank,
-    policy: Policy,
+pub(super) struct Study {
+    pub(super) model: Inference,
+    pub(super) bank: Bank,
+    pub(super) policy: Policy,
     history: String,
 }
-fn labels(stem: &str, n: usize) -> Result<Vec<u8>> {
+pub(super) fn labels(stem: &str, n: usize) -> Result<Vec<u8>> {
     let y = pinned(&format!("{stem}.gold"))?
         .lines()
         .map(str::parse::<u8>)
@@ -37,7 +37,7 @@ fn labels(stem: &str, n: usize) -> Result<Vec<u8>> {
     Ok(y)
 }
 impl Study {
-    fn open(dir: &Path) -> Result<Self> {
+    pub(super) fn open(dir: &Path) -> Result<Self> {
         let bank = load(dir, 25000, Digest::from_hex(BANK).unwrap())?;
         let policy = Policy::restore(
             &bank,
@@ -112,7 +112,7 @@ impl Study {
         Ok(rule)
     }
 
-    fn check(&self, stem: &str, mode: &str, data: &[u8]) -> Result<()> {
+    pub(super) fn check(&self, stem: &str, mode: &str, data: &[u8]) -> Result<()> {
         let prefix = format!("predict={mode} panel={stem} ");
         let suffix = format!(" trace={}", Digest::of(data).to_hex());
         if self
@@ -245,7 +245,7 @@ impl Study {
         Ok(digest)
     }
 }
-fn encode(v: &[PageId]) -> Result<[u8; 8]> {
+pub(super) fn encode(v: &[PageId]) -> Result<[u8; 8]> {
     if v.len() > 4 || v.iter().any(|x| x.0 >= 25000) {
         return Err("bad route".into());
     }
@@ -255,7 +255,7 @@ fn encode(v: &[PageId]) -> Result<[u8; 8]> {
     }
     Ok(ids)
 }
-fn same_route(a: &Answer, b: &Answer) -> bool {
+pub(super) fn same_route(a: &Answer, b: &Answer) -> bool {
     a.page == b.page && a.original == b.original && a.learned == b.learned && a.direct == b.direct
 }
 #[derive(Default)]
@@ -275,15 +275,15 @@ impl Timing {
 }
 
 #[derive(Default, Debug)]
-struct Counts {
-    n: u64,
-    correct: [u64; 3],
-    gains: [u64; 3],
-    losses: [u64; 3],
-    missing: u64,
+pub(super) struct Counts {
+    pub(super) n: u64,
+    pub(super) correct: [u64; 3],
+    pub(super) gains: [u64; 3],
+    pub(super) losses: [u64; 3],
+    pub(super) missing: u64,
 }
 impl Counts {
-    fn add(&mut self, hit: [bool; 3]) {
+    pub(super) fn add(&mut self, hit: [bool; 3]) {
         self.n += 1;
         for (i, yes) in hit.iter().enumerate() {
             self.correct[i] += u64::from(*yes)
