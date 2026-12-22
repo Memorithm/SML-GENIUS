@@ -20,6 +20,8 @@
 //! that native learners plug into. The built-in [`anf_lesson`] learner is a
 //! native GF(2) ANF induction workload used to qualify the engine.
 
+pub use sml_core::tutor::agentic_learning;
+pub mod agentic_cycle;
 pub mod anf_lesson;
 pub mod archive;
 pub mod domain;
