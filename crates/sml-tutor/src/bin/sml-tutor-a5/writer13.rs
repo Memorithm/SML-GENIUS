@@ -1,9 +1,12 @@
 // Constrained decoding over a learned role order and word transitions.
 // The only copy operations allowed are a topic name and a witnessed payload.
 use super::*;
+#[path = "flex13.rs"]
+mod flex;
 type Map = BTreeMap<String, u32>;
 #[derive(Default)]
 pub(super) struct Writer {
+    alignment: Option<flex::Alignment>,
     order: Map,
     words: BTreeMap<String, Map>,
     aliases: Vec<(String, String, String)>,
@@ -14,7 +17,7 @@ struct Fact<'a> {
     value: &'a str,
 }
 impl Writer {
-    pub(super) fn load(path: &Path) -> Result<Self> {
+    pub(super) fn load(path: &Path, flex: bool) -> Result<Self> {
         if !fs::symlink_metadata(path)?.is_file() || fs::metadata(path)?.len() != 17288 {
             return Err("invalid phrase model".into());
         }
@@ -24,7 +27,11 @@ impl Writer {
         {
             return Err("unknown phrase model".into());
         }
-        Self::parse(std::str::from_utf8(&bytes)?)
+        let mut m = Self::parse(std::str::from_utf8(&bytes)?)?;
+        if flex {
+            m.alignment = Some(flex::Alignment::fit(include_str!("flex13.txt")));
+        }
+        Ok(m)
     }
     pub(super) fn parse(text: &str) -> Result<Self> {
         let mut m = Self::default();
@@ -167,50 +174,86 @@ impl Writer {
             return None;
         }
         let query = words(q).collect::<BTreeSet<_>>();
-        for (l, role, pattern) in &self.aliases {
-            if l != lang {
+        let focus = self.alignment.as_ref().and_then(|a| a.intent(lang, q).1);
+        let patterns = self
+            .aliases
+            .iter()
+            .filter(|(l, _, _)| l == lang)
+            .map(|(_, r, p)| (r.as_str(), p.replace('@', name)))
+            .collect::<Vec<_>>();
+        for &id in ids.keys() {
+            let (doc, user) = body(&x.docs.get(&id)?.text);
+            if user == Some(false) {
                 continue;
             }
-            let head = pattern.replace('@', name);
-            for &id in ids.keys() {
-                let (doc, user) = body(&x.docs.get(&id)?.text);
-                if user == Some(false) {
+            for source in selector::phrases(doc) {
+                let plain = source.trim_end_matches('.');
+                let legacy = patterns
+                    .iter()
+                    .find_map(|(r, h)| plain.strip_prefix(h).map(|v| (*r, v.trim())));
+                let pair = legacy.or_else(|| self.alignment.as_ref()?.extract(lang, name, source));
+                let Some((role, value)) = pair else {
+                    // Unknown statements about this same topic may retract a previous fact.
+                    if self.alignment.is_some() && words(source).any(|w| w == name.to_lowercase()) {
+                        return None;
+                    }
                     continue;
-                }
-                for source in selector::phrases(doc) {
-                    let Some(v) = source.trim_end_matches('.').strip_prefix(&head) else {
-                        continue;
-                    };
-                    let value = v.trim();
-                    if value.is_empty()
-                        || value.len() > 200
-                        || value.contains(['[', ']', '@', '$', '?', '!'])
-                        || has(
-                            &norm(value),
+                };
+                if value.is_empty()
+                    || value.len() > 200
+                    || value.contains(['[', ']', '@', '$', '?', '!'])
+                    || has(
+                        &norm(value),
+                        &[
+                            "jamais",
+                            "pas",
+                            "incertain",
+                            "peut",
+                            "not",
+                            "never",
+                            "maybe",
+                            "unknown",
+                            "inconnu",
+                        ],
+                    )
+                    || (self.alignment.is_some()
+                        && has(
+                            &norm(source),
                             &[
-                                "jamais",
-                                "pas",
-                                "incertain",
-                                "peut",
-                                "not",
-                                "never",
-                                "maybe",
-                                "unknown",
-                                "inconnu",
+                                "ni",
+                                "aucun",
+                                "aucune",
+                                "sans",
+                                "plus",
+                                "ne",
+                                "no",
+                                "nobody",
+                                "might",
+                                "could",
+                                "would",
+                                "if",
+                                "si",
+                                "unless",
+                                "possibly",
+                                "probablement",
+                                "annulé",
+                                "cancelled",
+                                "perhaps",
+                                "formerly",
+                                "anciennement",
                             ],
-                        )
-                    {
-                        return None;
-                    }
-                    if facts
-                        .get(role.as_str())
+                        ))
+                    || facts
+                        .get(role)
                         .is_some_and(|f| norm(f.value) != norm(value))
-                    {
-                        return None;
-                    }
-                    facts.insert(role, Fact { id, value, source });
+                {
+                    return None;
                 }
+                facts.insert(role, Fact { id, value, source });
             }
+        }
+        if focus.is_some_and(|f| !facts.contains_key(f)) {
+            return None;
         }
         if facts.len() < 2 {
             return None;
@@ -250,7 +293,7 @@ impl Writer {
         while !facts.is_empty() {
             let role = *facts
                 .keys()
-                .max_by_key(|r| self.rank(lang, r, &query, last))?;
+                .max_by_key(|r| (focus == Some(**r), self.rank(lang, r, &query, last)))?;
             let f = facts.remove(role)?;
             // Re-open the exact source before emitting any part of the plan.
             let witness = &x.docs.get(&f.id)?.text;
@@ -273,7 +316,7 @@ impl Writer {
     }
     pub(super) fn report(&self, x: &Index, q: &str, cap: usize) -> Option<(String, usize)> {
         let terms = norm(q);
-        if !has(
+        let explicit = has(
             &terms,
             &[
                 "résume",
@@ -289,20 +332,21 @@ impl Writer {
                 "describe",
                 "report",
             ],
-        ) {
-            return None;
-        }
+        );
         let mut tokens = q
             .split(|c: char| !c.is_alphanumeric())
             .filter(|s| !s.is_empty());
         let prefix = tokens.find(|s| matches!(s.to_lowercase().as_str(), "projet" | "project"))?;
         let name = tokens.next()?;
         let fr = prefix.eq_ignore_ascii_case("projet");
+        let lang = if fr { "fr" } else { "en" };
+        if !explicit && !self.alignment.as_ref().is_some_and(|a| a.intent(lang, q).0) {
+            return None;
+        }
         let empty = || (missing_text(fr).to_owned(), 0);
         if tokens.any(|s| matches!(s.to_lowercase().as_str(), "projet" | "project")) {
             return Some(empty());
         }
-        let lang = if fr { "fr" } else { "en" };
         // Preserve the extractive briefing path for unstructured notes.
         if let Some(ids) = x.lists.get(&name.to_lowercase()) {
             if ids.len() > 512 {
@@ -316,7 +360,7 @@ impl Writer {
                         user != Some(false) && selector::phrases(doc).any(|s| s.starts_with(&head))
                     })
             });
-            if !recognized {
+            if !recognized && self.alignment.is_none() {
                 return None;
             }
         }
@@ -416,5 +460,57 @@ mod tests {
             "I don't know."
         );
         assert!(Writer::parse("SML13W01\nwrong\t1").is_err());
+    }
+    #[test]
+    fn alternative_notes_are_checked_against_the_original_source() {
+        let mut m = demo();
+        let data = "fact|en|lead|[Mia] coordinates project @\nfact|en|goal|The target for @ is [a park]\nrequest|en|summary|overview\nrequest|en|goal|target\nrequest|en|date|schedule";
+        let mut x = Index::default();
+        for line in [
+            "Lou Chen coordinates Astra.",
+            "Max coordinates Astral.",
+            "The target for Astra is a new library.",
+        ] {
+            x.restore(frame(line, "OK", false)).unwrap();
+        }
+        let q = "An overview starting with the target for project Astra?";
+        assert!(m.report(&x, q, 1024).is_none());
+        m.alignment = Some(flex::Alignment::fit(data));
+        let (s, n) = m.report(&x, q, 1024).unwrap();
+        assert_eq!(
+            s,
+            "a new library guides Astra. [#2] Lou Chen leads Astra. [#0]"
+        );
+        assert_eq!(m.report(&x, q, n - 1).unwrap().0, "I don't know.");
+        assert_eq!(
+            m.report(
+                &x,
+                "An overview including the schedule for project Astra?",
+                1024
+            )
+            .unwrap()
+            .0,
+            "I don't know."
+        );
+        x.restore(frame("Project Astra is led by Pat.", "OK", false))
+            .unwrap();
+        assert_eq!(m.report(&x, q, 1024).unwrap().0, "I don't know.");
+    }
+    #[test]
+    fn alternative_notes_fail_closed_on_unrecognized_corrections() {
+        let mut m = demo();
+        m.alignment = Some(flex::Alignment::fit(include_str!("flex13.txt")));
+        let q = "Overview of project Alpha?";
+        for note in [
+            "Pat runs project Alpha.",
+            "Nobody runs Alpha.",
+            "Alpha has changed management.",
+            "Dee might run Alpha.",
+        ] {
+            let mut x = memory();
+            assert!(m.report(&x, q, 1024).unwrap().0.contains("Léo"));
+            x.restore(frame(note, "OK", false)).unwrap();
+            assert_eq!(m.report(&x, q, 1024).unwrap().0, "I don't know.");
+        }
     }
 }

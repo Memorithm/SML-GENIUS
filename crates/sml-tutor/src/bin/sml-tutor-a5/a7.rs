@@ -95,7 +95,7 @@ pub(crate) fn cli(a: &[OsString]) -> Result<()> {
     match a {
         [f, b, t, d] if f == "--a11-depth" => depth::trial(b.as_ref(), t.as_ref(), d.as_ref()),
         [f, m, r, x, w, b, n, z, pin, weights, selector, decoder, size, d]
-            if f == "--a13-chat" || f == "--a13-bench" =>
+            if f == "--a13-chat" || f == "--a13-bench" || f == "--a13-flex-chat" =>
         {
             let size = size.to_str().ok_or("size")?.parse::<usize>()?;
             dialogue::a8::run(
@@ -109,7 +109,7 @@ pub(crate) fn cli(a: &[OsString]) -> Result<()> {
                     base: z.as_ref(),
                     pin: pin.to_str().ok_or("invalid pin")?,
                     selector: Some(selector.as_ref()),
-                    decoder: Some(decoder.as_ref()),
+                    decoder: Some((decoder.as_ref(), f == "--a13-flex-chat")),
                     generation: Some((weights.as_ref(), size)),
                 }),
             )

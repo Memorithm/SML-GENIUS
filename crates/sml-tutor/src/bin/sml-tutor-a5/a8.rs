@@ -11,7 +11,7 @@ pub(crate) struct Config<'a> {
     pub(crate) base: &'a Path,
     pub(crate) pin: &'a str,
     pub(crate) selector: Option<&'a Path>,
-    pub(crate) decoder: Option<&'a Path>,
+    pub(crate) decoder: Option<(&'a Path, bool)>,
     pub(crate) generation: Option<(&'a Path, usize)>,
 }
 use std::collections::BTreeMap;

@@ -16,7 +16,7 @@ pub(crate) struct Reply {
     pub(crate) raw: String,
     pub(crate) verified: (String, usize),
 }
-pub(super) fn load(root: &Path) -> Result<Decoder> {
+pub(super) fn load(root: &Path, flex: bool) -> Result<Decoder> {
     let p = root.join("spans.bin");
     let size = 8 + 8 * (3 * span::DIM + span::SUPPORT + 1);
     if !fs::symlink_metadata(root)?.is_dir()
@@ -57,7 +57,7 @@ pub(super) fn load(root: &Path) -> Result<Decoder> {
     });
     Ok(Decoder {
         models,
-        writer: writer::Writer::load(&root.join("discourse.bin"))?,
+        writer: writer::Writer::load(&root.join("discourse.bin"), flex)?,
         specific,
     })
 }

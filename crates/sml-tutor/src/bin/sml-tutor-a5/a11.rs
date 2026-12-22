@@ -287,7 +287,7 @@ impl Generator {
         p: &Path,
         n: usize,
         selector: Option<&Path>,
-        decoder: Option<&Path>,
+        decoder: Option<(&Path, bool)>,
     ) -> Result<Self> {
         if !matches!(n, 256 | 512 | 1024) || digest(p, 3145736)? != PIN {
             return Err("invalid A11 window or pointer".into());
@@ -295,7 +295,7 @@ impl Generator {
         Ok(Self {
             pointer: Pointer::load(p)?,
             selector: selector.map(a12::load).transpose()?,
-            decoder: decoder.map(a13::load).transpose()?,
+            decoder: decoder.map(|(p, flex)| a13::load(p, flex)).transpose()?,
             limit: n,
         })
     }

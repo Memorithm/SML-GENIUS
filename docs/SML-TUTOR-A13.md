@@ -47,3 +47,24 @@ L’apprentissage CPU hors ligne utilise un dérivé privé TSV (langue, partiti
     cut -f1-15 paired.tsv | cmp - baseline.tsv
 
 Chaque banc attend 500 groupes de messages et questions sans clés de réponses. La colonne 16 expose le meilleur extrait brut avant vérification. La colonne 17 contient la décision complète A13. La colonne brute sert uniquement au diagnostic. La comparaison A12 contre A13 mesure la chaîne complète. Les bancs consultés pendant les corrections servent à l’exploration. Réserver des données inédites à toute décision de promotion. Reprendre le dialogue antérieur avec --a12-chat et son répertoire initial pour revenir à A12.
+
+## Variante de dialogue avec alignement des reformulations
+
+Pour isoler l’effet de cette option, lancer les deux modes avec les mêmes quatre observations dans deux répertoires neufs. La variante est réservée au dialogue. Le banc --a13-bench conserve son protocole.
+
+    "$bin" --a13-chat "${args[@]}" a13/weights 1024 ./temoin
+    "$bin" --a13-flex-chat "${args[@]}" a13/weights 1024 ./variante
+
+Exemple de dialogue fictif à saisir dans chaque mode.
+
+    Inès coordonne Opale.
+    Nous livrerons Opale le 3 juin.
+    Un retard de paiement bloque Opale.
+    Avec Opale, nous voulons fiabiliser les livraisons.
+    Peux-tu faire le point sur le projet Opale avec la date en premier ?
+    Le projet Opale est piloté par Jean.
+    Résume le projet Opale ?
+
+La variante apprend au démarrage des cadres de phrase à partir de 44 exemples avec une valeur délimitée et de 36 indices de demande, en français et en anglais, dans flex13.txt. Elle conserve les côtés gauche et droit du champ variable et normalise le déterminant du nom de projet. Le premier indice de priorité reconnu fixe le fait présenté en tête. Les autres sont ordonnés et rédigés par les mêmes modèles que dans A13. Les citations renvoient à la note initiale, y compris lorsque la valeur la précède dans une autre formulation.
+
+La première synthèse devrait donner la date avant les trois autres faits. La seconde devrait s’abstenir devant deux responsables distincts. La variante refuse aussi des notes non reconnues sur le même sujet. Cela peut entraîner des abstentions excessives. Cette expérience exige toujours un projet explicitement nommé et des formes proches des annotations. Elle ne modifie ni le corpus de lecture, ni les poids persistants, ni le moteur de recherche. Pour la désactiver, reprendre le mode --a13-chat et son historique.
