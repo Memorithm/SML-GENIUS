@@ -144,6 +144,13 @@ fn recap(s: &str, target: &Terms, aliases: bool) -> Option<Value> {
     found
 }
 
+fn count_token(token: &str) -> Option<Value> {
+    if token.is_empty() || !token.bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    Some(Value(single_number(token)?, Unit::Number))
+}
+
 // Treat an amendment as a directed edge from an attested old value to the
 // new one. An unparseable amendment invalidates the answer.
 fn revision(s: &str, target: &Terms) -> Option<(usize, Value, Value)> {
@@ -171,13 +178,7 @@ fn revision(s: &str, target: &Terms) -> Option<(usize, Value, Value)> {
         .iter()
         .find_map(|p| new.strip_prefix(p))?;
     let (current, item) = count.split_once(' ')?;
-    let parse = |v: &str| {
-        if v.is_empty() || !v.bytes().all(|c| c.is_ascii_digit()) {
-            return None;
-        }
-        Some(Value(single_number(v)?, Unit::Number))
-    };
-    let (current, prior) = (parse(current)?, parse(old)?);
+    let (current, prior) = (count_token(current)?, count_token(old)?);
     (label(item, true)? == *target && current != prior).then_some((1, prior, current))
 }
 
@@ -317,7 +318,7 @@ impl<'a> Ledger<'a> {
             if s.contains(['$', '€', '£']) || words_in(q, "usd eur euros dollars pounds") {
                 return None;
             }
-            let (_, rest) = [
+            let (count, rest) = [
                 "i bought ",
                 "i purchased ",
                 "i ordered ",
@@ -331,6 +332,11 @@ impl<'a> Ledger<'a> {
             })
             .next()?
             .split_once(' ')?;
+            // The sentence-wide number may describe an attribute after the
+            // object. Require the same quantity directly after the verb.
+            if count_token(count)? != value {
+                return None;
+            }
             let item = if distribution.is_some() {
                 rest.split_once(", ")?.0
             } else {
@@ -554,6 +560,32 @@ mod tests {
             "2026/01/05 (Mon) 10:00 user Correction: I paid $48 for the vases instead of $40.",
         ];
         assert_eq!(run(Mode::A19, Q, &notes, 1024).1, 0);
+    }
+
+    #[test]
+    fn a_number_in_a_description_is_not_the_purchased_count() {
+        for mode in [Mode::A19Recap, Mode::A19Forms, Mode::A19] {
+            for n in [
+                "I bought the vases with 4 handles.",
+                "I ordered some vases with 4 decorations.",
+                "I purchased my vases with 4 friends.",
+                "I bought vases with 4 handles.",
+                "I bought 4 vases with 2 handles.",
+                "I bought 4, vases with handles.",
+                "I bought 4.5 vases with handles.",
+            ] {
+                assert_eq!(run(mode, Q, &[A, n], 1024).1, 0, "{n}");
+            }
+            for n in ["I bought 4 vases with handles.", "I ordered 4 vases."] {
+                assert_eq!(run(mode, Q, &[A, n], 1024).0, "$10 [#0] [#1]", "{n}");
+            }
+            let question = "Combien ai-je payé par vase ?";
+            let paid = "J’ai payé 40 € pour les vases.";
+            let details = "J’ai acheté les vases avec 4 anses.";
+            assert_eq!(run(mode, question, &[paid, details], 1024).1, 0);
+            let qty = "J’ai acheté 4 vases.";
+            assert_eq!(run(mode, question, &[paid, qty], 1024).0, "10 € [#0] [#1]");
+        }
     }
 
     #[test]
