@@ -1,5 +1,7 @@
 //! A23. Native file-backed memory. All arms use the same bounded, transient
 //! Index, semantic reader, expert weights and A22 decoder. No Worker or MCP.
+#[path = "facets.rs"]
+mod facets;
 use super::*;
 use ccos_enterprise_qpages::{
     causal::{Edge, Event, Relation},
@@ -383,6 +385,7 @@ struct Native {
     image: Image,
     reader: a9::a10::Reader,
     generator: a11::Generator,
+    facets: Option<facets::Profile>,
 }
 impl Native {
     fn load(path: &Path, pin: &str) -> Result<Self> {
@@ -399,6 +402,7 @@ impl Native {
             image,
             reader,
             generator,
+            facets: None,
         })
     }
     fn answer(
@@ -414,13 +418,17 @@ impl Native {
             return Err("invalid query".into());
         }
         let start = Instant::now();
-        let pick = select(a, &mut self.image, q, arm, clock, nli)?;
+        let mut pick = select(a, &mut self.image, q, arm, clock, nli)?;
+        let mut budget = BUDGET;
+        if let Some(profile) = &mut self.facets {
+            budget = profile.budget - profile.route(&self.image, a, file, q, &mut pick)?;
+        }
         let mut selected = vec![];
         let mut bytes = 0;
         if !pick.conflict {
             for &i in pick.ids.iter().take(64) {
                 let n = a.pages[i].size;
-                if bytes + n <= BUDGET {
+                if bytes + n <= budget {
                     selected.push(i);
                     bytes += n;
                     if selected.len() == 16 {
@@ -432,14 +440,21 @@ impl Native {
         let mut context = Index::default();
         let mut refs = vec![];
         let mut rank = vec![];
+        let mut visible = BTreeMap::new();
         let mut ids = selected.clone();
         ids.sort_unstable();
         for i in ids {
-            let body = a.read(i, file)?;
+            let body = match self.facets.as_mut().and_then(|p| p.bodies.remove(&i)) {
+                Some(text) => text,
+                None => a.read(i, file)?,
+            };
             let id = context.next;
             context.restore(frame(&body, "OK", body.ends_with('?')))?;
             if context.next != id + 1 {
                 return Err("passage framing".into());
+            }
+            if self.facets.as_ref().is_some_and(|p| p.scalar.is_some()) {
+                visible.insert(i, id);
             }
             let p = &a.pages[i];
             refs.push(format!("{id}:{}:{i}", p.session));
@@ -458,6 +473,13 @@ impl Native {
             } else {
                 "-".into()
             }
+        } else if let Some((value, steps)) = self.facets.as_ref().and_then(|p| p.scalar.as_ref()) {
+            let mut answer = value.to_string();
+            for i in steps {
+                let id = visible.get(i).ok_or("uncited step")?;
+                answer.push_str(&format!(" [#{id}]"));
+            }
+            answer
         } else if local.is_empty() {
             match words(q).next().as_deref() {
                 Some("what" | "when" | "how" | "why" | "where" | "who" | "which") => {
@@ -484,6 +506,12 @@ impl Native {
             &text
         };
         let ns = start.elapsed().as_nanos();
+        if let Some(profile) = &self.facets {
+            if !profile.bodies.is_empty() {
+                return Err("partial facet delivery".into());
+            }
+            eprintln!("a24\t{}", profile.trace);
+        }
         println!(
             "{ns}\t{}\t{bytes}\t{}\t{}\t{}\t{}\t{text}",
             a.units,
@@ -505,6 +533,39 @@ pub(crate) fn run(args: &[OsString]) -> Result<()> {
         Some("oracle") => Arm::Oracle,
         _ => return Err("unknown arm".into()),
     };
+    stream(path, pin, arm, input, None)
+}
+pub(crate) fn replay(args: &[OsString]) -> Result<()> {
+    let [path, pin, group, width, bytes, input] = args else {
+        return Err(
+            "--a24-read IMAGE PIN off|e|p|a|ep|ea|pa|epa|oracle WIDTH BYTES JOURNAL".into(),
+        );
+    };
+    let mask = group.to_str().ok_or("mask")?;
+    let profile = facets::Profile::new(
+        mask,
+        width.to_str().ok_or("width")?.parse()?,
+        bytes.to_str().ok_or("bytes")?.parse()?,
+    )?;
+    stream(
+        path,
+        pin,
+        if mask == "oracle" {
+            Arm::Oracle
+        } else {
+            Arm::Integrated
+        },
+        input,
+        Some(profile),
+    )
+}
+fn stream(
+    path: &OsString,
+    pin: &OsString,
+    arm: Arm,
+    input: &OsString,
+    profile: Option<facets::Profile>,
+) -> Result<()> {
     let start = Instant::now();
     let mut model = Native::load(path.as_ref(), pin.to_str().ok_or("pin")?)?;
     eprintln!(
@@ -512,6 +573,7 @@ pub(crate) fn run(args: &[OsString]) -> Result<()> {
         start.elapsed().as_micros(),
         model.image.memory.counts()
     );
+    model.facets = profile;
     let mut file = File::open(input)?;
     if !file.metadata()?.is_file() {
         return Err("regular journal".into());
@@ -536,6 +598,18 @@ pub(crate) fn run(args: &[OsString]) -> Result<()> {
         };
         match kind {
             "D" | "E" if arm == Arm::Local => {}
+            "Z" if model.facets.is_some() => model
+                .facets
+                .as_mut()
+                .ok_or("profile")?
+                .notes
+                .note(&archive, body)?,
+            "H" if model.facets.is_some() => model
+                .facets
+                .as_mut()
+                .ok_or("profile")?
+                .notes
+                .hypothesis(key, body, pos - 1 - body.len() as u64)?,
             "M" | "D" => archive.append(kind, key, body, pos - 1 - body.len() as u64)?,
             "E" => archive.edge(key, body)?,
             "T" => clock = (key.parse()?, body.parse()?),
@@ -546,6 +620,9 @@ pub(crate) fn run(args: &[OsString]) -> Result<()> {
                 model.answer(&archive, &mut file, arm, body, clock, kind == "N")?;
                 file.seek(SeekFrom::Start(at))?;
                 if kind != "R" {
+                    if let Some(p) = &mut model.facets {
+                        p.notes = facets::Notes::default()
+                    }
                     archive = Archive::default()
                 }
                 clock = (i64::MAX, i64::MAX);

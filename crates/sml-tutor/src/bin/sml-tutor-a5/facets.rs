@@ -1,0 +1,398 @@
+//! Opt-in offline profile for the authenticated host API. The operator owns
+//! the fixture journal; no question or recalled text can configure admission.
+use super::*;
+use ccos_enterprise_qpages::{
+    connections::ProofPin,
+    memory_facets::{self as f, Authority, Limits, PageRef, Query, RecallRequest, Snapshot},
+    AdvancedQPageVariant as V,
+};
+use ccos_enterprise_runtime::{Deployment, TenantState};
+use ccos_enterprise_tenancy::TenantId;
+use serde::Deserialize;
+use sml_tutor::ccos::facets::{Layer, Refusal};
+
+#[derive(Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Labels {
+    topic: String,
+    metric: Option<String>,
+    episode: Option<f::Episode>,
+    procedure: Option<f::ProcedureStep>,
+    analogy: Option<f::Analogy>,
+    target: Option<f::Analogy>,
+}
+#[derive(Default)]
+pub(super) struct Notes {
+    entries: BTreeMap<usize, Labels>,
+    hypotheses: Vec<(Labels, u64, usize, Digest)>,
+}
+impl Notes {
+    pub(super) fn note(&mut self, a: &Archive, raw: &str) -> Result<()> {
+        let i = a.pages.len().checked_sub(1).ok_or("orphan annotation")?;
+        if raw.len() > 8192
+            || !a.pages[i].cold
+            || a.pages[i].meta.claim < 1 << 63
+            || self.entries.contains_key(&i)
+        {
+            return Err("only immutable single public pages".into());
+        }
+        let entry: Labels = serde_json::from_str(raw)?;
+        if entry.episode.is_none() && entry.procedure.is_none() {
+            return Err("hypotheses require their own store".into());
+        }
+        self.entries.insert(i, entry);
+        Ok(())
+    }
+    pub(super) fn hypothesis(&mut self, key: &str, text: &str, offset: u64) -> Result<()> {
+        if key.len() > 8192
+            || self.hypotheses.len() >= 256
+            || text.len() > BUDGET
+            || !valid_line(text)
+        {
+            return Err("candidate budget".into());
+        }
+        let labels: Labels = serde_json::from_str(key)?;
+        if labels.episode.is_some() || labels.procedure.is_some() || labels.analogy.is_none() {
+            return Err("hypothesis only".into());
+        }
+        self.hypotheses
+            .push((labels, offset, text.len(), Digest::of(text.as_bytes())));
+        Ok(())
+    }
+}
+pub(super) struct Profile {
+    deployment: Deployment,
+    tenant: TenantId,
+    mask: String,
+    width: usize,
+    pub(super) budget: usize,
+    pub(super) notes: Notes,
+    pub(super) bodies: BTreeMap<usize, String>,
+    pub(super) trace: String,
+    pub(super) scalar: Option<(u32, Vec<usize>)>,
+}
+impl Profile {
+    pub(super) fn new(mask: &str, width: usize, budget: usize) -> Result<Self> {
+        if !matches!(
+            mask,
+            "off" | "e" | "p" | "a" | "ep" | "ea" | "pa" | "epa" | "oracle"
+        ) || !(1..=16).contains(&width)
+            || !(1..=BUDGET).contains(&budget)
+        {
+            return Err("facet profile".into());
+        }
+        let tenant = TenantId::new("sml-a24-offline").ok_or("tenant")?;
+        let mut deployment = Deployment::new();
+        if !deployment.add_tenant("sml", tenant.as_str(), TenantState::new(BUDGET as u64)) {
+            return Err("tenant registration".into());
+        }
+        let active = match mask {
+            "off" => "",
+            "oracle" => "p",
+            _ => mask,
+        };
+        for (c, v) in [
+            ('e', V::Episodic),
+            ('p', V::Procedural),
+            ('a', V::Analogical),
+        ] {
+            if active.contains(c) {
+                deployment
+                    .tenant_mut(tenant.as_str())
+                    .ok_or("policy")?
+                    .permit_variant(v);
+                deployment.activate_variant_governed(&tenant, v, None, 1)?;
+            }
+        }
+        Ok(Self {
+            deployment,
+            tenant,
+            mask: active.to_owned(),
+            width,
+            budget,
+            notes: Notes::default(),
+            bodies: BTreeMap::new(),
+            trace: String::new(),
+            scalar: None,
+        })
+    }
+    // LongMemEval has no independently supplied procedures or comparable
+    // role graphs. Use a session-local group of user turns around the first
+    // semantic anchor. No gold fields, question IDs or oracle inputs.
+    fn session(&self, a: &Archive, pick: &Selection) -> BTreeMap<usize, Labels> {
+        let mut labels = BTreeMap::new();
+        let Some(&anchor) = pick.ids.iter().find(|&&i| a.pages[i].user_turn) else {
+            return labels;
+        };
+        let conversation = a.pages[anchor].session;
+        let mut ordinal = 0;
+        for (i, p) in a.pages.iter().enumerate() {
+            if p.session == conversation && p.user_turn {
+                let episode = 1 + (ordinal / self.width) as u64;
+                labels.insert(
+                    i,
+                    Labels {
+                        topic: String::new(),
+                        metric: None,
+                        episode: Some(f::Episode {
+                            episode,
+                            occurred_at: i as u64 + 1,
+                            ordinal: ordinal as u32,
+                            outcome: f::Outcome::Observed,
+                        }),
+                        procedure: None,
+                        analogy: None,
+                        target: None,
+                    },
+                );
+                ordinal += 1;
+            }
+        }
+        let epoch = labels[&anchor].episode.unwrap().episode;
+        labels.retain(|_, l| l.episode.unwrap().episode == epoch);
+        labels
+    }
+    pub(super) fn route(
+        &mut self,
+        image: &Image,
+        a: &Archive,
+        file: &mut File,
+        q: &str,
+        pick: &mut Selection,
+    ) -> Result<usize> {
+        self.bodies.clear();
+        self.scalar = None;
+        self.trace = "idle\t0\t0\t0\t0\t-".into();
+        if self.mask.is_empty() || pick.conflict {
+            return Ok(0);
+        }
+        let implicit;
+        let labels = if self.notes.entries.is_empty() && self.notes.hypotheses.is_empty() {
+            if !self.mask.contains('e')
+                || !a.edges.is_empty()
+                || a.pages.iter().any(|p| p.meta.claim < 1 << 63)
+            {
+                return Ok(0);
+            }
+            implicit = self.session(a, pick);
+            &implicit
+        } else {
+            &self.notes.entries
+        };
+        let mut pages = Vec::new();
+        let mut proofs = BTreeSet::new();
+        let mut tracks = BTreeMap::new();
+        let mut provider = Canonical::new("SML_A24_PUBLIC_FIXTURE");
+        for (i, l, size, digest) in labels
+            .iter()
+            .map(|(&i, l)| (i, l, a.pages[i].size, a.pages[i].digest))
+            .chain(
+                self.notes
+                    .hypotheses
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (l, _, size, d))| (i + a.pages.len(), l, *size, *d)),
+            )
+        {
+            let id = i as u64 + 1;
+            provider.bytes(&serde_json::to_vec(l)?);
+            let mut family = Canonical::new("SML_A24_SOURCE");
+            family.u64(id).digest(&digest);
+            let proof = ProofPin {
+                evidence: digest.0,
+                family: family.finish().0,
+            };
+            proofs.insert(proof);
+            pages.push(f::Page {
+                reference: PageRef {
+                    id,
+                    revision: 1,
+                    proof,
+                    body_sha256: digest.0,
+                    body_bytes: size.try_into()?,
+                },
+                recorded_at: id,
+                valid_from: 0,
+                valid_until: None,
+                episode: l.episode,
+                procedure: l.procedure.clone(),
+                analogy: l.analogy.clone(),
+            });
+            if !l.topic.is_empty() && !words(q).any(|s| s == l.topic) {
+                continue;
+            }
+            if let Some(e) = l.episode.filter(|_| self.mask.contains('e')) {
+                tracks.entry('e').or_insert(Query::Episode {
+                    episode: e.episode,
+                    start: 0,
+                    end: u64::MAX,
+                });
+            }
+            if let Some(p) = l.procedure.as_ref().filter(|_| self.mask.contains('p')) {
+                // Fixture vocabulary: the work order is open (1) and the
+                // requested postcondition is a reviewed measurement (2).
+                tracks.entry('p').or_insert(Query::Procedure {
+                    procedure: p.procedure,
+                    version: p.version,
+                    initial: [1].into(),
+                    goal: [2].into(),
+                });
+            }
+            if let Some(t) = l.target.as_ref().filter(|_| self.mask.contains('a')) {
+                tracks.entry('a').or_insert(Query::Analogy {
+                    domain: t.domain,
+                    edges: t.edges.clone(),
+                    min_shared: 2,
+                });
+            }
+        }
+        if tracks.is_empty() {
+            return Ok(0);
+        }
+        provider.bytes(&serde_json::to_vec(&pages)?);
+        let scope = image.memory.facet_scope(&self.tenant, provider.finish(), 1);
+        let layer = Layer::open(
+            &self.deployment,
+            &self.tenant,
+            scope,
+            Snapshot {
+                schema_version: 1,
+                scope,
+                pages,
+            },
+        )
+        .map_err(|e| format!("open: {e:?}"))?;
+        let queries: Vec<_> = tracks.into_values().collect();
+        let request = RecallRequest {
+            known_at: u64::MAX,
+            valid_at: u64::MAX,
+            limits: Limits {
+                candidates: 4096,
+                pages: 16,
+                body_bytes: self.budget as u64,
+            },
+            queries: &queries,
+        };
+        let authority = Authority {
+            scope,
+            proofs: &proofs,
+            now: u64::MAX,
+        };
+        let outcome = layer.read(&self.deployment, &self.tenant, &authority, request, |r| {
+            let i = r.id as usize - 1;
+            if i < a.pages.len() {
+                return a.read(i, file).ok();
+            }
+            let (_, offset, n, _) = self.notes.hypotheses.get(i - a.pages.len())?;
+            file.seek(SeekFrom::Start(*offset)).ok()?;
+            let mut bytes = vec![0; *n];
+            file.read_exact(&mut bytes).ok()?;
+            String::from_utf8(bytes).ok()
+        });
+        let evidence = match outcome {
+            Ok(x) => x,
+            Err(Refusal::Plan(
+                e @ (f::Error::BudgetExhausted
+                | f::Error::IncompleteProcedure
+                | f::Error::AmbiguousProcedure),
+            )) => {
+                self.trace = format!("{e:?}\t0\t0\t0\t0\t-");
+                // No partial chain or unverified fallback.
+                pick.ids.clear();
+                return Ok(0);
+            }
+            Err(e) => return Err(format!("refused: {e:?}").into()),
+        };
+        let proposals = evidence.proposals(Digest::of(q.as_bytes()), |text| {
+            image
+                .experts
+                .predict(text, q, Some(sml_core::posit::coupled::Mode::Apply))
+                .ok()
+                .map(|x| x.class)
+        });
+        let mut counts = [0; 3];
+        for hit in evidence.plan.tracks.iter().flatten() {
+            counts[match hit.facet {
+                f::Facet::Episode(_) => 0,
+                f::Facet::Procedure(_) => 1,
+                f::Facet::Analogy { .. } => 2,
+            }] += 1
+        }
+        // Compute only from the complete, governed procedure. Never from a
+        // lexical fallback passage, a page identifier or an analogy.
+        if let Some(tutor) = &image.tutor {
+            let steps: Vec<_> = evidence
+                .plan
+                .tracks
+                .iter()
+                .flatten()
+                .filter(|h| matches!(h.facet, f::Facet::Procedure(_)))
+                .map(|h| h.page)
+                .collect();
+            if let Some(metric) = steps
+                .first()
+                .and_then(|r| labels.get(&(r.id as usize - 1)))
+                .and_then(|l| l.metric.as_ref())
+            {
+                let bodies: Vec<_> = steps
+                    .iter()
+                    .map(|r| {
+                        evidence
+                            .passages
+                            .iter()
+                            .find(|(p, _)| p == r)
+                            .map(|(_, b)| b.as_str())
+                            .ok_or("missing governed step")
+                    })
+                    .collect::<std::result::Result<_, _>>()?;
+                if let Some(y) = tutor.calculate(metric, q, &bodies) {
+                    self.scalar = Some((y, steps.iter().map(|r| r.id as usize - 1).collect()));
+                } else {
+                    pick.ids.clear();
+                    self.trace = format!(
+                        "UnresolvedMetric\t{}\t{}\t{}\t{}\t-",
+                        counts[0], counts[1], counts[2], evidence.plan.candidate_visits
+                    );
+                    return Ok(0);
+                }
+            }
+        }
+        let mut priority = vec![];
+        let mut reserved = evidence.plan.body_bytes as usize;
+        for (r, body) in evidence.passages {
+            let i = r.id as usize - 1;
+            if i >= a.pages.len() {
+                return Err("non-factual body".into());
+            }
+            reserved -= body.len();
+            self.bodies.insert(i, body);
+            priority.push(i);
+        }
+        pick.ids.retain(|i| !self.bodies.contains_key(i));
+        priority.append(&mut pick.ids);
+        pick.ids = priority;
+        let links = proposals
+            .iter()
+            .map(|p| {
+                format!(
+                    "{}:{}:{}:{}:{}",
+                    p.source.id,
+                    p.source.revision,
+                    p.shared_edges,
+                    p.posit_class,
+                    Digest(p.source.proof.evidence).to_hex()
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        self.trace = format!(
+            "ok\t{}\t{}\t{}\t{}\t{}",
+            counts[0],
+            counts[1],
+            counts[2],
+            evidence.plan.candidate_visits,
+            if links.is_empty() { "-" } else { &links }
+        );
+        Ok(reserved)
+    }
+}
