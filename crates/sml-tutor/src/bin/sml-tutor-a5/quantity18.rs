@@ -2,6 +2,8 @@
 //! A copied operand cannot stand in for the result of a two-observation plan.
 use super::super::plan18::{Plan, Planner};
 use super::*;
+#[path = "receipt19.rs"]
+mod receipt19;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Unit {
@@ -312,7 +314,7 @@ fn compute(p: Plan, a: Value, b: Value, fr: bool) -> Option<String> {
 }
 type Operand<'a> = (Line<'a>, Value, Unit);
 impl Lookup<'_> {
-    fn calculate18(&self, p: Plan, cap: usize, fr: bool) -> Option<Answer17> {
+    fn calculate18(&self, p: Plan, cap: usize, fr: bool, mode: Mode) -> Option<Answer17> {
         let request = norm(self.question);
         let mut target = if p == Plan::Unit {
             [" each ", " per ", " chaque ", " par "]
@@ -351,6 +353,11 @@ impl Lookup<'_> {
             // not erase those same words when the request is about a price.
             target.retain(|term| !words_in(term, "reward gift cadeau voucher pass entrée billet"));
         }
+        let receipts = p == Plan::Unit && mode.receipts();
+        let aliases = receipts && mode != Mode::A19Recap;
+        if aliases {
+            target = receipt19::canonical(target);
+        }
         if target.is_empty() || target.len() > 12 {
             return None;
         }
@@ -383,8 +390,12 @@ impl Lookup<'_> {
             None
         };
         let mut slots: [Option<Operand<'_>>; 2] = [None, None];
+        let mut ledger = receipt19::Ledger::default();
         for line in self.lines() {
-            let terms = subjects(line.text);
+            let mut terms = subjects(line.text);
+            if aliases {
+                terms = receipt19::canonical(terms);
+            }
             let q = norm(line.text);
             let required = if p == Plan::Remaining && !words_in(&q, REQUIREMENT) {
                 issuer.as_ref().unwrap_or(&target)
@@ -392,6 +403,18 @@ impl Lookup<'_> {
                 &target
             };
             if !required.is_subset(&terms) {
+                continue;
+            }
+            if receipts {
+                if let Some(month) = current_month {
+                    if line.date.is_none()
+                        || self.x.docs[&line.id].text.get(..7) != Some(month)
+                        || words_in(&q, "previous last dernier précédente précédent")
+                    {
+                        return None;
+                    }
+                }
+                ledger.observe(line, &q, required, mode, self.tagged)?;
                 continue;
             }
             // Unrelated conversation about the same topic is not an operand.
@@ -447,6 +470,9 @@ impl Lookup<'_> {
                 slots[i] = Some((line, value, unit));
             }
         }
+        if receipts {
+            return ledger.answer(cap, fr);
+        }
         let [a, b] = slots;
         let (first, x, unit) = a?;
         let (second, y, mult) = b?;
@@ -461,16 +487,17 @@ impl Lookup<'_> {
         planner: &Planner,
         cap: usize,
         fr: bool,
-        guard_only: bool,
+        mode: Mode,
         previous: &str,
     ) -> Option<Answer17> {
         let q = norm(self.question);
         let refused = || Some((missing_text(fr).to_owned(), 0));
+        let p = planner.predict(self.question);
+        let receipt = mode.receipts() && p == Plan::Unit && matches_plan(p, &q);
         if self.question.len() > 400
             || self.question.matches('?').count() > 1
             || self.question.contains(['[', ']'])
-            || previous.matches("[#").count() > 1
-            || previous.contains(" • ")
+            || (!receipt && (previous.matches("[#").count() > 1 || previous.contains(" • ")))
             || (!self.tagged && self.docs.len() > 24)
         {
             return None;
@@ -489,7 +516,6 @@ impl Lookup<'_> {
         {
             return refused();
         }
-        let p = planner.predict(self.question);
         // A directly reported discount or rate need not be derived from
         // two messages. Preserve that existing path for simple lookups.
         if (p == Plan::Saving && !cue("save saved saving économisé économie"))
@@ -508,10 +534,10 @@ impl Lookup<'_> {
         if !matches_plan(p, &q) {
             return None;
         }
-        if guard_only||cue("weeks week yesterday today hier semaine année last previously previous before earlier après avant if si hypothetical not never pas sans except hors excluding instead percent discounting average moyenne or ou combining combined both together"){
+        if mode==Mode::Guard18||cue("weeks week yesterday today hier semaine année last previously previous before earlier après avant if si hypothetical not never pas sans except hors excluding instead percent discounting average moyenne or ou combining combined both together"){
             return refused();
         }
-        self.calculate18(p, cap, fr).or_else(refused)
+        self.calculate18(p, cap, fr, mode).or_else(refused)
     }
 }
 
@@ -534,7 +560,13 @@ mod tests {
         }
         let mut m = Planner(vec![[0; N]; DIM]);
         m.0[0][p as usize] = 32;
-        Lookup::new(&x, q, &[], &fixture(0), &idf()).quantity(&m, cap, language(q), guard, prior)
+        Lookup::new(&x, q, &[], &fixture(0), &idf()).quantity(
+            &m,
+            cap,
+            language(q),
+            if guard { Mode::Guard18 } else { Mode::A18 },
+            prior,
+        )
     }
     const UNIT: &str = "How much did I pay per vase?";
     #[test]
