@@ -15,11 +15,17 @@ pub(crate) enum Mode {
     A14Wide,
     A15,
     A15Wide,
+    A16,
+    Plan,
+    Verify,
     Support,
 }
 impl Mode {
+    fn reasoning(self) -> bool {
+        matches!(self, Self::A16 | Self::Plan | Self::Verify)
+    }
     fn edited(self) -> bool {
-        matches!(self, Self::A15 | Self::A15Wide | Self::Support)
+        self.reasoning() || matches!(self, Self::A15 | Self::A15Wide | Self::Support)
     }
 }
 pub(crate) struct Config<'a> {

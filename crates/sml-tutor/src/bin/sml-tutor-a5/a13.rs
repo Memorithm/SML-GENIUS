@@ -6,6 +6,10 @@ use super::*;
 mod bounds;
 #[path = "judge14.rs"]
 mod judge;
+#[path = "learn16.rs"]
+mod learn;
+#[path = "reason16.rs"]
+mod reason16;
 #[path = "span13.rs"]
 mod span;
 #[path = "writer13.rs"]
@@ -14,6 +18,7 @@ use span::{norm, Query, Sample, Weights};
 pub(crate) struct Decoder {
     models: [Weights; 2],
     judge: Option<judge::Judge>,
+    reasoning: Option<learn::Model>,
     strict: bool,
     editor: Option<bounds::Editor>,
     mode: Mode,
@@ -95,12 +100,29 @@ pub(super) fn load(root: &Path, mode: Mode) -> Result<Decoder> {
     } else {
         None
     };
+    let reasoning = if mode.reasoning() {
+        let path = root.join("reason.bin");
+        let meta = fs::symlink_metadata(&path)?;
+        if !meta.is_file() || meta.len() != 114820 {
+            return Err("invalid A16 size".into());
+        }
+        let bytes = fs::read(path)?;
+        if Digest::of(&bytes).to_hex()
+            != "d577db575cacf88202f7a688de5e6128a7202e45dcd5117f1158d91acb2eed89"
+        {
+            return Err("unknown A16 weights".into());
+        }
+        Some(learn::Model::read(&bytes).ok_or("invalid A16 model")?)
+    } else {
+        None
+    };
     Ok(Decoder {
+        reasoning,
         editor,
         mode,
         models,
         judge,
-        strict: matches!(mode, Mode::A14 | Mode::A15 | Mode::Support),
+        strict: mode.reasoning() || matches!(mode, Mode::A14 | Mode::A15 | Mode::Support),
         writer: writer::Writer::load(&root.join("discourse.bin"), mode)?,
         specific,
     })
@@ -379,6 +401,34 @@ impl Decoder {
         } else {
             self.accept(&proposals, q, model, personal)
                 .unwrap_or_else(|| (na.into(), 0))
+        };
+        let verified = if let Some(m) = &self.reasoning {
+            let plan = (self.mode != Mode::Verify)
+                .then(|| reason16::run(m, x, q, ids, cap, fr))
+                .flatten();
+            if let Some(result) = plan {
+                // Keep an existing explained calculation when the new plan also
+                // succeeded, except when an explicit explanation was requested.
+                if computed && !abstain(&verified.0) && !abstain(&result.0) && !request(q) {
+                    verified
+                } else {
+                    result
+                }
+            } else if self.mode != Mode::Plan
+                && abstain(&verified.0)
+                && personal
+                && !skip
+                && !scoped
+                && !request(q)
+                && !time_scoped(&query)
+            {
+                reason16::rescue(m, x, q, &proposals, &self.specific[usize::from(!fr)])
+                    .unwrap_or(verified)
+            } else {
+                verified
+            }
+        } else {
+            verified
         };
         Reply { raw, verified }
     }
