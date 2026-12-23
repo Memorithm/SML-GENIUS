@@ -6,6 +6,14 @@ use compose::day;
 #[path = "interval20.rs"]
 mod interval;
 
+#[path = "amend21.rs"]
+mod amend;
+#[path = "sessions21.rs"]
+mod sessions;
+#[cfg(test)]
+#[path = "sessions21_tests.rs"]
+mod sessions_tests;
+
 type Reply20 = (String, usize);
 const MAX_MATCHES: usize = 4096;
 
@@ -410,7 +418,13 @@ fn resolve(mut changes: Vec<Change<'_>>, cap: usize) -> Option<Reply20> {
     result(&active?, &support, cap)
 }
 
-fn snapshot(x: &Index, q: &QueryDate<'_>, cap: usize, tracked: &mut bool) -> Option<Reply20> {
+fn snapshot(
+    x: &Index,
+    q: &QueryDate<'_>,
+    cap: usize,
+    tracked: &mut bool,
+    revisions: bool,
+) -> Option<Reply20> {
     let key = clean(q.key)?;
     let index = words(&key)
         .filter_map(|w| x.lists.get(&w))
@@ -426,7 +440,19 @@ fn snapshot(x: &Index, q: &QueryDate<'_>, cap: usize, tracked: &mut bool) -> Opt
             continue;
         };
         let future = matches!((q.known,n.recorded),(Some(limit),Some(when)) if when > limit);
-        let Some((kind, start, subject, raw)) = record(n.text) else {
+        let rewrite = if revisions {
+            match amend::normalize(n.text, &key) {
+                Ok(v) => v,
+                Err(()) if future => continue,
+                Err(()) => {
+                    *tracked = true;
+                    return None;
+                }
+            }
+        } else {
+            None
+        };
+        let Some((kind, start, subject, raw)) = record(rewrite.as_deref().unwrap_or(n.text)) else {
             if !future && unresolved(n.text, &key) {
                 *tracked = true;
                 return None;
@@ -452,7 +478,7 @@ fn snapshot(x: &Index, q: &QueryDate<'_>, cap: usize, tracked: &mut bool) -> Opt
             selected.clear();
             latest = effective;
         }
-        selected.push((n, kind, raw));
+        selected.push((n, kind, raw.to_owned()));
     }
     // A withdrawn or malformed old version need not poison a later independent one.
     let mut changes = Vec::new();
@@ -464,7 +490,7 @@ fn snapshot(x: &Index, q: &QueryDate<'_>, cap: usize, tracked: &mut bool) -> Opt
             return None;
         }
         let (value, old) = match kind {
-            Action::Set => (clean(raw)?, None),
+            Action::Set => (clean(&raw)?, None),
             Action::Withdraw => (String::new(), None),
             Action::Revise => {
                 let (v, old) = raw
@@ -502,7 +528,7 @@ pub(super) fn answer(
     let missing = || (missing_text(fr).to_owned(), 0);
     if let Some(query) = question(&lower) {
         let mut tracked = false;
-        let reply = snapshot(x, &query, cap, &mut tracked);
+        let reply = snapshot(x, &query, cap, &mut tracked, false);
         // Keep the older dated fact store (including /learn) reachable.
         // Never revive it behind a future observation, conflict or withdrawal.
         if !tracked
@@ -558,6 +584,38 @@ pub(super) fn answer(
     }
     None
 }
+pub(super) fn across(x: &Index, q: &str, cap: usize, fixes: bool) -> Option<Reply20> {
+    if q.len() > 512 || q.contains(['[', ']']) {
+        return None;
+    }
+    let q = q.trim().trim_end_matches('?').trim_end();
+    let (at, q) = if let Some(mark) = q.strip_prefix('@') {
+        let (day, text) = mark.split_once(' ')?;
+        if !history::date(day) || x.question_day.as_deref().is_some_and(|d| d != day) {
+            return Some((missing_text(language(text)).to_owned(), 0));
+        }
+        (Some(calendar(day)?), text.trim())
+    } else {
+        (x.question_day.as_deref().and_then(calendar), q)
+    };
+    let fr = language(q);
+    let s = folded(q);
+    if fixes {
+        if let Some(mut query) = question(&s) {
+            if let Some(clock) = at {
+                query.known = Some(clock.min(query.known.unwrap_or(clock)));
+            }
+            let mut tracked = false;
+            let response = snapshot(x, &query, cap, &mut tracked, true);
+            if tracked {
+                return Some(response.unwrap_or_else(|| (missing_text(fr).to_owned(), 0)));
+            }
+            return None;
+        }
+    }
+    sessions::answer(x, &s, at, cap, fr, fixes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
