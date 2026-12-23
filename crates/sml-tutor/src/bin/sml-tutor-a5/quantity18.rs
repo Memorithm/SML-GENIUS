@@ -21,14 +21,25 @@ fn words_in(q: &str, terms: &str) -> bool {
         .any(|w| terms.split_whitespace().any(|t| t == w))
 }
 fn stem(w: &str) -> &str {
-    if w.chars().count() >= 4 {
+    if w.chars().count() >= 4 && !w.ends_with("ss") {
         w.strip_suffix('s').unwrap_or(w)
     } else {
         w
     }
 }
 fn subjects(s: &str) -> BTreeSet<String> {
-    const STOP:&str="vouloir week month year today this these those here dernier dernière semaine mois aujourd dernière when what who where does was were which how their from where have did that this about what had has will how many much for and the with some when total spend spent bought purchase purchased cost price costs paid pay save saved saving discount reduced regular original each every unit single item made earn earned selling sell sold revenue sale sales per only left missing more points point redeem need still goal target above minutes minute exceed exceeded time over slower need last open days day hours long duration closed count give tell achieved finish finished took cette quel quels quelle quelles que qui pour quand combien avoir coûté couté prix chaque payé achat dépensé économisé économie remise réduction vente ventes rapporté vendant vendu gagné recette revenu sur dans mes des une les par au aux ma mon seul seule est était sont elle manque manquent reste gagner obtenir encore faut récompense atteindre objectif cible minutes temps dépassé jours jour duré durée durée ouvert tard retard demandé pouvez vous moi plus moins";
+    const STOP: &str = "nous miss short require requires chez currently encore doit peux serait quel état tiré été resté
+        buying achetant réalisé voici made make vouloir week month year today this these those here dernier
+        dernière semaine mois aujourd when what who where does was were which how their from have did that
+        about had has will many much for and the with some total spend spent bought purchase purchased cost
+        price costs paid pay save saved saving discount reduced regular original each every unit single item
+        earn earned selling sell sold revenue sale sales per only left missing more points point redeem need
+        still goal target above minutes minute exceed exceeded time over slower last open days day hours long
+        duration closed count give tell achieved finish finished took cette quels quelle quelles que qui pour
+        quand combien avoir coûté couté prix chaque payé achat dépensé économisé économie remise réduction
+        vente ventes rapporté vendant vendu gagné recette revenu sur dans mes des une les par aux mon seul
+        seule est était sont elle manque manquent reste gagner obtenir faut récompense atteindre objectif
+        cible temps dépassé jours jour duré durée ouvert tard retard demandé pouvez vous moi plus moins";
     words(s)
         .filter(|w| {
             w.chars().count() >= 3 && w.chars().all(char::is_alphabetic) && !words_in(w, STOP)
@@ -156,6 +167,38 @@ fn point_total(s: &str) -> Option<i64> {
         && (pairs.len() == 1 || pairs.len() == 2 && s.contains("bringing my total to")))
     .then_some(n)
 }
+const PURCHASE: &str =
+    "bought ordered purchased paid spent cost acheté achetés commandé payé dépensé coûté";
+const SELL: &str = "sell sold selling sales vend vends vendu vendues vente ventes";
+const LIST:&str="normally originally original regular initially list habituel initial normalement origine départ";
+const TARGET: &str = "target goal aiming objectif cible visé";
+const FINISH: &str = "ran finished completed took actual couru terminé bouclé réalisé chrono";
+const START_DATE: &str = "opened started began commenced inauguré ouvert ouverte commencé débuté";
+const END_DATE: &str = "closed ended finished terminé fermée fermé achevé fini";
+const REQUIREMENT: &str =
+    "requires require needed need goal target reach objectif faut nécessite requis nécessaires";
+const BALANCE: &str = "have balance current currently total solde cumulé possède accumulé atteint";
+
+// A recognisable assertion is different from an unrelated mention.
+// Once an operand has been asserted, failing to parse it must invalidate the
+// calculation, regardless of encounter order. Never reuse an earlier value.
+fn asserts_operand(p: Plan, q: &str) -> bool {
+    let has = |words| words_in(q, words);
+    match p {
+        Plan::Unit => has(PURCHASE),
+        Plan::Sales => has(SELL),
+        Plan::Saving => has(PURCHASE) || has(LIST),
+        Plan::Remaining => {
+            has("point points")
+                && (has(REQUIREMENT)
+                    || has(BALANCE)
+                    || has("now changed update désormais maintenant"))
+        }
+        Plan::Overtime => has(TARGET) || has(FINISH),
+        Plan::Duration => has(START_DATE) || has(END_DATE),
+        Plan::Other => false,
+    }
+}
 fn role(p: Plan, line: Line<'_>) -> Option<(usize, Value, Unit)> {
     let s = line.text;
     let q = norm(s);
@@ -164,8 +207,7 @@ fn role(p: Plan, line: Line<'_>) -> Option<(usize, Value, Unit)> {
     if matches!(p,Plan::Unit|Plan::Sales) && has("pack packs pairs pair cartons carton box boxes bundles bundle batch batches paquets paquet lot lots boîtes boîte paires paire pourcentage percent"){
         return None
     }
-    let purchase =
-        has("bought ordered purchased paid spent cost acheté achetés commandé payé dépensé coûté");
+    let purchase = has(PURCHASE);
     let rate = has("each per chaque par unitaire")
         || [" a dozen", " a kilo", " la douzaine", " le kilo"]
             .iter()
@@ -179,9 +221,7 @@ fn role(p: Plan, line: Line<'_>) -> Option<(usize, Value, Unit)> {
                 Some((1, Value(single_number(s)?, Unit::Number), g))
             }
         }
-        Plan::Sales
-            if has("sell sold selling sales vend vends vendu vendues vendu vente ventes") =>
-        {
+        Plan::Sales if has(SELL) => {
             if rate {
                 Some((0, money(s)?, g))
             } else {
@@ -189,7 +229,7 @@ fn role(p: Plan, line: Line<'_>) -> Option<(usize, Value, Unit)> {
             }
         }
         Plan::Saving if !rate => {
-            let list=has("normally originally original regular initially list habituel initial normalement origine départ");
+            let list = has(LIST);
             if list == purchase {
                 return None;
             }
@@ -203,11 +243,10 @@ fn role(p: Plan, line: Line<'_>) -> Option<(usize, Value, Unit)> {
             {
                 return None;
             }
-            let target=has("requires require needed need goal target reach objectif faut nécessite requis nécessaires");
+            let target = has(REQUIREMENT);
             if !target
-                && (!has(
-                    "have balance current currently total solde cumulé possède accumulé atteint",
-                ) || has("earn earned gagné") && !q.contains("bringing my total to"))
+                && (!has(BALANCE)
+                    || has("earn earned gagné") && !q.contains("bringing my total to"))
             {
                 return None;
             }
@@ -218,9 +257,8 @@ fn role(p: Plan, line: Line<'_>) -> Option<(usize, Value, Unit)> {
             ))
         }
         Plan::Overtime => {
-            let target = has("target goal aiming objectif cible visé");
-            let elapsed =
-                has("ran finished completed took actual couru terminé bouclé réalisé chrono");
+            let target = has(TARGET);
+            let elapsed = has(FINISH);
             if target == elapsed {
                 return None;
             }
@@ -231,9 +269,8 @@ fn role(p: Plan, line: Line<'_>) -> Option<(usize, Value, Unit)> {
             ))
         }
         Plan::Duration => {
-            let start =
-                has("opened started began commenced inauguré ouvert ouverte commencé débuté");
-            let end = has("closed ended finished terminé fermée fermé achevé fini");
+            let start = has(START_DATE);
+            let end = has(END_DATE);
             if start == end {
                 return None;
             }
@@ -273,11 +310,11 @@ fn compute(p: Plan, a: Value, b: Value, fr: bool) -> Option<String> {
     };
     Some(format!("{n} {}", if n == 1 { singular } else { plural }))
 }
-type Operand<'a> = (Line<'a>, Value, Unit, BTreeSet<String>);
+type Operand<'a> = (Line<'a>, Value, Unit);
 impl Lookup<'_> {
     fn calculate18(&self, p: Plan, cap: usize, fr: bool) -> Option<Answer17> {
         let request = norm(self.question);
-        let target = if p == Plan::Unit {
+        let mut target = if p == Plan::Unit {
             [" each ", " per ", " chaque ", " par "]
                 .iter()
                 .find_map(|separator| request.split_once(separator))
@@ -309,6 +346,11 @@ impl Lookup<'_> {
         } else {
             subjects(self.question)
         };
+        if p == Plan::Remaining {
+            // Generic reward nouns qualify the goal, not its issuer. Do
+            // not erase those same words when the request is about a price.
+            target.retain(|term| !words_in(term, "reward gift cadeau voucher pass entrée billet"));
+        }
         if target.is_empty() || target.len() > 12 {
             return None;
         }
@@ -328,26 +370,37 @@ impl Lookup<'_> {
         } else {
             None
         };
+        // A loyalty balance names the issuer, while the threshold can
+        // additionally name a particular reward. Require all subject terms
+        // on both sides for every other operation.
+        let issuer = if p == Plan::Remaining {
+            [" at ", " chez "]
+                .iter()
+                .filter_map(|split| request.rsplit_once(split))
+                .map(|(_, s)| subjects(s))
+                .find(|v| !v.is_empty())
+        } else {
+            None
+        };
         let mut slots: [Option<Operand<'_>>; 2] = [None, None];
         for line in self.lines() {
             let terms = subjects(line.text);
-            let common = target
-                .intersection(&terms)
-                .cloned()
-                .collect::<BTreeSet<_>>();
-            if common.is_empty() {
-                continue;
-            }
             let q = norm(line.text);
-            if matches!(p, Plan::Unit) && common != target {
+            let required = if p == Plan::Remaining && !words_in(&q, REQUIREMENT) {
+                issuer.as_ref().unwrap_or(&target)
+            } else {
+                &target
+            };
+            if !required.is_subset(&terms) {
                 continue;
             }
             // Unrelated conversation about the same topic is not an operand.
             // Corrections of a chosen topic still block a stale calculation.
             if words_in(&q,"correction corrected incorrect wrong cancelled canceled retourné annulé erreur rectification"){return None}
-            let Some((i, value, unit)) = role(p, line) else {
+            if !asserts_operand(p, &q) {
                 continue;
-            };
+            }
+            let (i, value, unit) = role(p, line)?;
             if let Some(month) = current_month {
                 if line.date.is_none()
                     || self.x.docs[&line.id].text.get(..7) != Some(month)
@@ -381,23 +434,23 @@ impl Lookup<'_> {
                     .skip_while(|w| w.parse::<i64>().is_err())
                     .skip(1)
                     .take(4)
-                    .any(|w| common.contains(stem(&w)));
+                    .any(|w| required.contains(stem(&w)));
                 if !near {
                     return None;
                 }
             }
-            if let Some((_, prior, scale, _)) = &slots[i] {
+            if let Some((_, prior, scale)) = &slots[i] {
                 if *prior != value || *scale != unit {
                     return None;
                 }
             } else {
-                slots[i] = Some((line, value, unit, common));
+                slots[i] = Some((line, value, unit));
             }
         }
         let [a, b] = slots;
-        let (first, x, unit, fa) = a?;
-        let (second, y, mult, fb) = b?;
-        if fa.is_disjoint(&fb) || unit != mult || first.id == second.id {
+        let (first, x, unit) = a?;
+        let (second, y, mult) = b?;
+        if unit != mult || first.id == second.id {
             return None;
         }
         let answer = compute(p, x, y, fr)?;
@@ -443,6 +496,14 @@ impl Lookup<'_> {
             || (p == Plan::Unit && cue("listed quoted unit unitaire") && !abstain(previous))
         {
             return None;
+        }
+        // A literal rate is never a substitute for sales revenue, even
+        // when the learned choice falls back to the reader.
+        if p != Plan::Sales
+            && matches_plan(Plan::Sales, &q)
+            && words_in(&norm(previous), "each per chaque unitaire")
+        {
+            return refused();
         }
         if !matches_plan(p, &q) {
             return None;
@@ -723,6 +784,121 @@ mod tests {
             0
         );
         assert!(ask(Plan::Other, q, &[], 1024, false, "oui [#0] [#1]").is_none());
+    }
+    #[test]
+    fn malformed_update_never_restores_a_stale_operand() {
+        let q = "How many points do I still need for Nova?";
+        let notes = [
+            "I have 35 points at Nova.",
+            "The Nova reward requires 85 points.",
+            "I now have -10 points at Nova.",
+        ];
+        for order in [notes, [notes[2], notes[0], notes[1]]] {
+            assert_eq!(
+                ask(Plan::Remaining, q, &order, 1024, false, "").unwrap().1,
+                0
+            );
+        }
+        let other = [
+            "I have 35 points at Nova.",
+            "The Nova reward requires 85 points.",
+            "I now have -10 points at Jade.",
+        ];
+        assert_eq!(
+            ask(Plan::Remaining, q, &other, 1024, false, "").unwrap().0,
+            "50 [#1] [#0]"
+        );
+        let prices = [
+            "I bought 4 vases.",
+            "I paid $40 for the vases.",
+            "I paid $-3 for the vases.",
+        ];
+        assert_eq!(
+            ask(Plan::Unit, UNIT, &prices, 1024, false, "").unwrap().1,
+            0
+        );
+    }
+    #[test]
+    fn every_operand_agrees_with_the_requested_subject() {
+        assert_eq!(
+            ask(
+                Plan::Unit,
+                "Combien ai-je payé par billet ?",
+                &["J’ai acheté 4 billets.", "J’ai payé 48 € pour les billets."],
+                1024,
+                false,
+                ""
+            )
+            .unwrap()
+            .0,
+            "12 € [#1] [#0]"
+        );
+        let q = "How much did I save on the red coat?";
+        let notes = [
+            "I paid $40 for the blue coat.",
+            "The regular price of the red coat was $60.",
+            "I paid $42 for the red coat.",
+        ];
+        assert_eq!(
+            ask(Plan::Saving, q, &notes[..2], 1024, false, "")
+                .unwrap()
+                .1,
+            0
+        );
+        assert_eq!(
+            ask(Plan::Saving, q, &notes, 1024, false, "").unwrap().0,
+            "$18 [#1] [#2]"
+        );
+        for (p, q, notes) in [
+            (
+                Plan::Sales,
+                "How much have I made from selling red apples?",
+                ["I sold 4 green apples.", "I sell red apples for $6 each."],
+            ),
+            (
+                Plan::Duration,
+                "How long was the north gallery open in days?",
+                [
+                    "The south gallery opened on 2025-01-03.",
+                    "The north gallery closed on 2025-01-05.",
+                ],
+            ),
+            (
+                Plan::Overtime,
+                "How many minutes did I exceed my winter race goal by?",
+                [
+                    "My winter race goal was 25 minutes.",
+                    "I completed the summer race in 30 minutes.",
+                ],
+            ),
+            (
+                Plan::Remaining,
+                "How many points do I need to earn for a red coat at Nova?",
+                [
+                    "I have 25 points at Nova.",
+                    "The blue coat at Nova requires 120 points.",
+                ],
+            ),
+        ] {
+            assert_eq!(ask(p, q, &notes, 1024, false, "").unwrap().1, 0, "{q}");
+        }
+    }
+    #[test]
+    fn a_rate_is_not_revenue_on_reader_fallback() {
+        let q = "What did I earn from selling posters?";
+        assert_eq!(
+            ask(
+                Plan::Other,
+                q,
+                &["I sell posters for $2 each."],
+                1024,
+                false,
+                "2 each [#0]"
+            )
+            .unwrap()
+            .1,
+            0
+        );
     }
     #[test]
     fn learning_artifact_size_tag_and_margin() {
