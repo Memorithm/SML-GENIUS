@@ -140,7 +140,7 @@ pub(super) fn load(root: &Path, mode: Mode) -> Result<Decoder> {
     } else {
         None
     };
-    let planner = if matches!(mode, Mode::A18 | Mode::Guard18) {
+    let planner = if mode.planner() {
         let path = root.join("plan.bin");
         let meta = fs::symlink_metadata(&path)?;
         if !meta.is_file() || meta.len() != plan18::SIZE as u64 {
@@ -499,7 +499,7 @@ impl Decoder {
             .unwrap_or(verified);
         let verified = if let (Some(planner), Some(aligner)) = (&self.planner, &self.aligner) {
             path17::Lookup::new(x, q, ids, aligner, &self.specific[usize::from(!fr)])
-                .quantity(planner, cap, fr, self.mode == Mode::Guard18, &verified.0)
+                .quantity(planner, cap, fr, self.mode, &verified.0)
                 .unwrap_or(verified)
         } else {
             verified
