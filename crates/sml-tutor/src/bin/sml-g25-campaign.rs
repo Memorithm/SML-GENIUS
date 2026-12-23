@@ -266,6 +266,8 @@ mod evidence;
 mod individual;
 #[path = "g25_campaign/passage.rs"]
 mod passage;
+#[path = "g25_campaign/qualification.rs"]
+mod qualification;
 #[path = "g25_campaign/relations.rs"]
 mod relations;
 #[path = "g25_campaign/review.rs"]
@@ -298,11 +300,21 @@ fn main() -> Result<()> {
             );
             Ok(())
         }
+        [cmd, dir, bank, anchor, anchor_pin, a, a_pin, b, b_pin, exclude, exclude_pin, output] if cmd == "qualify-independent" => {
+            qualification::run(qualification::Inputs {
+                bank: Path::new(dir), bank_pin: parse(bank)?,
+                anchor: Path::new(anchor), anchor_pin: parse(anchor_pin)?,
+                panel_a: Path::new(a), panel_a_pin: parse(a_pin)?,
+                panel_b: Path::new(b), panel_b_pin: parse(b_pin)?,
+                exclusions: Path::new(exclude), exclusions_pin: parse(exclude_pin)?,
+                output: Path::new(output),
+            })
+        }
         [cmd, dir, pin, arm] if cmd == "predict" => predict(Path::new(dir), parse(pin)?, arm),
         [cmd, dir, pin] if cmd == "mask" => individual::mask(Path::new(dir), parse(pin)?),
         [cmd, pin] if cmd == "review" => review::check(parse(pin)?),
         _ => Err(
-            "train NEW_DIR WORKERS END | inspect DIR END PIN | predict DIR PIN ARM | mask DIR PIN | review PIN | fit-relations DIR | test-relations DIR PIN ARM | review-relations PIN | study-abstention DIR | study-evidence DIR | diagnose-passage DIR | train-a1 DIR"
+            "train NEW_DIR WORKERS END | inspect DIR END PIN | predict DIR PIN ARM | mask DIR PIN | review PIN | fit-relations DIR | test-relations DIR PIN ARM | review-relations PIN | study-abstention DIR | study-evidence DIR | diagnose-passage DIR | train-a1 DIR | qualify-independent DIR BANK_PIN ANCHOR ANCHOR_PIN A A_PIN B B_PIN EXCLUSIONS EXCLUSIONS_PIN OUT"
                 .into(),
         ),
     }

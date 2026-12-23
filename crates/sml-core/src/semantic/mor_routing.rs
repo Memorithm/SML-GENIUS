@@ -60,6 +60,7 @@ pub struct SemanticMorBridge<const BITS: usize> {
     router_signatures: BTreeMap<RouterId, SemanticBitField<BITS>>,
     expert_signatures: BTreeMap<u32, SemanticBitField<BITS>>,
     proposal_top_k: SemanticMorTopK,
+    connection_priors: BTreeMap<u32, u32>,
 }
 
 impl<const BITS: usize> SemanticMorBridge<BITS> {
@@ -104,7 +105,30 @@ impl<const BITS: usize> SemanticMorBridge<BITS> {
             router_signatures: routers,
             expert_signatures: experts,
             proposal_top_k,
+            connection_priors: BTreeMap::new(),
         })
+    }
+
+    /// One fresh, bounded experimental routing context. The caller must
+    /// derive priors from independently admitted connection evidence.
+    /// No new expert, signature or router may be introduced here.
+    pub fn with_connection_priors(
+        &self,
+        priors: &[(PageId, u32)],
+    ) -> Result<Self, SemanticMorError> {
+        if !self.connection_priors.is_empty() || priors.len() > self.expert_signatures.len() {
+            return Err(SemanticMorError::InvalidConnectionPrior);
+        }
+        let mut next = self.clone();
+        for &(page, bias) in priors {
+            if !(1..=100_000).contains(&bias)
+                || !self.expert_signatures.contains_key(&page.0)
+                || next.connection_priors.insert(page.0, bias).is_some()
+            {
+                return Err(SemanticMorError::InvalidConnectionPrior);
+            }
+        }
+        Ok(next)
     }
 
     #[must_use]
@@ -156,7 +180,11 @@ impl<const BITS: usize> SemanticMorBridge<BITS> {
                         .ok_or(SemanticMorError::MissingExpertSignature(*page_id))?;
                     Ok(ExpertProposal {
                         page_id: *page_id,
-                        score_ppm: semantic_similarity_ppm(&state.routing, signature)?,
+                        score_ppm: semantic_similarity_ppm(&state.routing, signature)?
+                            .saturating_add(
+                                self.connection_priors.get(&page_id.0).copied().unwrap_or(0),
+                            )
+                            .min(MOR_SCALE_PPM),
                     })
                 })
                 .collect::<Result<Vec<_>, SemanticMorError>>()?;
@@ -279,6 +307,7 @@ pub enum SemanticMorError {
     MissingExpertSignature(PageId),
     ExpertSignatureOutOfRange { page_id: PageId, expert_count: u32 },
     ZeroSemanticWidth,
+    InvalidConnectionPrior,
     ArithmeticOverflow,
     Registry(MorRegistryError),
 }

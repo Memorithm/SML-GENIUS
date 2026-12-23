@@ -145,3 +145,47 @@ Chaque mode occupe un processus distinct. Les coûts de la référence seule
 et du pilote ont un budget inférieur au contrôle `observe`. Comparer les
 empreintes de banque, de routage, de prédictions et de bilan hors temps et
 mémoire entre machines. Aucun envoi de poids ou de paires vers GitHub.
+
+## Qualification individuelle prospective, distincte du banc historique
+
+Le nouveau chemin `sml-g25-campaign qualify-independent` recharge exactement
+les cinq paliers du catalogue de **25 000 candidats**, audite à nouveau chaque
+corps dense reconstruit, puis applique la véritable inférence
+`predict_progressive` (Full, Observe et Without(id)). Aucun poids n'est modifié,
+aucune adresse n'est forcée. Chaque expert a une ligne, y compris les experts
+jamais sélectionnés. Les deux panels doivent être indépendants par cas et
+famille, bilingues, et distincts du TRAIN et des évaluations historiques
+déclarées. L'examinateur doit établir lui-même l'inventaire d'exposition et les
+empreintes des trois fichiers avant le calcul ; une empreinte ne démontre
+ni l'indépendance ni la vérité des labels.
+
+Un expert devient éligible sur ce seul protocole si, dans **chacun** des deux
+panels, il couvre au moins deux familles indépendantes dans sa langue,
+produit au moins un gain conditionnel par rapport à son ablation et ne
+provoque aucune perte. Un expert jamais routé, insuffisamment observé ou
+avec une perte est non éligible. Le rapport distingue le résultat global
+Full versus Observe et les effets individuels ; ceux-ci ne s'additionnent
+pas. Même une banque où tous les experts deviennent éligibles exige la
+comparaison globale sur des tâches inédites et le contrôle de rétention.
+Il ne s'agit pas d'une certification de maîtrise ni d'une promotion.
+
+Entrées privées préparées par le propriétaire de la cohorte : deux TSV
+sans en-tête, une ligne `en|fr<TAB>family_sha256<TAB>0|1|2<TAB>premise<TAB>hypothesis`
+par cas ; le troisième TSV contient `case<TAB>digest` ou
+`family<TAB>digest` pour l'inventaire complet d'exposition historique.
+Les labels 0,1,2 correspondent à implication, indétermination, contradiction.
+Le lanceur vérifie les SHA-256 des fichiers ; une provenance insuffisante
+interdit le lancement. Le rapport est un nouveau TSV privé, pas d'écrasement.
+
+```text
+sml-g25-campaign qualify-independent PACK_DIR BANK_PIN ANCHOR ANCHOR_PIN \
+  PANEL_A A_SHA256 PANEL_B B_SHA256 EXCLUSIONS EXCLUSIONS_SHA256 REPORT_TSV
+```
+
+L'ancre doit être celle du modèle comparé, à son empreinte exacte ; aucun
+rejeu sur l'ancien pilote ne prouve le bénéfice pour une nouvelle image.
+La commande est destinée à une exécution bornée via RemoteOps sur les
+poids réellement autorisés, après revue et admission distinctes. Le
+binaire code les contrôles d'intégrité et de comportement ; ni les 25 000
+poids privés ni les nouveaux panels ne sont fournis par ce dépôt. Aucun
+nouvel essai physique n'est déclaré dans cette PR.

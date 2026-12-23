@@ -113,3 +113,7 @@ copie, puis examen apparié via le superviseur existant. Aucun nouveau poids G25
 n'est entraîné, aucun certificat ou passage en production. Une amélioration
 est à démontrer sur données indépendantes réelles; les contrôles synthétiques
 qualifient uniquement le code et son contrat.
+
+## AL4 candidate contract: automatic sandbox selection and tool composition
+
+See [SML-AGENTIC-ADAPTATION.md](SML-AGENTIC-ADAPTATION.md). The AL4 native anchor adapter fits real candidate bytes; the linked CCOS candidate context changes native routing before top-k. The host-owned exam journal prevents repeated independent examinations. Full-bank, persistent accepted checkpoint and independent mission-level qualification remain open. No automatic serving-model promotion follows.

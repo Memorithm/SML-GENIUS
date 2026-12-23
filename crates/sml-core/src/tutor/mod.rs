@@ -15,3 +15,7 @@ pub mod teacher;
 pub mod agentic_evidence;
 pub mod agentic_tools;
 pub mod evidence_deliberation;
+
+// Opt-in experimental adaptation and internal tool construction.
+pub mod adaptive_review;
+pub mod tool_composition;

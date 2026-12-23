@@ -346,11 +346,18 @@ impl Bank {
     }
     /// Reconstruct and verify every canonical byte after saving a new stage.
     pub fn audit_from(&self, start: usize) -> Result<()> {
+        self.audit_from_with(start, || false)
+    }
+    /// Same exhaustive dense digest audit with an operator stop between units.
+    pub fn audit_from_with(&self, start: usize, cancelled: impl Fn() -> bool) -> Result<()> {
         if start >= self.count() {
             return Err("empty audit");
         }
         let mut dense = vec![0; DENSE_BYTES];
         for member in &self.members[start..] {
+            if cancelled() {
+                return Err("audit cancelled");
+            }
             dense.fill(0);
             for &(k, v) in &member.weights.0 {
                 let at = address(k) * 32 + 4 * (k as usize / 256);
@@ -531,6 +538,7 @@ impl Session<'_> {
 }
 
 pub mod gpu;
+pub mod qualification;
 pub mod relations;
 
 pub struct Decision {
@@ -759,6 +767,30 @@ mod tests {
         let masked = run(&b, Arm::Without(0));
         assert_eq!(masked.units, used.units);
         assert_eq!(masked.class, shadow.class);
+        use crate::tutor::agentic_learning::{case_id, connected::ExamRow, HeldOutCase, Verdict};
+        let row = ExamRow {
+            premise: p,
+            hypothesis: h,
+            case: HeldOutCase {
+                case: case_id(p, h),
+                family: Digest::of(b"independent synthetic family"),
+                language: crate::tutor::domain::Domain::English,
+                label: Verdict::Indeterminate,
+            },
+        };
+        let panel = qualification::evaluate_panel(&model, &b, 64, &[row], &|| false).unwrap();
+        assert_eq!(
+            panel.effects[0],
+            qualification::Effect {
+                routed: 1,
+                families: 1,
+                gains: 1,
+                losses: 0
+            }
+        );
+        assert!(panel.effects[1..]
+            .iter()
+            .all(|e| *e == qualification::Effect::default()));
         assert!(model
             .predict_progressive(p, h, &b, 64, Arm::Without(1))
             .is_err());

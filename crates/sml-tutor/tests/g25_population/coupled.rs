@@ -41,6 +41,13 @@ type State = SemanticState<256>;
 const HIGH: u32 = UNITS - 1;
 
 fn model(both: bool) -> Model {
+    model_with_context(both, |context| context)
+}
+
+fn model_with_context(
+    both: bool,
+    transform: impl FnOnce(SbgRoutingContext<256>) -> SbgRoutingContext<256>,
+) -> Model {
     let identity = |i| LocalAnfGate::new(vec![i], vec![2], 256).unwrap();
     let network =
         LocalAnfNetwork::new(255, (0..255).map(identity).collect(), identity(64)).unwrap();
@@ -86,16 +93,23 @@ fn model(both: bool) -> Model {
     })
     .unwrap();
     let seed = State::zeroed().unwrap();
-    let route = bridge
-        .route(&seed, &registry, &engine, &[], &PreviousRoute::default())
-        .unwrap()
-        .decision;
-    let context = SbgRoutingContext {
+    let context = transform(SbgRoutingContext {
         bridge,
         registry,
         engine,
         runtime_hints: vec![],
-    };
+    });
+    let route = context
+        .bridge
+        .route(
+            &seed,
+            &context.registry,
+            &context.engine,
+            &context.runtime_hints,
+            &PreviousRoute::default(),
+        )
+        .unwrap()
+        .decision;
     let routed = RoutedSemantic::new(LocalAnfRewriter::new(network).unwrap(), context, 2).unwrap();
     let page = |id, dest| {
         let v = |bit| SbgCoordinate {
@@ -619,4 +633,141 @@ fn ccos_wake_required_before_native_value_commit() {
         ))
     ));
     assert_eq!(refused.model(), &template);
+}
+
+#[test]
+fn active_connection_changes_native_top_k_before_execution() {
+    use ccos_enterprise_qpages::{
+        connections as k, policy::VariantPolicy, AdvancedQPageVariant as V, QPageRegistry,
+    };
+    use sml_tutor::{
+        g25_population::linked::{descriptor, Linked, LinkedLoop},
+        hash::Digest,
+    };
+    let Fixture {
+        scratch,
+        slots,
+        manifest,
+        ..
+    } = fixture(identity_body());
+    let store = PinnedKnowledge::open(&scratch.0, 1, Some(manifest)).unwrap();
+    let pin = catalog_identity(1, manifest, &slots);
+    let descriptors = [descriptor(&slots[0]), descriptor(&slots[HIGH as usize])];
+    let population = Population::open(&store, slots, pin, limits()).unwrap();
+    let (mut registry, mut policy) = (QPageRegistry::default(), VariantPolicy::default());
+    for v in [V::Hierarchical, V::TemporalWindowed] {
+        registry.activate(v);
+        policy.permit(v);
+    }
+    let scope = k::Scope {
+        tenant: [1; 32],
+        projection: [2; 32],
+        checkpoint: pin.0,
+        provider_image: [3; 32],
+        provider_generation: 1,
+        expert_count: UNITS,
+    };
+    let proof = k::ProofPin {
+        evidence: [4; 32],
+        family: [5; 32],
+    };
+    let make = |id, from, to, tier| {
+        let bytes = &descriptors[usize::from(to == HIGH)];
+        k::Version {
+            key: k::Key {
+                id,
+                from,
+                to,
+                relation: k::Relation::Cooperates,
+            },
+            revision: 1,
+            recorded_at: 1,
+            valid_from: 1,
+            valid_until: None,
+            tier,
+            proof,
+            body_sha256: Digest::of(bytes).0,
+            body_bytes: bytes.len() as u32,
+            priority: 1,
+            approval: [6; 32],
+            transition: k::Transition::Initial,
+        }
+    };
+    // Same registered experts, same weights, same top-k=1 and cap.
+    // The control adds the identical destination under an unrelated source.
+    let base_link = make(1, 7, 0, k::Tier::Active);
+    let added = make(2, 7, HIGH, k::Tier::Active);
+    let control = make(2, 8, HIGH, k::Tier::Active);
+    let dormant = make(2, 7, HIGH, k::Tier::Secondary);
+    let graphs = [
+        vec![base_link],
+        vec![base_link, added],
+        vec![base_link, control],
+        vec![base_link],
+        vec![base_link, dormant],
+    ];
+    let proofs = std::collections::BTreeSet::from([proof]);
+    let query = k::Query {
+        scope,
+        from: 7,
+        known_at: 1,
+        valid_at: 1,
+        limits: k::Limits {
+            max_candidates: 2,
+            max_returned: 2,
+            max_body_bytes: 1024,
+        },
+    };
+    let mut s = input(0);
+    // HIGH wins by 31,250 ppm without priors. Base edge makes 0 win;
+    // a candidate edge to HIGH restores HIGH while obeying the same cap.
+    s.routing = SemanticBitField::from_set_indices(&(0..132).collect::<Vec<_>>()).unwrap();
+    let mut outputs = Vec::new();
+    for versions in graphs {
+        let links = k::ConnectionIndex::from_snapshot(
+            &registry,
+            &policy,
+            scope,
+            k::Snapshot {
+                schema_version: 1,
+                scope,
+                epoch: versions.len() as u64,
+                versions,
+            },
+        )
+        .unwrap();
+        let source = Linked {
+            population: &population,
+            registry: &registry,
+            policy: &policy,
+            links: &links,
+            authority: k::Authority {
+                scope,
+                proofs: &proofs,
+            },
+            query,
+            wake: None,
+        };
+        let template = model_with_context(false, |base| {
+            assert!(source.candidate_routing_context(&base, 100_001).is_err());
+            source.candidate_routing_context(&base, 100_000).unwrap()
+        });
+        let mut machine = LinkedLoop::new(template, &source, Mode::Apply).unwrap();
+        machine.rewrite(&s, 1).unwrap();
+        let result = machine.model().cycles()[0].post_expert.value.clone();
+        let route = machine.model().experts().routed().cycles()[0]
+            .route
+            .decision
+            .selected_experts
+            .clone();
+        assert_eq!(route.len(), 1);
+        assert_eq!(machine.last().unwrap().admitted.len(), 1);
+        outputs.push((route[0], result));
+    }
+    assert_eq!(outputs[0], (PageId(0), oracle(&s, false)));
+    assert_eq!(outputs[1], (PageId(HIGH), oracle(&s, true)));
+    assert_ne!(outputs[0].1, outputs[1].1);
+    assert_eq!(outputs[2], outputs[0]);
+    assert_eq!(outputs[3], outputs[0]);
+    assert_eq!(outputs[4], outputs[0]);
 }
