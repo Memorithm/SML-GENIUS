@@ -92,6 +92,9 @@ fn train7(manifest: &Path, stream: &Path, out: &Path) -> Result<()> {
 #[path = "depth.rs"]
 mod depth;
 pub(crate) fn cli(a: &[OsString]) -> Result<()> {
+    if a.first().is_some_and(|s| s == "--a23-read") {
+        return dialogue::a8::native::run(&a[1..]);
+    }
     match a {
         [f, b, t, d] if f == "--a11-depth" => depth::trial(b.as_ref(), t.as_ref(), d.as_ref()),
         [f, m, r, x, w, b, n, z, pin, weights, selector, decoder, size, d]
