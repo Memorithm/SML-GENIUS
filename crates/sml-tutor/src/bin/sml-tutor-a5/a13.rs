@@ -513,7 +513,13 @@ impl Decoder {
             verified
         };
         let verified = if self.mode.temporal() {
-            temporal::answer(x, q, cap, fr, self.mode == Mode::A20, &verified.0).unwrap_or(verified)
+            let old = temporal::answer(x, q, cap, fr, self.mode != Mode::A20State, &verified.0)
+                .unwrap_or(verified);
+            if matches!(self.mode, Mode::A21Link | Mode::A21) {
+                temporal::across(x, q, cap, self.mode == Mode::A21).unwrap_or(old)
+            } else {
+                old
+            }
         } else {
             verified
         };

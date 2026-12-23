@@ -290,7 +290,13 @@ impl Router {
                 return Err("invalid replay text".into());
             }
             match kind {
-                "M" => {
+                "T" if i == count && x.question_day.is_none() && !x.turns.is_empty() => {
+                    if !history::date(s) {
+                        return Err("invalid question day".into());
+                    }
+                    x.question_day = Some(s.to_owned());
+                }
+                "M" if x.question_day.is_none() => {
                     if s.ends_with('?') || s.contains('=') {
                         return Err("use quoted messages".into());
                     }

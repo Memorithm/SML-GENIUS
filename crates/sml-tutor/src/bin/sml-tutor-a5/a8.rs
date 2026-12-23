@@ -27,13 +27,15 @@ pub(crate) enum Mode {
     A19,
     A20State,
     A20,
+    A21Link,
+    A21,
     Plan,
     Verify,
     Support,
 }
 impl Mode {
     fn temporal(self) -> bool {
-        matches!(self, Self::A20State | Self::A20)
+        matches!(self, Self::A20State | Self::A20 | Self::A21Link | Self::A21)
     }
     fn receipts(self) -> bool {
         matches!(self, Self::A19Recap | Self::A19Forms | Self::A19)
@@ -82,6 +84,8 @@ struct Turn {
 }
 #[derive(Default)]
 struct Index {
+    // Optional replay metadata for exactly one question. Never a source passage.
+    question_day: Option<String>,
     used: usize,
     turns: VecDeque<Turn>,
     notes: Vec<String>,
