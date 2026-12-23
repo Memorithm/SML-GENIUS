@@ -24,6 +24,7 @@ pub use sml_core::tutor::agentic_learning;
 pub mod agentic_cycle;
 pub mod anf_lesson;
 pub mod archive;
+pub mod ccos;
 pub mod domain;
 pub mod engine;
 pub mod executor;

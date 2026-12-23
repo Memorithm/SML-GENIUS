@@ -117,6 +117,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ccos-enterprise-qpages"
+version = "0.1.0-pre"
+source = "git+https://github.com/Memorithm/CCOS-Enterprise?rev=93939a1d91a39d582a4338cfbc10e127bde14ffc#93939a1d91a39d582a4338cfbc10e127bde14ffc"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1183,6 +1192,8 @@ dependencies = [
 name = "sml-tutor"
 version = "0.1.0"
 dependencies = [
+ "ccos-enterprise-qpages",
+ "serde_json",
  "sml-core",
 ]
 
