@@ -12,6 +12,8 @@ mod judge;
 mod learn;
 #[path = "path17.rs"]
 mod path17;
+#[path = "plan18.rs"]
+mod plan18;
 #[path = "reason16.rs"]
 mod reason16;
 #[path = "span13.rs"]
@@ -24,6 +26,7 @@ pub(crate) struct Decoder {
     judge: Option<judge::Judge>,
     reasoning: Option<learn::Model>,
     aligner: Option<align::Aligner>,
+    planner: Option<plan18::Planner>,
     strict: bool,
     editor: Option<bounds::Editor>,
     mode: Mode,
@@ -137,7 +140,24 @@ pub(super) fn load(root: &Path, mode: Mode) -> Result<Decoder> {
     } else {
         None
     };
+    let planner = if matches!(mode, Mode::A18 | Mode::Guard18) {
+        let path = root.join("plan.bin");
+        let meta = fs::symlink_metadata(&path)?;
+        if !meta.is_file() || meta.len() != plan18::SIZE as u64 {
+            return Err("invalid A18 size".into());
+        }
+        let bytes = fs::read(path)?;
+        if Digest::of(&bytes).to_hex()
+            != "701b6e4a4adf5d310b457d6c3c5903b35b0f7b4474811883420969fe97e63d22"
+        {
+            return Err("unknown A18 weights".into());
+        }
+        Some(plan18::Planner::decode(&bytes).ok_or("invalid A18 model")?)
+    } else {
+        None
+    };
     Ok(Decoder {
+        planner,
         aligner,
         reasoning,
         editor,
@@ -477,6 +497,13 @@ impl Decoder {
                 None
             })
             .unwrap_or(verified);
+        let verified = if let (Some(planner), Some(aligner)) = (&self.planner, &self.aligner) {
+            path17::Lookup::new(x, q, ids, aligner, &self.specific[usize::from(!fr)])
+                .quantity(planner, cap, fr, self.mode == Mode::Guard18, &verified.0)
+                .unwrap_or(verified)
+        } else {
+            verified
+        };
         Reply { raw, verified }
     }
     pub(crate) fn audit(&self, x: &Index, q: &str, ids: &[u64]) -> Option<Vec<u64>> {

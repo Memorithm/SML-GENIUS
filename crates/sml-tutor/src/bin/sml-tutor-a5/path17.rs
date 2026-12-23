@@ -2,6 +2,8 @@
 //! references in a proof must come from distinct observations.
 use super::align::{self, dot, Aligner, AFTER, BEFORE, DIFF, GAP, LESS, MORE, SUM};
 use super::compose::{day, show};
+#[path = "quantity18.rs"]
+mod quantity18;
 use super::*;
 
 pub(super) struct Lookup<'a> {
@@ -857,7 +859,7 @@ impl Lookup<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn fixture(op: usize) -> Aligner {
+    pub(super) fn fixture(op: usize) -> Aligner {
         let mut m = Aligner {
             op: vec![[0.; align::CLASSES]; align::WIDTH],
             pass: [0.; align::PASS],
@@ -867,7 +869,7 @@ mod tests {
         m.op[0][op] = 4.;
         m
     }
-    fn idf() -> span::Specificity {
+    pub(super) fn idf() -> span::Specificity {
         span::Specificity {
             idf: vec![1.; span::VOCAB],
             cutoff: 0.,
