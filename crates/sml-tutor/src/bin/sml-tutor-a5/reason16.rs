@@ -139,7 +139,7 @@ fn number(w: &str) -> Option<i64> {
         _ => w.parse().ok()?,
     })
 }
-fn event(s: &str, anchor: Option<i64>) -> Option<i64> {
+pub(super) fn event(s: &str, anchor: Option<i64>) -> Option<i64> {
     let mut dates = Vec::new();
     for token in s.split_whitespace() {
         let t = token.trim_matches([',', '.', ':', '(', ')']);
@@ -224,7 +224,7 @@ fn iso(d: i64) -> Option<String> {
     }
     None
 }
-fn amount(s: &str) -> Option<(i64, String)> {
+pub(super) fn amount(s: &str) -> Option<(i64, String)> {
     let parts = s
         .split_whitespace()
         .map(|w| w.trim_matches([',', '.', '!', '(', ')']))

@@ -2,12 +2,16 @@
 // verifier outputs are fed into the index as observations.
 use super::a12::{body, language, missing_text};
 use super::*;
+#[path = "align17.rs"]
+mod align;
 #[path = "bounds15.rs"]
 mod bounds;
 #[path = "judge14.rs"]
 mod judge;
 #[path = "learn16.rs"]
 mod learn;
+#[path = "path17.rs"]
+mod path17;
 #[path = "reason16.rs"]
 mod reason16;
 #[path = "span13.rs"]
@@ -19,6 +23,7 @@ pub(crate) struct Decoder {
     models: [Weights; 2],
     judge: Option<judge::Judge>,
     reasoning: Option<learn::Model>,
+    aligner: Option<align::Aligner>,
     strict: bool,
     editor: Option<bounds::Editor>,
     mode: Mode,
@@ -116,7 +121,24 @@ pub(super) fn load(root: &Path, mode: Mode) -> Result<Decoder> {
     } else {
         None
     };
+    let aligner = if mode.alignment() {
+        let path = root.join("align.bin");
+        let meta = fs::symlink_metadata(&path)?;
+        if !meta.is_file() || meta.len() != align::BYTES as u64 {
+            return Err("invalid A17 size".into());
+        }
+        let b = fs::read(path)?;
+        if Digest::of(&b).to_hex()
+            != "d2e8937ed564d4d24133a9ae5ab3be5faf72945c9fceb8b50a251398f1f957b5"
+        {
+            return Err("unknown A17 weights".into());
+        }
+        Some(align::Aligner::decode(&b).ok_or("invalid A17 model")?)
+    } else {
+        None
+    };
     Ok(Decoder {
+        aligner,
         reasoning,
         editor,
         mode,
@@ -430,7 +452,47 @@ impl Decoder {
         } else {
             verified
         };
+        let verified = self
+            .aligner
+            .as_ref()
+            .and_then(|model| {
+                let model_span = &self.models[usize::from(!fr)];
+                let lookup =
+                    path17::Lookup::new(x, q, ids, model, &self.specific[usize::from(!fr)]);
+                if self.mode != Mode::Read17 {
+                    if let Some(result) = lookup.compose(cap, fr, abstain(&verified.0)) {
+                        return Some(result);
+                    }
+                }
+                if self.mode != Mode::Pair17
+                    && personal
+                    && abstain(&verified.0)
+                    && !scoped
+                    && !skip
+                    && !request(q)
+                    && !time_scoped(&query)
+                {
+                    return lookup.extract(cap, model_span);
+                }
+                None
+            })
+            .unwrap_or(verified);
         Reply { raw, verified }
+    }
+    pub(crate) fn audit(&self, x: &Index, q: &str, ids: &[u64]) -> Option<Vec<u64>> {
+        if self.mode != Mode::Audit17 {
+            return None;
+        }
+        Some(
+            path17::Lookup::new(
+                x,
+                q,
+                ids,
+                self.aligner.as_ref()?,
+                &self.specific[usize::from(!language(q))],
+            )
+            .ranked(),
+        )
     }
     fn accept(
         &self,

@@ -1,0 +1,21 @@
+0|how many A do I have|how much was A|who joined A and B|why does A cost more|compare A with B|when did A happen|how many days until A|was A canceled|what happened after A|what was the price of A|where was A before B|what is the total of A except B|who paid for A and B
+0|combien de A|quel prix pour A|qui a organisé A et B|compare A et B|quand se termine A|combien de jours avant A|quel est le prix de A|pourquoi A est cher|quelle date pour A|que faisait A avant B|qui paie A et B|somme de A sans B
+1|how much did I pay in all for A and B|add up the costs of A and B|what did A and B cost combined|how much did I spend on A and B together|what is the overall price of A plus B|what was my total for A and B
+1|combien m ont coûté A et B en tout|additionne A et B|à combien reviennent A et B ensemble|explique le coût global de A et B|combien au total pour A et B|calcule la somme de A et B
+2|what is the difference in cost between A and B|by how much do the prices of A and B differ|what was the price gap between A and B|what is the difference between A and B
+2|quel écart de montant entre A et B|de combien diffèrent A et B|calcule la différence de coût entre A et B|quelle différence entre A et B
+3|was A less expensive than B|did A cost less than B|is A cheaper than B|did I pay less for A than for B
+3|A était il moins cher que B|A revient elle moins cher que B|ai je payé moins pour A que pour B|A a coûté moins que B
+4|was A pricier than B|was A more expensive than B|did I pay more for A than for B|did A cost more than B
+4|A était il plus cher que B|A a coûté plus que B|ai je payé plus pour A que pour B|A revient elle plus cher que B
+5|did A happen before B|was A earlier than B|did A precede B|was A before B|did I A before B
+5|A était il avant B|A a eu lieu avant B|est ce que A précède B|A a précédé B|ai je A avant B
+6|did A happen after B|was A later than B|did A follow B|was A after B|did I A after B
+6|A était il après B|A a eu lieu après B|est ce que A suit B|A a suivi B|ai je A après B
+7|how many days from A until B|how many nights between A and B|what was the gap in days between A and B|how many days separated A from B|how long in days between A and B
+7|combien de nuits séparent A de B|nombre de jours de A à B|combien de jours entre A et B|quel délai en jours entre A et B|combien de jours se sont écoulés depuis A jusqu à B
+0|how many days was I in A|combien de jours ai je passé à A|is A a good idea|how many additional A do I need|how many days can I stay at A|combien de jours par an|which city is A in|quand partir de A
+1|quel est le montant de A et B réunis|quelle somme dépensée en tout pour A et B|combien ai je payé pour A et B|quelle somme ai je versée pour A et B|how much was spent altogether on A and B|how much did A plus B set me back
+5|was A completed before B|had I done A before B|did A end before B began|was A finished prior to B|is A earlier than B|A a t il fini avant B|est ce que A était avant B
+6|was A completed after B|had I done A after B|did A end after B began|was A finished following B|is A later than B|A a t il fini après B|est ce que A était après B
+7|how long did A last in days|how many days did A take|how many days did A run for|how many days was A open|how many nights after A did B occur|how many days elapsed before A after B|how many days was I without A|combien de jours a pris A|combien de jours a duré A|combien de nuits après A avant B|combien de nuits avant A après B|combien de jours avons nous eus entre A et B

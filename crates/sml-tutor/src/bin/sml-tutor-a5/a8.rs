@@ -16,13 +16,23 @@ pub(crate) enum Mode {
     A15,
     A15Wide,
     A16,
+    A17,
+    Pair17,
+    Read17,
+    Audit17,
     Plan,
     Verify,
     Support,
 }
 impl Mode {
+    fn alignment(self) -> bool {
+        matches!(
+            self,
+            Self::A17 | Self::Read17 | Self::Pair17 | Self::Audit17
+        )
+    }
     fn reasoning(self) -> bool {
-        matches!(self, Self::A16 | Self::Plan | Self::Verify)
+        self.alignment() || matches!(self, Self::A16 | Self::Plan | Self::Verify)
     }
     fn edited(self) -> bool {
         self.reasoning() || matches!(self, Self::A15 | Self::A15Wide | Self::Support)
@@ -42,6 +52,7 @@ const CAP: usize = 2_097_152;
 const MAX: u64 = 384 * 1024 * 1024;
 type Postings = BTreeMap<String, BTreeMap<u64, u32>>;
 struct Passage {
+    first: bool,
     text: String,
     len: u32,
     terms: Vec<String>,
@@ -152,6 +163,7 @@ impl Index {
             self.docs.insert(
                 id,
                 Passage {
+                    first: ids.is_empty(),
                     text: text.to_owned(),
                     len,
                     terms,

@@ -116,6 +116,13 @@ pub(crate) fn cli(a: &[OsString]) -> Result<()> {
                         | "--a16-plan-chat"
                         | "--a16-verify-bench"
                         | "--a16-verify-chat"
+                        | "--a17-chat"
+                        | "--a17-bench"
+                        | "--a17-pair-chat"
+                        | "--a17-pair-bench"
+                        | "--a17-read-chat"
+                        | "--a17-read-bench"
+                        | "--a17-audit-bench"
                 )
             ) =>
         {
@@ -146,6 +153,14 @@ pub(crate) fn cli(a: &[OsString]) -> Result<()> {
                             Some("--a15-wide-chat" | "--a15-wide-bench") => {
                                 dialogue::a8::Mode::A15Wide
                             }
+                            Some("--a17-chat" | "--a17-bench") => dialogue::a8::Mode::A17,
+                            Some("--a17-pair-chat" | "--a17-pair-bench") => {
+                                dialogue::a8::Mode::Pair17
+                            }
+                            Some("--a17-read-chat" | "--a17-read-bench") => {
+                                dialogue::a8::Mode::Read17
+                            }
+                            Some("--a17-audit-bench") => dialogue::a8::Mode::Audit17,
                             Some("--a16-chat" | "--a16-bench") => dialogue::a8::Mode::A16,
                             Some("--a16-plan-chat" | "--a16-plan-bench") => {
                                 dialogue::a8::Mode::Plan
