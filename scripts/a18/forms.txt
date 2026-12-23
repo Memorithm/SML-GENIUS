@@ -1,0 +1,66 @@
+0 What did I pay in total for my @?
+0 How many @s did I buy?
+0 How much is the @?
+0 What is my current @ points balance?
+0 Where did I buy my @?
+0 How many days ago did I sell my @?
+0 Combien de @s ai-je achetés ?
+0 Quel est le prix total des @s ?
+0 Où est mon @ ?
+0 Quel est le solde de ma carte @ ?
+0 How long ago did I get my @?
+0 Which @ was cheaper?
+0 When did the @ store close?
+0 Quand a fermé la boutique @ ?
+1 How much was each @?
+1 How much did I pay per @?
+1 How much did I spend on each @?
+1 What was the cost of a single @?
+1 What was the unit price of my @?
+1 How much did each @ cost?
+1 Quel était le prix unitaire des @s ?
+1 Combien m’a coûté chaque @ ?
+1 Quel prix par @ ?
+1 Combien ai-je payé par @ ?
+1 Combien pour un seul @ ?
+2 How much have I earned selling @s?
+2 What did I make from selling @s?
+2 How much revenue from @ sales?
+2 What are my total sales of @s?
+2 How much have I made from selling @s this week?
+2 Combien ai-je gagné en vendant mes @s ?
+2 Combien m’a rapporté la vente de @s ?
+2 Quelle recette pour mes ventes de @s ?
+2 Quel est le revenu de la vente des @s ?
+3 How many points am I short for my @?
+3 How many more points to redeem a @?
+3 How many points do I need to earn for a @?
+3 How many points are left to reach the @ target?
+3 How many points do I still need for @?
+3 Combien de points me manque-t-il pour mon @ ?
+3 Combien de points reste-t-il à obtenir pour @ ?
+3 Combien de points dois-je encore gagner pour @ ?
+3 Combien de points me séparent de la récompense @ ?
+4 By how many minutes did I miss my @ goal?
+4 How many minutes slower was my @ race than my goal?
+4 How far over my @ target time was I in minutes?
+4 How many minutes did I exceed my @ target by?
+4 Combien de minutes au-dessus de mon objectif au @ ?
+4 De combien de minutes ai-je dépassé mon temps cible au @ ?
+4 Combien de minutes de retard sur mon objectif au @ ?
+5 How many days was the @ shop open?
+5 For how long was my @ event running in days?
+5 How long was the @ open in days?
+5 How many days did the @ exhibition last?
+5 Combien de jours le salon @ a-t-il duré ?
+5 Pendant combien de jours le @ est-il resté ouvert ?
+5 Combien de jours a duré le @ ?
+5 Quelle durée en jours pour @ ?
+6 How much did I save on the @?
+6 How much money have I saved buying my @?
+6 What was my saving on the @?
+6 What was the discount on my @ purchase?
+6 Combien ai-je économisé sur mon @ ?
+6 Quelle économie ai-je réalisée sur le @ ?
+6 Quelle réduction ai-je obtenue pour @ ?
+6 Combien de remise sur le @ ?
