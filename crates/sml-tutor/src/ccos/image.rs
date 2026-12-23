@@ -1,6 +1,6 @@
-//! SMGCC001. Fixed section order and names; no arbitrary archive entries.
+//! SMGCC001 and SMGCC002. Fixed section order and names; no arbitrary archive entries.
 //! Pin must be supplied by a trusted caller independently of the image.
-use super::{initial, Digest, Memory};
+use super::{initial, scalar::Tutor, Digest, Memory};
 use sml_core::{
     posit::nli::Inference,
     tutor::{
@@ -16,6 +16,8 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const MAGIC: &[u8] = b"SMGCC001:93939a1d91a39d582a4338cfbc10e127bde14ffc";
+const FACETS: &[u8] = b"SMGCC002:36b20924793fcf13c6ee2312709634fcd66ef93c";
+const PROFILE:&[u8]=br#"{"facets_schema":1,"capabilities":["episodic","procedural","analogical"],"expert_addresses":25000,"max_body_bytes":1024,"max_pages":16,"activation":"off","authority":"external","private_history":"external"}"#;
 const FILES: [&str; 15] = [
     "fr.bin",
     "en.bin",
@@ -60,9 +62,12 @@ fn checkpoint(sections: &[&[u8]]) -> Digest {
     id.finish()
 }
 fn parse(mut raw: &[u8]) -> Result<Vec<&[u8]>> {
-    raw = raw.strip_prefix(MAGIC).ok_or("schema")?;
+    let extended = raw.starts_with(FACETS);
+    raw = raw
+        .strip_prefix(if extended { FACETS } else { MAGIC })
+        .ok_or("schema")?;
     let mut sections = vec![];
-    for _ in FILES {
+    for _ in 0..FILES.len() + 2 * usize::from(extended) {
         let header = raw.get(..40).ok_or("short frame")?;
         let n = usize::try_from(u64::from_le_bytes(header[..8].try_into()?))?;
         let b = raw[40..].get(..n).ok_or("truncated section")?;
@@ -72,10 +77,40 @@ fn parse(mut raw: &[u8]) -> Result<Vec<&[u8]>> {
         sections.push(b);
         raw = &raw[40 + n..];
     }
+    if extended && sections.pop() != Some(Tutor::profile()?.manifest().as_bytes()) {
+        return Err("unreviewed lessons".into());
+    }
+    if extended && sections.pop() != Some(PROFILE) {
+        return Err("incompatible facet profile".into());
+    }
     if !raw.is_empty() {
         return Err("trailing data".into());
     }
     Ok(sections)
+}
+/// Upgrade an independently pinned A23 image without modifying a weight,
+/// graph byte or dormant link. Private bodies, tenants and grants stay out.
+pub fn upgrade(path: &Path, pin: Digest, out: &Path) -> Result<Digest> {
+    let mut raw = bounded(path, LIMIT)?;
+    if Digest::of(&raw) != pin || !raw.starts_with(MAGIC) {
+        return Err("A23 source identity".into());
+    }
+    let s = parse(&raw)?;
+    let _ = Memory::restore(s[13], checkpoint(&s), s[14])?;
+    if s[12].len() != TRIAL_BYTES {
+        return Err("expert size".into());
+    }
+    let _ = restore(s[12], Digest::of(s[12]))?;
+    raw[..MAGIC.len()].copy_from_slice(FACETS);
+    add(&mut raw, PROFILE);
+    add(&mut raw, Tutor::profile()?.manifest().as_bytes());
+    if raw.len() > LIMIT {
+        return Err("image size".into());
+    }
+    let mut file = File::create_new(out)?;
+    file.write_all(&raw)?;
+    file.sync_all()?;
+    Ok(Digest::of(&raw))
 }
 pub fn pack(lab: &Path, experts: &Path, out: &Path) -> Result<Digest> {
     let mut raw = MAGIC.to_vec();
@@ -139,6 +174,7 @@ impl Drop for Stage {
 pub struct Image {
     pub memory: Memory,
     pub experts: Inference,
+    pub tutor: Option<Tutor>,
     file: File,
     offset: u64,
     stage: Stage,
@@ -157,7 +193,7 @@ impl Image {
             return Err("model identity".into());
         }
         let s = parse(&raw)?;
-        let offset = (raw.len() - s[14].len() - 40 - s[13].len()) as u64;
+        let offset = (s[13].as_ptr() as usize - raw.as_ptr() as usize) as u64;
         let memory = Memory::restore(s[13], checkpoint(&s), s[14])?;
         if s[12].len() != TRIAL_BYTES {
             return Err("expected two experts".into());
@@ -172,6 +208,7 @@ impl Image {
         Ok(Self {
             memory,
             experts,
+            tutor: raw.starts_with(FACETS).then(Tutor::profile).transpose()?,
             file,
             offset,
             stage,
@@ -202,6 +239,23 @@ mod tests {
         assert_ne!(a.0, b.0);
         drop(a);
         assert!(b.0.is_dir());
+    }
+    #[test]
+    fn explicit_capabilities_do_not_load_grants() {
+        let mut v = FACETS.to_vec();
+        for name in FILES {
+            add(&mut v, name.as_bytes());
+        }
+        let mut modified = v.clone();
+        add(&mut modified, b"permitted");
+        assert!(parse(&modified).is_err());
+        assert!(parse(&v).is_err());
+        add(&mut v, PROFILE);
+        assert!(parse(&v).is_err());
+        add(&mut v, Tutor::profile().unwrap().manifest().as_bytes());
+        assert_eq!(parse(&v).unwrap()[13], b"graph.tsv");
+        v.push(0);
+        assert!(parse(&v).is_err());
     }
     #[test]
     fn strict_framing() {

@@ -25,6 +25,10 @@ fn rows(raw: &str) -> Result<Vec<Case<'_>>> {
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.as_slice() {
+        [mode,source,pin,out] if mode=="upgrade-e8"=>{
+            let id=image::upgrade(Path::new(source),Digest::from_hex(pin).ok_or("source pin")?,Path::new(out))?;
+            println!("{}",id.to_hex());
+        }
         [mode, lab, weights, out] if mode == "pack" => {
             let pin = image::pack(Path::new(lab), Path::new(weights), Path::new(out))?;
             println!("{}", pin.to_hex());
@@ -50,7 +54,7 @@ fn main() -> Result<()> {
         }
         _ => {
             return Err(
-                "pack LAB EXPERTS NEW_IMAGE | review IMAGE PIN TRAIN DEV NEW_CANDIDATE".into(),
+                "upgrade-e8 A23 PIN NEW_IMAGE | pack LAB EXPERTS NEW_IMAGE | review IMAGE PIN TRAIN DEV NEW_CANDIDATE".into(),
             )
         }
     }

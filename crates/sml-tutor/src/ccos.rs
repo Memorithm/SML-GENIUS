@@ -8,8 +8,10 @@ use ccos_enterprise_qpages::{
 use sml_core::tutor::{g25::UNITS, hash::Digest};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod facets;
 pub mod image;
 pub mod lesson;
+pub mod scalar;
 type Result<T> = std::result::Result<T, &'static str>;
 const GRAPH: &str = "27f1e6c6980baa2ed7162b71096e22547ff327e3b84dc4df2a617bdc88475cbf";
 pub const MAX_PAGES: usize = 100_000;
