@@ -2,6 +2,8 @@
 // verifier outputs are fed into the index as observations.
 use super::a12::{body, language, missing_text};
 use super::*;
+#[path = "judge14.rs"]
+mod judge;
 #[path = "span13.rs"]
 mod span;
 #[path = "writer13.rs"]
@@ -9,6 +11,8 @@ mod writer;
 use span::{norm, Query, Sample, Weights};
 pub(crate) struct Decoder {
     models: [Weights; 2],
+    judge: Option<judge::Judge>,
+    strict: bool,
     writer: writer::Writer,
     specific: [span::Specificity; 2],
 }
@@ -16,7 +20,7 @@ pub(crate) struct Reply {
     pub(crate) raw: String,
     pub(crate) verified: (String, usize),
 }
-pub(super) fn load(root: &Path, flex: bool) -> Result<Decoder> {
+pub(super) fn load(root: &Path, mode: Mode) -> Result<Decoder> {
     let p = root.join("spans.bin");
     let size = 8 + 8 * (3 * span::DIM + span::SUPPORT + 1);
     if !fs::symlink_metadata(root)?.is_dir()
@@ -55,9 +59,27 @@ pub(super) fn load(root: &Path, flex: bool) -> Result<Decoder> {
         idf: v.by_ref().take(span::VOCAB).collect(),
         cutoff: v.next().unwrap(),
     });
+    let judge = if matches!(mode, Mode::A14 | Mode::A14Wide) {
+        let path = root.join("judge.bin");
+        let meta = fs::symlink_metadata(&path)?;
+        if !meta.is_file() || meta.len() != 28290 {
+            return Err("invalid A14 size".into());
+        }
+        let blob = fs::read(path)?;
+        if Digest::of(&blob).to_hex()
+            != "4b32ec8198b1aa185f00d7bf515a53bdbd777627503f3de77bdce6d42847b9ff"
+        {
+            return Err("unknown A14 weights".into());
+        }
+        Some(judge::Judge::read(&blob).ok_or("invalid A14 model")?)
+    } else {
+        None
+    };
     Ok(Decoder {
         models,
-        writer: writer::Writer::load(&root.join("discourse.bin"), flex)?,
+        judge,
+        strict: mode == Mode::A14,
+        writer: writer::Writer::load(&root.join("discourse.bin"), mode)?,
         specific,
     })
 }
@@ -209,7 +231,7 @@ impl Decoder {
             }
         }
         proposals.sort_by(|x, y| y.score.total_cmp(&x.score));
-        let raw = proposals
+        let mut raw = proposals
             .first()
             .map_or_else(|| na.to_owned(), |p| format!("{} [#{}]", p.text, p.id));
         let suffix = base.0.split_once(" [").map_or("", |(_, s)| s);
@@ -237,6 +259,59 @@ impl Decoder {
             report
         } else if computed {
             base
+        } else if let Some(judge) = self.judge.as_ref().filter(|_| {
+            fr && !personal
+                && !skip
+                && !scoped
+                && !request(q)
+                && !time_scoped(&query)
+                && !has(&query, &["depuis", "restant", "reste", "actuellement"])
+                && ids
+                    .iter()
+                    .any(|id| x.docs[id].text.split_whitespace().take(12).count() >= 12)
+        }) {
+            // Reserve operations and personal history for the existing dialogue paths.
+            let prior = if !abstain(&base.0) && guarded(q, &base.0) {
+                Some(base)
+            } else {
+                self.accept(&proposals, q, model, personal)
+            };
+            let ctx = judge::Context::new(q, model, &self.specific[0]);
+            let items = ids
+                .iter()
+                .take(16)
+                .map(|id| (*id, body(&x.docs[id].text).0));
+            match judge.best(items, &ctx, cap) {
+                None => {
+                    raw = na.into();
+                    (na.into(), 0)
+                }
+                Some(best) => {
+                    let proposal = format!("{} [#{}]", best.text, best.id);
+                    let same = proposal == raw;
+                    raw = proposal;
+                    let old = prior.filter(|v| v.0.ends_with(&format!(" [#{}]", best.id)));
+                    // The prior and the reranker can disagree about boundaries.
+                    // Give precedence to an already verified span from the same
+                    // document when both have sufficient support.
+                    let agreement =
+                        old.as_ref().is_some_and(|v| v.0 == raw) || old.is_none() && same;
+                    let acceptable = judge.admit(&best, old.is_some(), agreement)
+                        && (!self.strict || ctx.anchored(best.support, old.is_some()));
+                    if !acceptable {
+                        (na.into(), 0)
+                    } else if let Some(reference) = old {
+                        reference
+                    } else if best.support.contains(best.text)
+                        && guarded(q, best.text)
+                        && !format!(" {query} ").contains(&format!(" {} ", norm(best.text)))
+                    {
+                        (raw.clone(), best.support.len())
+                    } else {
+                        (na.into(), 0)
+                    }
+                }
+            }
         } else if scoped || skip {
             (na.into(), 0)
         } else if !abstain(&base.0) && guarded(q, &base.0) {
