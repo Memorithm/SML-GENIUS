@@ -109,6 +109,28 @@ pub fn pack(lab: &Path, experts: &Path, out: &Path) -> Result<Digest> {
 }
 
 struct Stage(PathBuf);
+impl Stage {
+    fn create(pin: Digest) -> Result<Self> {
+        let path = std::env::temp_dir().join(format!("sml-{}-{}", std::process::id(), pin.short()));
+        let mut dir = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            dir.mode(0o700);
+        }
+        // PID namespaces can share a temporary filesystem. Never adopt
+        // another decoder's directory even when the pid and image match.
+        for slot in 0..128 {
+            let candidate = path.with_extension(slot.to_string());
+            match dir.create(&candidate) {
+                Ok(()) => return Ok(Self(candidate)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Err("private staging slots exhausted".into())
+    }
+}
 impl Drop for Stage {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
@@ -143,15 +165,7 @@ impl Image {
         let experts = restore(s[12], Digest::of(s[12]))?;
         // Legacy decoders pin and open fixed paths. No journal, credentials or
         // access grants in this private, short-lived weights directory.
-        let path = std::env::temp_dir().join(format!("sml-{}-{}", std::process::id(), pin.short()));
-        let mut dir = fs::DirBuilder::new();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            dir.mode(0o700);
-        }
-        dir.create(&path)?;
-        let stage = Stage(path);
+        let stage = Stage::create(pin)?;
         for (name, b) in FILES[..12].iter().zip(&s) {
             File::create_new(stage.0.join(name))?.write_all(b)?;
         }
@@ -181,6 +195,14 @@ impl Image {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn simultaneous_loaders_never_share_or_remove_each_others_weights() {
+        let a = Stage::create(Digest::ZERO).unwrap();
+        let b = Stage::create(Digest::ZERO).unwrap();
+        assert_ne!(a.0, b.0);
+        drop(a);
+        assert!(b.0.is_dir());
+    }
     #[test]
     fn strict_framing() {
         let mut v = MAGIC.to_vec();
