@@ -1,0 +1,36 @@
+2026-10-08 J’ai signé mon bail le 01/10/2026.
+2026-10-10 Je reviens sur la date du bail. C’était le 3 octobre 2026 et non le premier.
+Quand ai-je signé mon bail ?
+@2026-10-09 Quand ai-je signé mon bail ?
+2026-10-14 Je retire la date du bail.
+Quand ai-je signé mon bail ?
+/reset
+2025-05-22 I sent my manuscript on May 18, 2025.
+2025-05-24 A small correction about the manuscript. I sent it on May 19, 2025, a day later than I wrote.
+When did I send my manuscript?
+2025-05-30 I received my manuscript on May 25, 2025.
+How many days after I sent my manuscript did I receive my manuscript?
+/reset
+2026-02-25 Je suis passé à Dole hier.
+2026-02-27 Mon dernier passage à Dole date d’hier.
+Ma toute dernière visite à Dole remonte à quand ?
+/reset
+2026-05-04 I sent my parcel on May 3, 2026.
+2026-05-06 A correction about the parcel. I sent it on May 5, 2026, a day later than I wrote.
+When did I send my parcel?
+/reset
+2026-03-02 I purchased my red lamp. It cost me $14.75.
+What is the total cost of the red lamp and the blue vase?
+2026-03-04 I bought a blue vase for $12.30.
+What is the total cost of the red lamp and the blue vase?
+@2026-03-03 What is the total cost of the red lamp and the blue vase?
+2026-03-05 I paid $11 for the blue vase.
+What is the total cost of the red lamp and the blue vase?
+/reset
+2026-01-01 J’ai acheté le pinceau pour 4,25 €.
+2026-02-02 J’ai payé 11,75 € pour le chevalet.
+Combien ai-je payé au total pour le pinceau et le chevalet ?
+/reset
+2026-03-15 I bought a red lamp for $20.
+2026-03-18 I bought a blue vase for €5.
+What is the total cost of the red lamp and the blue vase?

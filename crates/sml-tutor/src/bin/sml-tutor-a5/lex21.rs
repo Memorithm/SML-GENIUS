@@ -67,7 +67,7 @@ pub(super) fn term(w: &str) -> &str {
     }
 }
 
-fn action(s: &str) -> bool {
+pub(super) fn action(s: &str) -> bool {
     matches!(
         s,
         "buy"

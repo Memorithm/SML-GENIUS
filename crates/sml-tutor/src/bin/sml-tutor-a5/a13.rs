@@ -515,8 +515,8 @@ impl Decoder {
         let verified = if self.mode.temporal() {
             let old = temporal::answer(x, q, cap, fr, self.mode != Mode::A20State, &verified.0)
                 .unwrap_or(verified);
-            if matches!(self.mode, Mode::A21Link | Mode::A21) {
-                temporal::across(x, q, cap, self.mode == Mode::A21).unwrap_or(old)
+            if self.mode.indirect() || matches!(self.mode, Mode::A21Link | Mode::A21) {
+                temporal::across_mode(x, q, cap, self.mode).unwrap_or(old)
             } else {
                 old
             }
