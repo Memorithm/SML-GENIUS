@@ -159,12 +159,12 @@ impl Profile {
         file: &mut File,
         q: &str,
         pick: &mut Selection,
-    ) -> Result<usize> {
+    ) -> Result<Reserved> {
         self.bodies.clear();
         self.scalar = None;
         self.trace = "idle\t0\t0\t0\t0\t-".into();
         if self.mask.is_empty() || pick.conflict {
-            return Ok(0);
+            return Ok(Reserved::default());
         }
         let implicit;
         let labels = if self.notes.entries.is_empty() && self.notes.hypotheses.is_empty() {
@@ -172,7 +172,7 @@ impl Profile {
                 || !a.edges.is_empty()
                 || a.pages.iter().any(|p| p.meta.claim < 1 << 63)
             {
-                return Ok(0);
+                return Ok(Reserved::default());
             }
             implicit = self.session(a, pick);
             &implicit
@@ -247,7 +247,7 @@ impl Profile {
             }
         }
         if tracks.is_empty() {
-            return Ok(0);
+            return Ok(Reserved::default());
         }
         provider.bytes(&serde_json::to_vec(&pages)?);
         let scope = image.memory.facet_scope(&self.tenant, provider.finish(), 1);
@@ -299,7 +299,7 @@ impl Profile {
                 self.trace = format!("{e:?}\t0\t0\t0\t0\t-");
                 // No partial chain or unverified fallback.
                 pick.ids.clear();
-                return Ok(0);
+                return Ok(Reserved::default());
             }
             Err(e) => return Err(format!("refused: {e:?}").into()),
         };
@@ -353,22 +353,33 @@ impl Profile {
                         "UnresolvedMetric\t{}\t{}\t{}\t{}\t-",
                         counts[0], counts[1], counts[2], evidence.plan.candidate_visits
                     );
-                    return Ok(0);
+                    return Ok(Reserved::default());
                 }
             }
         }
         let mut priority = vec![];
-        let mut reserved = evidence.plan.body_bytes as usize;
+        // Only bodies on a factual track enter the reader. Charge every other
+        // unique reference now, even when the lexical index contains it too.
+        let admitted: BTreeSet<_> = evidence
+            .plan
+            .unique
+            .iter()
+            .map(|r| r.id as usize - 1)
+            .collect();
+        let mut reserved = Reserved {
+            pages: evidence.plan.unique.len() - evidence.passages.len(),
+            bytes: evidence.plan.body_bytes as usize,
+        };
         for (r, body) in evidence.passages {
             let i = r.id as usize - 1;
             if i >= a.pages.len() {
                 return Err("non-factual body".into());
             }
-            reserved -= body.len();
+            reserved.bytes -= body.len();
             self.bodies.insert(i, body);
             priority.push(i);
         }
-        pick.ids.retain(|i| !self.bodies.contains_key(i));
+        pick.ids.retain(|i| !admitted.contains(i));
         priority.append(&mut pick.ids);
         pick.ids = priority;
         let links = proposals

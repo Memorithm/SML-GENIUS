@@ -38,3 +38,28 @@ python3 -I "$root/score.py" . . industry 2 1024 >report.txt
 grep -E '^industry-2-1024-off 144 ok 71 ' report.txt
 grep -E '^industry-2-1024-epa 144 ok 132 ' report.txt
 sha256sum ./*.answers report.txt industry-2-1024.tsv >COMPLETE
+# Regression for the global 16-body limit. Keep all passages short enough
+# that the byte allowance cannot obscure a missing reference reservation.
+python3 -I - <<'PY' >saturation.in
+import json
+edges = [dict(predicate=5, to=i+1, negated=False, **{"from":i}) for i in (1,2)]
+labels = dict(topic="filter", analogy=dict(domain=2,edges=edges), target=dict(domain=1,edges=edges))
+for count in (0,1,16):
+    for i in range(18):
+        print("M",i,"filter test",sep="\t")
+    for i in range(count):
+        print("H",json.dumps(labels),f"candidate {i}",sep="\t")
+    print("Q","-","Which filter?",sep="\t")
+PY
+"$bin" --a24-read "$image" "$pin" a 1 1024 saturation.in >saturation.out 2>saturation.log
+python3 -I - <<'PY'
+with open("saturation.log") as f:
+    rows=[line.split("\t") for line in f if line.startswith("a24\t")]
+with open("saturation.out") as f:
+    for count, trace, line in zip((0,1,16),rows,f,strict=True):
+        refs=line.split("\t")[6]
+        assert int(trace[4])==count
+        assert (len(refs.split(",")) if refs else 0)==16-count
+PY
+cut -f2- saturation.out >saturation.answers
+sha256sum saturation.answers >>COMPLETE

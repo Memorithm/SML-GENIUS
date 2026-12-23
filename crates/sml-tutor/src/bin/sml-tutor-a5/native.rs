@@ -173,6 +173,42 @@ impl Archive {
         Ok(String::from_utf8(b)?)
     }
 }
+#[derive(Default, Clone, Copy)]
+struct Reserved {
+    pages: usize,
+    bytes: usize,
+}
+impl Archive {
+    fn fill(
+        &self,
+        pick: &Selection,
+        budget: usize,
+        reserved: Reserved,
+    ) -> Result<(Vec<usize>, usize)> {
+        let pages = 16usize
+            .checked_sub(reserved.pages)
+            .ok_or("page reservation")?;
+        let limit = budget
+            .checked_sub(reserved.bytes)
+            .ok_or("byte reservation")?;
+        let mut selected = vec![];
+        let mut bytes = 0;
+        if !pick.conflict {
+            for &i in pick.ids.iter().take(64) {
+                // Check before selecting, including when all slots are held.
+                if selected.len() == pages {
+                    break;
+                }
+                let n = self.pages[i].size;
+                if bytes + n <= limit {
+                    selected.push(i);
+                    bytes += n;
+                }
+            }
+        }
+        Ok((selected, bytes))
+    }
+}
 #[derive(Default)]
 struct Selection {
     ids: Vec<usize>,
@@ -420,23 +456,12 @@ impl Native {
         let start = Instant::now();
         let mut pick = select(a, &mut self.image, q, arm, clock, nli)?;
         let mut budget = BUDGET;
+        let mut reserved = Reserved::default();
         if let Some(profile) = &mut self.facets {
-            budget = profile.budget - profile.route(&self.image, a, file, q, &mut pick)?;
+            budget = profile.budget;
+            reserved = profile.route(&self.image, a, file, q, &mut pick)?;
         }
-        let mut selected = vec![];
-        let mut bytes = 0;
-        if !pick.conflict {
-            for &i in pick.ids.iter().take(64) {
-                let n = a.pages[i].size;
-                if bytes + n <= budget {
-                    selected.push(i);
-                    bytes += n;
-                    if selected.len() == 16 {
-                        break;
-                    }
-                }
-            }
-        }
+        let (selected, bytes) = a.fill(&pick, budget, reserved)?;
         let mut context = Index::default();
         let mut refs = vec![];
         let mut rank = vec![];
@@ -635,6 +660,45 @@ fn stream(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn candidates_and_fallback_share_slots_and_bytes() {
+        let mut a = Archive::default();
+        for _ in 0..18 {
+            a.append("M", "7", "short", 0).unwrap();
+        }
+        let pick = Selection {
+            ids: (0..18).collect(),
+            ..Selection::default()
+        };
+        for (pages, bytes, expected) in
+            [(0, 0, 16), (1, 5, 15), (16, 80, 0), (1, 91, 1), (3, 100, 0)]
+        {
+            let (ids, n) = a.fill(&pick, 100, Reserved { pages, bytes }).unwrap();
+            assert_eq!(ids, (0..expected).collect::<Vec<_>>());
+            assert_eq!(n, expected * 5);
+            assert!(n + bytes <= 100 && ids.len() + pages <= 16);
+        }
+        assert!(a
+            .fill(
+                &pick,
+                100,
+                Reserved {
+                    pages: 17,
+                    bytes: 85
+                }
+            )
+            .is_err());
+        assert!(a
+            .fill(
+                &pick,
+                100,
+                Reserved {
+                    pages: 1,
+                    bytes: 101
+                }
+            )
+            .is_err());
+    }
     #[test]
     fn never_use_an_old_date_in_spite_of_an_uncited_revision() {
         let mut x = Index::default();
