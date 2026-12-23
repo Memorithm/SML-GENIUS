@@ -92,8 +92,8 @@ fn train7(manifest: &Path, stream: &Path, out: &Path) -> Result<()> {
 #[path = "depth.rs"]
 mod depth;
 pub(crate) fn cli(a: &[OsString]) -> Result<()> {
-    if a.first().is_some_and(|s| s == "--a24-read") {
-        return dialogue::a8::native::replay(&a[1..]);
+    if let Some(flag @ ("--a24-read" | "--a25-read")) = a.first().and_then(|s| s.to_str()) {
+        return dialogue::a8::native::replay(flag, &a[1..]);
     }
     if a.first().is_some_and(|s| s == "--a23-read") {
         return dialogue::a8::native::run(&a[1..]);

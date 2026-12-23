@@ -560,18 +560,17 @@ pub(crate) fn run(args: &[OsString]) -> Result<()> {
     };
     stream(path, pin, arm, input, None)
 }
-pub(crate) fn replay(args: &[OsString]) -> Result<()> {
+pub(crate) fn replay(flag: &str, args: &[OsString]) -> Result<()> {
     let [path, pin, group, width, bytes, input] = args else {
-        return Err(
-            "--a24-read IMAGE PIN off|e|p|a|ep|ea|pa|epa|oracle WIDTH BYTES JOURNAL".into(),
-        );
+        return Err("expected IMAGE PIN off|e|p|a|ep|ea|pa|epa|oracle WIDTH BYTES JOURNAL".into());
     };
     let mask = group.to_str().ok_or("mask")?;
-    let profile = facets::Profile::new(
+    let mut profile = facets::Profile::new(
         mask,
         width.to_str().ok_or("width")?.parse()?,
         bytes.to_str().ok_or("bytes")?.parse()?,
     )?;
+    profile.preserve = flag == "--a25-read" && mask != "off";
     stream(
         path,
         pin,
