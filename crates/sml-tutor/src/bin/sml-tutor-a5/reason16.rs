@@ -105,7 +105,7 @@ pub(super) fn rescue(
     }
     Some((format!("{} [#{}]", p.text, p.id), p.s.len()))
 }
-fn month(t: &str) -> Option<usize> {
+pub(super) fn month(t: &str) -> Option<usize> {
     [
         "january janvier jan",
         "february février feb",
@@ -124,7 +124,7 @@ fn month(t: &str) -> Option<usize> {
     .position(|v| v.split_whitespace().any(|a| a == t))
     .map(|i| i + 1)
 }
-fn number(w: &str) -> Option<i64> {
+pub(super) fn number(w: &str) -> Option<i64> {
     Some(match w {
         "a" | "an" | "un" | "une" | "one" => 1,
         "two" | "deux" => 2,
@@ -203,7 +203,7 @@ pub(super) fn event(s: &str, anchor: Option<i64>) -> Option<i64> {
     }
     dates.pop()
 }
-fn iso(d: i64) -> Option<String> {
+pub(super) fn iso(d: i64) -> Option<String> {
     let mut lo = 1;
     let mut hi = 10000;
     while lo + 1 < hi {
@@ -431,7 +431,7 @@ fn labels(q: &str, op: usize) -> Option<(&str, &str)> {
 }
 // Calendar units are exact. Never infer the event from a bare message date,
 // round a partial week, or equate a month to a fixed number of days.
-fn elapsed(a: i64, b: i64, query: &str, fr: bool) -> Option<String> {
+pub(super) fn elapsed(a: i64, b: i64, query: &str, fr: bool) -> Option<String> {
     let d = a.abs_diff(b);
     let (n, en, french) = if has(query, &["week", "weeks", "semaine", "semaines"]) {
         if !d.is_multiple_of(7) {

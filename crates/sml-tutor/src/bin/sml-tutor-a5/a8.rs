@@ -25,16 +25,21 @@ pub(crate) enum Mode {
     A19Recap,
     A19Forms,
     A19,
+    A20State,
+    A20,
     Plan,
     Verify,
     Support,
 }
 impl Mode {
+    fn temporal(self) -> bool {
+        matches!(self, Self::A20State | Self::A20)
+    }
     fn receipts(self) -> bool {
         matches!(self, Self::A19Recap | Self::A19Forms | Self::A19)
     }
     fn planner(self) -> bool {
-        self.receipts() || matches!(self, Self::Guard18 | Self::A18)
+        self.temporal() || self.receipts() || matches!(self, Self::Guard18 | Self::A18)
     }
     fn alignment(self) -> bool {
         matches!(
