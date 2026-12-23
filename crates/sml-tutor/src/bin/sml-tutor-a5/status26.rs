@@ -132,6 +132,86 @@ fn frequency(tokens: &[String]) -> Option<String> {
     }
     out
 }
+// A number attached to the right noun can still describe a transaction.
+// Only bind it to a compatible first-person predicate. Uncertainty about
+// that state supersedes an older observation even without "correction".
+#[derive(PartialEq)]
+enum Quantity {
+    Other,
+    Ambiguous,
+    Asserted,
+}
+
+fn quantity(q: &str, ts: &[String]) -> Quantity {
+    let Some(i) = ts
+        .iter()
+        .position(|w| w.bytes().any(|b| b.is_ascii_digit()))
+    else {
+        return Quantity::Other;
+    };
+    let pre = ts[..i].iter().map(String::as_str).collect::<Vec<_>>();
+    if q.contains("completed since ") || q.contains("terminé depuis ") {
+        return if matches!(
+            pre.as_slice(),
+            [.., "i", "completed" | "finished"]
+                | [.., "i", "just" | "have" | "ve", "completed" | "finished"]
+                | [.., "i", "completed" | "finished", "my"]
+                | [
+                    ..,
+                    "i",
+                    "just" | "have" | "ve",
+                    "completed" | "finished",
+                    "my"
+                ]
+                | [.., "j", "ai", "terminé" | "achevé"]
+        ) {
+            Quantity::Asserted
+        } else {
+            Quantity::Other
+        };
+    }
+    if (q.contains("currently on my ") || q.contains("currently in my "))
+        && pre.ends_with(&["currently"])
+        && pre.windows(2).any(|p| matches!(p, ["on" | "in", "my"]))
+    {
+        return Quantity::Asserted;
+    }
+    let mut end = pre.len();
+    let mut state = Quantity::Asserted;
+    while end > 0 {
+        match pre[end - 1] {
+            "now" | "currently" | "still" | "only" | "exactly" | "just" | "actuellement"
+            | "maintenant" | "encore" | "seulement" | "exactement" => (),
+            "around" | "approximately" | "roughly" | "about" | "environ" | "approximativement"
+            | "either" | "soit" | "almost" | "nearly" | "presque" | "over" | "under" | "at"
+            | "least" | "most" | "minimum" | "maximum" | "more" | "less" | "than" | "between"
+            | "entre" | "moins" | "plus" | "de" | "au" | "à" | "peu" | "près" | "peut" | "être"
+            | "maybe" | "probably" => state = Quantity::Ambiguous,
+            _ => break,
+        }
+        end -= 1;
+    }
+    if matches!(
+        &pre[..end],
+        [.., "i", "have" | "own" | "possess"]
+            | [
+                ..,
+                "i",
+                "still" | "now" | "currently",
+                "have" | "own" | "possess"
+            ]
+            | [.., "i", "have" | "ve", "got"]
+            | [.., "j", "ai"]
+            | [.., "je", "possède"]
+            | [.., "il", "me", "reste"]
+            | [.., "il", "ne", "me", "reste", "que"]
+    ) {
+        state
+    } else {
+        Quantity::Other
+    }
+}
+
 fn count(s: &str, ts: &[String], noun: &str) -> Option<String> {
     if s.contains(['$', '%', '€', '£'])
         || s.chars().any(|c| c == '−')
@@ -312,6 +392,23 @@ pub(super) fn latest(x: &Index, q: &str, cap: usize, fr: bool) -> Option<String>
             let correction = revised.is_some();
             let claim = revised.unwrap_or(claim);
             let tokens = words(claim).collect::<Vec<_>>();
+            let owned_count = matches!(query.kind, Kind::Count);
+            if owned_count {
+                match quantity(q, &tokens) {
+                    Quantity::Other => {
+                        unowned = true;
+                        if correction {
+                            uncertain = Some(uncertain.unwrap_or(0).max(day));
+                        }
+                        continue;
+                    }
+                    Quantity::Ambiguous => {
+                        uncertain = Some(uncertain.unwrap_or(0).max(day));
+                        continue;
+                    }
+                    Quantity::Asserted => (),
+                }
+            }
             if unsafe_claim(claim)
                 || tokens.iter().any(|s| {
                     (s == "il" && !correction)
@@ -372,7 +469,7 @@ pub(super) fn latest(x: &Index, q: &str, cap: usize, fr: bool) -> Option<String>
                         )
                 })
             {
-                if correction {
+                if correction || owned_count {
                     uncertain = Some(uncertain.unwrap_or(0).max(day));
                 }
                 unowned = true;
@@ -386,9 +483,8 @@ pub(super) fn latest(x: &Index, q: &str, cap: usize, fr: bool) -> Option<String>
             if let Some(value) = value {
                 dated.entry(day).or_default().insert(value, n);
             } else if correction
+                || owned_count
                 || (matches!(query.kind, Kind::Routine) && claim.contains(':'))
-                || (matches!(query.kind, Kind::Count)
-                    && (claim.contains("currently ") || claim.contains("actuellement ")))
             {
                 uncertain = Some(uncertain.unwrap_or(0).max(day));
             }
@@ -436,6 +532,48 @@ mod tests {
             let line = format!("2024/03/06 (Wed) 09:11 user {bad}");
             assert!(matches!(ask(&[&line], q).as_str(), "" | "I don't know."));
         }
+    }
+    #[test]
+    fn newer_estimates_block_the_stale_number_until_a_new_exact_reading() {
+        let q = "how many crates do i currently have";
+        let a = "2024/03/06 (Wed) 10:11 user I currently have 9 crates.";
+        let b = "2024/03/08 (Fri) 10:11 user I now have 4 crates.";
+        for estimate in [
+            "I currently have around 5 crates.",
+            "I have approximately 5 crates.",
+            "I have either 5 or 6 crates.",
+            "I have 5 or 6 crates.",
+            "I now have at least 2 crates.",
+        ] {
+            let mid = format!("2024/03/07 (Thu) 11:10 user {estimate}");
+            assert_eq!(ask(&[&mid, a], q), "I don't know.", "{estimate}");
+            assert_eq!(ask(&[b, a, &mid], q), "4 [#0]");
+        }
+        let q = "combien de caisses ai-je actuellement";
+        let a = "2024/03/06 (Wed) 10:11 user J'ai actuellement 9 caisses.";
+        let b = "2024/03/07 (Thu) 11:10 user J'ai actuellement environ 5 caisses.";
+        assert_eq!(ask(&[a, b], q), "Je ne sais pas.");
+    }
+    #[test]
+    fn transactions_and_third_party_observations_do_not_measure_inventory() {
+        let q = "how many crates do i currently have";
+        let a = "2024/03/06 (Wed) 10:11 user I currently have 9 crates.";
+        for other in [
+            "I sold 3 crates.",
+            "I have sold 3 crates.",
+            "I bought 3 crates.",
+            "My sister currently has around 5 crates.",
+            "I know she has 3 crates.",
+        ] {
+            let line = format!("2024/03/07 (Thu) 11:10 user {other}");
+            assert_eq!(ask(&[&line], q), "I don't know.", "{other}");
+            assert_eq!(ask(&[a, &line], q), "9 [#0]", "{other}");
+        }
+        let q = "combien de caisses ai-je actuellement";
+        let a = "2024/03/06 (Wed) 10:11 user J'ai actuellement 9 caisses.";
+        let b = "2024/03/07 (Thu) 11:10 user J'ai vendu 3 caisses.";
+        assert_eq!(ask(&[b], q), "Je ne sais pas.");
+        assert_eq!(ask(&[a, b], q), "9 [#0]");
     }
     #[test]
     fn third_party_alone_never_reenables_an_unqualified_answer() {
