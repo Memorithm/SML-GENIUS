@@ -363,6 +363,20 @@ impl Router {
                                         response.verified.0
                                     };
                                     row.push_str(&format!("\t{}\t{}", response.raw, verified));
+                                    if let Some(ranked) = decoder.audit(&x, s, &out.ids) {
+                                        // Only opaque passage identifiers. Labels stay outside the engine.
+                                        for list in [&out.ids, &ranked] {
+                                            row.push('\t');
+                                            row.push_str(
+                                                &list
+                                                    .iter()
+                                                    .take(16)
+                                                    .map(u64::to_string)
+                                                    .collect::<Vec<_>>()
+                                                    .join(","),
+                                            );
+                                        }
+                                    }
                                 }
                             }
                             println!("{row}");
