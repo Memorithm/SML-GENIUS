@@ -1,0 +1,117 @@
+# Annotations for the project note reader. @ marks the subject, [] marks the witnessed value.
+fact|fr|goal|La raison d’être de @ est de [sécuriser les quais]
+fact|fr|goal|Avec @ on entend [améliorer la desserte]
+fact|fr|goal|Avec @ il s’agit de [préserver les vergers]
+fact|fr|goal|Notre ambition avec @ est de [mieux isoler les bâtiments]
+fact|fr|goal|L’ambition de @ reste de [développer la lecture]
+fact|fr|goal|Pour @ la priorité est de [loger les familles]
+fact|fr|goal|L’idée de @ est de [replanter des arbres]
+fact|fr|goal|La mission de @ consiste à [former des adultes]
+fact|fr|goal|@ doit permettre de [raccourcir la collecte]
+fact|fr|goal|@ a pour vocation de [protéger les sols]
+fact|fr|goal|@ a pour but de [sécuriser les trajets]
+fact|fr|goal|@ doit servir à [éviter le gaspillage]
+fact|fr|goal|Avec @ notre objectif est de [faire connaître le patrimoine]
+fact|fr|goal|On veut [sauver la forêt] grâce à @
+fact|fr|goal|Nous aimerions que @ permette de [faciliter la formation]
+fact|fr|goal|Notre intention avec @ est de [faciliter les échanges]
+fact|fr|goal|@ existe pour [diminuer le bruit]
+fact|fr|goal|Grâce à @ nous espérons [simplifier le tri]
+fact|fr|goal|Nous lançons @ pour [économiser du papier]
+fact|fr|goal|Le but de @ est de [rénover les routes]
+fact|fr|goal|La finalité de @ est de [rendre le centre accessible]
+fact|fr|lead|[Maya] tient les rênes de @
+fact|fr|lead|[Paul] est aux commandes de @
+fact|fr|lead|[Naïma] supervise @
+fact|fr|lead|[Sacha] supervise les travaux de @
+fact|fr|lead|[Maxime] a pris la tête de @
+fact|fr|lead|[Juliette] est aux manettes de @
+fact|fr|lead|[Olivier] est en charge de @
+fact|fr|lead|[Clara] chapeaute @
+fact|fr|lead|La personne aux commandes de @ est [Malo]
+fact|fr|lead|La responsabilité de @ revient à [Pierre]
+fact|fr|lead|Le pilotage de @ est assuré par [Léon]
+fact|fr|lead|Les commandes de @ sont confiées à [Sylvie]
+fact|fr|lead|@ est sous la responsabilité de [Louise]
+fact|fr|lead|@ est confié à [André]
+fact|fr|date|La remise de @ est attendue le [5 juin]
+fact|fr|date|Pour @ la sortie est fixée au [3 mars]
+fact|fr|date|Pour @ la remise est prévue le [11 juillet]
+fact|fr|date|On nous promet @ pour le [23 avril]
+fact|fr|date|@ doit arriver le [4 septembre]
+fact|fr|date|Nous attendons @ pour le [16 août]
+fact|fr|date|La date retenue pour @ est le [17 août]
+fact|fr|date|La mise en service de @ est prévue le [9 juin]
+fact|fr|date|@ verra le jour le [8 février]
+fact|fr|date|@ sortira le [7 novembre]
+fact|fr|date|Le [16 avril] marque le lancement de @
+fact|fr|date|Rendez-vous le [10 mars] pour la sortie de @
+fact|fr|block|@ bute sur [un délai administratif]
+fact|fr|block|[Le manque de moyens] freine @
+fact|fr|block|[Une grève] ralentit @
+fact|fr|block|@ reste bloqué par [une pièce absente]
+fact|fr|block|@ patine à cause de [la panne]
+fact|fr|block|Sur @ [un défaut] bloque notre avancée
+fact|fr|block|Pour @ le principal obstacle est [une autorisation]
+fact|fr|block|Ce qui bloque @ est [un financement]
+fact|fr|block|[La pluie] empêche @ de progresser
+fact|fr|block|Le frein à @ est [la pénurie]
+fact|fr|block|@ est à l’arrêt à cause de [la neige]
+fact|fr|block|@ se heurte à [un manque de temps]
+fact|fr|place|@ prend place à [Rouen]
+fact|fr|next|Pour @ il reste à [revoir les plans]
+fact|fr|result|@ affiche déjà [vingt commandes]
+fact|en|goal|The purpose behind @ is to [reduce noise]
+fact|en|goal|Our intention with @ is to [save water]
+fact|en|goal|We built @ to [help students]
+fact|en|goal|The whole point of @ is to [keep the parks open]
+fact|en|goal|@ is meant to [protect the coast]
+fact|en|goal|@ is designed to [make travel easier]
+fact|en|goal|@ exists to [lower costs]
+fact|en|goal|With @ we plan to [repair old machines]
+fact|en|goal|@ should let us [serve more families]
+fact|en|goal|We expect @ to [limit errors]
+fact|en|goal|We hope to [train new drivers] through @
+fact|en|goal|@ sets out to [reduce fuel use]
+fact|en|goal|Our priority for @ is to [raise yields]
+fact|en|goal|Our aim for @ is to [improve access]
+fact|en|goal|The mission of @ is to [save lives]
+fact|en|goal|@ should help us [collect rainwater]
+fact|en|lead|[Mona] has taken charge of @
+fact|en|lead|[Jamie] is at the helm of @
+fact|en|lead|[Mary] is steering @
+fact|en|lead|[Rob] is responsible for making @ happen
+fact|en|lead|[Emma] is in charge of @
+fact|en|lead|[Brian] runs the show at @
+fact|en|lead|[Joan] is running @
+fact|en|lead|[Max] oversees @
+fact|en|lead|[Ali] is heading up @
+fact|en|lead|@ is in the hands of [Tina]
+fact|en|lead|The person running @ is [Linda]
+fact|en|lead|The reins of @ are held by [Robin]
+fact|en|lead|We put [Gina] in charge of @
+fact|en|date|@ is set for [July 18]
+fact|en|date|We expect a release of @ by [June 27]
+fact|en|date|[April 15] marks the release of @
+fact|en|date|@ will be ready on [March 14]
+fact|en|date|The launch of @ is scheduled for [February 16]
+fact|en|date|@ goes live on [May 20]
+fact|en|date|We are expecting @ on [May 23]
+fact|en|date|The planned release date for @ is [January 29]
+fact|en|date|The handover for @ is set for [April 17]
+fact|en|date|@ is due on [August 25]
+fact|en|date|Look for @ on [September 14]
+fact|en|block|@ is being held up by [flooding]
+fact|en|block|@ has run into [a shortage of timber]
+fact|en|block|Work on @ came to a standstill over [a dispute]
+fact|en|block|[A strike] has stalled @
+fact|en|block|The biggest obstacle for @ is [a damaged roof]
+fact|en|block|The main issue facing @ is [a labor shortage]
+fact|en|block|[A damaged bridge] is delaying @
+fact|en|block|[An audit] is holding up @
+fact|en|block|@ is at a standstill because of [snow]
+fact|en|block|@ is stuck because of [a missing permit]
+fact|en|block|The greatest obstacle on @ is [a flood]
+fact|en|place|@ has its base in [Brooklyn]
+fact|en|next|Our next move for @ is to [test the program]
+fact|en|result|@ has delivered [twenty packages]
