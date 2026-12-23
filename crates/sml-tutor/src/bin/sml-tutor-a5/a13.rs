@@ -18,6 +18,8 @@ mod plan18;
 mod reason16;
 #[path = "span13.rs"]
 mod span;
+#[path = "temporal20.rs"]
+mod temporal;
 #[path = "writer13.rs"]
 mod writer;
 use span::{norm, Query, Sample, Weights};
@@ -497,10 +499,21 @@ impl Decoder {
                 None
             })
             .unwrap_or(verified);
+        // A20 adds a time-scoped read. Unrelated requests retain all of A19.
+        let prior_mode = if self.mode.temporal() {
+            Mode::A19
+        } else {
+            self.mode
+        };
         let verified = if let (Some(planner), Some(aligner)) = (&self.planner, &self.aligner) {
             path17::Lookup::new(x, q, ids, aligner, &self.specific[usize::from(!fr)])
-                .quantity(planner, cap, fr, self.mode, &verified.0)
+                .quantity(planner, cap, fr, prior_mode, &verified.0)
                 .unwrap_or(verified)
+        } else {
+            verified
+        };
+        let verified = if self.mode.temporal() {
+            temporal::answer(x, q, cap, fr, self.mode == Mode::A20, &verified.0).unwrap_or(verified)
         } else {
             verified
         };
