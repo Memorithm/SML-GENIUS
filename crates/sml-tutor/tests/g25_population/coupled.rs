@@ -502,3 +502,121 @@ fn footprint() {
         assert!(status.success());
     }
 }
+
+#[test]
+fn ccos_wake_required_before_native_value_commit() {
+    use ccos_enterprise_qpages::{
+        connections as k, policy::VariantPolicy, AdvancedQPageVariant as V, QPageRegistry,
+    };
+    use sml_tutor::{
+        g25_population::linked::{descriptor, Linked, LinkedLoop, Refusal},
+        hash::Digest,
+    };
+    let Fixture {
+        scratch,
+        slots,
+        manifest,
+        ..
+    } = fixture(identity_body());
+    let store = PinnedKnowledge::open(&scratch.0, 1, Some(manifest)).unwrap();
+    let pin = catalog_identity(1, manifest, &slots);
+    let bytes = descriptor(&slots[HIGH as usize]);
+    let population = Population::open(&store, slots, pin, limits()).unwrap();
+    let (mut registry, mut policy) = (QPageRegistry::default(), VariantPolicy::default());
+    for v in [V::Hierarchical, V::TemporalWindowed] {
+        registry.activate(v);
+        policy.permit(v);
+    }
+    let scope = k::Scope {
+        tenant: [1; 32],
+        projection: [2; 32],
+        checkpoint: pin.0,
+        provider_image: [3; 32],
+        provider_generation: 1,
+        expert_count: UNITS,
+    };
+    let proof = k::ProofPin {
+        evidence: [4; 32],
+        family: [5; 32],
+    };
+    let version = k::Version {
+        key: k::Key {
+            id: 1,
+            from: 0,
+            to: HIGH,
+            relation: k::Relation::Cooperates,
+        },
+        revision: 1,
+        recorded_at: 1,
+        valid_from: 1,
+        valid_until: None,
+        tier: k::Tier::Secondary,
+        proof,
+        body_sha256: Digest::of(&bytes).0,
+        body_bytes: bytes.len() as u32,
+        priority: 1,
+        approval: [6; 32],
+        transition: k::Transition::Initial,
+    };
+    let snapshot = k::Snapshot {
+        schema_version: 1,
+        scope,
+        epoch: 1,
+        versions: vec![version],
+    };
+    let links = k::ConnectionIndex::from_snapshot(&registry, &policy, scope, snapshot).unwrap();
+    let proofs = std::collections::BTreeSet::from([proof]);
+    let query = k::Query {
+        scope,
+        from: 0,
+        known_at: 1,
+        valid_at: 1,
+        limits: k::Limits {
+            max_candidates: 1,
+            max_returned: 1,
+            max_body_bytes: 1024,
+        },
+    };
+    let mut source = Linked {
+        population: &population,
+        registry: &registry,
+        policy: &policy,
+        links: &links,
+        authority: k::Authority {
+            scope,
+            proofs: &proofs,
+        },
+        query,
+        wake: None,
+    };
+    let s = input(1);
+    let template = model(false);
+    let mut blocked = LinkedLoop::new(template.clone(), &source, Mode::Apply).unwrap();
+    assert!(matches!(
+        blocked.rewrite(&s, 1),
+        Err(sml_core::posit::coupled::CycleError::Population(
+            Refusal::Missing
+        ))
+    ));
+    assert_eq!(blocked.model(), &template);
+    assert!(blocked.last().is_none());
+    source.wake = Some(Digest::of(b"reviewed cue"));
+    let mut admitted = LinkedLoop::new(template.clone(), &source, Mode::Apply).unwrap();
+    admitted.rewrite(&s, 1).unwrap();
+    assert_eq!(admitted.last().unwrap().admitted, [version]);
+    assert_eq!(
+        admitted.model().cycles()[0].post_expert.value,
+        oracle(&s, true)
+    );
+    assert_eq!(links.active_count(), 0);
+    let revoked = std::collections::BTreeSet::new();
+    source.authority.proofs = &revoked;
+    let mut refused = LinkedLoop::new(template.clone(), &source, Mode::Apply).unwrap();
+    assert!(matches!(
+        refused.rewrite(&s, 1),
+        Err(sml_core::posit::coupled::CycleError::Population(
+            Refusal::Missing
+        ))
+    ));
+    assert_eq!(refused.model(), &template);
+}

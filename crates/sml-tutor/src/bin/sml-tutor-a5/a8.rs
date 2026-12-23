@@ -7,6 +7,8 @@ mod a11;
 mod a9;
 #[path = "history.rs"]
 mod history;
+#[path = "native.rs"]
+pub(crate) mod native;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mode {
     A13,

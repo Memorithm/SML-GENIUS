@@ -1,0 +1,597 @@
+//! A23. Native file-backed memory. All arms use the same bounded, transient
+//! Index, semantic reader, expert weights and A22 decoder. No Worker or MCP.
+use super::*;
+use ccos_enterprise_qpages::{
+    causal::{Edge, Event, Relation},
+    temporal::{Interval, TemporalPage},
+};
+use sml_core::tutor::hash::Canonical;
+use sml_tutor::ccos::{image::Image, BUDGET, MAX_PAGES};
+use std::{
+    io::{Seek, SeekFrom},
+    time::Instant,
+};
+
+#[derive(PartialEq, Eq, Clone, Copy)]
+enum Arm {
+    Local,
+    Integrated,
+    Oracle,
+}
+struct Page {
+    offset: u64,
+    size: usize,
+    digest: Digest,
+    session: u64,
+    cold: bool,
+    user_turn: bool,
+    meta: TemporalPage,
+    len: usize,
+}
+#[derive(Default)]
+struct Archive {
+    pages: Vec<Page>,
+    postings: BTreeMap<String, Vec<(usize, usize)>>,
+    units: usize,
+    edges: Vec<Edge>,
+    total: usize,
+}
+fn interval(a: &str, b: &str) -> Result<Interval> {
+    let from = a.parse()?;
+    let until = if b == "-" { None } else { Some(b.parse()?) };
+    if until.is_some_and(|n| n <= from) {
+        return Err("empty time interval".into());
+    }
+    Ok(Interval { from, until })
+}
+impl Archive {
+    fn append(&mut self, tag: &str, fields: &str, text: &str, offset: u64) -> Result<()> {
+        if !valid_line(text) || text.contains('=') || text.ends_with('?') {
+            return Err("quote message first".into());
+        }
+        let parts: Vec<_> = fields.split(',').collect();
+        let unbounded = Interval {
+            from: i64::MIN,
+            until: None,
+        };
+        let (session, claim, valid, recorded) = match parts.as_slice() {
+            [session] => (session.parse()?, None, unbounded, unbounded),
+            [session, claim, a, b, c, d] if tag == "D" && text.chars().count() <= 512 => {
+                let key = claim.parse::<u64>()?;
+                if key >= 1 << 63 {
+                    return Err("claim range".into());
+                }
+                (
+                    session.parse()?,
+                    Some(key),
+                    interval(a, b)?,
+                    interval(c, d)?,
+                )
+            }
+            _ => return Err("page metadata".into()),
+        };
+        self.units += tokens(text);
+        if self.units > 8_500_000 {
+            return Err("searchable capacity".into());
+        }
+        for part in chunks(text) {
+            let i = self.pages.len();
+            if i >= MAX_PAGES {
+                return Err("page limit".into());
+            }
+            let mut tf = BTreeMap::new();
+            for w in words(part) {
+                *tf.entry(w).or_insert(0usize) += 1;
+            }
+            let len = tf.values().sum::<usize>();
+            for (w, n) in tf {
+                self.postings.entry(w).or_default().push((i, n))
+            }
+            let id = i as u64 + 1;
+            let meta = TemporalPage {
+                id,
+                claim: claim.unwrap_or((1 << 63) | id),
+                valid,
+                recorded,
+            };
+            let delta = part.as_ptr() as usize - text.as_ptr() as usize;
+            self.pages.push(Page {
+                offset: offset + delta as u64,
+                size: part.len(),
+                digest: Digest::of(part.as_bytes()),
+                session,
+                cold: tag == "D",
+                // A9 replay convention. Ranking hint only, never authorization.
+                user_turn: part.as_ptr() == text.as_ptr()
+                    && text.split_whitespace().nth(3) == Some("user"),
+                meta,
+                len,
+            });
+            self.total += len;
+        }
+        Ok(())
+    }
+    fn edge(&mut self, kind: &str, line: &str) -> Result<()> {
+        let v: Vec<_> = line
+            .split(',')
+            .map(str::parse::<u64>)
+            .collect::<std::result::Result<_, _>>()?;
+        let &[source, target, evidence] = v.as_slice() else {
+            return Err("causal edge".into());
+        };
+        if self.edges.len() >= 4096
+            || source == 0
+            || source >= target
+            || target > self.pages.len() as u64
+            || evidence == 0
+            || evidence > self.pages.len() as u64
+        {
+            return Err("event bounds".into());
+        }
+        let relation = match kind {
+            "support" => Relation::ObservedSupport,
+            "object" => Relation::ObservedObjection,
+            _ => return Err("unreviewed relation".into()),
+        };
+        self.edges.push(Edge {
+            id: self.edges.len() as u64 + 1,
+            source,
+            target,
+            evidence,
+            relation,
+            cost: 1,
+        });
+        Ok(())
+    }
+    fn score(&self, term: &str, weight: f64, scores: &mut BTreeMap<usize, f64>, arm: Arm) {
+        let Some(list) = self.postings.get(term) else {
+            return;
+        };
+        let n = self.pages.len() as f64;
+        let idf = ((n + 1.) / (list.len() as f64 + 0.5)).ln();
+        let avg = self.total.max(1) as f64 / n;
+        for &(i, count) in list {
+            let p = &self.pages[i];
+            if arm == Arm::Local && p.cold {
+                continue;
+            }
+            let tf = count as f64;
+            *scores.entry(i).or_default() +=
+                weight * idf * tf * 2.2 / (tf + 0.3 + 0.9 * p.len as f64 / avg);
+        }
+    }
+    fn read(&self, i: usize, file: &mut File) -> Result<String> {
+        let p = &self.pages[i];
+        file.seek(SeekFrom::Start(p.offset))?;
+        let mut b = vec![0; p.size];
+        file.read_exact(&mut b)?;
+        if Digest::of(&b) != p.digest {
+            return Err("changed evidence".into());
+        }
+        Ok(String::from_utf8(b)?)
+    }
+}
+#[derive(Default)]
+struct Selection {
+    ids: Vec<usize>,
+    wakes: usize,
+    paths: usize,
+    conflict: bool,
+}
+fn select(
+    a: &Archive,
+    model: &mut Image,
+    q: &str,
+    arm: Arm,
+    clock: (i64, i64),
+    nli: bool,
+) -> Result<Selection> {
+    let mut scores = BTreeMap::new();
+    let mut out = Selection::default();
+    let mut keys = a9::keywords(q);
+    if keys.is_empty() {
+        keys = words(q).take(16).collect()
+    }
+    for key in &keys {
+        a.score(key, 1., &mut scores, arm);
+        for variant in a9::variants(key) {
+            a.score(&variant, 0.6, &mut scores, arm)
+        }
+        if arm == Arm::Integrated {
+            for wake in [false, true] {
+                for alias in model.expand(key, wake)? {
+                    if a.postings.contains_key(&alias.term) {
+                        out.wakes += usize::from(alias.dormant);
+                        a.score(&alias.term, if wake { 0.12 } else { 0.2 }, &mut scores, arm);
+                    }
+                }
+            }
+        }
+    }
+    if arm == Arm::Oracle || (nli && a.pages.len() == 1) {
+        // Already projected by the evaluator. No document ID or answer in q.
+        for i in 0..a.pages.len() {
+            scores.entry(i).or_insert(0.);
+        }
+    }
+    // Under a hard byte limit an assistant's long echo can crowd out
+    // both personal observations. Use the same prior for every arm.
+    let personal =
+        words(q).any(|w| matches!(w.as_str(), "i" | "my" | "me" | "mon" | "mes" | "ma" | "je"));
+    if personal {
+        for (&i, score) in &mut scores {
+            if a.pages[i].user_turn {
+                *score *= 2.0;
+            }
+        }
+    }
+    let mut order: Vec<_> = scores.into_iter().collect();
+    order.sort_by(|(i, x), (j, y)| y.total_cmp(x).then(j.cmp(i)));
+    out.ids = order.into_iter().map(|(i, _)| i).collect();
+    if arm != Arm::Integrated {
+        return Ok(out);
+    }
+    // Include all versions of a touched claim even when a correction
+    // shares no vocabulary with the old value.
+    let mut claims = BTreeSet::new();
+    for &i in &out.ids {
+        let claim = a.pages[i].meta.claim;
+        if claim < 1 << 63 {
+            claims.insert(claim);
+        }
+    }
+    // Every ordinary M page has a distinct claim and two unbounded
+    // intervals. No temporal projection is needed without a version or edge.
+    if claims.is_empty() && a.edges.is_empty() {
+        return Ok(out);
+    }
+    let mut seen: BTreeSet<_> = out.ids.iter().copied().collect();
+    {
+        for (i, p) in a.pages.iter().enumerate() {
+            if (claims.contains(&p.meta.claim) || !a.edges.is_empty()) && seen.insert(i) {
+                out.ids.push(i)
+            }
+        }
+    }
+    let ranked: Vec<_> = out.ids.iter().map(|&i| a.pages[i].meta).collect();
+    let mut identity = Canonical::new("A23_TIMELINE");
+    for &i in &out.ids {
+        let p = &a.pages[i];
+        identity
+            .digest(&p.digest)
+            .u64(p.session)
+            .str(&format!("{:?}", p.meta));
+    }
+    let pin = identity.finish();
+    let index = model.memory.timeline(&ranked, pin)?;
+    let hits = model.memory.select(&index, clock.0, clock.1)?;
+    let live: BTreeSet<_> = hits.ids.iter().copied().collect();
+    let conflicts: BTreeSet<_> = hits.multiple_records.into_iter().collect();
+    out.ids.retain(|&i| live.contains(&(i as u64 + 1)));
+    if out
+        .ids
+        .iter()
+        .take(64)
+        .any(|&i| conflicts.contains(&a.pages[i].meta.claim))
+    {
+        out.conflict = true;
+        return Ok(out);
+    }
+    if !a.edges.is_empty() {
+        let events: Vec<_> = live
+            .iter()
+            .map(|&id| Event {
+                id,
+                time: id as i64,
+            })
+            .collect();
+        let edges: Vec<_> = a
+            .edges
+            .iter()
+            .filter(|e| {
+                [e.source, e.target, e.evidence]
+                    .iter()
+                    .all(|n| live.contains(n))
+            })
+            .copied()
+            .collect();
+        let anchors: BTreeSet<_> = order_anchors(a, &keys);
+        out.ids.retain(|i| anchors.contains(i));
+        // The most similar page can be the source. Check each matched
+        // destination before admitting a supported path, regardless of rank.
+        let targets: BTreeSet<_> = edges
+            .iter()
+            .map(|e| e.target as usize - 1)
+            .filter(|i| anchors.contains(i))
+            .collect();
+        if targets.len() > 8 {
+            return Err("causal target budget".into());
+        }
+        let mut prior = vec![];
+        for target in targets {
+            let target = target as u64 + 1;
+            let sources: BTreeSet<_> = edges
+                .iter()
+                .filter(|e| e.source < target)
+                .map(|e| e.source)
+                .collect();
+            if sources.len() > 32 {
+                return Err("causal fanout".into());
+            }
+            for source in sources {
+                let path = model.memory.path(&events, &edges, source, target, pin)?;
+                if path.objection_candidate.is_some() {
+                    out.conflict = true;
+                    return Ok(out);
+                }
+                if let Some(support) = path.support_candidate {
+                    out.paths += 1;
+                    for id in support.edge_ids {
+                        let e = &a.edges[id as usize - 1];
+                        prior.extend([e.source as usize - 1, e.evidence as usize - 1]);
+                    }
+                }
+            }
+        }
+        if !prior.is_empty() {
+            out.ids.splice(1..1, prior);
+            let mut unique = BTreeSet::new();
+            out.ids.retain(|i| unique.insert(*i));
+        }
+    }
+    Ok(out)
+}
+fn order_anchors(a: &Archive, keys: &[String]) -> BTreeSet<usize> {
+    keys.iter()
+        .filter_map(|k| a.postings.get(k))
+        .flatten()
+        .map(|&(i, _)| i)
+        .collect()
+}
+
+// Do not return an old ISO date while ignoring a correction of the
+// same subject. This guard never invents the replacement value.
+fn uncited_revision(x: &Index, q: &str, answer: &str) -> bool {
+    if !answer.get(..10).is_some_and(history::date) {
+        return false;
+    }
+    let keys = a9::keywords(q);
+    x.docs.iter().any(|(id, p)| {
+        if answer.contains(&format!("[#{id}]")) {
+            return false;
+        }
+        let text = p.text.to_lowercase();
+        [
+            "je rectifie ",
+            "rectification ",
+            "rectification:",
+            "correction:",
+            "correction :",
+            "i retract ",
+            "je retire ",
+            "correct date ",
+            "i was wrong about ",
+        ]
+        .iter()
+        .any(|marker| text.contains(marker))
+            && keys
+                .iter()
+                .any(|key| key.chars().count() > 3 && p.terms.contains(key))
+    })
+}
+struct Native {
+    image: Image,
+    reader: a9::a10::Reader,
+    generator: a11::Generator,
+}
+impl Native {
+    fn load(path: &Path, pin: &str) -> Result<Self> {
+        let image = Image::open(path, Digest::from_hex(pin).ok_or("model pin")?)?;
+        let (w, key) = image.weights();
+        let reader = a9::a10::Reader::load(w, key)?;
+        let generator = a11::Generator::load(
+            &w.join("pointer.bin"),
+            BUDGET,
+            Some(&w.join("selector.bin")),
+            Some((w, Mode::A22)),
+        )?;
+        Ok(Self {
+            image,
+            reader,
+            generator,
+        })
+    }
+    fn answer(
+        &mut self,
+        a: &Archive,
+        file: &mut File,
+        arm: Arm,
+        q: &str,
+        clock: (i64, i64),
+        nli: bool,
+    ) -> Result<()> {
+        if !valid_line(q) || q.len() > 8192 {
+            return Err("invalid query".into());
+        }
+        let start = Instant::now();
+        let pick = select(a, &mut self.image, q, arm, clock, nli)?;
+        let mut selected = vec![];
+        let mut bytes = 0;
+        if !pick.conflict {
+            for &i in pick.ids.iter().take(64) {
+                let n = a.pages[i].size;
+                if bytes + n <= BUDGET {
+                    selected.push(i);
+                    bytes += n;
+                    if selected.len() == 16 {
+                        break;
+                    }
+                }
+            }
+        }
+        let mut context = Index::default();
+        let mut refs = vec![];
+        let mut rank = vec![];
+        let mut ids = selected.clone();
+        ids.sort_unstable();
+        for i in ids {
+            let body = a.read(i, file)?;
+            let id = context.next;
+            context.restore(frame(&body, "OK", body.ends_with('?')))?;
+            if context.next != id + 1 {
+                return Err("passage framing".into());
+            }
+            let p = &a.pages[i];
+            refs.push(format!("{id}:{}:{i}", p.session));
+            rank.push((selected.iter().position(|&x| x == i).ok_or("page")?, id));
+        }
+        rank.sort_unstable();
+        let local: Vec<_> = rank.into_iter().map(|(_, i)| i).collect();
+        let text = if nli {
+            if let Some(id) = local.first() {
+                let p = &context.docs[id].text;
+                self.image
+                    .experts
+                    .predict(p, q, Some(sml_core::posit::coupled::Mode::Apply))?
+                    .class
+                    .to_string()
+            } else {
+                "-".into()
+            }
+        } else if local.is_empty() {
+            match words(q).next().as_deref() {
+                Some("what" | "when" | "how" | "why" | "where" | "who" | "which") => {
+                    "I don't know."
+                }
+                _ => "Je ne sais pas.",
+            }
+            .into()
+        } else {
+            self.generator.dialogue(&context, None, q, |part| {
+                Ok(self.reader.run(&context, part, &local).ids)
+            })?
+        };
+        let text = if !nli && uncited_revision(&context, q, &text) {
+            if words(q)
+                .next()
+                .is_some_and(|s| matches!(s.as_str(), "when" | "what" | "which" | "on" | "how"))
+            {
+                "I don't know."
+            } else {
+                "Je ne sais pas."
+            }
+        } else {
+            &text
+        };
+        let ns = start.elapsed().as_nanos();
+        println!(
+            "{ns}\t{}\t{bytes}\t{}\t{}\t{}\t{}\t{text}",
+            a.units,
+            pick.wakes,
+            pick.paths,
+            u8::from(pick.conflict),
+            refs.join(",")
+        );
+        Ok(())
+    }
+}
+pub(crate) fn run(args: &[OsString]) -> Result<()> {
+    let [path, pin, arm, input] = args else {
+        return Err("--a23-read IMAGE PIN local|ccos|oracle JOURNAL".into());
+    };
+    let arm = match arm.to_str() {
+        Some("local") => Arm::Local,
+        Some("ccos") => Arm::Integrated,
+        Some("oracle") => Arm::Oracle,
+        _ => return Err("unknown arm".into()),
+    };
+    let start = Instant::now();
+    let mut model = Native::load(path.as_ref(), pin.to_str().ok_or("pin")?)?;
+    eprintln!(
+        "load_us={} (addresses,active,dormant)={:?}",
+        start.elapsed().as_micros(),
+        model.image.memory.counts()
+    );
+    let mut file = File::open(input)?;
+    if !file.metadata()?.is_file() {
+        return Err("regular journal".into());
+    }
+    let mut src = BufReader::new(file.try_clone()?);
+    let mut archive = Archive::default();
+    let mut pos = 0;
+    let mut clock = (i64::MAX, i64::MAX);
+    loop {
+        let mut row = String::new();
+        let n = Read::by_ref(&mut src).take(1 << 20).read_line(&mut row)?;
+        if n == 0 {
+            break;
+        }
+        pos += n as u64;
+        let mut parts = row
+            .strip_suffix('\n')
+            .ok_or("incomplete or oversized row")?
+            .splitn(3, '\t');
+        let (Some(kind), Some(key), Some(body)) = (parts.next(), parts.next(), parts.next()) else {
+            return Err("journal columns".into());
+        };
+        match kind {
+            "D" | "E" if arm == Arm::Local => {}
+            "M" | "D" => archive.append(kind, key, body, pos - 1 - body.len() as u64)?,
+            "E" => archive.edge(key, body)?,
+            "T" => clock = (key.parse()?, body.parse()?),
+            "Q" | "R" | "N" => {
+                // try_clone shares the file position. Restore the underlying
+                // position (including read-ahead) after fetching cold pages.
+                let at = file.stream_position()?;
+                model.answer(&archive, &mut file, arm, body, clock, kind == "N")?;
+                file.seek(SeekFrom::Start(at))?;
+                if kind != "R" {
+                    archive = Archive::default()
+                }
+                clock = (i64::MAX, i64::MAX);
+            }
+            _ => return Err("unknown row".into()),
+        }
+    }
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn never_use_an_old_date_in_spite_of_an_uncited_revision() {
+        let mut x = Index::default();
+        for row in [
+            "2026-03-19 J’ai signé mon devis le 18/03/2026.",
+            "2026-03-21 Je rectifie la date du devis.",
+        ] {
+            x.restore(frame(row, "OK", false)).unwrap();
+        }
+        let q = "Quand ai-je signé mon devis ?";
+        assert!(uncited_revision(&x, q, "2026-03-18 [#0]"));
+        assert!(!uncited_revision(&x, q, "2026-03-18 [#0] [#1]"));
+        assert!(!uncited_revision(
+            &x,
+            "Quand ai-je ouvert mon dossier ?",
+            "2026-03-18 [#0]"
+        ));
+    }
+    #[test]
+    fn invalid_claims_and_causal_events_are_rejected() {
+        let mut a = Archive::default();
+        assert!(a.append("D", "1,2,3,3,1,-", "x", 0).is_err());
+        assert!(a.append("D", "1", "x=y", 0).is_err());
+        a.append("M", "7", "hello", 0).unwrap();
+        assert!(a.edge("support", "1,2,1").is_err());
+    }
+    #[test]
+    fn cold_postings_are_not_local_candidates() {
+        let mut a = Archive::default();
+        a.append("D", "4", "distant", 0).unwrap();
+        let mut s = BTreeMap::new();
+        a.score("distant", 1., &mut s, Arm::Local);
+        assert!(s.is_empty());
+        a.score("distant", 1., &mut s, Arm::Integrated);
+        assert!(s[&0] > 0.);
+    }
+}

@@ -371,6 +371,7 @@ fn main() -> Result<()> {
             || x.to_string_lossy().starts_with("--a20-")
             || x.to_string_lossy().starts_with("--a21-")
             || x.to_string_lossy().starts_with("--a22-")
+            || x == "--a23-read"
     }) {
         return a6::a7::cli(&a[1..]);
     }

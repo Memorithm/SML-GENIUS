@@ -12,6 +12,7 @@ use std::collections::BTreeSet;
 
 pub mod coupled;
 pub mod inventory;
+pub mod linked;
 pub mod review;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -186,6 +186,13 @@ fn request(q: &str) -> Option<Request<'_>> {
         let (left, right) = b.split_once(" and ").or_else(|| b.split_once(" et "))?;
         return pair(Op::Between, left, right, unit, "");
     }
+    if let Some(part) = s.strip_prefix("après avoir ") {
+        let (a, b) = part.split_once(" ai-je ")?;
+        if a.is_empty() || b.is_empty() || b.contains(" ai-je ") {
+            return None;
+        }
+        return pair(Op::After, a, b, unit, "");
+    }
     for (prefix, op) in [("after ", Op::After), ("before ", Op::Before)] {
         if let Some(part) = s.strip_prefix(prefix) {
             let (a, b) = part.split_once(" did ")?;
