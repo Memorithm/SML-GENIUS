@@ -562,6 +562,11 @@ pub(super) fn answer(
         );
     }
     let right = Key::new(&format!("{} {}", query.verb, query.right))?;
+    // Two bare landmarks do not identify actions. Preserve the existing
+    // location-based interval reader unless an explicit cutoff is in force.
+    if matches!(query.op, Op::Between) && left.content.len() == 1 && right.content.len() == 1 {
+        return at.map(|_| refuse());
+    }
     if left.content == right.content {
         return None;
     }

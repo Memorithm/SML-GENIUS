@@ -381,3 +381,59 @@ fn two_sentence_date_edits_are_checked_in_both_languages() {
     assert_eq!(ask(&[c, B, A], Q), "14 days [#2] [#0] [#1]");
     assert_eq!(ask(&[c, B], Q), NO);
 }
+#[test]
+fn yearless_leap_day_checks_both_calendar_years_but_an_explicit_year_is_binding() {
+    let v = "2025-03-01 I visited Verona on February 29th.";
+    let q = "When did I visit Verona?";
+    assert_eq!(ask(&[v], q), "2024-02-29 [#0]");
+    assert_eq!(
+        ask(
+            &[v, "2025-03-02 I visited Genoa yesterday."],
+            "How many days between my visit to Verona and my visit to Genoa?"
+        ),
+        "366 days [#0] [#1]"
+    );
+    assert_eq!(
+        ask(
+            &["2025-02-12 J’ai visité Lyon le 29 février."],
+            "Quand ai-je visité Lyon ?"
+        ),
+        "2024-02-29 [#0]"
+    );
+    assert_eq!(
+        ask(&["2025-03-01 I visited Verona on February 29th, 2025."], q),
+        NO
+    );
+    assert_eq!(
+        ask(&["2026-03-01 I visited Verona on February 29th."], q),
+        NO
+    );
+    assert_eq!(
+        ask(&["2025-03-01 I visited Verona on February 30th."], q),
+        NO
+    );
+    assert_eq!(
+        ask(&["2024-02-01 I visited Verona on February 29th."], q),
+        NO
+    );
+    assert_eq!(
+        ask(&["2024-02-29 I visited Verona on February 29th."], q),
+        "2024-02-29 [#0]"
+    );
+}
+#[test]
+fn interval_with_only_landmarks_stays_on_the_existing_reader() {
+    let notes = [
+        "2025/10/09 (Thu) 12:00 user My bag was stolen yesterday, in front of the bakery.",
+        "2025/10/11 (Sat) 18:00 user A passer-by found my bag today, near the museum.",
+    ];
+    let x = index(&notes);
+    let q = "How many days passed between the bakery and the museum?";
+    for mode in [false, true] {
+        assert_eq!(across(&x, q, 1024, mode), None);
+        assert_eq!(
+            across(&x, &format!("@2025-10-10 {q}"), 1024, mode),
+            Some((NO.to_owned(), 0))
+        );
+    }
+}

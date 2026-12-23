@@ -27,12 +27,13 @@ fn named(month: usize, d: usize, year: Option<i64>, at: Option<i64>) -> Option<i
         return None;
     }
     let make = |y: i64| calendar(&format!("{y:04}-{month:02}-{d:02}"));
-    let v = make(y)?;
-    if year.is_none() && v > at? {
-        make(y - 1)
-    } else {
-        Some(v)
+    if year.is_some() {
+        return make(y);
     }
+    // A yearless leap day may be absent from the recording year.
+    // Consider exactly two years and never rewrite an explicit year.
+    let cutoff = at?;
+    make(y).filter(|&v| v <= cutoff).or_else(|| make(y - 1))
 }
 fn weekday(s: &str) -> Option<i64> {
     [
