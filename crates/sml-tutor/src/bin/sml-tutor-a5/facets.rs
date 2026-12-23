@@ -70,6 +70,7 @@ pub(super) struct Profile {
     pub(super) bodies: BTreeMap<usize, String>,
     pub(super) trace: String,
     pub(super) scalar: Option<(u32, Vec<usize>)>,
+    pub(super) preserve: bool,
 }
 impl Profile {
     pub(super) fn new(mask: &str, width: usize, budget: usize) -> Result<Self> {
@@ -114,14 +115,15 @@ impl Profile {
             bodies: BTreeMap::new(),
             trace: String::new(),
             scalar: None,
+            preserve: false,
         })
     }
     // LongMemEval has no independently supplied procedures or comparable
     // role graphs. Use a session-local group of user turns around the first
     // semantic anchor. No gold fields, question IDs or oracle inputs.
-    fn session(&self, a: &Archive, pick: &Selection) -> BTreeMap<usize, Labels> {
+    fn session(&self, a: &Archive, order: &[usize]) -> BTreeMap<usize, Labels> {
         let mut labels = BTreeMap::new();
-        let Some(&anchor) = pick.ids.iter().find(|&&i| a.pages[i].user_turn) else {
+        let Some(&anchor) = order.iter().find(|&&i| a.pages[i].user_turn) else {
             return labels;
         };
         let conversation = a.pages[anchor].session;
@@ -152,6 +154,39 @@ impl Profile {
         labels.retain(|_, l| l.episode.unwrap().episode == epoch);
         labels
     }
+
+    // Implicit episodes are a window constructed by this reader. Never trim
+    // an operator-declared episode, a procedure, a hypothesis or a timeline.
+    // Project the anchor window onto the *remaining* capacity before calling
+    // the catalog. Each member shared with the primary ranking is free here
+    // because its reference and bytes have already been counted by fill.
+    fn protected_window(
+        &self,
+        a: &Archive,
+        pick: &mut Selection,
+    ) -> Result<BTreeMap<usize, Labels>> {
+        let (mut original, mut bytes) = a.fill(pick, self.budget, Reserved::default())?;
+        let mut labels = self.session(a, &original);
+        let Some(&seed) = original.iter().find(|i| labels.contains_key(i)) else {
+            return Ok(labels);
+        };
+        let mut extra: Vec<_> = labels
+            .keys()
+            .copied()
+            .filter(|i| !original.contains(i))
+            .collect();
+        extra.sort_by_key(|i| (i.abs_diff(seed), *i));
+        for i in extra {
+            if original.len() < 16 && a.pages[i].size <= self.budget - bytes {
+                bytes += a.pages[i].size;
+                original.push(i);
+            } else {
+                labels.remove(&i);
+            }
+        }
+        pick.ids = original;
+        Ok(labels)
+    }
     pub(super) fn route(
         &mut self,
         image: &Image,
@@ -167,6 +202,7 @@ impl Profile {
             return Ok(Reserved::default());
         }
         let implicit;
+        let mut stable = false;
         let labels = if self.notes.entries.is_empty() && self.notes.hypotheses.is_empty() {
             if !self.mask.contains('e')
                 || !a.edges.is_empty()
@@ -174,7 +210,12 @@ impl Profile {
             {
                 return Ok(Reserved::default());
             }
-            implicit = self.session(a, pick);
+            stable = self.preserve;
+            implicit = if stable {
+                self.protected_window(a, pick)?
+            } else {
+                self.session(a, &pick.ids)
+            };
             &implicit
         } else {
             &self.notes.entries
@@ -379,9 +420,16 @@ impl Profile {
             self.bodies.insert(i, body);
             priority.push(i);
         }
-        pick.ids.retain(|i| !admitted.contains(i));
-        priority.append(&mut pick.ids);
-        pick.ids = priority;
+        if stable {
+            if admitted.len() != labels.len() || !labels.keys().all(|i| self.bodies.contains_key(i))
+            {
+                return Err("incomplete implicit episode".into());
+            }
+        } else {
+            pick.ids.retain(|i| !admitted.contains(i));
+            priority.append(&mut pick.ids);
+            pick.ids = priority;
+        }
         let links = proposals
             .iter()
             .map(|p| {
@@ -405,5 +453,73 @@ impl Profile {
             if links.is_empty() { "-" } else { &links }
         );
         Ok(reserved)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn windows_spend_only_spare_capacity_and_preserve_rank() {
+        let mut a = Archive::default();
+        for i in 0..21 {
+            a.append(
+                "M",
+                if i < 4 { "2" } else { "3" },
+                "2024/01/01 (Mon) 10:00 user test.",
+                0,
+            )
+            .unwrap();
+        }
+        let size = a.pages[0].size;
+        for width in [1, 2, 4, 16] {
+            for slots in 1..=17 {
+                let profile = Profile::new("e", width, slots * size).unwrap();
+                let mut pick = Selection {
+                    ids: [2, 5, 8, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20].into(),
+                    ..Selection::default()
+                };
+                let (base, _) = a.fill(&pick, profile.budget, Reserved::default()).unwrap();
+                let labels = profile.protected_window(&a, &mut pick).unwrap();
+                let (selected, n) = a.fill(&pick, profile.budget, Reserved::default()).unwrap();
+                assert!(selected.starts_with(&base));
+                assert!(selected.len() <= 16 && n <= profile.budget);
+                assert!(labels.contains_key(&2));
+                assert!(labels.keys().all(|i| selected.contains(i)));
+                assert_eq!(
+                    selected.len(),
+                    selected.iter().collect::<BTreeSet<_>>().len()
+                );
+            }
+        }
+        let profile = Profile::new("e", 4, 3 * size).unwrap();
+        let mut pick = Selection {
+            ids: vec![0, 4],
+            ..Selection::default()
+        };
+        let labels = profile.protected_window(&a, &mut pick).unwrap();
+        assert_eq!(pick.ids, [0, 4, 1]);
+        assert_eq!(labels.keys().copied().collect::<Vec<_>>(), [0, 1]);
+    }
+    #[test]
+    fn anchor_is_the_first_admitted_turn_not_a_displaced_oversize_turn() {
+        let mut a = Archive::default();
+        a.append(
+            "M",
+            "3",
+            "2024/01/01 (Mon) 10:00 user This passage cannot fit.",
+            0,
+        )
+        .unwrap();
+        a.append("M", "6", "2024/01/03 (Wed) 10:00 user ok.", 0)
+            .unwrap();
+        let profile = Profile::new("e", 4, 34).unwrap();
+        let mut pick = Selection {
+            ids: vec![0, 1],
+            ..Selection::default()
+        };
+        let labels = profile.protected_window(&a, &mut pick).unwrap();
+        assert_eq!(pick.ids, [1]);
+        assert_eq!(labels.keys().copied().collect::<Vec<_>>(), [1]);
     }
 }
