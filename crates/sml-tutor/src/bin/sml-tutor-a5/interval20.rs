@@ -148,6 +148,36 @@ fn collect<'a>(x: &'a Index, label: &str, fr: bool) -> Option<Series<'a>> {
 
 pub(super) fn read(x: &Index, q: &str, cap: usize, fr: bool) -> Option<Reply20> {
     let missing = || (missing_text(fr).to_owned(), 0);
+    let nominal = [
+        ("when was my first visit to ", Pick::First),
+        ("when was my last visit to ", Pick::Last),
+        ("when was my most recent visit to ", Pick::Last),
+        ("what date was my first visit to ", Pick::First),
+        ("what date was my most recent visit to ", Pick::Last),
+        ("on what date did i last visit ", Pick::Last),
+        ("on what date did i first visit ", Pick::First),
+        ("à quelle date remonte ma dernière visite à ", Pick::Last),
+        ("à quelle date remonte ma première visite à ", Pick::First),
+        ("quand a eu lieu ma première visite à ", Pick::First),
+        ("quand a eu lieu ma dernière visite à ", Pick::Last),
+        (
+            "à quelle date ai-je visité pour la dernière fois ",
+            Pick::Last,
+        ),
+    ]
+    .into_iter()
+    .find_map(|(prefix, pick)| q.strip_prefix(prefix).map(|name| (name, pick)));
+    if let Some((name, pick)) = nominal {
+        let verb = if fr { "visité" } else { "visited" };
+        let entries = collect(x, &format!("{verb} {name}"), fr)?;
+        return Some(
+            entries
+                .pick(pick)
+                .and_then(|(d, n)| result(&reason16::iso(d)?, &[n], cap))
+                .unwrap_or_else(missing),
+        );
+    }
+
     if let Some(s) = strip_any(q, &["when did i ", "quand ai-je "]) {
         let (label, pick) = if let Some(v) = s
             .strip_prefix("first ")

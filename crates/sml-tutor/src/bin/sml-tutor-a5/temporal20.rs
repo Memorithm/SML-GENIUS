@@ -150,6 +150,13 @@ fn question(s: &str) -> Option<QueryDate<'_>> {
     let s = strip_any(
         s,
         &[
+            "which city was ",
+            "in which city was ",
+            "what city was ",
+            "dans quelle ville se trouvait ",
+            "dans quelle ville était ",
+            "où se situait ",
+            "où se trouvait ",
             "where was ",
             "what was ",
             "what is ",
@@ -183,7 +190,11 @@ fn question(s: &str) -> Option<QueryDate<'_>> {
             if let Some(d) = calendar(date) {
                 let strict = sep.contains("before") || sep.contains("avant");
                 return Some(QueryDate {
-                    key: key.trim(),
+                    key: [" located in", " based in", " located", " based"]
+                        .into_iter()
+                        .find_map(|suffix| key.strip_suffix(suffix))
+                        .unwrap_or(key)
+                        .trim(),
                     effective: d - i64::from(strict),
                     known,
                 });
@@ -209,12 +220,7 @@ struct Change<'a> {
 
 fn header(s: &str) -> Option<(Action, &str, &str)> {
     // The operation may start in either case. Preserve the value verbatim.
-    let prefix = |choices: &[&str]| {
-        choices.iter().find_map(|p| {
-            let start = s.get(..p.len())?;
-            (start.to_lowercase() == *p).then(|| &s[p.len()..])
-        })
-    };
+    let prefix = |choices: &[&str]| opening(s, choices);
     let (kind, rest) = if let Some(v) = prefix(&["since ", "as of ", "depuis le ", "à partir du "])
     {
         (Action::Set, v)
@@ -226,15 +232,137 @@ fn header(s: &str) -> Option<(Action, &str, &str)> {
             prefix(&["withdrawal for ", "retrait du "])?,
         )
     };
-    let (date, text) = rest.split_once(if kind == Action::Set { ',' } else { ':' })?;
+    let (date, text) = if kind == Action::Set {
+        let (date, text) = rest.split_once(char::is_whitespace)?;
+        (date.strip_suffix(',').unwrap_or(date), text)
+    } else {
+        rest.split_once(':')?
+    };
     Some((kind, date.trim(), text.trim()))
 }
 
 fn assignment(s: &str) -> Option<(&str, &str)> {
-    [" is in ", " est à ", " est de ", " is ", " est ", " vaut "]
-        .into_iter()
-        .filter_map(|sep| s.split_once(sep))
-        .min_by_key(|(key, _)| key.len())
+    [
+        " is in ",
+        " is located in ",
+        " is based in ",
+        " est à ",
+        " est de ",
+        " is ",
+        " est ",
+        " vaut ",
+        " se trouve à ",
+        " se situe à ",
+        " has been in ",
+    ]
+    .into_iter()
+    .filter_map(|sep| s.split_once(sep))
+    .min_by_key(|(key, _)| key.len())
+}
+
+// Turn a small set of explicit location statements into the same
+// (operation, effective date, complete subject, value) as the journal.
+// Dates, old values, recording cutoffs and provenance still go through
+// the shared resolver. A sentence about moving another object is not proof.
+type Entry<'a> = (Action, &'a str, &'a str, &'a str);
+
+fn opening<'a>(s: &'a str, choices: &[&str]) -> Option<&'a str> {
+    choices.iter().find_map(|p| {
+        let start = s.get(..p.len())?;
+        (start.to_lowercase() == *p).then(|| &s[p.len()..])
+    })
+}
+
+fn record(s: &str) -> Option<Entry<'_>> {
+    let amended = opening(
+        s,
+        &[
+            "i was mistaken, ",
+            "i was wrong, ",
+            "i made a mistake, ",
+            "correction: ",
+            "correction : ",
+            "rectification : ",
+            "rectification: ",
+            "je me suis trompé, ",
+            "je me suis trompée, ",
+            "erreur de ma part, ",
+        ],
+    );
+    let s = amended.unwrap_or(s);
+    let kind = if amended.is_some() {
+        Action::Revise
+    } else {
+        Action::Set
+    };
+    if let Some((action, start, body)) = header(s) {
+        if action == Action::Withdraw {
+            return Some((action, start, body, ""));
+        }
+        let (key, value) = assignment(body).unwrap_or((body, ""));
+        return Some((
+            if action == Action::Revise {
+                action
+            } else {
+                kind
+            },
+            start,
+            key,
+            value,
+        ));
+    }
+    if let Some(rest) = opening(s, &["on ", "le "]) {
+        let (start, action) = rest.split_once(", ")?;
+        let (key, value) =
+            if let Some(en) = opening(action, &["i set up ", "i moved ", "i relocated "]) {
+                en.rsplit_once(" to ").or_else(|| en.rsplit_once(" in "))?
+            } else {
+                let fr = opening(
+                    action,
+                    &[
+                        "j’ai installé ",
+                        "j'ai installé ",
+                        "j'ai déplacé ",
+                        "j’ai déplacé ",
+                    ],
+                )?;
+                fr.rsplit_once(" à ")?
+            };
+        return Some((kind, start, key, value));
+    }
+    let (fact, start) = s
+        .rsplit_once(" since ")
+        .or_else(|| s.rsplit_once(" depuis le "))?;
+    let (key, value) = assignment(fact.strip_suffix(',').unwrap_or(fact))?;
+    Some((kind, start, key, value))
+}
+
+// A clearly signalled correction that cannot be parsed is not permission
+// to confidently repeat the old value. Do not look beyond a past cutoff.
+fn unresolved(s: &str, key: &str) -> bool {
+    let text = folded(s);
+    let signal = strip_any(
+        &text,
+        &[
+            "correction ",
+            "correction:",
+            "rectification ",
+            "rectification:",
+            "withdrawal ",
+            "retrait ",
+            "je me suis trompé",
+            "je me suis trompée",
+            "i was mistaken",
+            "i was wrong",
+            "i made a mistake",
+            "erreur de ma part",
+            "i need to correct ",
+            "je dois corriger ",
+            "i take back ",
+            "je retire ",
+        ],
+    );
+    signal.is_some() && format!(" {} ", norm(&text)).contains(&format!(" {} ", norm(key)))
 }
 
 // Conflicts in one version never select a winner by insertion order.
@@ -297,22 +425,24 @@ fn snapshot(x: &Index, q: &QueryDate<'_>, cap: usize, tracked: &mut bool) -> Opt
         let Some(n) = note(id, &x.docs[&id]) else {
             continue;
         };
-        let Some((kind, start, s)) = header(n.text) else {
+        let future = matches!((q.known,n.recorded),(Some(limit),Some(when)) if when > limit);
+        let Some((kind, start, subject, raw)) = record(n.text) else {
+            if !future && unresolved(n.text, &key) {
+                *tracked = true;
+                return None;
+            }
             continue;
         };
-        let (subject, raw) = if kind == Action::Withdraw {
-            (s, "")
-        } else {
-            assignment(s).unwrap_or((s, ""))
-        };
         if folded(subject) != key {
+            if !future && kind == Action::Revise && raw.is_empty() && unresolved(n.text, &key) {
+                *tracked = true;
+                return None;
+            }
             continue;
         }
         *tracked = true;
-        if let (Some(limit), Some(when)) = (q.known, n.recorded) {
-            if when > limit {
-                continue;
-            }
+        if future {
+            continue;
         }
         let effective = calendar(start)?;
         if effective > q.effective || effective < latest {
@@ -339,7 +469,10 @@ fn snapshot(x: &Index, q: &QueryDate<'_>, cap: usize, tracked: &mut bool) -> Opt
             Action::Revise => {
                 let (v, old) = raw
                     .split_once(" instead of ")
-                    .or_else(|| raw.split_once(" au lieu de "))?;
+                    .or_else(|| raw.split_once(" au lieu de "))
+                    .or_else(|| raw.split_once(", not "))
+                    .or_else(|| raw.split_once(", et non à "))
+                    .or_else(|| raw.split_once(", et non "))?;
                 (clean(v)?, Some(clean(old)?))
             }
         };
@@ -394,6 +527,13 @@ pub(super) fn answer(
     let dated = strip_any(
         &lower,
         &[
+            "which city was ",
+            "in which city was ",
+            "what city was ",
+            "dans quelle ville se trouvait ",
+            "dans quelle ville était ",
+            "où se situait ",
+            "où se trouvait ",
             "where was ",
             "what was ",
             "what is ",
@@ -721,5 +861,83 @@ mod tests {
                 UNKNOWN_EN
             );
         }
+    }
+
+    #[test]
+    fn prose_preserves_correction_cutoffs_and_requires_an_exact_old_value() {
+        let start = "2024-01-03 On 2024-01-02, I set up my shop in Boston.";
+        let change =
+            "2024-01-08 I was mistaken, my shop has been in Salem, not Boston, since 2024-01-02.";
+        let q = "Which city was my shop located in on 2024-01-06?";
+        assert_eq!(ask(&[change, start], q), "Salem [#1] [#0]");
+        assert_eq!(
+            ask(
+                &[start, change],
+                "Where was my shop on 2024-01-06 as known on 2024-01-07?"
+            ),
+            "Boston [#0]"
+        );
+        assert_eq!(
+            ask(&[start, &change.replace("Boston", "Chicago")], q),
+            UNKNOWN_EN
+        );
+        assert_eq!(
+            ask(&[start, &change.replace("2024-01-08", "2024-01-03")], q),
+            UNKNOWN_EN
+        );
+        assert_eq!(
+            ask(
+                &[
+                    start,
+                    "2024-01-05 I need to correct the location of my shop."
+                ],
+                q
+            ),
+            UNKNOWN_EN
+        );
+        assert_eq!(
+            ask(&[start, "2024-01-05 I was wrong about my workshop."], q),
+            "Boston [#0]"
+        );
+        let fr=["2025-03-03 Le 02/03/2025, j’ai installé mon bureau à Nancy.",
+            "2025-03-07 Erreur de ma part, depuis le 02/03/2025, mon bureau se trouve à Metz, et non à Nancy."];
+        assert_eq!(
+            ask(
+                &fr,
+                "Dans quelle ville se trouvait mon bureau le 05/03/2025 ?"
+            ),
+            "Metz [#0] [#1]"
+        );
+        assert_eq!(
+            ask(
+                &fr,
+                "Où se situait mon bureau le 05/03/2025 d’après le journal du 05/03/2025 ?"
+            ),
+            "Nancy [#0]"
+        );
+    }
+    #[test]
+    fn visit_nouns_do_not_relax_event_evidence() {
+        let t = [
+            "I visited Genoa on 2025-03-08.",
+            "I visited Genoa on 2025-03-07.",
+        ];
+        assert_eq!(
+            ask(&t, "What date was my most recent visit to Genoa?"),
+            "2025-03-08 [#0]"
+        );
+        assert_eq!(
+            ask(&t, "When was my first visit to Genoa?"),
+            "2025-03-07 [#1]"
+        );
+        let t = [
+            "J’ai visité Lille le 02/05/2026.",
+            "J’ai visité Lille le 03/05/2026.",
+        ];
+        assert_eq!(
+            ask(&t, "À quelle date remonte ma dernière visite à Lille ?"),
+            "2026-05-03 [#1]"
+        );
+        assert_eq!(ask(&t, "Quand ai-je visité Lille ?"), "Je ne sais pas.");
     }
 }

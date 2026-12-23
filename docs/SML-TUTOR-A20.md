@@ -45,3 +45,9 @@ bash scripts/a20/check.sh "$PWD/target/release/sml-tutor-a5" "$LAB" "$RUN"
 ~~~
 
 Le contrôle compare trois transcriptions intégrales, chacune avec 1 024 octets de justification. Les modes `--a19-bench`, `--a20-state-bench` et `--a20-bench` acceptent aussi les mêmes entrées masquées. Comparer les 16 premières colonnes puis la réponse et ses références en colonne 17. Les exemples de développement servent à vérifier les mécanismes. Mesurer séparément le transfert sur des questions non utilisées pour les écrire. Pour revenir à A19, utiliser `--a19-chat` ou l’ancien binaire avec son journal séparé.
+
+## Formulations prises en charge après le premier essai
+
+Le premier lecteur répétait la valeur périmée sur 20 rectifications en prose. Pour les formulations explicites reconnues, le lecteur transmet les mêmes quatre éléments au calcul historique, à savoir l’opération, la date d’effet, le sujet et la valeur. Une formulation telle que « Je me suis trompé, depuis le 02/03/2025 mon bureau se trouve à Metz, et non à Nancy. » doit aussi justifier l’ancienne valeur. Une intention de correction reconnue mais incomplète qui nomme le sujet bloque la réponse. Cette précaution ne comprend pas toutes les paraphrases possibles. Les variantes sur la première ou la dernière visite réutilisent les dates d’évènements.
+
+Les 80 reformulations qui ont servi à cette adaptation font désormais partie des cas de développement. Les réutiliser pour mesurer la généralisation serait trompeur.
