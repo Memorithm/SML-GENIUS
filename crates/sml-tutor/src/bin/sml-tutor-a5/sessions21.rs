@@ -7,6 +7,8 @@ use super::*;
 mod dates;
 #[path = "lex21.rs"]
 mod lex;
+#[path = "revision22.rs"]
+mod revision;
 use lex::Key;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -291,20 +293,55 @@ struct Chosen<'a> {
 }
 
 impl<'a> Series<'a> {
-    fn collect(x: &'a Index, key: &Key, at: Option<i64>, fixes: bool) -> Self {
+    fn collect(x: &'a Index, key: &Key, at: Option<i64>, mode: Mode) -> Self {
         let mut out = Self::default();
+        // One bounded scan per key, only if a topic lacks an explicit verb.
+        let conflict = std::cell::OnceCell::new();
+        let competing = || *conflict.get_or_init(|| revision::competing_since(x, key));
         for (i, (&id, p)) in x.docs.iter().filter(|(_, p)| p.first).enumerate() {
             if i >= MAX_MATCHES {
                 out.blocked = true;
                 break;
             }
             let Some(n) = note(id, p) else { continue };
-            if at.zip(n.recorded).is_some_and(|(limit, d)| d > limit) || !key.candidate(p) {
+            if at.zip(n.recorded).is_some_and(|(limit, d)| d > limit) {
                 continue;
             }
             // Limit the new route to time-stamped personal histories.
             let Some(anchor) = n.recorded else { continue };
             let split = x.docs.get(&(id + 1)).is_some_and(|p| !p.first);
+            if mode.indirect()
+                && p.terms.iter().any(|t| {
+                    matches!(
+                        t.as_str(),
+                        "correction"
+                            | "rectification"
+                            | "date"
+                            | "passage"
+                            | "visite"
+                            | "visit"
+                            | "livré"
+                            | "livrée"
+                            | "stopped"
+                            | "passed"
+                    )
+                })
+            {
+                match revision::read(key, n, anchor, split, competing) {
+                    revision::Read::Other => {}
+                    revision::Read::Conflict => {
+                        out.blocked = true;
+                        continue;
+                    }
+                    revision::Read::Hit(m) => {
+                        out.hits.push(m);
+                        continue;
+                    }
+                }
+            }
+            if !key.candidate(p) {
+                continue;
+            }
             let intro = folded(n.text);
             let revised = strip_any(
                 &intro,
@@ -365,7 +402,7 @@ impl<'a> Series<'a> {
                     .or_else(|| text.split_once(", et non le "))
                     .or_else(|| text.split_once(", pas le "));
                 let (claim, old) = match (revised, pair) {
-                    (true, Some((a, b))) if fixes => {
+                    (true, Some((a, b))) if mode != Mode::A21Link => {
                         if unsafe_claim(b) || b.split_whitespace().count() > 4 {
                             out.blocked = true;
                             continue;
@@ -525,9 +562,14 @@ pub(super) fn answer(
     at: Option<i64>,
     cap: usize,
     fr: bool,
-    fixes: bool,
+    mode: Mode,
 ) -> Option<Reply20> {
-    let query = request(q)?;
+    let expanded = if mode.indirect() {
+        revision::expand(q)
+    } else {
+        None
+    };
+    let query = request(expanded.as_deref().unwrap_or(q))?;
     let left_raw = format!("{} {}", query.verb, query.left);
     let left = Key::new(&left_raw).or_else(|| {
         // French nominal coordination shares the trailing complement.
@@ -542,7 +584,7 @@ pub(super) fn answer(
         }
         Key::new(&format!("{} du {}", query.left, object))
     })?;
-    let a = Series::collect(x, &left, at, fixes);
+    let a = Series::collect(x, &left, at, mode);
     let refuse = || (missing_text(fr).to_owned(), 0);
     if let Op::Date(pick) | Op::Since(pick) = query.op {
         if at.is_none() && matches!(query.op, Op::Date(_)) && !a.blocked && a.hits.is_empty() {
@@ -570,7 +612,7 @@ pub(super) fn answer(
     if left.content == right.content {
         return None;
     }
-    let b = Series::collect(x, &right, at, fixes);
+    let b = Series::collect(x, &right, at, mode);
     if at.is_none() && !a.blocked && a.hits.is_empty() && !b.blocked && b.hits.is_empty() {
         return None;
     }

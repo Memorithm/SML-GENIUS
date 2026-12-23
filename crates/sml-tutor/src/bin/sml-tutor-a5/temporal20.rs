@@ -584,7 +584,14 @@ pub(super) fn answer(
     }
     None
 }
-pub(super) fn across(x: &Index, q: &str, cap: usize, fixes: bool) -> Option<Reply20> {
+#[cfg(test)]
+fn across(x: &Index, q: &str, cap: usize, fixes: bool) -> Option<Reply20> {
+    across_mode(x, q, cap, if fixes { Mode::A21 } else { Mode::A21Link })
+}
+
+#[path = "totals22.rs"]
+mod totals;
+pub(super) fn across_mode(x: &Index, q: &str, cap: usize, mode: Mode) -> Option<Reply20> {
     if q.len() > 512 || q.contains(['[', ']']) {
         return None;
     }
@@ -600,7 +607,12 @@ pub(super) fn across(x: &Index, q: &str, cap: usize, fixes: bool) -> Option<Repl
     };
     let fr = language(q);
     let s = folded(q);
-    if fixes {
+    if mode == Mode::A22 {
+        if let Some(v) = totals::answer(x, &s, at, cap, fr) {
+            return Some(v);
+        }
+    }
+    if mode != Mode::A21Link {
         if let Some(mut query) = question(&s) {
             if let Some(clock) = at {
                 query.known = Some(clock.min(query.known.unwrap_or(clock)));
@@ -613,7 +625,7 @@ pub(super) fn across(x: &Index, q: &str, cap: usize, fixes: bool) -> Option<Repl
             return None;
         }
     }
-    sessions::answer(x, &s, at, cap, fr, fixes)
+    sessions::answer(x, &s, at, cap, fr, mode)
 }
 
 #[cfg(test)]
@@ -999,3 +1011,7 @@ mod tests {
         assert_eq!(ask(&t, "Quand ai-je visité Lille ?"), "Je ne sais pas.");
     }
 }
+
+#[cfg(test)]
+#[path = "revision22_tests.rs"]
+mod revision_tests;

@@ -29,13 +29,18 @@ pub(crate) enum Mode {
     A20,
     A21Link,
     A21,
+    A22Revision,
+    A22,
     Plan,
     Verify,
     Support,
 }
 impl Mode {
+    fn indirect(self) -> bool {
+        matches!(self, Self::A22Revision | Self::A22)
+    }
     fn temporal(self) -> bool {
-        matches!(self, Self::A20State | Self::A20 | Self::A21Link | Self::A21)
+        self.indirect() || matches!(self, Self::A20State | Self::A20 | Self::A21Link | Self::A21)
     }
     fn receipts(self) -> bool {
         matches!(self, Self::A19Recap | Self::A19Forms | Self::A19)
