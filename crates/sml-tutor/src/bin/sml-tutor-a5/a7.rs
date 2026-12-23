@@ -105,6 +105,11 @@ pub(crate) fn cli(a: &[OsString]) -> Result<()> {
                         | "--a14-bench"
                         | "--a14-wide-chat"
                         | "--a14-wide-bench"
+                        | "--a15-bench"
+                        | "--a15-chat"
+                        | "--a15-wide-bench"
+                        | "--a15-wide-chat"
+                        | "--a15-support-bench"
                 )
             ) =>
         {
@@ -118,7 +123,7 @@ pub(crate) fn cli(a: &[OsString]) -> Result<()> {
                 Some((
                     b.as_ref(),
                     n.as_ref(),
-                    f == "--a13-bench" || f == "--a14-bench" || f == "--a14-wide-bench",
+                    f.to_str().is_some_and(|s| s.ends_with("-bench")),
                 )),
                 Some(dialogue::a8::Config {
                     base: z.as_ref(),
@@ -131,6 +136,11 @@ pub(crate) fn cli(a: &[OsString]) -> Result<()> {
                             Some("--a14-wide-chat" | "--a14-wide-bench") => {
                                 dialogue::a8::Mode::A14Wide
                             }
+                            Some("--a15-chat" | "--a15-bench") => dialogue::a8::Mode::A15,
+                            Some("--a15-wide-chat" | "--a15-wide-bench") => {
+                                dialogue::a8::Mode::A15Wide
+                            }
+                            Some("--a15-support-bench") => dialogue::a8::Mode::Support,
                             Some("--a13-flex-chat") => dialogue::a8::Mode::Flex,
                             _ => dialogue::a8::Mode::A13,
                         },

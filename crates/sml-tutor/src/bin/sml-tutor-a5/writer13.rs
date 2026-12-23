@@ -1,6 +1,8 @@
 // Constrained decoding over a learned role order and word transitions.
 // In A14 an unaligned statement may be quoted verbatim with its witnessed role.
 use super::*;
+#[path = "compose15.rs"]
+mod compose;
 #[path = "flex13.rs"]
 mod flex;
 #[path = "roles14.rs"]
@@ -9,6 +11,7 @@ type Map = BTreeMap<String, u32>;
 #[derive(Default)]
 pub(super) struct Writer {
     roles: Option<roles::Roles>,
+    slots: Option<flex::Alignment>,
     alignment: Option<flex::Alignment>,
     order: Map,
     words: BTreeMap<String, Map>,
@@ -32,8 +35,16 @@ impl Writer {
             return Err("unknown phrase model".into());
         }
         let mut m = Self::parse(std::str::from_utf8(&bytes)?)?;
-        if matches!(mode, Mode::A14 | Mode::A14Wide) {
+        if mode.edited() || matches!(mode, Mode::A14 | Mode::A14Wide) {
             m.roles = Some(roles::Roles::fit(include_str!("roles14.txt")));
+        }
+        if mode.edited() {
+            m.slots = Some(flex::Alignment::fit(include_str!("frames15.txt")));
+            m.roles = Some(roles::Roles::fit(concat!(
+                include_str!("roles14.txt"),
+                "\n",
+                include_str!("signals15.txt")
+            )));
         }
         if mode != Mode::A13 {
             m.alignment = Some(flex::Alignment::fit(include_str!("flex13.txt")));
@@ -167,14 +178,14 @@ impl Writer {
         }
         Some(result)
     }
-    fn decode(
-        &self,
+    fn plan<'a>(
+        &'a self,
         x: &Index,
         q: &str,
         lang: &str,
         name: &str,
         cap: usize,
-    ) -> Option<(String, usize)> {
+    ) -> Option<compose::Plan<'a>> {
         let mut facts = BTreeMap::<&str, Fact>::new();
         let ids = x.lists.get(&name.to_lowercase())?;
         if ids.len() > 512 {
@@ -198,7 +209,10 @@ impl Writer {
                 let legacy = patterns
                     .iter()
                     .find_map(|(r, h)| plain.strip_prefix(h).map(|v| (*r, v.trim())));
-                let pair = legacy.or_else(|| self.alignment.as_ref()?.extract(lang, name, source));
+                let topic = words(source).any(|w| w == name.to_lowercase());
+                let pair = legacy
+                    .or_else(|| self.alignment.as_ref()?.extract(lang, name, source))
+                    .or_else(|| self.slots.as_ref()?.transfer(lang, name, source));
                 let quotation = pair.is_none();
                 let pair = pair.or_else(|| {
                     let r = self.roles.as_ref()?.classify(lang, name, source)?;
@@ -211,7 +225,8 @@ impl Writer {
                     }
                     continue;
                 };
-                if value.is_empty()
+                if (self.slots.is_some() && topic && compose::uncertain(source, lang, role))
+                    || value.is_empty()
                     || value.len() > 200
                     || value.contains(['[', ']', '@', '$', '?', '!'])
                     || has(
@@ -338,10 +353,14 @@ impl Writer {
             if spent > cap {
                 return None;
             }
-            answer.push(marked);
+            answer.push((role, marked));
             last = role;
         }
-        Some((answer.join(" "), spent))
+        Some(compose::Plan {
+            name: name.into(),
+            claims: answer,
+            spent,
+        })
     }
     pub(super) fn report(&self, x: &Index, q: &str, cap: usize) -> Option<(String, usize)> {
         let terms = norm(q);
@@ -369,10 +388,42 @@ impl Writer {
         let name = tokens.next()?;
         let fr = prefix.eq_ignore_ascii_case("projet");
         let lang = if fr { "fr" } else { "en" };
-        if !explicit && !self.alignment.as_ref().is_some_and(|a| a.intent(lang, q).0) {
+        let dual =
+            self.slots.is_some() && has(&terms, &["compare", "comparez", "contrast", "rapproche"]);
+        if !dual && !explicit && !self.alignment.as_ref().is_some_and(|a| a.intent(lang, q).0) {
             return None;
         }
         let empty = || (missing_text(fr).to_owned(), 0);
+        if dual {
+            let suffix = tokens.clone().collect::<Vec<_>>();
+            let (and, second, other) = match suffix.as_slice() {
+                [and, article, second, other]
+                    if matches!(article.to_lowercase().as_str(), "le" | "the") =>
+                {
+                    (*and, *second, *other)
+                }
+                [and, second, other] => (*and, *second, *other),
+                _ => return Some(empty()),
+            };
+            if !matches!(and.to_lowercase().as_str(), "et" | "and")
+                || !second.eq_ignore_ascii_case(prefix)
+                || has(
+                    &terms,
+                    &[
+                        "moins", "plus", "coût", "budget", "durée", "choisis", "meilleur",
+                        "fastest", "choose", "cheapest", "cost", "faster", "better",
+                    ],
+                )
+            {
+                return Some(empty());
+            }
+            let compare = || {
+                let one = self.plan(x, q, lang, name, cap)?;
+                let two = self.plan(x, q, lang, other, cap.checked_sub(one.spent)?)?;
+                compose::join(one, two, cap)
+            };
+            return Some(compare().unwrap_or_else(empty));
+        }
         if tokens.any(|s| matches!(s.to_lowercase().as_str(), "projet" | "project")) {
             return Some(empty());
         }
@@ -394,7 +445,8 @@ impl Writer {
             }
         }
         Some(
-            self.decode(x, q, if fr { "fr" } else { "en" }, name, cap)
+            self.plan(x, q, lang, name, cap)
+                .map(compose::Plan::single)
                 .unwrap_or_else(empty),
         )
     }

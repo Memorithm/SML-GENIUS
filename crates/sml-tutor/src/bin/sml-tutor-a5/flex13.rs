@@ -62,7 +62,160 @@ fn frame_side(s: &str) -> Vec<String> {
     terms
 }
 
+fn equivalent(a: &str, b: &str) -> bool {
+    const GROUPS: &[&[&str]] = &[
+        &[
+            "ambition",
+            "mission",
+            "raison",
+            "vocation",
+            "finalité",
+            "intention",
+        ],
+        &["souhaitons", "voulons", "espérons", "entendons"],
+        &["est", "reste", "demeure"],
+        &[
+            "remise",
+            "sortie",
+            "livraison",
+            "ouverture",
+            "inauguration",
+            "parution",
+        ],
+        &["prévue", "programmée", "fixée", "attendue", "annoncée"],
+        &["frein", "obstacle", "blocage"],
+        &["freine", "ralentit", "bloque", "retarde"],
+        &["manettes", "commandes"],
+        &["dirige", "supervise", "pilote", "coordonne", "chapeaute"],
+        &["mission", "purpose", "aim", "goal", "objective"],
+        &[
+            "launch", "release", "rollout", "delivery", "handover", "opening",
+        ],
+        &["scheduled", "planned", "set", "expected"],
+        &["greatest", "biggest", "main", "primary"],
+        &["hurdle", "obstacle", "obstruction"],
+        &["leads", "manages", "runs", "heads", "oversees"],
+        &["designed", "meant", "intended"],
+    ];
+    GROUPS
+        .iter()
+        .any(|set| set.contains(&a) && set.contains(&b))
+}
 impl Alignment {
+    // Align familiar relation words even when the subject has moved or
+    // an optional modifier was inserted. Omitted words must not be part
+    // of the returned value. Ties across two different extractions fail.
+    pub(super) fn transfer<'a>(
+        &self,
+        lang: &str,
+        name: &str,
+        s: &'a str,
+    ) -> Option<(&'static str, &'a str)> {
+        if s.len() > 512 || s.contains(['[', ']', '@', '$', '?', '!']) {
+            return None;
+        }
+        let parts = parts(s);
+        let mut tokens = vec![];
+        let mut offsets = vec![];
+        let mut topic = 0;
+        for (i, (a, b)) in parts.iter().copied().enumerate() {
+            let w = &s[a..b];
+            let mut word = w.to_lowercase();
+            if word == "smltopic" {
+                return None;
+            }
+            if name == w {
+                topic += 1;
+                topic_prefix(&mut tokens);
+                offsets.truncate(tokens.len());
+                word = "smltopic".into();
+            } else if matches!(
+                word.as_str(),
+                "actuellement"
+                    | "désormais"
+                    | "directement"
+                    | "personnellement"
+                    | "personally"
+                    | "currently"
+                    | "now"
+                    | "directly"
+            ) || i < 2
+                && matches!(word.as_str(), "moving" | "forward")
+                && s.to_lowercase().starts_with("moving forward,")
+            {
+                continue;
+            }
+            tokens.push(word);
+            offsets.push((a, b));
+        }
+        if topic != 1 {
+            return None;
+        }
+        let mut best = None;
+        let mut high = 0;
+        let mut ambiguous = false;
+        for f in &self.frames {
+            let l = f.left.len();
+            let r = f.right.len();
+            if lang != f.lang || l + r >= tokens.len() {
+                continue;
+            }
+            let compare = |known: &[String], got: &[String]| -> Option<usize> {
+                let mut cost = 0;
+                for (a, b) in known.iter().zip(got) {
+                    if a == b {
+                        continue;
+                    }
+                    if !equivalent(a, b) {
+                        return None;
+                    }
+                    cost += 1;
+                }
+                Some(cost)
+            };
+            let Some(left) = compare(&f.left, &tokens[..l]) else {
+                continue;
+            };
+            let Some(right) = compare(&f.right, &tokens[tokens.len() - r..]) else {
+                continue;
+            };
+            if left + right > 2 {
+                continue;
+            }
+            let matched = 2 * (l + r) - left - right;
+            let value = s[offsets[l].0..offsets[tokens.len() - r - 1].1].trim();
+            if value.len() > 160
+                || value.contains([';', ':'])
+                || norm(value)
+                    .split_whitespace()
+                    .any(|w| w == name.to_lowercase())
+            {
+                continue;
+            }
+            if f.role == "lead"
+                && (!value.starts_with(char::is_uppercase) || value.split_whitespace().count() > 5)
+            {
+                continue;
+            }
+            if f.role == "date" && !value.chars().any(|c| c.is_ascii_digit()) {
+                continue;
+            }
+            let found = (f.role, value);
+            if matched > high {
+                high = matched;
+                best = Some(found);
+                ambiguous = false
+            } else if matched == high && best != Some(found) {
+                ambiguous = true
+            }
+        }
+        if ambiguous {
+            None
+        } else {
+            best
+        }
+    }
+
     pub(super) fn fit(data: &'static str) -> Self {
         let mut model = Self::default();
         for row in data
@@ -171,6 +324,29 @@ impl Alignment {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn transferred_values_keep_unicode_and_subject() {
+        let m = Alignment::fit(include_str!("frames15.txt"));
+        assert_eq!(
+            m.transfer("fr", "Lune", "Édith supervise actuellement Lune."),
+            Some(("lead", "Édith"))
+        );
+        assert_eq!(
+            m.transfer("en", "Cave", "Cave is intended to lower emissions."),
+            Some(("goal", "lower emissions"))
+        );
+        assert!(m.transfer("fr", "Lune", "Édith supervise Lunes.").is_none());
+        assert!(m
+            .transfer("fr", "Lune", "Édith supervise Lune et Lune.")
+            .is_none());
+        assert!(m
+            .transfer(
+                "fr",
+                "Lune",
+                "La remise de Lune est attendue le mardi [#3]."
+            )
+            .is_none());
+    }
     #[test]
     fn contractions_are_local_to_the_bound_topic() {
         let m=Alignment::fit("fact|fr|lead|La direction du projet @ revient à [Yann]\nfact|fr|goal|Avec le projet @ nous voulons [gagner en qualité]");

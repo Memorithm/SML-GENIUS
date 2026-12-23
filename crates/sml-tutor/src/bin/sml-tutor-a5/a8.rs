@@ -13,6 +13,14 @@ pub(crate) enum Mode {
     Flex,
     A14,
     A14Wide,
+    A15,
+    A15Wide,
+    Support,
+}
+impl Mode {
+    fn edited(self) -> bool {
+        matches!(self, Self::A15 | Self::A15Wide | Self::Support)
+    }
 }
 pub(crate) struct Config<'a> {
     pub(crate) base: &'a Path,

@@ -2,6 +2,8 @@
 // verifier outputs are fed into the index as observations.
 use super::a12::{body, language, missing_text};
 use super::*;
+#[path = "bounds15.rs"]
+mod bounds;
 #[path = "judge14.rs"]
 mod judge;
 #[path = "span13.rs"]
@@ -13,6 +15,8 @@ pub(crate) struct Decoder {
     models: [Weights; 2],
     judge: Option<judge::Judge>,
     strict: bool,
+    editor: Option<bounds::Editor>,
+    mode: Mode,
     writer: writer::Writer,
     specific: [span::Specificity; 2],
 }
@@ -59,7 +63,7 @@ pub(super) fn load(root: &Path, mode: Mode) -> Result<Decoder> {
         idf: v.by_ref().take(span::VOCAB).collect(),
         cutoff: v.next().unwrap(),
     });
-    let judge = if matches!(mode, Mode::A14 | Mode::A14Wide) {
+    let judge = if mode.edited() || matches!(mode, Mode::A14 | Mode::A14Wide) {
         let path = root.join("judge.bin");
         let meta = fs::symlink_metadata(&path)?;
         if !meta.is_file() || meta.len() != 28290 {
@@ -75,10 +79,28 @@ pub(super) fn load(root: &Path, mode: Mode) -> Result<Decoder> {
     } else {
         None
     };
+    let editor = if mode.edited() {
+        let path = root.join("editor.bin");
+        let meta = fs::symlink_metadata(&path)?;
+        if !meta.is_file() || meta.len() != 1048608 {
+            return Err("invalid editor size".into());
+        }
+        let blob = fs::read(path)?;
+        if Digest::of(&blob).to_hex()
+            != "0bd79dfd8858165c1708e9f2f3f9029e2058f882bcc80208e1cf2b436a386e2e"
+        {
+            return Err("unknown A15 weights".into());
+        }
+        Some(bounds::Editor::read(&blob).ok_or("invalid editor")?)
+    } else {
+        None
+    };
     Ok(Decoder {
+        editor,
+        mode,
         models,
         judge,
-        strict: mode == Mode::A14,
+        strict: matches!(mode, Mode::A14 | Mode::A15 | Mode::Support),
         writer: writer::Writer::load(&root.join("discourse.bin"), mode)?,
         specific,
     })
@@ -298,7 +320,45 @@ impl Decoder {
                         old.as_ref().is_some_and(|v| v.0 == raw) || old.is_none() && same;
                     let acceptable = judge.admit(&best, old.is_some(), agreement)
                         && (!self.strict || ctx.anchored(best.support, old.is_some()));
-                    if !acceptable {
+                    if let Some(editor) = &self.editor {
+                        let broad = self.mode == Mode::A15Wide;
+                        let cut = editor.policy[usize::from(broad)];
+                        let score = if broad {
+                            bounds::route(best.relevance, best.rank)
+                        } else {
+                            best.rank
+                        };
+                        let extra = best.relevance >= cut.support
+                            && score >= cut.floor
+                            && bounds::backed(&ctx.document(best.support));
+                        if !acceptable && !extra {
+                            (na.into(), 0)
+                        } else {
+                            let tag = format!(" [#{}]", best.id);
+                            let old_span = old
+                                .as_ref()
+                                .and_then(|v| v.0.strip_suffix(&tag))
+                                .filter(|&t| best.support.contains(t));
+                            let seed = old_span.unwrap_or(best.text);
+                            let valid = |text: &str| {
+                                !text.is_empty()
+                                    && !text.contains(['[', ']', '?', '!'])
+                                    && best.support.contains(text)
+                                    && guarded(q, text)
+                                    && !format!(" {query} ").contains(&format!(" {} ", norm(text)))
+                            };
+                            let revised = (self.mode != Mode::Support)
+                                .then(|| editor.rank(q, best.support, seed))
+                                .flatten()
+                                .filter(|v| v.gain > cut.min_gain && valid(v.text));
+                            let text = revised.map_or(seed, |r| r.text);
+                            if valid(text) && best.support.len() <= cap {
+                                (format!("{text}{tag}"), best.support.len())
+                            } else {
+                                (na.into(), 0)
+                            }
+                        }
+                    } else if !acceptable {
                         (na.into(), 0)
                     } else if let Some(reference) = old {
                         reference
