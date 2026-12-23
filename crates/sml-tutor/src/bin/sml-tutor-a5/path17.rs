@@ -277,7 +277,7 @@ impl<'a> Lookup<'a> {
         {
             return None;
         }
-        if let Some(result) = self.bridge(&q, cap, fr) {
+        if let Some(result) = self.bridge(&q, cap, fr, silent) {
             return Some(result);
         }
         let op = self.model.operation(&q)?;
@@ -738,7 +738,7 @@ fn city(s: &str, name: &str, r: Relation) -> Option<String> {
     .then(|| place.to_owned())
 }
 impl Lookup<'_> {
-    fn bridge(&self, q: &str, cap: usize, fr: bool) -> Option<Answer17> {
+    fn bridge(&self, q: &str, cap: usize, fr: bool, silent: bool) -> Option<Answer17> {
         if has(
             q,
             &["without", "either", "both", "and", "et", "other", "autre"],
@@ -769,6 +769,28 @@ impl Lookup<'_> {
             return None;
         }
         let no = || Some((missing_text(fr).to_owned(), 0));
+        // An existing direct answer does not need an intermediate identity.
+        // A bare role-to-name lookup, in contrast, is not a location.
+        let missing_bridge = || {
+            if !silent
+                && self.lines().any(|line| {
+                    line.cost <= cap
+                        && !uncertain(line.text)
+                        && line.text.match_indices(' ').any(|(end, _)| {
+                            let subject = &line.text[..end];
+                            if city(line.text, subject, r).is_none() {
+                                return false;
+                            }
+                            let words = concepts(subject);
+                            keys.iter().all(|k| words.contains(k))
+                        })
+                })
+            {
+                None
+            } else {
+                no()
+            }
+        };
         let person = match self.unique(&keys, |l| identity(l.text).map(str::to_owned)) {
             Ok(Some(p)) => p,
             Ok(None) => {
@@ -789,7 +811,7 @@ impl Lookup<'_> {
                             | "professeur"
                     )
                 }) {
-                    return no();
+                    return missing_bridge();
                 }
                 return None;
             }
@@ -797,15 +819,32 @@ impl Lookup<'_> {
         };
         let name = person.value;
         let mut docs = self.docs.clone();
-        let lower = name.to_lowercase();
-        if let Some(matches) = self.x.lists.get(&lower) {
-            docs.extend(matches.keys().rev().take(24));
+        // Intersect the actual posting tokens. Match the complete, original
+        // spelling in city() so a shared first name is never enough.
+        let parts = words(&name).collect::<Vec<_>>();
+        if let Some(matches) = parts.first().and_then(|part| self.x.lists.get(part)) {
+            docs.extend(
+                matches
+                    .keys()
+                    .rev()
+                    .take(96)
+                    .filter(|id| {
+                        parts.iter().skip(1).all(|part| {
+                            self.x
+                                .lists
+                                .get(part)
+                                .is_some_and(|postings| postings.contains_key(*id))
+                        })
+                    })
+                    .take(24),
+            );
         }
         docs.retain(|id| self.x.docs[id].first);
         let stage = Self { docs, ..*self };
-        let location = match stage.unique(&[lower], |l| city(l.text, &name, r)) {
+        let location = match stage.unique(&concepts(&name), |l| city(l.text, &name, r)) {
             Ok(Some(p)) => p,
-            _ => return no(),
+            Ok(None) => return missing_bridge(),
+            Err(_) => return no(),
         };
         let text = match requested {
             Some(place) => boolean(norm(&location.value) == place, fr).to_owned(),
@@ -895,6 +934,39 @@ mod tests {
                 .0,
             "no [#1] [#2]"
         );
+    }
+    #[test]
+    fn direct_location_is_not_replaced_by_a_missing_bridge() {
+        let q = "Where does my music instructor live?";
+        let mut x = Index::default();
+        for n in [
+            "My music instructor lives in Paris.",
+            "My music instructor is Ana.",
+        ] {
+            x.restore(frame(n, "OK", false)).unwrap();
+            let (model, scores) = (fixture(0), idf());
+            let lookup = Lookup::new(&x, q, &[], &model, &scores);
+            assert!(lookup.compose(1024, false, false).is_none());
+        }
+        let mut lone = Index::default();
+        lone.restore(frame("My music instructor is Ana.", "OK", false))
+            .unwrap();
+        assert_eq!(
+            Lookup::new(&lone, q, &[], &fixture(0), &idf())
+                .compose(1024, false, false)
+                .unwrap()
+                .1,
+            0
+        );
+    }
+    #[test]
+    fn hyphenated_identity_matches_full_name_outside_recent_window() {
+        let mut notes = vec!["Anne-Marie lives in Lyon."];
+        notes.extend(["Anne lives in Toulouse."; 70]);
+        notes.extend(["Marie lives in Lille.", "My coach is Anne-Marie."]);
+        let q = "Where does my coach live?";
+        assert_eq!(ask(0, &notes, q, 1024).unwrap().0, "Lyon [#72] [#0]");
+        assert_eq!(ask(0, &notes[1..], q, 1024).unwrap().1, 0);
     }
     #[test]
     fn no_splicing_across_people_or_roles() {
