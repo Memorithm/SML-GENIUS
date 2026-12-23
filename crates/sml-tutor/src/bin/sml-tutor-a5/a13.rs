@@ -20,6 +20,7 @@ mod reason16;
 mod span;
 #[path = "temporal20.rs"]
 mod temporal;
+pub(crate) use temporal::chronology;
 #[path = "writer13.rs"]
 mod writer;
 use span::{norm, Query, Sample, Weights};

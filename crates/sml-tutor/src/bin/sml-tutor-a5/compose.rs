@@ -86,7 +86,7 @@ pub(super) fn show(n: i64, unit: &str, fr: bool) -> String {
     }
     out
 }
-pub(super) fn day(t: &str) -> Option<i64> {
+pub(crate) fn day(t: &str) -> Option<i64> {
     if !history::date(t) {
         return None;
     }

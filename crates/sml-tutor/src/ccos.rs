@@ -8,6 +8,7 @@ use ccos_enterprise_qpages::{
 use sml_core::tutor::{g25::UNITS, hash::Digest};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod chronology;
 pub mod facets;
 pub mod image;
 pub mod lesson;

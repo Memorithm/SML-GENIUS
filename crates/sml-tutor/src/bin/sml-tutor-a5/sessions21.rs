@@ -10,6 +10,35 @@ mod lex;
 #[path = "revision22.rs"]
 mod revision;
 use lex::Key;
+#[path = "duration26.rs"]
+mod measured;
+#[path = "status26.rs"]
+mod status;
+
+/// A separate path selected only by an authenticated A26 reader profile.
+pub(crate) fn chronology(
+    x: &Index,
+    q: &str,
+    cap: usize,
+    tutor: &sml_tutor::ccos::chronology::Chronology,
+    prior: &str,
+) -> Option<String> {
+    if q.len() > 512 || q.contains(['[', ']', '@']) || x.question_day.is_some() {
+        return None;
+    }
+    let s = folded(q.trim().trim_end_matches('?'));
+    let fr = s.starts_with("à quelle ") || language(&s);
+    if let Some(answer) = measured::shared_object(x, &s, cap, tutor, fr) {
+        return Some(answer);
+    }
+    if let Some(answer) = status::latest(x, &s, cap, fr) {
+        return Some(answer);
+    }
+    if abstain(prior) {
+        return measured::reported(x, &s, cap);
+    }
+    None
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Pick {
