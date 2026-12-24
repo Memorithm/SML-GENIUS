@@ -10,7 +10,10 @@ use ccos_enterprise_qpages::{
     temporal::{Interval, TemporalPage},
 };
 use sml_core::tutor::hash::Canonical;
-use sml_tutor::ccos::{image::Image, BUDGET, MAX_PAGES};
+use sml_tutor::{
+    ccos::{image::Image, BUDGET, MAX_PAGES},
+    episodic::engine::{dated, Conversation, Engine, Outcome},
+};
 use std::{
     io::{Seek, SeekFrom},
     time::Instant,
@@ -446,6 +449,14 @@ impl Native {
             facets: None,
         })
     }
+    fn quoted(&self, q: &str) -> bool {
+        self.facets.as_ref().is_some_and(|p| p.chronology)
+            && self
+                .image
+                .chronology
+                .as_ref()
+                .is_some_and(|t| utterance::Request::parse(t, q).is_some())
+    }
     fn answer(
         &mut self,
         a: &Archive,
@@ -579,17 +590,48 @@ impl Native {
         Ok(())
     }
 }
-pub(crate) fn run(args: &[OsString]) -> Result<()> {
-    let [path, pin, arm, input] = args else {
-        return Err("--a23-read IMAGE PIN local|ccos|oracle JOURNAL".into());
-    };
-    let arm = match arm.to_str() {
+fn arm(name: &OsString) -> Result<Arm> {
+    Ok(match name.to_str() {
         Some("local") => Arm::Local,
         Some("ccos") => Arm::Integrated,
         Some("oracle") => Arm::Oracle,
         _ => return Err("unknown arm".into()),
+    })
+}
+pub(crate) fn run(args: &[OsString]) -> Result<()> {
+    let [path, pin, name, input] = args else {
+        return Err("--a23-read IMAGE PIN local|ccos|oracle JOURNAL".into());
     };
-    stream(path, pin, arm, input, None)
+    stream(Some(load(path, pin, None)?), None, arm(name)?, input)
+}
+/// The episodic engine answers first and the previous reader keeps every
+/// question it abstains from: A23 with `local`, `ccos` or `oracle`, A26 with
+/// `epa`. `- -` in place of the image leaves the abstention as the answer.
+pub(crate) fn episodic(args: &[OsString]) -> Result<()> {
+    let [path, pin, lessons, lessons_pin, name, input] = args else {
+        return Err(
+            "--episodic-read IMAGE|- PIN|- EPISODIC PIN local|ccos|oracle|epa JOURNAL".into(),
+        );
+    };
+    let start = Instant::now();
+    let expected = Digest::from_hex(lessons_pin.to_str().ok_or("pin")?).ok_or("pin")?;
+    let engine = Engine::open(lessons.as_ref(), expected)?;
+    eprintln!("episodic_load_us={}", start.elapsed().as_micros());
+    let mut profile = None;
+    let arm = if name == "epa" {
+        let mut p = facets::Profile::new("epa", 2, BUDGET)?;
+        (p.chronology, p.preserve) = (true, true);
+        profile = Some(p);
+        Arm::Integrated
+    } else {
+        arm(name)?
+    };
+    let model = if path == "-" && pin == "-" {
+        None
+    } else {
+        Some(load(path, pin, profile)?)
+    };
+    stream(model, Some(&engine), arm, input)
 }
 pub(crate) fn replay(flag: &str, args: &[OsString]) -> Result<()> {
     let [path, pin, group, width, bytes, input] = args else {
@@ -603,42 +645,81 @@ pub(crate) fn replay(flag: &str, args: &[OsString]) -> Result<()> {
     )?;
     profile.chronology = flag == "--a26-read" && mask != "off";
     profile.preserve = (flag == "--a25-read" || profile.chronology) && mask != "off";
-    stream(
-        path,
-        pin,
-        if mask == "oracle" {
-            Arm::Oracle
-        } else {
-            Arm::Integrated
-        },
-        input,
-        Some(profile),
-    )
+    let arm = if mask == "oracle" {
+        Arm::Oracle
+    } else {
+        Arm::Integrated
+    };
+    stream(Some(load(path, pin, Some(profile))?), None, arm, input)
 }
-fn stream(
-    path: &OsString,
-    pin: &OsString,
-    arm: Arm,
-    input: &OsString,
-    profile: Option<facets::Profile>,
-) -> Result<()> {
+fn load(path: &OsString, pin: &OsString, profile: Option<facets::Profile>) -> Result<Native> {
     let start = Instant::now();
     let mut model = Native::load(path.as_ref(), pin.to_str().ok_or("pin")?)?;
     if profile.as_ref().is_some_and(|p| p.chronology) && model.image.chronology.is_none() {
         return Err("A26 requires reviewed clock lessons".into());
     }
+    model.facets = profile;
     eprintln!(
         "load_us={} (addresses,active,dormant)={:?}",
         start.elapsed().as_micros(),
         model.image.memory.counts()
     );
-    model.facets = profile;
+    Ok(model)
+}
+/// One output row of the episodic engine, in the columns of A23. False when
+/// it abstains and the previous reader is there to answer.
+fn first(talk: &Conversation, q: &str, nli: bool, last: bool) -> Result<bool> {
+    if !valid_line(q) || q.len() > 8192 {
+        return Err("invalid query".into());
+    }
+    let start = Instant::now();
+    let (text, bytes, refs, operator) = if nli {
+        let verdict = talk.judge(q).map_or("-".into(), |v| (v as u8).to_string());
+        (verdict, 0, String::new(), "infer")
+    } else {
+        match talk.ask(q) {
+            Outcome::Answer(a) => {
+                let refs: Vec<_> = a
+                    .evidence
+                    .iter()
+                    .map(|(i, s)| format!("{i}:{s}:{i}"))
+                    .collect();
+                (a.text, a.bytes, refs.join(","), a.operator)
+            }
+            Outcome::Unknown if !last => return Ok(false),
+            _ => {
+                let french = sml_tutor::episodic::text::french(dated(q).1);
+                let none = if french {
+                    "Je ne sais pas."
+                } else {
+                    "I don't know."
+                };
+                (none.into(), 0, String::new(), "abstain")
+            }
+        }
+    };
+    let ns = start.elapsed().as_nanos();
+    println!(
+        "{ns}\t{}\t{bytes}\t0\t{operator}\t0\t{refs}\t{text}",
+        talk.statements()
+    );
+    Ok(true)
+}
+fn stream(
+    mut model: Option<Native>,
+    engine: Option<&Engine>,
+    arm: Arm,
+    input: &OsString,
+) -> Result<()> {
     let mut file = File::open(input)?;
     if !file.metadata()?.is_file() {
         return Err("regular journal".into());
     }
     let mut src = BufReader::new(file.try_clone()?);
     let mut archive = Archive::default();
+    let mut talk = engine.map(Conversation::new);
+    // Typed claims, edges, clocks and reviewed annotations stay with CCOS.
+    let mut plain = true;
     let mut pos = 0;
     let mut clock = (i64::MAX, i64::MAX);
     loop {
@@ -657,32 +738,58 @@ fn stream(
         };
         match kind {
             "D" | "E" if arm == Arm::Local => {}
-            "Z" if model.facets.is_some() => model
-                .facets
-                .as_mut()
-                .ok_or("profile")?
-                .notes
-                .note(&archive, body)?,
-            "H" if model.facets.is_some() => model
-                .facets
-                .as_mut()
-                .ok_or("profile")?
-                .notes
-                .hypothesis(key, body, pos - 1 - body.len() as u64)?,
-            "M" | "D" => archive.append(kind, key, body, pos - 1 - body.len() as u64)?,
-            "E" => archive.edge(key, body)?,
-            "T" => clock = (key.parse()?, body.parse()?),
+            "Z" | "H" => {
+                plain = false;
+                let notes = model.as_mut().and_then(|m| m.facets.as_mut());
+                let notes = &mut notes.ok_or("unknown row")?.notes;
+                if kind == "Z" {
+                    notes.note(&archive, body)?
+                } else {
+                    notes.hypothesis(key, body, pos - 1 - body.len() as u64)?
+                }
+            }
+            "M" | "D" => {
+                archive.append(kind, key, body, pos - 1 - body.len() as u64)?;
+                if let Some(t) = &mut talk {
+                    let page = archive.pages.last().ok_or("page")?;
+                    plain &= page.meta.claim >= 1 << 63;
+                    t.observe(page.session, body)
+                }
+            }
+            "E" => {
+                plain = false;
+                archive.edge(key, body)?
+            }
+            "T" => {
+                plain = false;
+                clock = (key.parse()?, body.parse()?)
+            }
             "Q" | "R" | "N" => {
-                // try_clone shares the file position. Restore the underlying
-                // position (including read-ahead) after fetching cold pages.
-                let at = file.stream_position()?;
-                model.answer(&archive, &mut file, arm, body, clock, kind == "N")?;
-                file.seek(SeekFrom::Start(at))?;
+                let nli = kind == "N";
+                // A dated quotation has its own complete lookup in A26.
+                let quoted = model.as_ref().is_some_and(|m| m.quoted(dated(body).1));
+                let done = match &talk {
+                    Some(t) if plain && !quoted || model.is_none() => {
+                        first(t, body, nli, model.is_none())?
+                    }
+                    _ => false,
+                };
+                if let Some(model) = model.as_mut().filter(|_| !done) {
+                    let q = if talk.is_some() { dated(body).1 } else { body };
+                    // try_clone shares the file position. Restore the
+                    // underlying position (including read-ahead) after
+                    // fetching cold pages.
+                    let at = file.stream_position()?;
+                    model.answer(&archive, &mut file, arm, q, clock, nli)?;
+                    file.seek(SeekFrom::Start(at))?;
+                }
                 if kind != "R" {
-                    if let Some(p) = &mut model.facets {
+                    if let Some(p) = model.as_mut().and_then(|m| m.facets.as_mut()) {
                         p.notes = facets::Notes::default()
                     }
-                    archive = Archive::default()
+                    archive = Archive::default();
+                    talk = engine.map(Conversation::new);
+                    plain = true;
                 }
                 clock = (i64::MAX, i64::MAX);
             }
