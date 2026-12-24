@@ -1,0 +1,30 @@
+{
+ "kept_docs": {
+  "TRAIN": 64661,
+  "DEV": 1041,
+  "TEST": 979
+ },
+ "train_bytes": 2132363699,
+ "dev_bytes": 37687728,
+ "quarantined": 406,
+ "relabelled": 0,
+ "native_manifest_sha256": "21f180c202ebbb2164e330dd9535312be28efacbc2d93b5870c393b9bd9bf944",
+ "policy_sha256": "d590a0faeef5da9c1469636891a920516209dda5e367f8f5117fc249e681822b",
+ "subsets": {
+  "native-manifest-064mib.tsv": {
+   "sha256": "74be0ce8b40489cb58a199944bf0cfcc1a873ecff8db08b01cf3b6d886fc79a7",
+   "train_files": 2068,
+   "train_bytes": 67170105
+  },
+  "native-manifest-512mib.tsv": {
+   "sha256": "e48a3a59367bd5cf879049be1938c35cb16f6e20ff939f32540e2c59dc8f0c49",
+   "train_files": 16560,
+   "train_bytes": 536898407
+  },
+  "native-manifest-1gib.tsv": {
+   "sha256": "cd813961307766d86863c4e07457c3413e391efcb62615c116ee82d7ec6715d0",
+   "train_files": 32624,
+   "train_bytes": 1073798009
+  }
+ }
+}

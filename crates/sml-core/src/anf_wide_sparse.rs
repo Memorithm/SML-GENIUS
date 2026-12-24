@@ -414,6 +414,224 @@ impl WideAnfGate {
     }
 }
 
+/// Explicit evaluation policy. The legacy evaluator remains the default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WideAnfPruningPolicy {
+    Unconditional,
+    ZeroSubtree,
+    Adaptive,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WideAnfPruningReceipt {
+    pub output: u64,
+    pub used_pruning: bool,
+    /// Number of prefix ANDs; excludes sampling and dense backend work.
+    pub prefix_ands: usize,
+    pub skipped_prefix_nodes: usize,
+    pub sample_ands: usize,
+}
+
+/// An opt-in plan borrows the exact gate: it cannot be used with another
+/// gate's wiring or coefficients. Scratch is the legacy prefix scratch.
+/// The lexically ordered canonical monomials compile to a prefix tree in
+/// preorder. A zero prefix proves all descendants zero, so skipping them
+/// never guesses at the parity of the active terms.
+pub struct WideAnfPruningPlan<'a> {
+    gate: &'a WideAnfGate,
+    ends: Vec<usize>,
+    terminal: Vec<u8>,
+    constant: bool,
+    probes: Vec<[usize; 3]>,
+}
+
+impl WideAnfGate {
+    /// Extra *logical payload* cap (not allocator/RSS or time accounting).
+    pub fn prepare_pruning(
+        &self,
+        max_extra_bytes: usize,
+    ) -> Result<WideAnfPruningPlan<'_>, WideAnfError> {
+        let Execution::Sparse(body) = &self.execution else {
+            return Ok(WideAnfPruningPlan {
+                gate: self,
+                ends: Vec::new(),
+                terminal: Vec::new(),
+                constant: false,
+                probes: Vec::new(),
+            });
+        };
+        let n = body.nodes.len();
+        // Preflight even the maximum bounded sample buffer, before reserving.
+        let bytes = n
+            .checked_mul(size_of::<usize>() + size_of::<u8>())
+            .and_then(|v| v.checked_add(16 * size_of::<[usize; 3]>()))
+            .ok_or(WideAnfError::BudgetExceeded)?;
+        if bytes > max_extra_bytes {
+            return Err(WideAnfError::BudgetExceeded);
+        }
+        let mut ends = Vec::new();
+        let mut terminal = Vec::new();
+        let mut probes = Vec::new();
+        ends.try_reserve_exact(n)
+            .map_err(|_| WideAnfError::Allocation)?;
+        terminal
+            .try_reserve_exact(n)
+            .map_err(|_| WideAnfError::Allocation)?;
+        probes
+            .try_reserve_exact(16)
+            .map_err(|_| WideAnfError::Allocation)?;
+        ends.extend(1..=n);
+        terminal.resize(n, 0u8);
+        for (i, node) in body.nodes.iter().enumerate().rev() {
+            if node.parent > 0 {
+                ends[node.parent - 1] = ends[node.parent - 1].max(ends[i]);
+            }
+        }
+        // Verify the contiguity property before permitting subtree skips.
+        // On preorder insertion, the ancestor chain may contain only
+        // earlier nodes whose ranges contain this node.
+        let mut previous = 0usize;
+        for (i, node) in body.nodes.iter().enumerate() {
+            let id = i + 1;
+            while previous > 0 && ends[previous - 1] < id {
+                previous = body.nodes[previous - 1].parent;
+            }
+            if node.parent != previous {
+                return Err(WideAnfError::InvalidNetwork);
+            }
+            previous = id;
+        }
+        let constant = body.terminals.contains(&0);
+        for &t in &body.terminals {
+            if t > 0 {
+                terminal[t - 1] = 1;
+            }
+        }
+        // Deterministic evenly spaced sample of actual depth-three prefixes.
+        // These are exact local AND operands, not a population density proxy.
+        let triple = |i: usize| {
+            let c = &body.nodes[i];
+            if c.parent == 0 {
+                return None;
+            }
+            let b = &body.nodes[c.parent - 1];
+            if b.parent == 0 {
+                return None;
+            }
+            let a = &body.nodes[b.parent - 1];
+            (a.parent == 0).then_some([
+                self.inputs[a.variable],
+                self.inputs[b.variable],
+                self.inputs[c.variable],
+            ])
+        };
+        let eligible = (0..n).filter(|&i| triple(i).is_some()).count();
+        let desired = eligible.min(16);
+        let mut offset = 0usize;
+        for i in 0..n {
+            if let Some(t) = triple(i) {
+                if probes.len() < desired
+                    && offset
+                        == probes.len() * (eligible / desired)
+                            + probes.len() * (eligible % desired) / desired
+                {
+                    probes.push(t);
+                }
+                offset += 1;
+            }
+        }
+        Ok(WideAnfPruningPlan {
+            gate: self,
+            ends,
+            terminal,
+            constant,
+            probes,
+        })
+    }
+}
+
+impl WideAnfPruningPlan<'_> {
+    #[must_use]
+    pub fn extra_payload_bytes(&self) -> usize {
+        self.ends.len() * size_of::<usize>()
+            + self.terminal.len() * size_of::<u8>()
+            + self.probes.len() * size_of::<[usize; 3]>()
+    }
+
+    pub fn evaluate_lanes(
+        &self,
+        source: &[u64],
+        scratch: &mut [u64],
+        policy: WideAnfPruningPolicy,
+    ) -> Result<WideAnfPruningReceipt, WideAnfError> {
+        if source.len() < self.gate.required_source_len {
+            return Err(WideAnfError::SourceTooShort);
+        }
+        if scratch.len() < self.gate.scratch_words() {
+            return Err(WideAnfError::ScratchTooShort);
+        }
+        let Execution::Sparse(body) = &self.gate.execution else {
+            return Ok(WideAnfPruningReceipt {
+                output: self.gate.evaluate_lanes(source, scratch)?,
+                used_pruning: false,
+                prefix_ands: 0,
+                skipped_prefix_nodes: 0,
+                sample_ands: 0,
+            });
+        };
+        let mut sample_ands = 0;
+        let prune = match policy {
+            WideAnfPruningPolicy::Unconditional => false,
+            WideAnfPruningPolicy::ZeroSubtree => true,
+            WideAnfPruningPolicy::Adaptive if body.nodes.len() >= 256 && self.probes.len() >= 4 => {
+                let zeros = self
+                    .probes
+                    .iter()
+                    .filter(|t| source[t[0]] & source[t[1]] & source[t[2]] == 0)
+                    .count();
+                sample_ands = 2 * self.probes.len();
+                zeros * 2 >= self.probes.len()
+            }
+            WideAnfPruningPolicy::Adaptive => false,
+        };
+        let n = body.nodes.len();
+        if !prune {
+            return Ok(WideAnfPruningReceipt {
+                output: self.gate.evaluate_lanes(source, scratch)?,
+                used_pruning: false,
+                prefix_ands: n,
+                skipped_prefix_nodes: 0,
+                sample_ands,
+            });
+        }
+        scratch[0] = u64::MAX;
+        let mut out = if self.constant { u64::MAX } else { 0 };
+        let mut i = 0;
+        let mut visits = 0;
+        while i < n {
+            let node = &body.nodes[i];
+            let v = scratch[node.parent] & source[self.gate.inputs[node.variable]];
+            scratch[i + 1] = v;
+            visits += 1;
+            if v == 0 {
+                i = self.ends[i];
+                continue;
+            }
+            if self.terminal[i] == 1 {
+                out ^= v;
+            }
+            i += 1;
+        }
+        Ok(WideAnfPruningReceipt {
+            output: out,
+            used_pruning: true,
+            prefix_ands: visits,
+            skipped_prefix_nodes: n - visits,
+            sample_ands,
+        })
+    }
+}
+
 /// Runtime-sized recurrent network running the same native state/input/readout
 /// contract as LocalAnfNetwork, with wide sparse gates allowed at each slot.
 /// This adapter does not modify existing SBG/MOR/Delta-KV integrations.
@@ -525,6 +743,81 @@ impl WideAnfNetwork {
             source[self.state_bits..].copy_from_slice(chunk);
             self.step_lanes(&mut source, &mut next, &mut scratch)?;
             out.push(self.readout_lanes(&source, &mut scratch)?);
+        }
+        Ok(out)
+    }
+}
+
+/// Borrowed network-level plan. No default-path or checkpoint change.
+pub struct WideAnfPrunedNetwork<'a> {
+    network: &'a WideAnfNetwork,
+    gates: Vec<WideAnfPruningPlan<'a>>,
+    readout: WideAnfPruningPlan<'a>,
+    extra_payload_bytes: usize,
+}
+
+impl WideAnfNetwork {
+    /// Aggregate logical plan payload budget, including the readout.
+    pub fn prepare_pruned_network(
+        &self,
+        max_extra_bytes: usize,
+    ) -> Result<WideAnfPrunedNetwork<'_>, WideAnfError> {
+        let mut remaining = max_extra_bytes;
+        let mut gates = Vec::new();
+        gates
+            .try_reserve_exact(self.gates.len())
+            .map_err(|_| WideAnfError::Allocation)?;
+        for g in &self.gates {
+            let plan = g.prepare_pruning(remaining)?;
+            remaining -= plan.extra_payload_bytes();
+            gates.push(plan);
+        }
+        let readout = self.readout.prepare_pruning(remaining)?;
+        remaining -= readout.extra_payload_bytes();
+        Ok(WideAnfPrunedNetwork {
+            network: self,
+            gates,
+            readout,
+            extra_payload_bytes: max_extra_bytes - remaining,
+        })
+    }
+}
+
+impl WideAnfPrunedNetwork<'_> {
+    #[must_use]
+    pub const fn extra_payload_bytes(&self) -> usize {
+        self.extra_payload_bytes
+    }
+
+    /// Exact native recurrent OFF/ON evaluation. The caller still chooses
+    /// the policy; no learned state or checkpoint is modified.
+    pub fn run_lanes(
+        &self,
+        inputs: &[u64],
+        policy: WideAnfPruningPolicy,
+    ) -> Result<Vec<u64>, WideAnfError> {
+        let network = self.network;
+        if inputs.len() % network.input_bits != 0 {
+            return Err(WideAnfError::InvalidNetwork);
+        }
+        let steps = inputs.len() / network.input_bits;
+        let mut out = Vec::new();
+        out.try_reserve_exact(steps)
+            .map_err(|_| WideAnfError::Allocation)?;
+        let mut source = vec![0u64; network.source_width()];
+        let mut next = vec![0u64; network.state_bits];
+        let mut scratch = vec![0u64; network.scratch_words()];
+        for chunk in inputs.chunks_exact(network.input_bits) {
+            source[network.state_bits..].copy_from_slice(chunk);
+            for (slot, gate) in next.iter_mut().zip(&self.gates) {
+                *slot = gate.evaluate_lanes(&source, &mut scratch, policy)?.output;
+            }
+            source[..network.state_bits].copy_from_slice(&next);
+            out.push(
+                self.readout
+                    .evaluate_lanes(&source, &mut scratch, policy)?
+                    .output,
+            );
         }
         Ok(out)
     }
@@ -769,5 +1062,128 @@ mod tests {
             .unwrap();
         assert_eq!(source[0], u64::MAX);
         assert_eq!(net.readout_lanes(&source, &mut scratch), Ok(u64::MAX));
+    }
+    #[test]
+    fn pruning_preserves_native_parity_and_bounds() {
+        let lim = WideAnfLimits::new(2048, 2048, 32768, 32768, 32768);
+        for k in [8, 16, 256, 1024] {
+            let terms = vec![
+                vec![],
+                vec![0],
+                vec![k - 1],
+                vec![0, k / 2, k - 1],
+                (0..k).collect(),
+            ];
+            let g = WideAnfGate::from_monomials((0..k).rev().collect(), terms, k, lim).unwrap();
+            let p = g.prepare_pruning(1 << 20).unwrap();
+            if g.backend() == WideAnfBackend::Sparse {
+                assert!(matches!(
+                    g.prepare_pruning(0),
+                    Err(WideAnfError::BudgetExceeded)
+                ));
+            }
+            let mut rng = SplitMix64::new(k as u64);
+            let mut scratch = vec![u64::MAX; g.scratch_words()];
+            for trial in 0..128 {
+                let words = (0..k)
+                    .map(|_| match trial % 4 {
+                        0 => 0,
+                        1 => u64::MAX,
+                        2 => rng.next_u64(),
+                        _ => rng.next_u64() & rng.next_u64() & rng.next_u64(),
+                    })
+                    .collect::<Vec<_>>();
+                let want = g.evaluate_lanes(&words, &mut scratch).unwrap();
+                for policy in [
+                    WideAnfPruningPolicy::Unconditional,
+                    WideAnfPruningPolicy::ZeroSubtree,
+                    WideAnfPruningPolicy::Adaptive,
+                ] {
+                    scratch.fill(u64::MAX);
+                    let got = p.evaluate_lanes(&words, &mut scratch, policy).unwrap();
+                    assert_eq!(got.output, want);
+                    assert_eq!(got.prefix_ands + got.skipped_prefix_nodes, g.prefix_nodes());
+                }
+            }
+            assert_eq!(
+                p.evaluate_lanes(&[], &mut scratch, WideAnfPruningPolicy::Adaptive),
+                Err(WideAnfError::SourceTooShort)
+            );
+            assert_eq!(
+                p.evaluate_lanes(&vec![0; k], &mut [], WideAnfPruningPolicy::Adaptive),
+                Err(WideAnfError::ScratchTooShort)
+            );
+        }
+    }
+
+    #[test]
+    fn pruning_adaptive_switch_is_exact_on_sparse_and_dense_inputs() {
+        let k = 256;
+        let terms = (0..253).map(|i| vec![i, i + 1, i + 2, i + 3]).collect();
+        let g = WideAnfGate::from_monomials(
+            (0..k).collect(),
+            terms,
+            k,
+            WideAnfLimits::new(1024, 1024, 8192, 8192, 8192),
+        )
+        .unwrap();
+        let p = g.prepare_pruning(1 << 20).unwrap();
+        let mut scratch = vec![0; g.scratch_words()];
+        let zero = p
+            .evaluate_lanes(&vec![0; k], &mut scratch, WideAnfPruningPolicy::Adaptive)
+            .unwrap();
+        let full = p
+            .evaluate_lanes(
+                &vec![u64::MAX; k],
+                &mut scratch,
+                WideAnfPruningPolicy::Adaptive,
+            )
+            .unwrap();
+        assert!(zero.used_pruning && zero.skipped_prefix_nodes > 0);
+        assert!(!full.used_pruning && full.skipped_prefix_nodes == 0);
+        assert_eq!(zero.output, 0);
+        assert_eq!(full.output, u64::MAX);
+    }
+    #[test]
+    fn pruning_network_is_bit_exact_on_recurrent_off_on_and_budget() {
+        let k = 64;
+        let lim = WideAnfLimits::new(1024, 1024, 8192, 8192, 8192);
+        let gates = (0..k)
+            .map(|i| {
+                WideAnfGate::from_monomials(
+                    (0..k + 1).collect(),
+                    vec![vec![i], vec![k], vec![i, (i + 1) % k, k]],
+                    k + 1,
+                    lim,
+                )
+                .unwrap()
+            })
+            .collect();
+        let readout = WideAnfGate::from_monomials(
+            (0..k + 1).collect(),
+            vec![vec![], vec![0, 1, 2], vec![k], (0..k).collect()],
+            k + 1,
+            lim,
+        )
+        .unwrap();
+        let network = WideAnfNetwork::new(k, 1, gates, readout).unwrap();
+        let mut rng = SplitMix64::new(993);
+        let input = (0..513)
+            .map(|i| if i % 3 == 0 { 0 } else { rng.next_u64() })
+            .collect::<Vec<_>>();
+        let reference = network.run_lanes(&input).unwrap();
+        assert!(matches!(
+            network.prepare_pruned_network(1),
+            Err(WideAnfError::BudgetExceeded)
+        ));
+        let plan = network.prepare_pruned_network(1 << 20).unwrap();
+        assert!(plan.extra_payload_bytes() > 0);
+        for policy in [
+            WideAnfPruningPolicy::Unconditional,
+            WideAnfPruningPolicy::ZeroSubtree,
+            WideAnfPruningPolicy::Adaptive,
+        ] {
+            assert_eq!(plan.run_lanes(&input, policy).unwrap(), reference);
+        }
     }
 }

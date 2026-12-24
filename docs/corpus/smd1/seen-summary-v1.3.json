@@ -1,0 +1,28 @@
+{
+ "seen_units_read": {
+  "rust-thor": 1135379,
+  "cc-s1b": 28294,
+  "cc_s1b_payload": 524332346,
+  "pes2o-s5h": 195114
+ },
+ "seen_rows_written": 14461,
+ "colliding_docs": {
+  "TRAIN": 7800,
+  "DEV": 211,
+  "TEST": 195
+ },
+ "by_role_source": {
+  "DEV|code-c|rust-thor": 13,
+  "DEV|code-python|rust-thor": 6,
+  "DEV|code-rust|rust-thor": 147,
+  "DEV|commoncorpus-fr|cc-s1b": 45,
+  "TEST|code-c|rust-thor": 7,
+  "TEST|code-python|rust-thor": 4,
+  "TEST|code-rust|rust-thor": 157,
+  "TEST|commoncorpus-fr|cc-s1b": 27,
+  "TRAIN|code-c|rust-thor": 205,
+  "TRAIN|code-python|rust-thor": 226,
+  "TRAIN|code-rust|rust-thor": 5619,
+  "TRAIN|commoncorpus-fr|cc-s1b": 1750
+ }
+}
