@@ -39,6 +39,7 @@ pub mod host_probe;
 pub mod journal;
 pub mod lesson;
 pub mod mastery;
+pub mod native_executor;
 pub mod qwl_exam;
 pub mod registry;
 pub mod resources;
