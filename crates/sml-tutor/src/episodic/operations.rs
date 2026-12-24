@@ -2,6 +2,8 @@
 //! Question features select a program. Context around each mention selects
 //! arguments. Supervision is weak: use only a unique executable derivation
 //! of the training number. An accidental match is still possible.
+//! V2 leaves operation learning untouched and jointly ranks operand pairs.
+//! Use Selector::predict to select the matching input layout automatically.
 use super::{
     reason::{Answer, BUDGET},
     text::{self, Token},
@@ -9,6 +11,12 @@ use super::{
 use sml_core::tutor::hash::Digest;
 use std::collections::BTreeSet;
 
+#[cfg(test)]
+#[path = "operations/linked_tests.rs"]
+mod linked_tests;
+#[path = "operations/links.rs"]
+mod links;
+const LINKED: &[u8; 8] = b"SMLOPS02";
 const MAGIC: &[u8; 8] = b"SMLOPS01";
 const WIDTH: usize = 1 << 18;
 const LIMIT: usize = 48;
@@ -27,12 +35,14 @@ struct Program {
     b: usize,
 }
 struct Arg {
+    link: links::Link,
     value: u32,
     statement: usize,
     bytes: usize,
     features: Vec<u32>,
 }
 pub struct Problem {
+    linked: bool,
     question: Vec<u32>,
     args: Vec<Arg>,
 }
@@ -88,9 +98,12 @@ fn context(t: &[Token], i: usize, terms: &BTreeSet<&str>, q: &[Token], n: u32) -
     f
 }
 impl Problem {
-    /// Evidence identifiers follow the sentence order in the supplied text.
+    /// Build the original V1 input. Evidence identifiers follow the sentence order in the supplied text.
     /// No label, possible result or split identifier enters this constructor.
     pub fn new(q: &str, passage: &str) -> Option<Self> {
+        Self::parse(q, passage, false)
+    }
+    fn parse(q: &str, passage: &str, linked: bool) -> Option<Self> {
         if q.len() > 2048 || passage.len() > 16384 || q.trim().is_empty() {
             return None;
         }
@@ -110,6 +123,7 @@ impl Problem {
                 question.push(cross(word(&query[i - 1].lemma), w))
             }
         }
+        let keys = linked.then(|| links::Question::new(&query));
         let mut args = Vec::new();
         for (id, (a, b)) in text::sentences(passage).into_iter().enumerate() {
             let s = &passage[a..b];
@@ -122,11 +136,17 @@ impl Problem {
                 if args.len() == LIMIT {
                     return None;
                 }
+                let mut features = context(&t, i, &terms, &query, n);
+                let link = keys
+                    .as_ref()
+                    .map(|k| k.describe(&t, i, n, &mut features))
+                    .unwrap_or_default();
                 args.push(Arg {
+                    link,
                     value: n,
                     statement: id,
                     bytes: s.len(),
-                    features: context(&t, i, &terms, &query, n),
+                    features,
                 });
             }
         }
@@ -153,7 +173,11 @@ impl Problem {
         }
         mark(&mut question, 100, size.min(8));
         unique(&mut question);
-        Some(Self { question, args })
+        Some(Self {
+            linked,
+            question,
+            args,
+        })
     }
     fn value(&self, p: Program) -> u32 {
         let (a, b) = (self.args[p.a].value, self.args[p.b].value);
@@ -208,6 +232,13 @@ pub struct Selector {
     weights: Vec<i16>,
 }
 impl Selector {
+    fn linked(&self) -> bool {
+        self.weights.len() > WIDTH
+    }
+    /// Select the feature layout encoded in the frozen lesson.
+    pub fn predict(&self, q: &str, passage: &str) -> Option<Answer> {
+        self.answer(&Problem::parse(q, passage, self.linked())?)
+    }
     fn score(&self, f: &[u32], slot: usize) -> i64 {
         indices(f, slot).map(|k| i64::from(self.weights[k])).sum()
     }
@@ -223,6 +254,31 @@ impl Selector {
                 .max_by_key(|&i| (self.score(&x.question, i), std::cmp::Reverse(i)))
                 .unwrap()
         });
+        if self.linked() && op != READ {
+            let scores = x
+                .args
+                .iter()
+                .map(|a| self.score(&a.features, op + 3))
+                .collect::<Vec<_>>();
+            let mut best = Program { op, a: 0, b: 1 };
+            // Lexicographic enumeration keeps the first pair on ties. The
+            // 48-mention bound caps each binary decision at 1,128 pairs.
+            let mut high = i64::MIN;
+            for a in 0..scores.len() {
+                for b in a + 1..scores.len() {
+                    let p = Program { op, a, b };
+                    let bonus: i64 = links::indices(p, &x.args)
+                        .map(|k| i64::from(self.weights[k]))
+                        .sum();
+                    let score = scores[a] + scores[b] + bonus;
+                    if score > high {
+                        best = p;
+                        high = score;
+                    }
+                }
+            }
+            return best;
+        }
         let mut ranks = x
             .args
             .iter()
@@ -246,6 +302,13 @@ impl Selector {
         }
         let got = self.program(x, Some(p.op));
         if got != p {
+            if self.linked() && p.op != READ {
+                for (pair, d) in [(p, 1i16), (got, -1)] {
+                    for k in links::indices(pair, &x.args) {
+                        self.weights[k] = self.weights[k].saturating_add(d);
+                    }
+                }
+            }
             for i in [p.a, p.b] {
                 self.update(&x.args[i].features, p.op + 3, 1)
             }
@@ -254,18 +317,26 @@ impl Selector {
             }
         }
     }
+    /// Compatibility with V1 callers holding a pre-tokenized problem. A
+    /// linked selector cannot infer missing mention features from a V1 input.
+    /// For either lesson layout use predict on the original text.
     pub fn answer(&self, x: &Problem) -> Option<Answer> {
+        if self.linked() != x.linked {
+            return None;
+        }
         x.answer(self.program(x, None))
     }
     pub fn encode(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(BYTES);
-        out.extend(MAGIC);
+        let mut out = Vec::with_capacity(40 + self.weights.len() * 2);
+        out.extend(if self.linked() { LINKED } else { MAGIC });
         out.extend(self.training.0);
         out.extend(self.weights.iter().flat_map(|w| w.to_le_bytes()));
         out
     }
     pub fn decode(bytes: &[u8], pin: Digest) -> Option<Self> {
-        if bytes.len() != BYTES || !bytes.starts_with(MAGIC) || Digest::of(bytes) != pin {
+        let layout = (bytes.len() == BYTES && bytes.starts_with(MAGIC))
+            || (bytes.len() == BYTES + 2 * links::EXTRA && bytes.starts_with(LINKED));
+        if !layout || Digest::of(bytes) != pin {
             return None;
         }
         let training = Digest(bytes[8..40].try_into().ok()?);
@@ -286,11 +357,18 @@ fn row(line: &str) -> Result<(&str, &str, u32), &'static str> {
 }
 /// Return numbers of unambiguous training examples in READ, ADD, GAP order.
 pub fn fit(data: &str) -> Result<(Selector, [usize; 3]), &'static str> {
+    fit_layout(data, false)
+}
+/// Learn V2 on the same unique targets. Only the argument ranking changes.
+pub fn fit_linked(data: &str) -> Result<(Selector, [usize; 3]), &'static str> {
+    fit_layout(data, true)
+}
+fn fit_layout(data: &str, linked: bool) -> Result<(Selector, [usize; 3]), &'static str> {
     let mut set = Vec::new();
     let mut counts = [0; 3];
     for line in data.lines() {
         let (q, p, y) = row(line)?;
-        if let Some(x) = Problem::new(q, p) {
+        if let Some(x) = Problem::parse(q, p, linked) {
             if let Some(target) = x.unique_target(y) {
                 counts[target.op] += 1;
                 if set.len() >= 50000 {
@@ -305,9 +383,9 @@ pub fn fit(data: &str) -> Result<(Selector, [usize; 3]), &'static str> {
     }
     let mut model = Selector {
         training: Digest::of(data.as_bytes()),
-        weights: vec![0; WIDTH],
+        weights: vec![0; WIDTH + if linked { links::EXTRA } else { 0 }],
     };
-    let mut total = vec![0i32; WIDTH];
+    let mut total = vec![0i32; model.weights.len()];
     for _ in 0..EPOCHS {
         for (x, y) in &set {
             model.teach(x, *y)
@@ -346,7 +424,7 @@ impl Selector {
         for line in data.lines() {
             let (q, p, y) = row(line)?;
             report.rows += 1;
-            let Some(x) = Problem::new(q, p) else {
+            let Some(x) = Problem::parse(q, p, self.linked()) else {
                 continue;
             };
             let prediction = self.program(&x, None);
