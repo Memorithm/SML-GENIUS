@@ -576,11 +576,30 @@ fn chain(seq: u64, prev: &Digest, fields: &[String]) -> Digest {
 // ---------------------------------------------------------------------------
 // Supervisor
 
+// Closing a file alone can leave a Linux writer lock held by a duplicate
+// descriptor in a concurrently starting child. Release the successful
+// acquisition at owner shutdown, after the journal is closed. A failed
+// contender must never construct this guard or unlock the active writer.
+struct WriterLock {
+    file: File,
+    owner: u32,
+}
+
+impl Drop for WriterLock {
+    fn drop(&mut self) {
+        if self.owner == std::process::id() {
+            // If explicit release fails, normal close still applies. Never
+            // remove the lock file and never skip acquisition on replay.
+            let _ = File::unlock(&self.file);
+        }
+    }
+}
+
 pub struct Supervisor {
     root: PathBuf,
     log: File,
     /// Held for the supervisor's lifetime: one writer per root.
-    _lock: File,
+    _lock: WriterLock,
     seq: u64,
     head: Digest,
     state: SupervisorState,
@@ -630,6 +649,10 @@ impl Supervisor {
             Err(std::fs::TryLockError::WouldBlock) => return Err(SupervisorError::Locked),
             Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
         }
+        let lock = WriterLock {
+            file: lock,
+            owner: std::process::id(),
+        };
         let path = root.join("supervisor.log");
         let mut log = OpenOptions::new()
             .read(true)
@@ -1750,6 +1773,30 @@ mod tests {
         ));
         drop(s);
         let _again = open(&root);
+    }
+
+    // On Linux an inherited descriptor and try_clone share the same open
+    // file description. Hold a duplicate past owner shutdown to reproduce
+    // the fork/exec interval without scheduling or a sleeping subprocess.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_duplicate_cannot_keep_the_writer_alive_after_emergency_shutdown() {
+        let root = tmp("emergency-duplicate");
+        let mut s = open(&root);
+        let duplicate = s._lock.file.try_clone().unwrap();
+        s.command(Command::Emergency).unwrap();
+        assert!(matches!(
+            Supervisor::open(&root, Mode::Simulation, cfg(), 0),
+            Err(SupervisorError::Locked)
+        ));
+        drop(s);
+        let result = Supervisor::open(&root, Mode::Simulation, cfg(), 0);
+        assert!(
+            !matches!(result, Err(SupervisorError::Locked)),
+            "lingering writer lock"
+        );
+        assert!(matches!(result, Err(SupervisorError::EmergencyStopped)));
+        drop(duplicate);
     }
 
     #[test]
