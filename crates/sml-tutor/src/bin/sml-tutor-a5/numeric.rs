@@ -2,7 +2,7 @@
 //! No hidden fallback, no deployment, no rewrite of an episodic lesson.
 use sml_core::tutor::hash::Digest;
 use sml_tutor::episodic::{
-    operations::{fit, Problem, Selector},
+    operations::{fit, fit_linked, Selector},
     text,
 };
 use std::{
@@ -67,7 +67,7 @@ fn replay(sel: &Selector, input: &OsString) -> Result<()> {
                 let (session, passage) = item.take().ok_or("missing passage")?;
                 let at = Instant::now();
                 let spans = text::sentences(&passage);
-                let a = Problem::new(body, &passage).and_then(|x| sel.answer(&x));
+                let a = sel.predict(body, &passage);
                 let (bytes, op, refs, answer) = match a {
                     Some(a) => {
                         let mut answer = a.text;
@@ -98,24 +98,41 @@ fn replay(sel: &Selector, input: &OsString) -> Result<()> {
     Ok(())
 }
 pub(super) fn run(args: &[OsString]) -> Result<()> {
-    match args{
-        [cmd,src,pin,out] if cmd=="--numeric-fit"=>{
-            let data=pinned(src,pin,128<<20)?;
-            let (selector,counts)=fit(std::str::from_utf8(&data)?)?;
-            let weights=selector.encode();
-            let sha=Digest::of(&weights);
-            let mut f=File::create_new(out)?;
+    match args {
+        [cmd, src, pin, out] if cmd == "--numeric-fit" || cmd == "--numeric-fit-linked" => {
+            let data = pinned(src, pin, 128 << 20)?;
+            let text = std::str::from_utf8(&data)?;
+            let (selector, counts) = if cmd == "--numeric-fit-linked" {
+                fit_linked(text)
+            } else {
+                fit(text)
+            }?;
+            let weights = selector.encode();
+            let sha = Digest::of(&weights);
+            let mut f = File::create_new(out)?;
             f.write_all(&weights)?;
             f.sync_all()?;
-            println!("unique={counts:?} bytes={} sha256={} promotion=none",weights.len(),sha.to_hex());
+            println!(
+                "unique={counts:?} bytes={} sha256={} promotion=none",
+                weights.len(),
+                sha.to_hex()
+            );
         }
-        [cmd,weights,pin,data,expected] if cmd=="--numeric-eval"=>{
-            let sel=model(weights,pin)?;
-            let data=pinned(data,expected,128<<20)?;
-            println!("{:?}",sel.evaluate(std::str::from_utf8(&data)?)?);
+        [cmd, weights, pin, data, expected] if cmd == "--numeric-eval" => {
+            let sel = model(weights, pin)?;
+            let data = pinned(data, expected, 128 << 20)?;
+            println!("{:?}", sel.evaluate(std::str::from_utf8(&data)?)?);
         }
-        [cmd,weights,pin,file] if cmd=="--numeric-read"=>replay(&model(weights,pin)?,file)?,
-        _=>return Err("--numeric-fit TRAIN PIN NEW | --numeric-eval OPS PIN EXAM PIN | --numeric-read OPS PIN JOURNAL".into()),
+        [cmd, weights, pin, file] if cmd == "--numeric-read" => {
+            replay(&model(weights, pin)?, file)?
+        }
+        _ => {
+            return Err(concat!(
+                "--numeric-fit TRAIN PIN NEW | --numeric-fit-linked TRAIN PIN NEW | ",
+                "--numeric-eval OPS PIN EXAM PIN | --numeric-read OPS PIN JOURNAL"
+            )
+            .into())
+        }
     }
     Ok(())
 }
