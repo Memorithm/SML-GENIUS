@@ -1,0 +1,30 @@
+# SML Corpus Factory R2: bounded MinHash candidate recall and exact pair admission
+
+Depends on R1 persistent index (#1349, exact accepted main `8a360815a97922fd13a1d983b95e8be4fa66c2ff`). This tranche extends the SML native `sml-corpus-index` input path, not the trainer. The existing R0 and R1 paths stay unchanged in use and are regression-tested. No weight, training, real language filter or rights admission.
+
+## Candidate bridge
+
+The new DataTrove adapter `scripts/corpus/datatrove_proposals.py` binds the expected original document roster, ordered ranks, config and reader pins, hashes of completed signature and bucket artifacts. The caller observes real job completion before minting the corresponding receipt. The bounded format supports 64-bit signatures, one worker per band, no external index, 4,096 originals, 32 ranks, 32 bands, eight hashes per band, 4,096 unique proposed pairs and 200,000 pair occurrences. Any missing bucket, changed/reordered roster, corrupt, truncated or misordered signatures, invalid ordinal, incomplete/cyclic-disconnected bucket chain, receipt tampering or bound excess fails closed. It does NOT prove that a supplied signature describes legitimate upstream source data; trusted controller pins and full source roster must precede it.
+
+DataTrove stores n−1 adjacent edges for a collision group of n signatures. A chain may omit a verified near pair when one intermediary edge fails exact verification. Reconstruct the group from verified signatures, require observed edges span it, then expand all unordered colliding pairs into a sorted, deduplicated candidate TSV keyed by the native original identity. If expansion exceeds budget, reject; do not silently truncate. The adapter returns the exact table and receipt for the caller's private stage; no rights approval or completeness claim. A crafted three-member collision fixture proves that the non-adjacent pair is preserved, independently of the actual DataTrove panel. Seven negative/synthetic signature controls pass.
+
+The native `filter-near INDEX PIN PROPOSALS PIN BODIES OUT` subcommand checks the complete R1 index and the pinned proposed table before opening hash-verified body files, using exact lowercase/whitespace 5-word shingles and Jaccard >= 0.80. Writes exclusive `verified.tsv` (direct R1 `reconcile` input) and `rejected.tsv` with precise intersection, union, rejection cause. A below-threshold score is a verified negative, not an integrity failure. Malformed path, identity, record, body, pin or budget fails the entire atomic publication. R1 `reconcile` re-verifies positive pairs and keeps fail-closed history/role semantics. It never admits a clean split; absence of a proposed near pair remains unproven.
+
+## Predeclared synthetic calibration
+
+Actual hash-locked DataTrove 0.11.0, same 64-bit xxhash seed 1 and fixture-only whitespace tokenizer. Compare three fixed profiles: R0 14×8 default normalization; 14×8 aligned with native lowercase/whitespace (no number, punctuation, diacritic folding); 32×6 aligned. DEV and separate held-back **synthetic** fixtures use disjoint tokens and ranks, exact shingle sets computed independently. Pair shifts yield 90 shingles each; shift10 yields exactly 80/100, shift11 79/101, shift9 81/99. Added digit/punctuation/diacritic differences and three 24-word bridge windows; neither panel represents real French or technical English. No profile tuned using held-back results; no claim of statistical independence of text families.
+
+| Panel (documents) | Profile | Exact positive pairs found | Missed | Native false proposals rejected | Signature bytes | Unique proposals |
+|---|---|---:|---:|---:|---:|---:|
+| DEV (611) | R0 14×8 default | 153/162 | 9 | 111 | 581,672 | 264 |
+| DEV (611) | aligned 14×8 | 153/162 | 9 | 63 | 581,672 | 216 |
+| DEV (611) | aligned 32×6 | 162/162 | 0 | 88 | 1,016,704 | 250 |
+| held-back synthetic (1,219) | R0 14×8 default | 315/322 | 7 | 222 | 1,160,488 | 537 |
+| held-back synthetic (1,219) | aligned 14×8 | 315/322 | 7 | 126 | 1,160,488 | 441 |
+| held-back synthetic (1,219) | aligned 32×6 | 322/322 | 0 | 174 | 2,028,416 | 496 |
+
+Every proposed pair was passed through native Rust filter and independently compared with exact oracle, exact positive output consumed by real R1 reconciliation. Wrong proposal pin and changed body refused, no output committed. Current R0 misses seven near positives in held-back synthetic fixture (four of 64 exactly at 0.80); default normalization also proposes 96 exact-negative digit/punctuation/accent pairs that the aligned profiles do not propose. Expanding 32×6 collision groups adds one unique below-threshold bridge candidate on each panel (verified rejection), not an additional confirmed alias here. Compared with aligned 14×8, 32×6 increases signature bytes by ~74.8% and unique proposals by ~12.5% on held-back panel; exact verification removes all observed false proposals. Candidate generation is probabilistic; 322/322 is not proof of complete near recall or guaranteed real-corpus generalization. Keep 32×6 a candidate profile, not a production default; real multilingual held-back corpus, tokenizer, provenance and throughput qualification required before choosing a production profile.
+
+Reproduce the existing hash-pinned DataTrove CI environment with `python3 -B scripts/corpus/test_datatrove_proposals.py` and `$PYTHON -B scripts/corpus/test_minhash_recall.py target/debug/sml-corpus-index`, both offline, plus R1 E2E and standard Rust gates. No private data. No native weight or split is changed. Next: language detector artifact rights and calibration; fit a streaming batch roster and real document locator, preserve historical exposure, prospective corpus and Tutor training gate; qualify true scale separately.
+
+**FR :** le rappel approximatif est mesuré séparément de la précision du filtre natif. 32×6 retrouve toutes les paires positives de ces deux bancs synthétiques, avec un coût de signatures supplémentaire. Il ne prouve ni le rappel sur des données réelles ni l'indépendance du TEST. Tous les candidats passent par la vérification exacte, et les candidats rejetés restent traçables.

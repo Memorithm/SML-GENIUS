@@ -8,6 +8,8 @@ on:
       - 'scripts/corpus/cluster_lineage.py'
       - 'scripts/corpus/test_datatrove*'
       - 'scripts/corpus/test_corpus_factory.py'
+      - 'scripts/corpus/test_minhash_recall.py'
+      - 'crates/sml-core/src/bin/sml-corpus-index.rs'
       - 'crates/sml-core/src/bin/sml-corpus-factory.rs'
       - 'crates/sml-core/src/next_byte_eval.rs'
       - 'crates/sml-tutor/src/bin/sml-tutor-check-cohort-metadata.rs'
@@ -19,6 +21,8 @@ on:
       - 'scripts/corpus/cluster_lineage.py'
       - 'scripts/corpus/test_datatrove*'
       - 'scripts/corpus/test_corpus_factory.py'
+      - 'scripts/corpus/test_minhash_recall.py'
+      - 'crates/sml-core/src/bin/sml-corpus-index.rs'
       - 'crates/sml-core/src/bin/sml-corpus-factory.rs'
       - 'crates/sml-core/src/next_byte_eval.rs'
       - 'crates/sml-tutor/src/bin/sml-tutor-check-cohort-metadata.rs'
@@ -44,7 +48,7 @@ jobs:
         with:
           toolchain: 1.89.0
       - name: Build native admission and cohort reader
-        run: cargo build --locked -p sml-core -p sml-tutor --bin sml-corpus-factory --bin sml-tutor-check-cohort-metadata
+        run: cargo build --locked -p sml-core -p sml-tutor --bin sml-corpus-factory --bin sml-tutor-check-cohort-metadata --bin sml-corpus-index
       - name: Install hash-pinned public CPU fixture dependencies
         shell: bash
         env:
@@ -68,3 +72,4 @@ jobs:
           py="$RUNNER_TEMP/corpus-factory-datatrove/bin/python"
           target_dir="${CARGO_TARGET_DIR:-target}"
           timeout 90s "$py" -B scripts/corpus/test_datatrove_real_pipeline.py "$target_dir/debug/sml-corpus-factory" "$target_dir/debug/sml-tutor-check-cohort-metadata"
+          timeout 90s "$py" -B scripts/corpus/test_minhash_recall.py "$target_dir/debug/sml-corpus-index"

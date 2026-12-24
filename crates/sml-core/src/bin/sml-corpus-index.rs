@@ -613,16 +613,7 @@ fn body_shingles(root: &Path, doc: &Identity, remaining: &mut u64) -> R<BTreeSet
         .map(|p| sha256(p.join(" ").as_bytes()))
         .collect())
 }
-fn reconcile(
-    (index, index_pin): (&Path, Digest),
-    (roles, role_pin): (&Path, Digest),
-    (near, near_pin): (&Path, Digest),
-    body_root: &Path,
-    out: &Path,
-) -> R<()> {
-    if !body_root.is_absolute() || body_root.canonicalize()? != body_root || !body_root.is_dir() {
-        return fail("body root alias");
-    }
+fn read_index(index: &Path, index_pin: Digest) -> R<(Vec<Identity>, Components)> {
     let mut ids = Vec::new();
     let mut components = Components::new();
     let mut cur = Cursor::new(index, index_pin)?;
@@ -677,28 +668,17 @@ fn reconcile(
     if ids.is_empty() || ids.iter().any(|d| d.mask != 63) {
         return fail("incomplete document posting roster");
     }
-    let (mut r, mut h, mut line) = open_pinned_table(roles, ROLE_HEADER)?;
-    let mut role_count = 0;
-    let mut prior = None;
-    while read_line(&mut r, &mut line)? {
-        h.update(&line);
-        let fields = std::str::from_utf8(&line[..line.len() - 1])?
-            .split('\t')
-            .collect::<Vec<_>>();
-        if fields.len() != 2 {
-            return fail("history row shape");
-        }
-        let id = exact_pin(fields[0])?;
-        if prior.is_some_and(|p| p >= id) {
-            return fail("history must be complete and ordered");
-        }
-        prior = Some(id);
-        let i = identify(&ids, &id)?;
-        ids[i].role = Some(role(fields[1])?);
-        role_count += 1;
-    }
-    if h.finish() != role_pin || role_count != ids.len() || ids.iter().any(|d| d.role.is_none()) {
-        return fail("history roster or pin mismatch");
+    Ok((ids, components))
+}
+fn visit_near_pairs(
+    near: &Path,
+    near_pin: Digest,
+    body_root: &Path,
+    ids: &[Identity],
+    mut visit: impl FnMut(usize, usize, usize, usize) -> R<()>,
+) -> R<usize> {
+    if !body_root.is_absolute() || body_root.canonicalize()? != body_root || !body_root.is_dir() {
+        return fail("body root alias");
     }
     let table = pinned_bytes(near, near_pin, 4 * 1024 * 1024)?;
     let mut r = BufReader::new(std::io::Cursor::new(table));
@@ -729,20 +709,119 @@ fn reconcile(
             return fail("unordered or duplicate near pair");
         }
         prior = Some((a, b));
-        let i = identify(&ids, &a)?;
-        let j = identify(&ids, &b)?;
+        let i = identify(ids, &a)?;
+        let j = identify(ids, &b)?;
         let x = body_shingles(body_root, &ids[i], &mut remaining)?;
         let y = body_shingles(body_root, &ids[j], &mut remaining)?;
         let n = x.intersection(&y).count();
         let total = x.len() + y.len() - n;
-        if total == 0 || 5 * n < 4 * total {
-            return fail("proposed near pair not verified by exact oracle");
+        if total == 0 {
+            return fail("empty near union");
         }
-        components.union(i, j);
+        visit(i, j, n, total)?;
     }
     if h.finish() != near_pin {
         return fail("near proposal pin mismatch");
     }
+    Ok(near_count)
+}
+fn filter_near(
+    (index, index_pin): (&Path, Digest),
+    (proposals, proposal_pin): (&Path, Digest),
+    body_root: &Path,
+    out: &Path,
+) -> R<()> {
+    let (ids, _) = read_index(index, index_pin)?;
+    let mut accepted = NEAR_HEADER.as_bytes().to_vec();
+    let mut rejected =
+        b"left_document_sha256\tright_document_sha256\tintersection\tunion\treason\n".to_vec();
+    let mut verified_count = 0;
+    let mut rejected_count = 0;
+    // Input order is canonical, all body pins must validate. A score below
+    // threshold is a negative observation, not an integrity failure. Any
+    // malformed row, wrong body, budget or pin fails the entire publication.
+    let examined = visit_near_pairs(
+        proposals,
+        proposal_pin,
+        body_root,
+        &ids,
+        |i, j, n, total| {
+            let a = hex(&ids[i].id);
+            let b = hex(&ids[j].id);
+            if 5 * n >= 4 * total {
+                verified_count += 1;
+                writeln!(&mut accepted, "{a}\t{b}")?;
+            } else {
+                rejected_count += 1;
+                writeln!(
+                    &mut rejected,
+                    "{a}\t{b}\t{n}\t{total}\tBELOW_EXACT_THRESHOLD"
+                )?;
+            }
+            Ok(())
+        },
+    )?;
+    if examined != verified_count + rejected_count {
+        return fail("near disposition mismatch");
+    }
+    let staged = stage(out)?;
+    for (name, bytes) in [("verified.tsv", &accepted), ("rejected.tsv", &rejected)] {
+        let mut f = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(staged.join(name))?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+    }
+    let va = sha256(&accepted);
+    let vr = sha256(&rejected);
+    receipt(&staged,&format!("schema\tSML_CORPUS_NEAR_FILTER_R2\nindex_sha256\t{}\nproposals_sha256\t{}\nverified_sha256\t{}\nrejected_sha256\t{}\nexamined\t{examined}\nverified\t{verified_count}\nrejected\t{rejected_count}\nnear_search_complete\tfalse\nsplit_admitted\tfalse\ntraining_started\tfalse\n",hex(&index_pin),hex(&proposal_pin),hex(&va),hex(&vr)))?;
+    publish(&staged, out)?;
+    println!("NEAR_FILTER_COMMITTED examined={examined} verified={verified_count} rejected={rejected_count} near_search_complete=false");
+    Ok(())
+}
+
+fn reconcile(
+    (index, index_pin): (&Path, Digest),
+    (roles, role_pin): (&Path, Digest),
+    (near, near_pin): (&Path, Digest),
+    body_root: &Path,
+    out: &Path,
+) -> R<()> {
+    if !body_root.is_absolute() || body_root.canonicalize()? != body_root || !body_root.is_dir() {
+        return fail("body root alias");
+    }
+    let (mut ids, mut components) = read_index(index, index_pin)?;
+    let (mut r, mut h, mut line) = open_pinned_table(roles, ROLE_HEADER)?;
+    let mut role_count = 0;
+    let mut prior = None;
+    while read_line(&mut r, &mut line)? {
+        h.update(&line);
+        let fields = std::str::from_utf8(&line[..line.len() - 1])?
+            .split('\t')
+            .collect::<Vec<_>>();
+        if fields.len() != 2 {
+            return fail("history row shape");
+        }
+        let id = exact_pin(fields[0])?;
+        if prior.is_some_and(|p| p >= id) {
+            return fail("history must be complete and ordered");
+        }
+        prior = Some(id);
+        let i = identify(&ids, &id)?;
+        ids[i].role = Some(role(fields[1])?);
+        role_count += 1;
+    }
+    if h.finish() != role_pin || role_count != ids.len() || ids.iter().any(|d| d.role.is_none()) {
+        return fail("history roster or pin mismatch");
+    }
+    let near_count = visit_near_pairs(near, near_pin, body_root, &ids, |i, j, n, total| {
+        if 5 * n < 4 * total {
+            return fail("proposed near pair not verified by exact oracle");
+        }
+        components.union(i, j);
+        Ok(())
+    })?;
     // Absence of a MinHash candidate is not proof of no near match. The output
     // never certifies a clean split; it only reports conflicts observed so far.
     let mut masks = vec![0u8; ids.len()];
@@ -816,6 +895,12 @@ fn main() -> R<()> {
             a[4].parse()?,
             a[5].parse()?,
         ),
+        Some("filter-near") if a.len() == 7 => filter_near(
+            (Path::new(&a[1]), exact_pin(&a[2])?),
+            (Path::new(&a[3]), exact_pin(&a[4])?),
+            Path::new(&a[5]),
+            Path::new(&a[6]),
+        ),
         Some("reconcile") if a.len() == 9 => reconcile(
             (Path::new(&a[1]), exact_pin(&a[2])?),
             (Path::new(&a[3]), exact_pin(&a[4])?),
@@ -838,7 +923,7 @@ fn main() -> R<()> {
         }
         _ => {
             let _ = io::stderr()
-                .write_all(b"build input pin out max_rows | build-candidates root pin out max_rows byte_cap | merge out cap (segment pin)+ | reconcile index pin roles pin near pin bodies out\n");
+                .write_all(b"build input pin out max_rows | build-candidates root pin out max_rows byte_cap | merge out cap (segment pin)+ | filter-near index pin proposals pin bodies out | reconcile index pin roles pin near pin bodies out\n");
             fail("arguments")
         }
     }
