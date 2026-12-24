@@ -1,0 +1,73 @@
+{
+ "protocol": "scripts/corpus/smd_v1_context_curve.py, comptage par ordre sur TRAIN v1.x, évalué sur le DEV v1.2 commun (40 658 526 octets) ; chaque série est lancée seule (les manifestes emboîtés sont incrémentaux)",
+ "v1.1": [
+  {
+   "manifest": "v11-064.tsv",
+   "train_bytes": 67316202,
+   "dev_events": 40658526,
+   "order1_bpb": 3.9675,
+   "order2_bpb": 3.2987,
+   "order3_bpb": 2.8135,
+   "order4_bpb": 2.5786,
+   "order6_bpb": 2.7536,
+   "seconds": 18.3
+  },
+  {
+   "manifest": "v11-1gib.tsv",
+   "train_bytes": 1073751078,
+   "dev_events": 40658526,
+   "order1_bpb": 3.9613,
+   "order2_bpb": 3.2655,
+   "order3_bpb": 2.7274,
+   "order4_bpb": 2.4367,
+   "order6_bpb": 2.6314,
+   "seconds": 164.2
+  },
+  {
+   "manifest": "v11-full.tsv",
+   "train_bytes": 2876003538,
+   "dev_events": 40658526,
+   "order1_bpb": 3.9604,
+   "order2_bpb": 3.2616,
+   "order3_bpb": 2.7153,
+   "order4_bpb": 2.4164,
+   "order6_bpb": 2.6364,
+   "seconds": 314.6
+  }
+ ],
+ "v1.2": [
+  {
+   "manifest": "v12-064.tsv",
+   "train_bytes": 67170105,
+   "dev_events": 40658526,
+   "order1_bpb": 3.9586,
+   "order2_bpb": 3.2854,
+   "order3_bpb": 2.7986,
+   "order4_bpb": 2.5656,
+   "order6_bpb": 2.7445,
+   "seconds": 25.6
+  },
+  {
+   "manifest": "v12-1gib.tsv",
+   "train_bytes": 1073798009,
+   "dev_events": 40658526,
+   "order1_bpb": 3.9551,
+   "order2_bpb": 3.2559,
+   "order3_bpb": 2.7173,
+   "order4_bpb": 2.4298,
+   "order6_bpb": 2.6261,
+   "seconds": 189.8
+  },
+  {
+   "manifest": "v12-full.tsv",
+   "train_bytes": 2132363699,
+   "dev_events": 40658526,
+   "order1_bpb": 3.9544,
+   "order2_bpb": 3.2533,
+   "order3_bpb": 2.7088,
+   "order4_bpb": 2.415,
+   "order6_bpb": 2.6279,
+   "seconds": 179.7
+  }
+ ]
+}
