@@ -114,3 +114,34 @@ fn compose_on_keeps_the_witness_result_on_the_historical_curriculum() {
     }
     let _: &KnowledgeStore = on.store();
 }
+
+#[test]
+fn engine_refuses_a_custom_curriculum_with_an_oversized_family() {
+    let mut curriculum = compositional_curriculum(
+        &[AnfFamily::ProductOfParities {
+            factors: 3,
+            width: 2,
+        }],
+        8,
+        64,
+        512,
+        false,
+        7,
+    );
+    for p in curriculum.params.values_mut() {
+        p.family = AnfFamily::ProductOfParities {
+            factors: 3,
+            width: 3,
+        };
+    }
+    let opened = Engine::open_with_learner(
+        &tmp("oversized"),
+        curriculum,
+        EngineConfig::default(),
+        AnfLearnerMode::Compose,
+    );
+    assert!(
+        opened.is_err(),
+        "an oversized family must be refused, not certified as a constant task"
+    );
+}

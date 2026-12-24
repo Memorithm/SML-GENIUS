@@ -68,8 +68,17 @@ impl Task {
     }
 }
 
-/// Random distinct variables.
+/// Random distinct variables not yet in `avoid`.
+///
+/// # Panics
+/// If fewer than `k` unused inputs remain (the request cannot be met, and
+/// rejection sampling would otherwise never terminate).
 fn pick(rng: &mut Rng, n: u8, k: usize, avoid: &mut u64) -> Vec<u8> {
+    let free = (0..n).filter(|&v| *avoid >> v & 1 == 0).count();
+    assert!(
+        k <= free,
+        "task needs {k} more distinct inputs but only {free} of {n} remain"
+    );
     let mut out = Vec::with_capacity(k);
     while out.len() < k {
         let v = rng.below(u64::from(n)) as u8;
@@ -191,6 +200,12 @@ pub fn random_junta(n: u8, k: usize, seed: u64) -> Task {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[should_panic(expected = "distinct inputs")]
+    fn generators_reject_requests_larger_than_the_input_space() {
+        let _ = product_of_parities(8, 3, 3, 1);
+    }
 
     #[test]
     fn oracles_match_hand_computed_values() {
