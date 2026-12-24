@@ -4,6 +4,13 @@ Memorithm, 24 décembre 2026. Statut : **corpus candidat, non admis**. Ce
 document ne contient aucun texte du corpus. Il n'autorise ni entraînement
 au-delà de 64 Mio, ni ouverture du TEST, ni promotion.
 
+> **Version à utiliser : v1.3** (manifeste `21f180c2…f944`). La v1.2 retire les documents dont
+> les droits sont incertains ou non commerciaux (`docs/SML-CORPUS-SMD-1-RIGHTS-AUDIT.md`) ; la v1.3
+> retire en plus des DEV/TEST tout ce que SML a déjà vu (`docs/SML-CORPUS-SMD-1-SEEN-INVENTORY.md`).
+> Reconstruction vérifiée : `sh scripts/corpus/smd_rebuild_v1_3.sh OUT_ROOT`. Campagne au-delà de
+> 64 Mio : `docs/SML-50M-SMD1-SCALE-CAMPAIGN-PREREGISTRATION.md`. Les chiffres ci-dessous décrivent
+> la v1.1.
+
 ## Ce que c'est
 
 Un corpus de **80 440 documents** (2,68 Gio TRAIN, 52 Mio DEV, 52 Mio TEST
