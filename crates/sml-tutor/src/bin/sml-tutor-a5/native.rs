@@ -2,6 +2,8 @@
 //! Index, semantic reader, expert weights and A22 decoder. No Worker or MCP.
 #[path = "facets.rs"]
 mod facets;
+#[path = "utterance26.rs"]
+mod utterance;
 use super::*;
 use ccos_enterprise_qpages::{
     causal::{Edge, Event, Relation},
@@ -27,6 +29,7 @@ struct Page {
     session: u64,
     cold: bool,
     user_turn: bool,
+    turn_start: usize,
     meta: TemporalPage,
     len: usize,
 }
@@ -76,6 +79,7 @@ impl Archive {
         if self.units > 8_500_000 {
             return Err("searchable capacity".into());
         }
+        let turn_start = self.pages.len();
         for part in chunks(text) {
             let i = self.pages.len();
             if i >= MAX_PAGES {
@@ -103,6 +107,7 @@ impl Archive {
                 digest: Digest::of(part.as_bytes()),
                 session,
                 cold: tag == "D",
+                turn_start,
                 // A9 replay convention. Ranking hint only, never authorization.
                 user_turn: part.as_ptr() == text.as_ptr()
                     && text.split_whitespace().nth(3) == Some("user"),
@@ -455,10 +460,19 @@ impl Native {
         }
         let start = Instant::now();
         let mut pick = select(a, &mut self.image, q, arm, clock, nli)?;
+        let time = self
+            .facets
+            .as_ref()
+            .filter(|p| p.chronology && !nli && !pick.conflict)
+            .and(self.image.chronology.as_ref());
+        let mut mention = time.and_then(|model| utterance::Request::parse(model, q));
         let mut budget = BUDGET;
         let mut reserved = Reserved::default();
         if let Some(profile) = &mut self.facets {
             budget = profile.budget;
+            if let Some(lookup) = &mut mention {
+                lookup.restrict(a, &mut pick, profile);
+            }
             reserved = profile.route(&self.image, a, file, q, &mut pick)?;
         }
         let (selected, bytes) = a.fill(&pick, budget, reserved)?;
@@ -466,6 +480,7 @@ impl Native {
         let mut refs = vec![];
         let mut rank = vec![];
         let mut visible = BTreeMap::new();
+        let mut continuations = Vec::new();
         let mut ids = selected.clone();
         ids.sort_unstable();
         for i in ids {
@@ -482,6 +497,9 @@ impl Native {
                 visible.insert(i, id);
             }
             let p = &a.pages[i];
+            if time.is_some() && p.turn_start != i {
+                continuations.push(id);
+            }
             refs.push(format!("{id}:{}:{i}", p.session));
             rank.push((selected.iter().position(|&x| x == i).ok_or("page")?, id));
         }
@@ -505,6 +523,8 @@ impl Native {
                 answer.push_str(&format!(" [#{id}]"));
             }
             answer
+        } else if let Some(lookup) = &mention {
+            lookup.answer(&context)
         } else if local.is_empty() {
             match words(q).next().as_deref() {
                 Some("what" | "when" | "how" | "why" | "where" | "who" | "which") => {
@@ -514,9 +534,20 @@ impl Native {
             }
             .into()
         } else {
-            self.generator.dialogue(&context, None, q, |part| {
+            let prior = self.generator.dialogue(&context, None, q, |part| {
                 Ok(self.reader.run(&context, part, &local).ids)
-            })?
+            })?;
+            // Framing each visible page for the original reader must not
+            // promote a continuation into a new speaker or timestamp.
+            for id in continuations {
+                context
+                    .docs
+                    .get_mut(&id)
+                    .ok_or("missing continuation")?
+                    .first = false;
+            }
+            time.and_then(|t| a11::a13::chronology(&context, q, budget, t, &prior))
+                .unwrap_or(prior)
         };
         let text = if !nli && uncited_revision(&context, q, &text) {
             if words(q)
@@ -570,7 +601,8 @@ pub(crate) fn replay(flag: &str, args: &[OsString]) -> Result<()> {
         width.to_str().ok_or("width")?.parse()?,
         bytes.to_str().ok_or("bytes")?.parse()?,
     )?;
-    profile.preserve = flag == "--a25-read" && mask != "off";
+    profile.chronology = flag == "--a26-read" && mask != "off";
+    profile.preserve = (flag == "--a25-read" || profile.chronology) && mask != "off";
     stream(
         path,
         pin,
@@ -592,6 +624,9 @@ fn stream(
 ) -> Result<()> {
     let start = Instant::now();
     let mut model = Native::load(path.as_ref(), pin.to_str().ok_or("pin")?)?;
+    if profile.as_ref().is_some_and(|p| p.chronology) && model.image.chronology.is_none() {
+        return Err("A26 requires reviewed clock lessons".into());
+    }
     eprintln!(
         "load_us={} (addresses,active,dormant)={:?}",
         start.elapsed().as_micros(),
