@@ -26,6 +26,7 @@ from datatrove.utils.hashing import HashConfig
 from datatrove.utils.word_tokenizers import WordTokenizer
 from datatrove_export_adapter import FIELDS
 from datatrove_rank_guard import canonical,digest,roster,make_receipt,verify_filter,verify_roster
+from cluster_lineage import verify_cluster_lineage,make_cluster_receipt
 
 REVISION='9c0691e8a4f7f394046075fcb287875725cd6580'
 RANKS=3
@@ -186,7 +187,7 @@ def run_pipeline(root,paths,paths_file,work,config_commit,*,rows=ROWS,clusters=N
     for b in range(BUCKETS):
         MinhashDedupBuckets(str(sig),str(buckets),config=config).run(rank=b,world_size=BUCKETS)
     require(len(list(buckets.glob('*.dups')))==BUCKETS,'missing bucket result')
-    MinhashDedupCluster(str(buckets),str(removals_dir),config=config).run(world_size=1)
+    MinhashDedupCluster(str(buckets),str(removals_dir),config=config,save_cluster_id=True,save_cluster_size=True).run(world_size=1)
     removals={}; receipts={};
     # All signature/bucket artifacts and cluster completion validated above. A
     # successful explicit rank with no removal gets a real zero-byte sidecar.
@@ -221,6 +222,25 @@ def run_pipeline(root,paths,paths_file,work,config_commit,*,rows=ROWS,clusters=N
     except ValueError as exc:require('missing' in str(exc),'wrong incomplete refusal')
     else:raise ValueError('missing completion receipt admitted')
     result=verify_filter(expected,pin,expected,receipts,removals,retained)
+    artifacts={};cluster_receipts={}
+    for rank in expected['ranks']:
+        i=rank['rank'];p=removals_dir/f'{i:06}.clusters';raw=p.read_bytes() if p.exists() else b'';artifacts[i]=raw;cluster_receipts[i]=make_cluster_receipt(pin,rank,raw,completed=True)
+    lineage=verify_cluster_lineage(expected,pin,expected,receipts,removals,retained,artifacts,cluster_receipts)
+    (work/'cluster-lineage.json').write_bytes(canonical(lineage))
+    require(lineage['removed_count']==sum(len(c)-1 for c in clusters),'lineage count')
+    require({frozenset(d['id'] for d in c['originals']) for c in lineage['components']}=={frozenset(c) for c in clusters},'cluster original identity mismatch')
+    try:verify_cluster_lineage(expected,pin,expected,receipts,removals,retained,{k:v for k,v in artifacts.items() if k!=1},cluster_receipts)
+    except ValueError:pass
+    else:raise ValueError('missing cluster metadata admitted')
+    # Strip one removed member from its cluster but generate an internally
+    # consistent receipt. Membership can't be bypassed by self-consistency.
+    rank=next(r for r in expected['ranks'] if removals[r['rank']]);i=rank['rank'];removed_ord=struct.unpack('<I',removals[i][:4])[0]
+    bad=dict(artifacts);bad[i]=b''.join(struct.pack('<II',o,c) for o,c in struct.iter_unpack('<II',bad[i]) if o!=removed_ord)
+    altered=dict(cluster_receipts);altered[i]=make_cluster_receipt(pin,rank,bad[i],completed=True)
+    try:verify_cluster_lineage(expected,pin,expected,receipts,removals,retained,bad,altered)
+    except ValueError:pass
+    else:raise ValueError('removed alias without a cluster admitted')
+    print('DATATROVE_CLUSTER_LINEAGE_OK',len(lineage['components']),lineage['removed_count'])
     expected_removed=sum(len(c)-1 for c in clusters);actual=set(result['retained_ids']);cluster_ids=set().union(*clusters)
     require(len(actual)==rows-expected_removed,'actual MinHash duplicate count mismatch')
     if require_empty:require(sum(1 for r in receipts.values() if r['status']=='explicit_empty')>=1,'empty-rank control absent')

@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/corpus-factory-data-qualification.yml'
       - 'scripts/corpus/datatrove*'
+      - 'scripts/corpus/cluster_lineage.py'
       - 'scripts/corpus/test_datatrove*'
       - 'scripts/corpus/test_corpus_factory.py'
       - 'crates/sml-core/src/bin/sml-corpus-factory.rs'
@@ -15,6 +16,7 @@ on:
     paths:
       - '.github/workflows/corpus-factory-data-qualification.yml'
       - 'scripts/corpus/datatrove*'
+      - 'scripts/corpus/cluster_lineage.py'
       - 'scripts/corpus/test_datatrove*'
       - 'scripts/corpus/test_corpus_factory.py'
       - 'crates/sml-core/src/bin/sml-corpus-factory.rs'
