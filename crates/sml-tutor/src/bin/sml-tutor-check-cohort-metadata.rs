@@ -6,7 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::Path;
-const MAX_RECEIPT_BYTES: usize = 8 * 1024 * 1024;
+// Sized for the existing 262,144-row budget: a typical row (opaque ids plus two
+// SHA-256 fields) is ~250-300 bytes, so 8 MiB refused cohorts above ~29k
+// documents while the native trainer admits 100,000 files.
+const MAX_RECEIPT_BYTES: usize = 64 * 1024 * 1024;
 const MAX_NATIVE_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -423,6 +426,22 @@ mod tests {
                 bytes: 257,
             })
             .collect()
+    }
+    #[test]
+    fn receipt_larger_than_eight_mib_within_row_budget_is_parsed() {
+        let policy = RAW[0];
+        let mut body = format!("SML_COHORT_METADATA_V1\tTRAIN\t{policy}\n{COLUMNS}\n");
+        for i in 0..50_000u32 {
+            let h = Digest::of(&i.to_le_bytes()).to_hex();
+            let n = Digest::of(&(i + 1_000_000).to_le_bytes()).to_hex();
+            body.push_str(&format!(
+                "doc-{i:08}\tsf-{i:08}\tau-{i:08}\t{h}\t{n}\tnd-{i:08}\tOWNED_REVIEWED\t4096\n"
+            ));
+        }
+        assert!(body.len() > 8 * 1024 * 1024);
+        let pin = Digest::of(body.as_bytes()).0;
+        let rows = parse_receipt(body.as_bytes(), pin, policy, Split::Train).unwrap();
+        assert_eq!(rows.len(), 50_000);
     }
     #[test]
     fn native_manifest_must_match_exact_audited_membership_not_just_totals() {
