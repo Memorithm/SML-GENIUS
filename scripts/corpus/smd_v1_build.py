@@ -501,7 +501,7 @@ def collect(out: Path, scale: float) -> list[dict]:
                              repo=src.repo, rev=src.rev, lang=d["lang"], label=d["label"],
                              licence=d["licence"], discipline=d["discipline"], work=d["work"],
                              family=d["family"], author=d["author"] or "", url=d["url"],
-                             title=d["title"][:300], chunk=idx))
+                             title=d["title"][:300], chunk=idx, sections=d.get("sections") or []))
             src.used_bytes += len(data)
             src.used_files += 1
         return True
@@ -513,17 +513,18 @@ def collect(out: Path, scale: float) -> list[dict]:
             if full():
                 break
             rows = iter_parquet(src, path, cache) if src.kind == "parquet" else iter_jsonl(src, path)
-            buf_work, buf, buf_meta = None, [], None
+            buf_key, buf, buf_meta, buf_sections = None, [], None, []
 
             def flush():
-                nonlocal buf, buf_meta
+                nonlocal buf, buf_meta, buf_sections
                 if buf:
                     joined = "\n\n".join(buf) + "\n"
-                    meta, buf, buf_meta = buf_meta, [], None
+                    meta, sections = buf_meta, buf_sections
+                    buf, buf_meta, buf_sections = [], None, []
                     if not prose_ok(joined, meta["lang"]):
                         rejects[f"{src.name}:quality"] += 1
                         return True
-                    return emit(src, meta, joined)
+                    return emit(src, dict(meta, sections=sections), joined)
                 return True
 
             for rec in rows:
@@ -542,12 +543,16 @@ def collect(out: Path, scale: float) -> list[dict]:
                     rejects[f"{src.name}:quality"] += 1
                     continue
                 if src.merge_work:
-                    if d["work"] != buf_work or sum(len(x) for x in buf) >= MAX_DOC:
+                    # One document = consecutive sections of one work under ONE
+                    # rights label; every section's attribution is kept.
+                    key_now = (d["work"], d["label"])
+                    if key_now != buf_key or sum(len(x) for x in buf) >= MAX_DOC:
                         if not flush():
                             break
-                        buf_work = d["work"]
+                        buf_key = key_now
                     if buf_meta is None:
                         buf_meta = d
+                    buf_sections.append({k: d[k] for k in ("url", "author", "title", "licence")})
                     buf.append(text.rstrip("\n"))
                     continue
                 if src.code:
@@ -579,8 +584,11 @@ def group(docs: list[dict]) -> None:
                 buckets[k] = i
     for i, d in enumerate(docs):
         d["nd"] = key("nd", docs[nd.find(i)]["sha"])
-        d["family_id"] = key("sf", d["source"] + "|" + d["family"])
-        d["author_id"] = key("au", d["source"] + "|" + (d["author"] or "work:" + d["work"]))
+        # Code subsets share one namespace so a repository or owner seen in
+        # several languages keeps a single identity (whole-repo isolation).
+        space = "code" if d["source"].startswith("code-") else d["source"]
+        d["family_id"] = key("sf", space + "|" + d["family"])
+        d["author_id"] = key("au", space + "|" + (d["author"] or "work:" + d["work"]))
         d["doc_id"] = "smd1-" + d["sha"][:40]
         for k in ("family_id", "author_id", "nd"):
             dsu.union(("doc", i), (k, d[k]))
@@ -673,6 +681,8 @@ def write(out: Path, docs: list[dict]) -> dict:
             rec = {k: d[k] for k in ("doc_id", "role", "sha", "bytes", "lang", "discipline", "source", "repo", "rev",
                                      "licence", "label", "url", "title", "author", "work", "chunk",
                                      "family_id", "author_id", "nd")}
+            if d["sections"]:
+                rec["sections"] = d["sections"]
             fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
     def tally(sel):
