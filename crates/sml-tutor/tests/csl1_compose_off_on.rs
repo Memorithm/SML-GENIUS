@@ -59,7 +59,6 @@ const FAMILIES: [AnfFamily; 5] = [
 fn off_on(chain: bool) {
     let make = || compositional_curriculum(&FAMILIES, 12, 64, MAX_TRAIN, chain, 0xC511);
     let curriculum = make();
-    let degrees: Vec<u8> = curriculum.params.values().map(|p| p.degree).collect();
     let witness_reachable = curriculum
         .params
         .values()
@@ -68,17 +67,6 @@ fn off_on(chain: bool) {
     let tag = if chain { "chained" } else { "independent" };
     let (_off, s_off) = run(&format!("{tag}-off"), make(), AnfLearnerMode::Witness);
     let (on, s_on) = run(&format!("{tag}-on"), make(), AnfLearnerMode::Compose);
-    eprintln!(
-        "CSL-1 tutor OFF/ON ({tag}): degrees {degrees:?}, witness-reachable {witness_reachable}, \
-         consolidated OFF {} ON {} of {}; states OFF {:?} ON {:?}; learn ms OFF {:.1} ON {:.1}",
-        certified(&s_off),
-        certified(&s_on),
-        FAMILIES.len(),
-        s_off.states,
-        s_on.states,
-        s_off.learn_phase_nanos as f64 / 1e6,
-        s_on.learn_phase_nanos as f64 / 1e6
-    );
     assert_eq!(certified(&s_on), FAMILIES.len());
     assert!(certified(&s_off) <= witness_reachable);
     assert!(certified(&s_on) > certified(&s_off));
