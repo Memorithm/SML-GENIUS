@@ -215,7 +215,7 @@ fn verify_selection(input: &Inputs<'_>, rows: [&[ExamRow<'_>]; 2]) -> Result<()>
     }
     Ok(())
 }
-pub(super) fn run(input: Inputs<'_>) -> Result<()> {
+pub(super) fn run(input: Inputs<'_>, trial: bool) -> Result<()> {
     let a = String::from_utf8(pinned_bytes(input.panel_a, input.panel_a_pin, 128 << 20)?)?;
     let b = String::from_utf8(pinned_bytes(input.panel_b, input.panel_b_pin, 128 << 20)?)?;
     let exclude = String::from_utf8(pinned_bytes(
@@ -253,6 +253,11 @@ pub(super) fn run(input: Inputs<'_>) -> Result<()> {
         },
         || false,
     )?;
+    for (panel, counts) in report.languages.iter().enumerate() {
+        for (lang, m) in ["en", "fr"].into_iter().zip(counts) {
+            println!("panel={panel} lang={lang} rows={} observe={} full={} gains={} losses={} empty={} misrouted={} unchanged={}",m.rows,m.observe,m.full,m.gains,m.losses,m.empty,m.misrouted,m.unchanged);
+        }
+    }
     let mut output = String::from("unit\ta_routed\ta_families\ta_gains\ta_losses\tb_routed\tb_families\tb_gains\tb_losses\teligible\n");
     for unit in &report.units {
         let [a, b] = unit.panels;
@@ -270,6 +275,9 @@ pub(super) fn run(input: Inputs<'_>) -> Result<()> {
             b.losses,
             u8::from(unit.eligible)
         )?;
+    }
+    if trial {
+        output = report.trial_receipt(input.exclusions_pin)?;
     }
     save(input.output, output.as_bytes())?;
     println!("bank={} checkpoint={} exam_a={} exam_b={} excluded={} restored={} eligible={} global_gains={:?} global_losses={:?} report_sha={} certified=0 promotion=none",

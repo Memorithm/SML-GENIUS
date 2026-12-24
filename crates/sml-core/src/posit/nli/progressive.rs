@@ -452,6 +452,7 @@ struct Session<'a> {
     keys: BTreeSet<String>,
     x: Features,
     arm: Arm,
+    admitted: Option<&'a [bool]>,
 }
 fn winner(v: [u16; 3]) -> usize {
     (0..3).max_by_key(|&c| (v[c], 3 - c)).unwrap()
@@ -485,7 +486,9 @@ impl Session<'_> {
         for id in selected {
             let page = self.bank.members.get(id.0 as usize).ok_or("selection")?;
             let proof = page.weights.vote(&self.x);
-            if self.arm == Arm::Without(id.0) {
+            if self.arm == Arm::Without(id.0)
+                || self.admitted.is_some_and(|mask| !mask[id.0 as usize])
+            {
                 std::hint::black_box(proof);
                 continue;
             }
@@ -524,6 +527,15 @@ impl Session<'_> {
             && (0..3).all(|c| c == best || combined[best] >= combined[c] + 24);
         let extra = match self.arm {
             Arm::Observe => [0; 3],
+            // Do not write a smoothed uniform prior when the filter removed
+            // the entire route. Preserve the observe readout byte for byte.
+            Arm::Full
+                if self
+                    .admitted
+                    .is_some_and(|mask| !selected.iter().any(|id| mask[id.0 as usize])) =>
+            {
+                [0; 3]
+            }
             Arm::Lexical => lexical,
             Arm::Roles => roles,
             Arm::Full | Arm::Without(_) => full,
@@ -541,6 +553,7 @@ pub mod coverage;
 pub mod gpu;
 pub mod qualification;
 pub mod relations;
+pub mod trial;
 
 pub struct Decision {
     pub class: u8,
@@ -558,6 +571,20 @@ impl Inference {
         limit: usize,
         arm: Arm,
     ) -> Result<Decision> {
+        self.predict_masked(p, h, bank, limit, arm, None)
+    }
+    fn predict_masked(
+        &self,
+        p: &str,
+        h: &str,
+        bank: &Bank,
+        limit: usize,
+        arm: Arm,
+        admitted: Option<&[bool]>,
+    ) -> Result<Decision> {
+        if admitted.is_some_and(|v| v.len() != limit) {
+            return Err("unbound routing mask");
+        }
         if !STAGES.contains(&limit) || limit > bank.count() {
             return Err("unavailable stage");
         }
@@ -571,6 +598,7 @@ impl Inference {
             keys,
             x,
             arm,
+            admitted,
         };
         let mut k =
             PositLoop::new(self.template.clone(), &session, Mode::Apply).map_err(|_| "binding")?;
@@ -768,6 +796,16 @@ mod tests {
         let masked = run(&b, Arm::Without(0));
         assert_eq!(masked.units, used.units);
         assert_eq!(masked.class, shadow.class);
+        let mut allow = [false; 64];
+        let filtered = |mask: &[bool]| model.predict_masked(p, h, &b, 64, Arm::Full, Some(mask));
+        let none = filtered(&allow).unwrap();
+        assert_eq!((none.class, &none.units), (shadow.class, &used.units));
+        allow[1] = true;
+        assert_eq!(filtered(&allow).unwrap().class, shadow.class);
+        allow[0] = true;
+        let both = filtered(&allow).unwrap();
+        assert_eq!((both.class, &both.units), (used.class, &used.units));
+        assert!(filtered(&allow[1..]).is_err());
         use crate::tutor::agentic_learning::{case_id, connected::ExamRow, HeldOutCase, Verdict};
         let row = ExamRow {
             premise: p,
@@ -793,6 +831,16 @@ mod tests {
         assert_eq!(cover.families[0], 1);
         assert!(cover.families[1..].iter().all(|&f| f == 0));
         let panel = qualification::evaluate_panel(&model, &b, 64, &[row], &|| false).unwrap();
+        assert_eq!(
+            panel.languages[0],
+            qualification::Language {
+                rows: 1,
+                full: 1,
+                gains: 1,
+                ..Default::default()
+            }
+        );
+        assert_eq!(panel.languages[1], qualification::Language::default());
         assert_eq!(
             panel.effects[0],
             qualification::Effect {

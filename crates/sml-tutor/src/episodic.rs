@@ -5,10 +5,13 @@
 //! embedding matrix and no floating-point product between layers.
 pub mod calendar;
 pub mod engine;
+mod grounding;
 pub mod inference;
+mod inventory;
 pub mod kinds;
 pub mod lexicon;
 pub mod memory;
+pub mod operations;
 pub mod plan;
 pub mod quantity;
 pub mod reader;

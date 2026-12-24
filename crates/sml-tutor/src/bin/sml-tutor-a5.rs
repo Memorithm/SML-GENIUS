@@ -376,6 +376,9 @@ fn main() -> Result<()> {
             || x == "--a25-read"
             || x == "--a26-read"
             || x == "--episodic-read"
+            || x == "--supervised-read"
+            || x.to_string_lossy().starts_with("--numeric-")
+            || x == "--g25-read"
     }) {
         return a6::a7::cli(&a[1..]);
     }
