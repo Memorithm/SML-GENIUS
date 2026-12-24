@@ -113,16 +113,17 @@ pub struct WideAnfGate {
 /// accounted separately; this bounds the canonical headers, validation
 /// indices and actual transition key/value payload before construction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct WideAnfConstructionBound {
+pub struct WideAnfConstructionBound {
     pub temporary_bytes: usize,
     pub evaluation_scratch_words: usize,
+    pub retained_payload_upper: usize,
 }
 
 fn uses_dense(fan_in: usize, term_count: usize) -> bool {
     fan_in <= crate::anf_local::LOCAL_ANF_MAX_FAN_IN && term_count >= (1usize << fan_in).div_ceil(4)
 }
 
-pub(crate) fn construction_bound(
+pub fn construction_bound(
     fan_in: usize,
     term_count: usize,
     references: usize,
@@ -162,9 +163,40 @@ pub(crate) fn construction_bound(
             .checked_add(1)
             .ok_or(WideAnfError::BudgetExceeded)?
     };
+    let input_bytes = fan_in
+        .checked_mul(size_of::<usize>())
+        .ok_or(WideAnfError::BudgetExceeded)?;
+    let retained_payload_upper = if uses_dense(fan_in, term_count) {
+        input_bytes
+            .checked_mul(2)
+            .and_then(|v| {
+                (1usize << fan_in)
+                    .div_ceil(64)
+                    .checked_mul(size_of::<u64>())
+                    .and_then(|w| v.checked_add(w))
+            })
+            .ok_or(WideAnfError::BudgetExceeded)?
+    } else {
+        let prefix_nodes = references.min(limits.max_prefix_nodes);
+        let masks = mask_words
+            .checked_mul(size_of::<u64>())
+            .ok_or(WideAnfError::BudgetExceeded)?;
+        let nodes = prefix_nodes
+            .checked_mul(size_of::<PrefixNode>())
+            .ok_or(WideAnfError::BudgetExceeded)?;
+        let terminals = term_count
+            .checked_mul(size_of::<usize>())
+            .ok_or(WideAnfError::BudgetExceeded)?;
+        input_bytes
+            .checked_add(masks)
+            .and_then(|v| v.checked_add(nodes))
+            .and_then(|v| v.checked_add(terminals))
+            .ok_or(WideAnfError::BudgetExceeded)?
+    };
     Ok(WideAnfConstructionBound {
         temporary_bytes,
         evaluation_scratch_words,
+        retained_payload_upper,
     })
 }
 

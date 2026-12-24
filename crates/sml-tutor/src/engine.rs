@@ -294,7 +294,30 @@ pub fn reexamine_math(
     store: &KnowledgeStore,
     curriculum: &AnfCurriculum,
 ) -> Result<(usize, u64), EngineError> {
+    reexamine_math_impl(store, curriculum, None).map(|(lessons, cases, _)| (lessons, cases))
+}
+
+/// Opt-in checkpoint re-examination through the single native packed ANF
+/// execution contract. Historical default `reexamine_math` is unchanged.
+pub fn reexamine_math_native(
+    store: &KnowledgeStore,
+    curriculum: &AnfCurriculum,
+    policy: sml_core::anf_wide_sparse::WideAnfPruningPolicy,
+    limits: crate::native_executor::NativeExamLimits,
+) -> Result<(usize, u64, Vec<crate::native_executor::NativeExamReceipt>), EngineError> {
+    reexamine_math_impl(store, curriculum, Some((policy, limits)))
+}
+
+fn reexamine_math_impl(
+    store: &KnowledgeStore,
+    curriculum: &AnfCurriculum,
+    execution: Option<(
+        sml_core::anf_wide_sparse::WideAnfPruningPolicy,
+        crate::native_executor::NativeExamLimits,
+    )>,
+) -> Result<(usize, u64, Vec<crate::native_executor::NativeExamReceipt>), EngineError> {
     let invalid = |message: &str| EngineError::Curriculum(message.into());
+    let mut receipts = Vec::new();
     if curriculum.specs.is_empty() || curriculum.specs.len() != curriculum.params.len() {
         return Err(invalid("invalid retention curriculum"));
     }
@@ -335,7 +358,16 @@ pub fn reexamine_math(
             return Err(invalid("retained checkpoint shape mismatch"));
         }
         let rows: Vec<u32> = (0..1u32 << p.inputs).collect();
-        let (correct, total) = hypothesis.exam(&p.task(), &rows);
+        let task = p.task();
+        let (correct, total) = if let Some((policy, limits)) = execution {
+            let receipt = crate::native_executor::exam(&hypothesis, &task, &rows, policy, limits)
+                .map_err(|why| invalid(&why))?;
+            let result = (receipt.correct, receipt.total);
+            receipts.push(receipt);
+            result
+        } else {
+            hypothesis.exam(&task, &rows)
+        };
         if correct != total || total == 0 {
             return Err(invalid("mathematical retention failed"));
         }
@@ -344,7 +376,7 @@ pub fn reexamine_math(
     if store.snapshot()? != snapshot {
         return Err(invalid("store changed during retention exam"));
     }
-    Ok((seen.len(), cases))
+    Ok((seen.len(), cases, receipts))
 }
 
 /// Deterministic teacher: labels TRAIN rows from the true function, but lies on
