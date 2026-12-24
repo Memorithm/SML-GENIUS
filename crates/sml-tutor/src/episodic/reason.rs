@@ -550,16 +550,18 @@ impl Reasoner<'_> {
             Operation::Total { unit, about } => self.total(plan, *unit, about, false),
             Operation::Each { unit, about } => self.total(plan, *unit, about, true),
             Operation::Value { unit, noun, about } => {
-                let (q, id) = self.value(plan, *unit, noun, about)?;
+                let (q, id, added) = self.value(plan, *unit, noun, about)?;
                 let s = &self.memory.statements[id];
                 let text = match q.unit {
                     // An hour is given as it was written.
                     Unit::Clock => s.text[s.tokens[q.lo].lo..s.tokens[q.hi - 1].hi].to_owned(),
                     _ => quantity::render(q.hundredths, q.unit, fr),
                 };
+                let mut evidence = vec![id];
+                evidence.extend(added);
                 Some(Answer {
                     text,
-                    evidence: vec![id],
+                    evidence,
                     operator: "value",
                 })
             }
@@ -1473,6 +1475,8 @@ impl Reasoner<'_> {
         match unit {
             Some(u) if u.money() => q.unit.money(),
             Some(Unit::Minute) => q.unit.duration(),
+            // "The weight of": the answer keeps the unit of the statement.
+            Some(Unit::Weight) => matches!(q.unit, Unit::Weight | Unit::Kilogram),
             Some(Unit::Count) => q.unit == Unit::Count,
             Some(u) => q.unit == u,
             None => true,
@@ -1641,8 +1645,27 @@ impl Reasoner<'_> {
         unit: Option<Unit>,
         noun: &[String],
         about: &str,
-    ) -> Option<(Quantity, usize)> {
+    ) -> Option<(Quantity, usize, Vec<usize>)> {
         let mut found = self.observations(p, unit, noun, about);
+        // "Last month": an observation of that very period, else one near its
+        // bounds, else an earlier one that still held. A later one says nothing.
+        if let Some(m) = p.period {
+            let terms = self.terms(about, p.voice);
+            let end = period_end(&m);
+            let when = |f: &Seen| self.day(f.statement, &terms, "");
+            let exact = |f: &Seen| when(f).is_some_and(|d| (m.day..end).contains(&d.0));
+            // Bounds are loose for "two weeks ago" and for "in the spring".
+            let loose =
+                |d: (i32, Grain, bool)| d.0 < end || d.1 > Grain::Day || m.grain <= Grain::Week;
+            let near = |f: &Seen| self.within(p, f.statement, &terms) && when(f).is_some_and(loose);
+            if found.iter().any(exact) {
+                found.retain(exact);
+            } else if found.iter().any(near) {
+                found.retain(near);
+            } else {
+                found.retain(|f| when(f).is_none_or(|d| d.0 < m.day));
+            }
+        }
         let top = found.first()?.score;
         // A state is revised by a later observation of the same type, even when
         // that observation repeats fewer words of the question.
@@ -1672,18 +1695,23 @@ impl Reasoner<'_> {
             return self.refuse();
         }
         let mut value = best.value;
+        let mut added = Vec::new();
         // `I just added a new coin` after `I have 37 coins` makes 38.
         if p.version == Version::Latest && value.unit == Unit::Count && noun.len() < 4 {
-            value.hundredths += 100 * self.additions(best.statement, noun);
+            added = self.additions(best.statement, noun);
+            value.hundredths += 100 * added.len() as i64;
         }
-        Some((value, best.statement))
+        Some((value, best.statement, added))
     }
-    /// Single additions to a collection recorded after its last count.
-    fn additions(&self, id: usize, noun: &[String]) -> i64 {
+    /// Single additions to a collection recorded after its last count, one
+    /// statement for each session that tells one.
+    fn additions(&self, id: usize, noun: &[String]) -> Vec<usize> {
         let m = self.memory;
-        let Some(head) = noun.last() else { return 0 };
+        let Some(head) = noun.last() else {
+            return vec![];
+        };
         let from = (m.statements[id].day, id);
-        let mut turns = Vec::new();
+        let mut told: Vec<usize> = Vec::new();
         for (i, s) in m.statements.iter().enumerate() {
             if !s.user
                 || s.question
@@ -1703,11 +1731,12 @@ impl Reasoner<'_> {
             let same = noun
                 .iter()
                 .all(|n| s.tokens.iter().any(|t| lexicon::concept(&t.lemma) == n));
-            if added && same && !turns.contains(&s.session) {
-                turns.push(s.session);
+            let known = |&k: &usize| m.statements[k].session == s.session;
+            if added && same && !told.iter().any(known) {
+                told.push(i);
             }
         }
-        turns.len() as i64
+        told
     }
     fn combine(
         &self,
@@ -1718,7 +1747,9 @@ impl Reasoner<'_> {
     ) -> Option<Answer> {
         let mut found: Vec<(Quantity, usize)> = Vec::new();
         for s in parts {
-            let v = self.value(p, unit, &[], s)?;
+            // Without a counted noun nothing is added to the observation.
+            let (q, id, _) = self.value(p, unit, &[], s)?;
+            let v = (q, id);
             // The same observation cannot stand for two different objects.
             if found.iter().any(|f| f.1 == v.1 && f.0 == v.0) {
                 return None;
@@ -2451,6 +2482,18 @@ fn spoken(q: &Quantity, fr: bool) -> String {
     }
     quantity::render(q.hundredths, q.unit, fr)
 }
+/// First day after the period named by the question.
+fn period_end(m: &calendar::Mention) -> i32 {
+    match m.grain {
+        Grain::Day => m.day + 1,
+        Grain::Week => m.day + 7,
+        Grain::Month => match calendar::civil(m.day) {
+            (y, 12, _) => calendar::days(y + 1, 1, 1),
+            (y, month, _) => calendar::days(y, month + 1, 1),
+        },
+        Grain::Year => calendar::days(calendar::civil(m.day).0 + 1, 1, 1),
+    }
+}
 /// Does an observation on `day` fall in the period named by the question?
 fn overlaps(m: &calendar::Mention, day: i32, grain: Grain) -> bool {
     let (extent, before) = match m.grain {
@@ -2580,6 +2623,33 @@ mod tests {
             q,
             "3",
         );
+    }
+    #[test]
+    fn a_count_of_a_past_period_ignores_later_ones() {
+        let may = "2026/05/10 (Sun) 08:00 user I have 20 coins.";
+        let june = "2026/06/01 (Mon) 08:00 user I have 40 coins.";
+        let q = "How many coins did I have last month?";
+        is(&[may, june], q, "20");
+        is(&[may, june], "How many coins do I have?", "40");
+        assert_eq!(ask(&[june], q), None);
+    }
+    #[test]
+    fn an_addition_is_cited_with_the_count_that_it_changes() {
+        let mut m = Memory::default();
+        m.append(1, "2026/05/02 (Sat) 08:00 user I have 20 coins.");
+        m.append(2, "2026/05/10 (Sun) 08:00 user I just added a new coin.");
+        m.append(3, "2026/05/20 (Wed) 08:00 user I just added another coin.");
+        let r = Reasoner {
+            memory: &m,
+            now: calendar::valid(2026, 6, 1),
+            limits: Limits::default(),
+            reader: None,
+            syntax: None,
+            refused: Cell::new(false),
+        };
+        let plan = plan::plan("How many coins do I have?", r.now, None);
+        let a = r.run(&plan).unwrap();
+        assert_eq!((a.text.as_str(), a.evidence), ("22", vec![0, 1, 2]));
     }
     #[test]
     fn a_corrected_date_replaces_the_first_one() {

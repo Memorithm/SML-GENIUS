@@ -74,7 +74,9 @@ Protocole : code, leçons et métriques figés avant la lecture finale. LongMemE
 
 Sur ce banc, le repli CCOS n'apporte aucune réponse correcte de plus que le moteur seul. Donner les bonnes preuves n'ajoute que quatre réponses : le verrou restant est la compréhension, pas la recherche. Le développement (61 strict et 96 équivalent sur 190, 9 refus sur 13) a servi aux réglages : il est nettement au-dessus du test, 50,5 % contre 35 %, et ne doit pas être cité comme score.
 
-Après cette lecture, des questions écrites à la main, sans rapport avec le banc, ont montré trois erreurs de calcul, corrigées ensuite : une durée ignorait une date corrigée plus tard, une date ou une valeur demandée sur un objet jamais cité recevait celle d'un autre objet, et le jour d'une date pouvait être pris pour un décompte. Relu avec le code final, le test donne les mêmes scores (58 strict, 98 équivalent, 13 refus) et une réponse fausse de moins ; avec les bonnes preuves, 60 et 101 au lieu de 61 et 102. Les réponses d'inférence sont identiques à l'octet.
+Après cette lecture, six erreurs de calcul ont été trouvées sans regarder les réponses du test, puis corrigées. Des questions écrites à la main en ont montré trois : une durée ignorait une date corrigée plus tard, une date ou une valeur demandée sur un objet jamais cité recevait celle d'un autre objet, et le jour d'une date pouvait être pris pour un décompte. La relecture de code en a montré trois autres : des kilogrammes étaient rendus en livres, une valeur postérieure à la période demandée pouvait être choisie, et les ajouts à un décompte n'étaient pas cités parmi les preuves.
+
+Relu avec le code final, le test donne les mêmes scores (58 strict, 98 équivalent, 13 refus) et quatre réponses fausses de moins. Avec les bonnes preuves, il donne 60 et 101 au lieu de 61 et 102. Les réponses d'inférence sont inchangées.
 
 ### Inférence, jeux externes, une lecture
 

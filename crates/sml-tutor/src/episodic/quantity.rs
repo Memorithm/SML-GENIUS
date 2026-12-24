@@ -18,12 +18,14 @@ pub enum Unit {
     Year,
     Mile,
     Kilometre,
+    /// Pounds. Kilograms are never converted nor added to them.
     Weight,
     Page,
     /// Minutes after midnight.
     Clock,
     /// Age of a person, in years.
     Age,
+    Kilogram,
 }
 impl Unit {
     pub fn money(self) -> bool {
@@ -68,7 +70,9 @@ pub fn unit(w: &str) -> Option<Unit> {
         "mile" | "miles" => Unit::Mile,
         "km" | "kilometer" | "kilometers" | "kilometre" | "kilometres" | "kilomètre"
         | "kilomètres" => Unit::Kilometre,
-        "lb" | "lbs" | "pound" | "pounds" | "kg" | "kilos" => Unit::Weight,
+        "lb" | "lbs" | "pound" | "pounds" => Unit::Weight,
+        "kg" | "kgs" | "kilo" | "kilos" | "kilogram" | "kilograms" | "kilogramme"
+        | "kilogrammes" => Unit::Kilogram,
         "page" | "pages" => Unit::Page,
         _ => return None,
     })
@@ -434,6 +438,8 @@ pub fn render(n: i64, u: Unit, fr: bool) -> String {
         Unit::Mile => word("mile", "mile"),
         Unit::Kilometre => word("kilometer", "kilomètre"),
         Unit::Weight => word("pound", "livre"),
+        Unit::Kilogram if fr => format!("{} kg", plain(n).replace('.', ",")),
+        Unit::Kilogram => format!("{} kg", plain(n)),
         Unit::Page | Unit::Count => plain(n),
         Unit::Age => word("year", "an"),
         Unit::Clock => {
@@ -478,6 +484,8 @@ mod tests {
             ("completed at the age of 25", 2500, Unit::Age),
             ("J’ai 41 ans", 4100, Unit::Age),
             ("I'm now on page 220", 22000, Unit::Page),
+            ("The crate weighs 50 kg", 5000, Unit::Kilogram),
+            ("The crate weighs 50 pounds", 5000, Unit::Weight),
         ] {
             assert_eq!(first(s), (n, u), "{s}");
         }
@@ -492,5 +500,7 @@ mod tests {
         assert_eq!(render(75, Unit::Dollar, false), "0.75 $");
         assert_eq!(render(350, Unit::Week, false), "3.5 weeks");
         assert_eq!(render(45000, Unit::Clock, false), "7:30 AM");
+        assert_eq!(render(1250, Unit::Kilogram, true), "12,5 kg");
+        assert_eq!(render(5000, Unit::Weight, false), "50 pounds");
     }
 }
