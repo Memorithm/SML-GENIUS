@@ -20,10 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use crate::anf_lesson::{
-    decode_checkpoint, encode_checkpoint, exam, learn, monomials, partition, random_task, AnfTask,
-    LearnOutcome, Partitions,
-};
+use crate::anf_lesson::{learn, monomials, partition, AnfTask, LearnOutcome, Partitions};
 use crate::domain::{Domain, KnowledgeState, Lane};
 use crate::executor::{run_parallel, CancellationToken, JobOutcome};
 use crate::hash::{Canonical, Digest};
@@ -42,6 +39,12 @@ use crate::telemetry::Telemetry;
 
 #[path = "g25_backend.rs"]
 mod g25_backend;
+
+#[path = "compose_backend.rs"]
+mod compose_backend;
+pub use compose_backend::{
+    compose_learn, prerequisite_library, AnfFamily, AnfLearnerMode, Hypothesis,
+};
 
 #[path = "linguistic_backend.rs"]
 mod linguistic;
@@ -73,6 +76,8 @@ pub struct AnfLessonParams {
     pub dev: usize,
     pub test: usize,
     pub testtest: usize,
+    /// Target family; `Dense` keeps the historical encoding and identity.
+    pub family: AnfFamily,
 }
 
 impl AnfLessonParams {
@@ -91,11 +96,12 @@ impl AnfLessonParams {
         ] {
             c.extend_from_slice(&v.to_le_bytes());
         }
+        c.extend_from_slice(&self.family.encode());
         c
     }
 
     pub fn task(&self) -> AnfTask {
-        random_task(self.inputs, self.degree, self.seed)
+        compose_backend::family_task(self.family, self.inputs, self.degree, self.seed)
     }
 
     pub fn partitions(&self) -> Result<Partitions, EngineError> {
@@ -164,6 +170,7 @@ pub fn anf_curriculum(per_domain: usize, inputs: u8, degree: u8, seed: u64) -> A
                 dev: held,
                 test: held,
                 testtest: held,
+                family: AnfFamily::Dense,
             };
             let mut prerequisites = Vec::new();
             if i % 4 != 0 {
@@ -210,6 +217,72 @@ pub fn math_curriculum(lessons: usize, inputs: u8, degree: u8, seed: u64) -> Anf
     curriculum
 }
 
+/// Compositional mathematics curriculum (CSL-1): one chained Mathematics
+/// lesson per entry of `families`, each with its exact ANF as target and the
+/// same `base_train`/`max_train` budget for every learner. Families whose ANF
+/// has more monomials than `max_train` cannot be determined by the witness.
+/// With `chain`, each lesson has the previous one as prerequisite (its
+/// checkpoint is then re-examined and offered as a reusable library).
+pub fn compositional_curriculum(
+    families: &[AnfFamily],
+    inputs: u8,
+    base_train: usize,
+    max_train: usize,
+    chain: bool,
+    seed: u64,
+) -> AnfCurriculum {
+    let space = 1usize << inputs;
+    let held = (space / 8).max(1);
+    let max_train = max_train.min(space.saturating_sub(3 * held));
+    let source = SourceRef {
+        name: "sml-compose-task-generator".into(),
+        version: "1".into(),
+        license: "PolyForm-Noncommercial-1.0.0".into(),
+        authors: "Memorithm".into(),
+        sha256: Digest::of(b"sml_compose::tasks/splitmix64/mobius"),
+    };
+    let mut specs: Vec<LessonSpec> = Vec::new();
+    let mut params = BTreeMap::new();
+    for (i, &family) in families.iter().enumerate() {
+        let lesson_seed = seed
+            .wrapping_mul(0x9e37_79b9_7f4a_7c15)
+            .wrapping_add(i as u64);
+        let degree = family.anf(inputs, lesson_seed).map_or(1, |(d, _)| d.max(1));
+        let p = AnfLessonParams {
+            inputs,
+            degree,
+            seed: lesson_seed,
+            base_train: base_train.min(max_train),
+            max_train,
+            dev: held,
+            test: held,
+            testtest: held,
+            family,
+        };
+        let unknowns = monomials(inputs, degree).len();
+        let spec = LessonSpec {
+            domain: Domain::Mathematics,
+            level: "CSL-1-COMPOSITION".into(),
+            skill: format!("compose-n{inputs}-d{degree}-{family:?}-{i}"),
+            prerequisites: specs
+                .last()
+                .filter(|_| chain)
+                .map(LessonSpec::id)
+                .into_iter()
+                .collect(),
+            source: source.clone(),
+            payload: Digest::of(&p.encode()),
+            difficulty: (unknowns * 1000 / max_train.max(1)).min(1000) as u16,
+            scientific_value: 100,
+            expected_gain: 100,
+            user_priority: 0,
+        };
+        params.insert(spec.id(), p);
+        specs.push(spec);
+    }
+    AnfCurriculum { specs, params }
+}
+
 /// Re-examine previously certified mathematical checkpoints from a cumulative
 /// store against their original deterministic oracle over the complete input
 /// space. No learner or teacher runs and no publication occurs.
@@ -249,13 +322,16 @@ pub fn reexamine_math(
         let bytes = store
             .get(&key)?
             .ok_or_else(|| invalid("missing retained checkpoint"))?;
-        let (inputs, degree, coeffs) =
-            decode_checkpoint(&bytes).map_err(|err| invalid(&err.to_string()))?;
-        if inputs != p.inputs || degree != p.degree {
+        let hypothesis = Hypothesis::decode(&bytes).map_err(|err| invalid(&err))?;
+        let shape_ok = match &hypothesis {
+            Hypothesis::Anf { inputs, degree, .. } => *inputs == p.inputs && *degree == p.degree,
+            Hypothesis::Circuit { net, .. } => net.inputs() == p.inputs,
+        };
+        if !shape_ok {
             return Err(invalid("retained checkpoint shape mismatch"));
         }
-        let rows: Vec<u32> = (0..1u32 << inputs).collect();
-        let (correct, total) = exam(inputs, degree, &coeffs, &p.task(), &rows);
+        let rows: Vec<u32> = (0..1u32 << p.inputs).collect();
+        let (correct, total) = hypothesis.exam(&p.task(), &rows);
         if correct != total || total == 0 {
             return Err(invalid("mathematical retention failed"));
         }
@@ -472,6 +548,7 @@ struct AnfBackend {
     params: Arc<BTreeMap<LessonId, AnfLessonParams>>,
     teacher: AnfTeacher,
     oracle: AnfOracle,
+    learner: AnfLearnerMode,
 }
 
 impl EngineBackend for AnfBackend {
@@ -484,11 +561,11 @@ impl EngineBackend for AnfBackend {
     }
 
     fn model_version(&self, _id: &LessonId) -> &str {
-        "sml-tutor-anf-gf2-v1"
+        self.learner.model_version()
     }
 
     fn attempt(&self, job: &Job) -> AttemptOutput {
-        attempt_lesson(&self.params, &self.teacher, &self.oracle, job)
+        attempt_lesson(&self.params, &self.teacher, &self.oracle, self.learner, job)
     }
 }
 
@@ -568,6 +645,17 @@ impl Engine {
         curriculum: AnfCurriculum,
         cfg: EngineConfig,
     ) -> Result<(Self, ResumeReport), EngineError> {
+        Self::open_with_learner(root, curriculum, cfg, AnfLearnerMode::Witness)
+    }
+
+    /// Same as [`Engine::open`] with an explicit ANF learner. `Witness` is the
+    /// historical engine; `Compose` adds the compositional fallback (CSL-1).
+    pub fn open_with_learner(
+        root: &Path,
+        curriculum: AnfCurriculum,
+        cfg: EngineConfig,
+        learner: AnfLearnerMode,
+    ) -> Result<(Self, ResumeReport), EngineError> {
         let params = Arc::new(curriculum.params);
         let backend = AnfBackend {
             teacher: AnfTeacher {
@@ -578,6 +666,7 @@ impl Engine {
                 params: Arc::clone(&params),
             },
             params,
+            learner,
         };
         Self::open_with(root, curriculum.specs, Box::new(backend), cfg)
     }
@@ -756,6 +845,7 @@ impl Engine {
                 params: Arc::clone(&params),
             },
             params,
+            learner: AnfLearnerMode::Witness,
         };
         specs.extend(math);
         let rust = match r1 {
@@ -1322,6 +1412,13 @@ impl Engine {
     }
 }
 
+/// What the LEARN step produced.
+enum Learned {
+    Hypothesis(Hypothesis),
+    /// The witness outcome when no hypothesis was produced.
+    Witness(LearnOutcome),
+}
+
 fn cohort(cohort: Cohort, correct: u64, total: u64) -> CohortResult {
     CohortResult {
         cohort,
@@ -1343,6 +1440,7 @@ fn attempt_lesson(
     params: &BTreeMap<LessonId, AnfLessonParams>,
     teacher: &AnfTeacher,
     oracle: &AnfOracle,
+    learner: AnfLearnerMode,
     job: &Job,
 ) -> AttemptOutput {
     let id = job.id;
@@ -1404,9 +1502,35 @@ fn attempt_lesson(
         .collect();
     let train_used: Vec<u32> = examples.iter().map(|(x, _)| *x).collect();
 
-    // LEARN
+    // LEARN. The witness always runs first; the compositional portfolio is
+    // consulted only when the witness does not determine the function.
     let t1 = Instant::now();
-    let outcome = learn(p.inputs, p.degree, &examples);
+    let witness = learn(p.inputs, p.degree, &examples);
+    let mut used = "witness";
+    let outcome = match (learner, witness) {
+        (_, LearnOutcome::Learned { coeffs }) => Learned::Hypothesis(Hypothesis::Anf {
+            inputs: p.inputs,
+            degree: p.degree,
+            coeffs,
+        }),
+        (AnfLearnerMode::Witness, other) => Learned::Witness(other),
+        (AnfLearnerMode::Compose, other) => {
+            let prereq_bytes: Vec<&[u8]> =
+                job.prereqs.iter().map(|(_, _, b)| b.as_slice()).collect();
+            let library = prerequisite_library(p.inputs, &prereq_bytes);
+            match compose_learn(p.inputs, &examples, library) {
+                Some((name, h)) => {
+                    used = if name.starts_with("compose") {
+                        "compose"
+                    } else {
+                        "sparse-anf"
+                    };
+                    Learned::Hypothesis(h)
+                }
+                None => Learned::Witness(other),
+            }
+        }
+    };
     let learn_nanos = t1.elapsed().as_nanos();
 
     // EXAMINE (independent cohorts, disjoint partitions)
@@ -1421,21 +1545,21 @@ fn attempt_lesson(
         Err(e) => return fail(e.to_string()),
     };
     let (checkpoint, cohorts, abstained, detail) = match outcome {
-        LearnOutcome::Learned { coeffs } => {
+        Learned::Hypothesis(h) => {
             let mut cohorts = Vec::new();
-            let (c, t) = exam(p.inputs, p.degree, &coeffs, &task, &train_used);
+            let (c, t) = h.exam(&task, &train_used);
             cohorts.push(cohort(Cohort::TrainRecall, c, t));
-            let (c, t) = exam(p.inputs, p.degree, &coeffs, &task, &parts.dev);
+            let (c, t) = h.exam(&task, &parts.dev);
             cohorts.push(cohort(Cohort::Dev, c, t));
-            let (c, t) = exam(p.inputs, p.degree, &coeffs, &task, &parts.test);
+            let (c, t) = h.exam(&task, &parts.test);
             cohorts.push(cohort(Cohort::Test, c, t));
-            let (c, t) = exam(p.inputs, p.degree, &coeffs, &task, &parts.testtest);
+            let (c, t) = h.exam(&task, &parts.testtest);
             cohorts.push(cohort(Cohort::TestTest, c, t));
-            let ckpt = encode_checkpoint(p.inputs, p.degree, &coeffs);
-            let reload = match decode_checkpoint(&ckpt) {
-                Ok((i, d, reloaded)) => {
+            let ckpt = h.encode();
+            let reload = match Hypothesis::decode(&ckpt) {
+                Ok(reloaded) => {
                     let all: Vec<u32> = parts.test.iter().chain(&parts.testtest).copied().collect();
-                    let (c, t) = exam(i, d, &reloaded, &task, &all);
+                    let (c, t) = reloaded.exam(&task, &all);
                     cohort(Cohort::Reload, c, t)
                 }
                 Err(_) => cohort(Cohort::Reload, 0, 1),
@@ -1446,24 +1570,32 @@ fn attempt_lesson(
                     cohorts.push(cohort(Cohort::Retention(*key), 0, 1));
                     continue;
                 };
-                let r = match (decode_checkpoint(bytes), pp.partitions()) {
-                    (Ok((i, d, coeffs)), Ok(pparts)) => {
+                let r = match (Hypothesis::decode(bytes), pp.partitions()) {
+                    (Ok(prior), Ok(pparts)) => {
                         let all: Vec<u32> = pparts
                             .test
                             .iter()
                             .chain(&pparts.testtest)
                             .copied()
                             .collect();
-                        let (c, t) = exam(i, d, &coeffs, &pp.task(), &all);
+                        let (c, t) = prior.exam(&pp.task(), &all);
                         cohort(Cohort::Retention(*key), c, t)
                     }
                     _ => cohort(Cohort::Retention(*key), 0, 1),
                 };
                 cohorts.push(r);
             }
-            (Some(ckpt), cohorts, false, String::new())
+            let detail = if used == "witness" {
+                String::new()
+            } else {
+                format!("learner: {used}")
+            };
+            (Some(ckpt), cohorts, false, detail)
         }
-        LearnOutcome::Underdetermined { rank, unknowns } => {
+        Learned::Witness(LearnOutcome::Learned { .. }) => {
+            unreachable!("a determined witness is always kept")
+        }
+        Learned::Witness(LearnOutcome::Underdetermined { rank, unknowns }) => {
             let n = parts.test.len() as u64;
             (
                 None,
@@ -1480,7 +1612,7 @@ fn attempt_lesson(
                 ),
             )
         }
-        LearnOutcome::Inconsistent => (
+        Learned::Witness(LearnOutcome::Inconsistent) => (
             None,
             vec![cohort(Cohort::Test, 0, parts.test.len() as u64)],
             false,

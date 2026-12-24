@@ -1,0 +1,18 @@
+[package]
+name = "sml-compose"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish = false
+description = "Compositional structure learning for native GF(2) Boolean circuits: shared sub-expressions, factor discovery, budgeted representation choice"
+
+[dependencies]
+
+[dev-dependencies]
+sml-core = { path = "../sml-core" }
+sml-decision = { path = "../sml-decision" }
+
+[lints]
+workspace = true
