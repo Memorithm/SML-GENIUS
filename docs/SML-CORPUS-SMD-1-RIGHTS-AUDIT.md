@@ -16,6 +16,9 @@ Trois contrôles indépendants des libellés amont, appliqués aux 80 440 docume
      de la notice comparée à celle du document.
    - Project Gutenberg : `LeData/media-metadata-gutenberg-books` @ `61b2a229` (78 738 livres) ;
      dates de décès des auteurs et traducteurs (règle française : 70 ans post mortem, décès ≤ 1955).
+     Chaque auteur et chaque traducteur doit être éligible (décès ≤ 1955, ou naissance ≤ 1850 quand
+     le décès est inconnu) ; un seul contributeur mort en 1956 ou après suffit à écarter le livre.
+     Cette règle, resserrée après revue, laisse la quarantaine v1.2 identique (même empreinte).
    - Common Corpus : colonnes `collection`, `creator`, `date`, `license` lues par plages HTTP
      (21 977 identifiants) ; règles de domaine public par date de publication et décès de l'auteur.
 2. **Marqueurs dans le texte.** Recherche, dans chaque document, de licences propres (NC, ND, SA,

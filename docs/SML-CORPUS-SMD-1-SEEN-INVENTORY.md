@@ -72,6 +72,23 @@ TEST 979 docs (39 097 803 o). Manifeste `21f180c2…f944`, politique `d590a0fa�
 - v1.2 + SEEN : `SML_COHORT_METADATA_REFUSED` (recouvrement TEST/SEEN, attendu) ;
 - v1.3 + SEEN : `SML_COHORT_METADATA_CONSISTENT` et `SML_COHORT_NATIVE_MANIFEST_MATCH`.
 
+**Contre-épreuve textuelle (après revue du script résiduel).** `seen_residual.py`, qui compare le
+texte et non plus les clés, a été passé localement sur les corpus vus dont on dispose. Il lit chaque
+ligne, chaque valeur JSON et chaque cellule Parquet, et écarte du calcul de recouvrement les lignes
+de passe-partout (licences Apache ou MIT, présentes dans au moins 32 enregistrements de la source
+ou dans au moins 8 documents SMD-1) :
+
+| Source vue | v1.2 | v1.3 |
+|---|---:|---:|
+| Rust Thor (`stack_edu_rust`, 4 fragments, 5,67 Go de texte) | `FOUND`, 154 documents | `CLEAN` |
+| Common Corpus, 28 294 notices rejouées par S1b | (non mesuré) | `CLEAN` |
+| Common Corpus, fichier `subset_100_1` entier (69 907 notices) | `FOUND`, 40 | `FOUND`, 9 |
+
+Les 9 documents Common Corpus (6 DEV, 3 TEST) ont un texte identique à des notices du fichier que
+S1b n'a pas rejouées (au-delà de sa cible de 500 Mio) : ils n'ont pas été vus à l'entraînement et
+restent dans la v1.3. Avant d'écarter les en-têtes de licence, 3 fichiers de code (2 DEV, 1 TEST)
+sortaient à tort, par leur seul en-tête Apache ou MIT.
+
 **Régressions** : la v1.3 n'a plus aucun document code-rust en DEV ni en TEST (tous venaient de
 dépôts vus par Thor) ; caselaw et news n'avaient déjà ni DEV ni TEST. Le code Rust ne peut donc plus
 être mesuré sur SMD-1.

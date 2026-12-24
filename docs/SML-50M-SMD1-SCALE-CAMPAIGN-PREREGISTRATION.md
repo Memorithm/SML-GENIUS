@@ -75,7 +75,12 @@ différente.
 2. Reconstruction v1.3 et toutes ses empreintes ; contrôleur de cohorte avec
    `docs/corpus/smd1/SEEN-v1.3.tsv.gz` : `SML_COHORT_NATIVE_MANIFEST_MATCH` exigé.
 3. Contrôle résiduel du déjà-vu (`scripts/corpus/rights/seen_residual.py`) contre les sources du
-   mélange cyber S4e et le corpus SEC du Dell : `CLEAN` exigé avant tout entraînement.
+   mélange cyber S4e et le corpus SEC du Dell : `CLEAN` exigé avant tout entraînement. Le script
+   rend `REFUSED` (arrêt) si une source manque, est vide ou contient un binaire qu'il ne sait pas
+   lire ; il décode les fragments Parquet cellule par cellule et compare aussi chaque ligne et
+   chaque enregistrement JSON, pour qu'un document noyé dans un fichier agrégé soit trouvé ; les
+   en-têtes de licence communs ne comptent pas dans le recouvrement. Contre-épreuve locale : v1.3
+   `CLEAN` contre Rust Thor et les notices S1b, v1.2 `FOUND` (154 et 40 documents).
 4. Préparation du DEV S1b (`sml-hf500-stream-prepare`, manifeste `739457d0…`) ; porte de
    reproduction : `sml-next-byte-eval --mode pinned` sur S2a doit redonner Q4 4,007063.
 5. Mesure des références S2a, S5h, S6 sur les 14 panneaux SMD et sur le DEV S1b.

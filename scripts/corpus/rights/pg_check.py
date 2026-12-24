@@ -26,8 +26,8 @@ for l in gzip.open(prov, 'rt'):
         dy = max([x for x in deaths if x is not None], default=None)
         if cr: v = 'copyright-PG'
         elif not auth or any(n and n.lower() in ('anonymous', 'various', 'unknown') for n in names) and dy is None: v = 'auteur-inconnu-ou-collectif'
+        elif dy is not None and dy >= 1956: v = 'auteur-mort-apres-1955'
         elif any(x is None for x in deaths): v = 'deces-inconnu'
-        elif dy >= 1956: v = 'auteur-mort-apres-1955'
         elif tr: v = 'traducteur-dates-inconnues'
         else: v = 'DP-UE-auteur'
     tab[(v, d['role'])] += 1; tabB[v] += d['bytes']
