@@ -71,6 +71,7 @@ pub(super) struct Profile {
     pub(super) trace: String,
     pub(super) scalar: Option<(u32, Vec<usize>)>,
     pub(super) preserve: bool,
+    pub(super) chronology: bool,
 }
 impl Profile {
     pub(super) fn new(mask: &str, width: usize, budget: usize) -> Result<Self> {
@@ -116,6 +117,7 @@ impl Profile {
             trace: String::new(),
             scalar: None,
             preserve: false,
+            chronology: false,
         })
     }
     // LongMemEval has no independently supplied procedures or comparable
@@ -153,6 +155,10 @@ impl Profile {
         let epoch = labels[&anchor].episode.unwrap().episode;
         labels.retain(|_, l| l.episode.unwrap().episode == epoch);
         labels
+    }
+
+    pub(super) fn implicit(&self) -> bool {
+        self.notes.entries.is_empty() && self.notes.hypotheses.is_empty()
     }
 
     // Implicit episodes are a window constructed by this reader. Never trim
@@ -203,7 +209,7 @@ impl Profile {
         }
         let implicit;
         let mut stable = false;
-        let labels = if self.notes.entries.is_empty() && self.notes.hypotheses.is_empty() {
+        let labels = if self.implicit() {
             if !self.mask.contains('e')
                 || !a.edges.is_empty()
                 || a.pages.iter().any(|p| p.meta.claim < 1 << 63)

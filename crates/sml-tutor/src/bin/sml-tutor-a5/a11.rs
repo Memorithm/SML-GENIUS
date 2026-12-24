@@ -12,6 +12,7 @@ mod reader;
 #[path = "selector.rs"]
 mod selector;
 pub(crate) use a12::request;
+pub(super) use compose::day as recording_day;
 use reader::Pointer;
 const PIN: &str = "4a3d9d02025b7c6e7873fd1677215528a97d05b1c3fd0761fbbed7b79773acbf";
 const UNKNOWN: &str = "Je ne sais pas.";

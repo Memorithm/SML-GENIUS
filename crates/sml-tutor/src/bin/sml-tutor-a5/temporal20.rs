@@ -10,6 +10,7 @@ mod interval;
 mod amend;
 #[path = "sessions21.rs"]
 mod sessions;
+pub(crate) use sessions::chronology;
 #[cfg(test)]
 #[path = "sessions21_tests.rs"]
 mod sessions_tests;

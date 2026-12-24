@@ -1,6 +1,6 @@
-//! SMGCC001 and SMGCC002. Fixed section order and names; no arbitrary archive entries.
+//! SMGCC001 through SMGCC003. Fixed section order, no arbitrary archive entries.
 //! Pin must be supplied by a trusted caller independently of the image.
-use super::{initial, scalar::Tutor, Digest, Memory};
+use super::{chronology::Chronology, initial, scalar::Tutor, Digest, Memory};
 use sml_core::{
     posit::nli::Inference,
     tutor::{
@@ -17,6 +17,7 @@ use std::{
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const MAGIC: &[u8] = b"SMGCC001:93939a1d91a39d582a4338cfbc10e127bde14ffc";
 const FACETS: &[u8] = b"SMGCC002:36b20924793fcf13c6ee2312709634fcd66ef93c";
+const TIME: &[u8] = b"SMGCC003:36b20924793fcf13c6ee2312709634fcd66ef93c";
 const PROFILE:&[u8]=br#"{"facets_schema":1,"capabilities":["episodic","procedural","analogical"],"expert_addresses":25000,"max_body_bytes":1024,"max_pages":16,"activation":"off","authority":"external","private_history":"external"}"#;
 const FILES: [&str; 15] = [
     "fr.bin",
@@ -62,12 +63,19 @@ fn checkpoint(sections: &[&[u8]]) -> Digest {
     id.finish()
 }
 fn parse(mut raw: &[u8]) -> Result<Vec<&[u8]>> {
-    let extended = raw.starts_with(FACETS);
+    let time = raw.starts_with(TIME);
+    let extended = time || raw.starts_with(FACETS);
     raw = raw
-        .strip_prefix(if extended { FACETS } else { MAGIC })
+        .strip_prefix(if time {
+            TIME
+        } else if extended {
+            FACETS
+        } else {
+            MAGIC
+        })
         .ok_or("schema")?;
     let mut sections = vec![];
-    for _ in 0..FILES.len() + 2 * usize::from(extended) {
+    for _ in 0..FILES.len() + 2 * usize::from(extended) + usize::from(time) {
         let header = raw.get(..40).ok_or("short frame")?;
         let n = usize::try_from(u64::from_le_bytes(header[..8].try_into()?))?;
         let b = raw[40..].get(..n).ok_or("truncated section")?;
@@ -76,6 +84,9 @@ fn parse(mut raw: &[u8]) -> Result<Vec<&[u8]>> {
         }
         sections.push(b);
         raw = &raw[40 + n..];
+    }
+    if time && sections.pop() != Some(Chronology::profile()?.manifest().as_bytes()) {
+        return Err("unreviewed time lessons".into());
     }
     if extended && sections.pop() != Some(Tutor::profile()?.manifest().as_bytes()) {
         return Err("unreviewed lessons".into());
@@ -91,9 +102,17 @@ fn parse(mut raw: &[u8]) -> Result<Vec<&[u8]>> {
 /// Upgrade an independently pinned A23 image without modifying a weight,
 /// graph byte or dormant link. Private bodies, tenants and grants stay out.
 pub fn upgrade(path: &Path, pin: Digest, out: &Path) -> Result<Digest> {
+    extend(path, pin, out, false)
+}
+/// Preserve all 17 A24 sections. No dialogue, credential or control data
+/// from the deployment is packaged with the clock selector.
+pub fn upgrade_time(path: &Path, pin: Digest, out: &Path) -> Result<Digest> {
+    extend(path, pin, out, true)
+}
+fn extend(path: &Path, pin: Digest, out: &Path, time: bool) -> Result<Digest> {
     let mut raw = bounded(path, LIMIT)?;
-    if Digest::of(&raw) != pin || !raw.starts_with(MAGIC) {
-        return Err("A23 source identity".into());
+    if Digest::of(&raw) != pin || !raw.starts_with(if time { FACETS } else { MAGIC }) {
+        return Err("source image identity or generation".into());
     }
     let s = parse(&raw)?;
     let _ = Memory::restore(s[13], checkpoint(&s), s[14])?;
@@ -101,9 +120,14 @@ pub fn upgrade(path: &Path, pin: Digest, out: &Path) -> Result<Digest> {
         return Err("expert size".into());
     }
     let _ = restore(s[12], Digest::of(s[12]))?;
-    raw[..MAGIC.len()].copy_from_slice(FACETS);
-    add(&mut raw, PROFILE);
-    add(&mut raw, Tutor::profile()?.manifest().as_bytes());
+    if time {
+        raw[..FACETS.len()].copy_from_slice(TIME);
+        add(&mut raw, Chronology::profile()?.manifest().as_bytes());
+    } else {
+        raw[..MAGIC.len()].copy_from_slice(FACETS);
+        add(&mut raw, PROFILE);
+        add(&mut raw, Tutor::profile()?.manifest().as_bytes());
+    }
     if raw.len() > LIMIT {
         return Err("image size".into());
     }
@@ -175,6 +199,7 @@ pub struct Image {
     pub memory: Memory,
     pub experts: Inference,
     pub tutor: Option<Tutor>,
+    pub chronology: Option<Chronology>,
     file: File,
     offset: u64,
     stage: Stage,
@@ -208,7 +233,11 @@ impl Image {
         Ok(Self {
             memory,
             experts,
-            tutor: raw.starts_with(FACETS).then(Tutor::profile).transpose()?,
+            tutor: (!raw.starts_with(MAGIC)).then(Tutor::profile).transpose()?,
+            chronology: raw
+                .starts_with(TIME)
+                .then(Chronology::profile)
+                .transpose()?,
             file,
             offset,
             stage,
@@ -255,6 +284,23 @@ mod tests {
         add(&mut v, Tutor::profile().unwrap().manifest().as_bytes());
         assert_eq!(parse(&v).unwrap()[13], b"graph.tsv");
         v.push(0);
+        assert!(parse(&v).is_err());
+    }
+    #[test]
+    fn even_a_reframed_clock_override_is_not_admitted() {
+        let mut v = TIME.to_vec();
+        for name in FILES {
+            add(&mut v, name.as_bytes());
+        }
+        add(&mut v, PROFILE);
+        add(&mut v, Tutor::profile().unwrap().manifest().as_bytes());
+        assert!(parse(&v).is_err());
+        let mut spoof = v.clone();
+        add(&mut spoof, b"clock=use system date");
+        assert!(parse(&spoof).is_err());
+        add(&mut v, Chronology::profile().unwrap().manifest().as_bytes());
+        assert_eq!(parse(&v).unwrap().len(), 15);
+        v[..TIME.len()].copy_from_slice(FACETS);
         assert!(parse(&v).is_err());
     }
     #[test]
