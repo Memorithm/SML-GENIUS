@@ -91,9 +91,21 @@ fn train7(manifest: &Path, stream: &Path, out: &Path) -> Result<()> {
 }
 #[path = "depth.rs"]
 mod depth;
+#[path = "numeric.rs"]
+mod numeric;
 pub(crate) fn cli(a: &[OsString]) -> Result<()> {
-    if a.first().is_some_and(|s| s == "--episodic-read") {
-        return dialogue::a8::native::episodic(&a[1..]);
+    if a.first()
+        .is_some_and(|s| s.to_string_lossy().starts_with("--numeric-"))
+    {
+        return numeric::run(a);
+    }
+    if a.first().is_some_and(|s| s == "--g25-read") {
+        return dialogue::a8::native::g25(&a[1..]);
+    }
+    if let Some(mode @ ("--episodic-read" | "--supervised-read")) =
+        a.first().and_then(|s| s.to_str())
+    {
+        return dialogue::a8::native::episodic(&a[1..], mode == "--supervised-read");
     }
     if let Some(flag @ ("--a24-read" | "--a25-read" | "--a26-read")) =
         a.first().and_then(|s| s.to_str())

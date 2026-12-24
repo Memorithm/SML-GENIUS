@@ -2,6 +2,11 @@
 //! Index, semantic reader, expert weights and A22 decoder. No Worker or MCP.
 #[path = "facets.rs"]
 mod facets;
+#[path = "g25_trial.rs"]
+mod g25_trial;
+pub(crate) fn g25(args: &[OsString]) -> Result<()> {
+    g25_trial::run(args)
+}
 #[path = "utterance26.rs"]
 mod utterance;
 use super::*;
@@ -430,6 +435,7 @@ struct Native {
     reader: a9::a10::Reader,
     generator: a11::Generator,
     facets: Option<facets::Profile>,
+    replay: Option<g25_trial::Replay>,
 }
 impl Native {
     fn load(path: &Path, pin: &str) -> Result<Self> {
@@ -447,6 +453,7 @@ impl Native {
             reader,
             generator,
             facets: None,
+            replay: None,
         })
     }
     fn quoted(&self, q: &str) -> bool {
@@ -519,11 +526,16 @@ impl Native {
         let text = if nli {
             if let Some(id) = local.first() {
                 let p = &context.docs[id].text;
-                self.image
-                    .experts
-                    .predict(p, q, Some(sml_core::posit::coupled::Mode::Apply))?
-                    .class
-                    .to_string()
+                match &mut self.replay {
+                    Some(r) => r.predict(p, q)?,
+                    None => {
+                        self.image
+                            .experts
+                            .predict(p, q, Some(sml_core::posit::coupled::Mode::Apply))?
+                            .class
+                    }
+                }
+                .to_string()
             } else {
                 "-".into()
             }
@@ -602,12 +614,12 @@ pub(crate) fn run(args: &[OsString]) -> Result<()> {
     let [path, pin, name, input] = args else {
         return Err("--a23-read IMAGE PIN local|ccos|oracle JOURNAL".into());
     };
-    stream(Some(load(path, pin, None)?), None, arm(name)?, input)
+    stream(Some(load(path, pin, None)?), None, arm(name)?, input, false)
 }
 /// The episodic engine answers first and the previous reader keeps every
 /// question it abstains from: A23 with `local`, `ccos` or `oracle`, A26 with
 /// `epa`. `- -` in place of the image leaves the abstention as the answer.
-pub(crate) fn episodic(args: &[OsString]) -> Result<()> {
+pub(crate) fn episodic(args: &[OsString], checked: bool) -> Result<()> {
     let [path, pin, lessons, lessons_pin, name, input] = args else {
         return Err(
             "--episodic-read IMAGE|- PIN|- EPISODIC PIN local|ccos|oracle|epa JOURNAL".into(),
@@ -631,7 +643,7 @@ pub(crate) fn episodic(args: &[OsString]) -> Result<()> {
     } else {
         Some(load(path, pin, profile)?)
     };
-    stream(model, Some(&engine), arm, input)
+    stream(model, Some(&engine), arm, input, checked)
 }
 pub(crate) fn replay(flag: &str, args: &[OsString]) -> Result<()> {
     let [path, pin, group, width, bytes, input] = args else {
@@ -650,7 +662,13 @@ pub(crate) fn replay(flag: &str, args: &[OsString]) -> Result<()> {
     } else {
         Arm::Integrated
     };
-    stream(Some(load(path, pin, Some(profile))?), None, arm, input)
+    stream(
+        Some(load(path, pin, Some(profile))?),
+        None,
+        arm,
+        input,
+        false,
+    )
 }
 fn load(path: &OsString, pin: &OsString, profile: Option<facets::Profile>) -> Result<Native> {
     let start = Instant::now();
@@ -668,7 +686,7 @@ fn load(path: &OsString, pin: &OsString, profile: Option<facets::Profile>) -> Re
 }
 /// One output row of the episodic engine, in the columns of A23. False when
 /// it abstains and the previous reader is there to answer.
-fn first(talk: &Conversation, q: &str, nli: bool, last: bool) -> Result<bool> {
+fn first(talk: &Conversation, q: &str, nli: bool, last: bool, checked: bool) -> Result<bool> {
     if !valid_line(q) || q.len() > 8192 {
         return Err("invalid query".into());
     }
@@ -677,7 +695,11 @@ fn first(talk: &Conversation, q: &str, nli: bool, last: bool) -> Result<bool> {
         let verdict = talk.judge(q).map_or("-".into(), |v| (v as u8).to_string());
         (verdict, 0, String::new(), "infer")
     } else {
-        match talk.ask(q) {
+        match if checked {
+            talk.ask_checked(q)
+        } else {
+            talk.ask(q)
+        } {
             Outcome::Answer(a) => {
                 let refs: Vec<_> = a
                     .evidence
@@ -710,6 +732,7 @@ fn stream(
     engine: Option<&Engine>,
     arm: Arm,
     input: &OsString,
+    checked: bool,
 ) -> Result<()> {
     let mut file = File::open(input)?;
     if !file.metadata()?.is_file() {
@@ -769,8 +792,9 @@ fn stream(
                 // A dated quotation has its own complete lookup in A26.
                 let quoted = model.as_ref().is_some_and(|m| m.quoted(dated(body).1));
                 let done = match &talk {
+                    _ if nli && model.as_ref().is_some_and(|m| m.replay.is_some()) => false,
                     Some(t) if plain && !quoted || model.is_none() => {
-                        first(t, body, nli, model.is_none())?
+                        first(t, body, nli, model.is_none(), checked)?
                     }
                     _ => false,
                 };
@@ -795,6 +819,9 @@ fn stream(
             }
             _ => return Err("unknown row".into()),
         }
+    }
+    if let Some(replay) = model.as_ref().and_then(|m| m.replay.as_ref()) {
+        g25_trial::summary(replay);
     }
     Ok(())
 }

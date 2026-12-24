@@ -29,6 +29,18 @@ pub struct Unit {
     /// permission, general competence or promotion into the serving model.
     pub eligible: bool,
 }
+/// Paired comparisons by declared language, never by the selected page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Language {
+    pub rows: usize,
+    pub observe: usize,
+    pub full: usize,
+    pub gains: usize,
+    pub losses: usize,
+    pub empty: usize,
+    pub misrouted: usize,
+    pub unchanged: usize,
+}
 #[derive(Debug)]
 pub struct Report {
     pub bank: Digest,
@@ -37,6 +49,8 @@ pub struct Report {
     pub units: Vec<Unit>,
     pub global_gains: [usize; 2],
     pub global_losses: [usize; 2],
+    /// Panel A, B; English, French within each.
+    pub languages: [[Language; 2]; 2],
 }
 
 pub struct IndependentPanel<'a> {
@@ -105,6 +119,7 @@ fn validate(admission: &Admission<'_>) -> Result<(), &'static str> {
 
 pub(super) struct PanelResult {
     pub(super) effects: Vec<Effect>,
+    pub(super) languages: [Language; 2],
     gains: usize,
     losses: usize,
 }
@@ -118,6 +133,7 @@ pub(super) fn evaluate_panel(
 ) -> Result<PanelResult, &'static str> {
     let mut results = PanelResult {
         effects: vec![Effect::default(); limit],
+        languages: [Language::default(); 2],
         gains: 0,
         losses: 0,
     };
@@ -143,6 +159,15 @@ pub(super) fn evaluate_panel(
         results.gains += usize::from(full.class == gold && off.class != gold);
         results.losses += usize::from(full.class != gold && off.class == gold);
         let expected_page = u32::from(row.case.language == Domain::French);
+        let lang = &mut results.languages[expected_page as usize];
+        lang.rows += 1;
+        lang.observe += usize::from(off.class == gold);
+        lang.full += usize::from(full.class == gold);
+        lang.gains += usize::from(off.class != gold && full.class == gold);
+        lang.losses += usize::from(off.class == gold && full.class != gold);
+        lang.empty += usize::from(full.units.is_empty());
+        lang.misrouted += usize::from(full.page != expected_page);
+        lang.unchanged += usize::from(full.class == off.class);
         let mut seen = BTreeSet::new();
         for unit in &full.units {
             if cancelled() {
@@ -172,7 +197,7 @@ pub(super) fn evaluate_panel(
     Ok(results)
 }
 
-fn eligible(panels: [Effect; 2], min_families: usize, min_gains: usize) -> bool {
+pub(super) fn eligible(panels: [Effect; 2], min_families: usize, min_gains: usize) -> bool {
     panels
         .iter()
         .all(|p| p.families >= min_families && p.gains >= min_gains && p.losses == 0)
@@ -227,6 +252,7 @@ pub fn qualify(
         units,
         global_gains: [a_result.gains, b_result.gains],
         global_losses: [a_result.losses, b_result.losses],
+        languages: [a_result.languages, b_result.languages],
     })
 }
 

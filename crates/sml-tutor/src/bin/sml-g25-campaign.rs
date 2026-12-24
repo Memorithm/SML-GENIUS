@@ -300,7 +300,7 @@ fn main() -> Result<()> {
             );
             Ok(())
         }
-        [cmd, dir, bank, anchor, anchor_pin, a, a_pin, b, b_pin, exclude, exclude_pin, output] if matches!(cmd.as_str(), "qualify-independent" | "coverage-independent") => {
+        [cmd, dir, bank, anchor, anchor_pin, a, a_pin, b, b_pin, exclude, exclude_pin, output] if matches!(cmd.as_str(), "qualify-independent" | "coverage-independent" | "qualify-trial") => {
             let input = qualification::Inputs {
                 bank: Path::new(dir), bank_pin: parse(bank)?,
                 anchor: Path::new(anchor), anchor_pin: parse(anchor_pin)?,
@@ -309,7 +309,7 @@ fn main() -> Result<()> {
                 exclusions: Path::new(exclude), exclusions_pin: parse(exclude_pin)?,
                 output: Path::new(output), selection: None,
             };
-            if cmd == "coverage-independent" { qualification::cover(input) } else { qualification::run(input) }
+            if cmd == "coverage-independent" { qualification::cover(input) } else { qualification::run(input, cmd == "qualify-trial") }
         }
         [cmd, dir, bank, anchor, anchor_pin, a, a_pin, b, b_pin, exclude, exclude_pin, output, select_a, select_b] if cmd == "qualify-selected" => {
             qualification::run(qualification::Inputs {
@@ -319,13 +319,13 @@ fn main() -> Result<()> {
                 panel_b: Path::new(b), panel_b_pin: parse(b_pin)?,
                 exclusions: Path::new(exclude), exclusions_pin: parse(exclude_pin)?,
                 output: Path::new(output), selection: Some([parse(select_a)?, parse(select_b)?]),
-            })
+            },false)
         }
         [cmd, dir, pin, arm] if cmd == "predict" => predict(Path::new(dir), parse(pin)?, arm),
         [cmd, dir, pin] if cmd == "mask" => individual::mask(Path::new(dir), parse(pin)?),
         [cmd, pin] if cmd == "review" => review::check(parse(pin)?),
         _ => Err(
-            "train NEW_DIR WORKERS END | inspect DIR END PIN | predict DIR PIN ARM | mask DIR PIN | review PIN | fit-relations DIR | test-relations DIR PIN ARM | review-relations PIN | study-abstention DIR | study-evidence DIR | diagnose-passage DIR | train-a1 DIR | qualify-independent DIR BANK_PIN ANCHOR ANCHOR_PIN A A_PIN B B_PIN EXCLUSIONS EXCLUSIONS_PIN OUT | coverage-independent (same args, no labels) | qualify-selected (same args plus SELECT_A SELECT_B)"
+            "train NEW_DIR WORKERS END | inspect DIR END PIN | predict DIR PIN ARM | mask DIR PIN | review PIN | fit-relations DIR | test-relations DIR PIN ARM | review-relations PIN | study-abstention DIR | study-evidence DIR | diagnose-passage DIR | train-a1 DIR | qualify-independent DIR BANK_PIN ANCHOR ANCHOR_PIN A A_PIN B B_PIN EXCLUSIONS EXCLUSIONS_PIN OUT | qualify-trial (same args, private receipt) | coverage-independent (same args, no labels) | qualify-selected (same args plus SELECT_A SELECT_B)"
                 .into(),
         ),
     }
