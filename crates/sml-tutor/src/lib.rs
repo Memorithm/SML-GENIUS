@@ -21,6 +21,7 @@
 //! native GF(2) ANF induction workload used to qualify the engine.
 
 pub use sml_core::tutor::agentic_learning;
+pub mod adaptive_session;
 pub mod agentic_cycle;
 pub mod anf_lesson;
 pub mod archive;
@@ -51,3 +52,6 @@ pub mod posit_nli;
 
 // Read-only, opt-in local tools and evidence screening.
 pub use sml_core::tutor::{agentic_evidence, agentic_tools, evidence_deliberation};
+
+// Experimental, trusted-host admission only; no serving model writes.
+pub use sml_core::tutor::{adaptive_review, tool_composition};

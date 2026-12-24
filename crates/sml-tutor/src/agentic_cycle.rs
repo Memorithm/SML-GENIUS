@@ -451,6 +451,211 @@ mod tests {
             examination: held_out_pin(&exam.iter().map(|r| r.case).collect::<Vec<_>>()),
             limit: 64,
         };
+        // AL4: independently fitted controls, same class counts and bank.
+        // This synthetic integration proves the genuine native prediction
+        // path and candidate selection contract, not improved model quality.
+        use crate::adaptive_review::{native_anchor, Limits as AdaptiveLimits, Lineage, Snapshot};
+        use std::collections::BTreeSet;
+        let other_pairs = [
+            ("Inspectors opened the panel.", "A panel was opened."),
+            ("The gauge reads ten.", "A circuit is broken."),
+            ("The fan stops.", "The fan never stops."),
+            (
+                "Les opérateurs vérifient les roues.",
+                "Les roues sont vérifiées.",
+            ),
+            ("Le réservoir est plein.", "La peinture est sèche."),
+            ("Le voyant reste allumé.", "Le voyant est éteint."),
+        ];
+        let control: Vec<_> = train
+            .iter()
+            .zip(other_pairs)
+            .enumerate()
+            .map(|(i, (r, (premise, hypothesis)))| TrainRow {
+                premise,
+                hypothesis,
+                family: Digest::of(&[40, i as u8]),
+                adjudication: Digest::of(&[41, i as u8]),
+                ..*r
+            })
+            .collect();
+        let empty = BTreeSet::new();
+        let snapshot = Snapshot {
+            weights: &bytes,
+            links: &[],
+        };
+        let mut lineage = Lineage::new(
+            snapshot,
+            AdaptiveLimits {
+                rounds: 2,
+                rows: 12,
+                weight_bytes: bytes.len(),
+                changed_bytes: bytes.len(),
+                links: 1,
+                operations_per_case: 64,
+                min_gain: 1,
+                min_families_per_language: 3,
+            },
+        )
+        .unwrap();
+        let starting = lineage.current();
+        let native_admission = || native_anchor::NativeAdmission {
+            plan: admission.plan,
+            candidate_train: admission.training,
+            control_train: training_pin(&control),
+            examination: admission.examination,
+            limit: 64,
+            exposed_families: &empty,
+            exposed_cases: &empty,
+        };
+        let mut mismatched_control = control.clone();
+        mismatched_control[0].family = train[0].family;
+        let mut mismatched_admission = native_admission();
+        mismatched_admission.control_train = training_pin(&mismatched_control);
+        assert!(native_anchor::fit_and_qualify(
+            &mut lineage,
+            native_anchor::NativeTrial {
+                plan: &p,
+                reference: &bytes,
+                bank: &bank,
+                train: &train,
+                control: &mismatched_control,
+                exam: &exam,
+                admission: mismatched_admission
+            },
+            || false
+        )
+        .is_err());
+        assert_eq!(lineage.current(), starting);
+        let ledger_path = tmp();
+        let mut ledger = crate::adaptive_session::ExamLedger::open(&ledger_path).unwrap();
+        let native = ledger
+            .review(
+                &mut lineage,
+                native_anchor::NativeTrial {
+                    plan: &p,
+                    reference: &bytes,
+                    bank: &bank,
+                    train: &train,
+                    control: &control,
+                    exam: &exam,
+                    admission: native_admission(),
+                },
+                || false,
+            )
+            .unwrap();
+        assert_eq!(native.training_rows_per_arm, 6);
+        assert!(native.decision.changed_bytes > 0);
+        assert!(native.decision.control_changed_bytes > 0);
+        assert_eq!(native.decision.parent, starting);
+        assert_eq!(
+            native.decision.accepted_in_sandbox,
+            native.candidate.is_some()
+        );
+        assert_eq!(
+            lineage.current(),
+            if native.decision.accepted_in_sandbox {
+                native.decision.candidate
+            } else {
+                starting
+            }
+        );
+        // Independently refit the two controls and recompute paired outcomes
+        // from the native examiner, not through the AL4 callback.
+        let baseline = fit_candidate(
+            &p,
+            admission.plan,
+            &bytes,
+            &bank,
+            admission.training,
+            &train,
+            || false,
+        )
+        .unwrap();
+        let comparison = fit_candidate(
+            &p,
+            admission.plan,
+            &bytes,
+            &bank,
+            training_pin(&control),
+            &control,
+            || false,
+        )
+        .unwrap();
+        let c = restore(baseline.checkpoint(), baseline.revision().checkpoint).unwrap();
+        let r = restore(comparison.checkpoint(), comparison.revision().checkpoint).unwrap();
+        let mut gains = [0; 2];
+        let mut losses = [0; 2];
+        let mut control_gains = [0; 2];
+        let mut control_losses = [0; 2];
+        for row in &exam {
+            let prediction = |model: &Inference| {
+                model
+                    .predict_progressive(
+                        row.premise,
+                        row.hypothesis,
+                        &bank,
+                        64,
+                        sml_core::posit::nli::progressive::Arm::Full,
+                    )
+                    .unwrap()
+                    .class
+                    == row.case.label as u8
+            };
+            let (before, after, control) = (prediction(&parent), prediction(&c), prediction(&r));
+            let lang = usize::from(row.case.language == Domain::English);
+            gains[lang] += usize::from(!before && after);
+            losses[lang] += usize::from(before && !after);
+            control_gains[lang] += usize::from(!control && after);
+            control_losses[lang] += usize::from(control && !after);
+        }
+        assert_eq!(native.decision.gains, gains);
+        assert_eq!(native.decision.losses, losses);
+        assert_eq!(native.decision.control_gains, control_gains);
+        assert_eq!(native.decision.control_losses, control_losses);
+        assert_eq!(
+            native.decision.accepted_in_sandbox,
+            losses == [0; 2]
+                && control_losses == [0; 2]
+                && gains.iter().sum::<usize>() > 0
+                && control_gains.iter().sum::<usize>() > 0
+        );
+        assert_eq!(Digest::of(&bytes), revision.checkpoint);
+        assert!(native_anchor::fit_and_qualify(
+            &mut lineage,
+            native_anchor::NativeTrial {
+                plan: &p,
+                reference: &bytes,
+                bank: &bank,
+                train: &train,
+                control: &control,
+                exam: &exam,
+                admission: native_admission()
+            },
+            || false
+        )
+        .is_err());
+        drop(ledger);
+        let mut reopened_ledger = crate::adaptive_session::ExamLedger::open(&ledger_path).unwrap();
+        assert!(reopened_ledger
+            .review(
+                &mut lineage,
+                native_anchor::NativeTrial {
+                    plan: &p,
+                    reference: &bytes,
+                    bank: &bank,
+                    train: &train,
+                    control: &control,
+                    exam: &exam,
+                    admission: native_admission()
+                },
+                || false
+            )
+            .is_err());
+        drop(reopened_ledger);
+        fs::remove_file(ledger_path).unwrap();
+        println!("AL4 native gains={gains:?} losses={losses:?} control_gains={control_gains:?} control_losses={control_losses:?}");
+
         assert!(AgenticCycle::new(
             &p,
             &bytes,
