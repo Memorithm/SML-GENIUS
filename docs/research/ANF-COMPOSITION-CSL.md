@@ -120,6 +120,22 @@ de comparaison (vote majoritaire sur un support criblé). Points de jonction :
   `Net::eval` / `Net::eval_cols` (oracle bit-exact).
 - **Checkpoint** : `SMLCMP01` (§2.1) ; décodeur strict `Net::decode`.
 
+**État après fusion d'ARITY-01 (#1339, `32e051a`, fusionné dans cette branche
+par `33882e9`).** L'API réelle est
+`sml_core::anf_constructive::fit_validate_adaptive_arity(network, train,
+validation, AdaptiveArityTarget, candidates, AdaptiveArityBudget)` : elle
+raffine **une** porte récurrente nommée d'un `LocalAnfNetwork` (k = 1..8,
+≤ 16 candidats, sous-ensembles exhaustifs, choix DEV, parent inchangé en cas de
+refus) et rend un `AdaptiveArityDecision` (`trials[]` avec `fan_in`,
+`coefficient_bits`, `nonzero_monomials`, `inputs`). CSL-1 ne l'appelle pas
+encore et ne la duplique pas. L'adaptateur prévu, non écrit dans cette PR :
+(1) réseau à un pas dont les entrées sont les colonnes du `Dataset` ;
+(2) candidats = support criblé par `flat::screen` (≤ 16) ; (3) la porte retenue
+est importée dans `Net` soit par sa table (`Net::lut`), soit par ses monômes
+non nuls (`Net::monomial` + `Net::xor_many`), ce qui la rend coûtée par
+`Net::cost` comme les autres candidats du portfolio. `JuntaLut` reste le
+substitut de banc tant que cet adaptateur n'est pas mesuré.
+
 ## 4. Protocole
 
 - n = 24 entrées, 5 graines, TRAIN ∈ {128, 256, 512, 1024, 2048, 4096} lignes
