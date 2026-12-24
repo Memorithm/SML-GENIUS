@@ -660,6 +660,11 @@ impl Engine {
         cfg: EngineConfig,
         learner: AnfLearnerMode,
     ) -> Result<(Self, ResumeReport), EngineError> {
+        if curriculum.params.values().any(|p| !p.family.fits(p.inputs)) {
+            return Err(EngineError::Curriculum(
+                "ANF family needs more inputs than the lesson declares".into(),
+            ));
+        }
         let params = Arc::new(curriculum.params);
         let backend = AnfBackend {
             teacher: AnfTeacher {
@@ -822,6 +827,7 @@ impl Engine {
                 s.domain != Domain::Mathematics
                     || !curriculum.params.get(&s.id()).is_some_and(|p| {
                         s.payload == Digest::of(&p.encode())
+                            && p.family.fits(p.inputs)
                             && (4..=10).contains(&p.inputs)
                             && (1..=3).contains(&p.degree)
                     })
