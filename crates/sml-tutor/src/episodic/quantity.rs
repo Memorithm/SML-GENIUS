@@ -185,7 +185,7 @@ fn number(t: &[Token], i: usize, article: bool) -> Option<(i64, usize)> {
 }
 
 /// Every quantity of a sentence. Durations written in several parts, such as
-/// "an hour and a half" or "4 years and 9 months", stay a single observation.
+/// "an hour and a half" or "2 years and 5 months", stay a single observation.
 pub fn quantities(t: &[Token], s: &str) -> Vec<Quantity> {
     let w = |k: usize| t.get(k).map_or("", |v| v.lower.as_str());
     let before = |i: usize| s[..t[i].lo].chars().next_back();

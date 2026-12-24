@@ -127,7 +127,8 @@ impl Reasoner<'_> {
     /// is replaced by the corrected one; any other answer is withheld.
     fn settle(&self, plan: &Plan, a: Answer) -> Option<Answer> {
         if let [id] = a.evidence[..] {
-            if self.other(&plan.request, id) {
+            let typed = matches!(a.operator, "date" | "value");
+            if self.other(&plan.request, id) || typed && self.stranger(&plan.request, id) {
                 return self.refuse();
             }
         }
@@ -1007,6 +1008,68 @@ impl Reasoner<'_> {
                         .is_some_and(|d| d.2 && d.1 == Grain::Day && d.0 != a.day)
             })
     }
+    /// The day of an event once later corrections of its turn are read, with
+    /// the statements that tell it. A withdrawn event has no day.
+    fn current(&self, a: Anchor, request: &str) -> Option<(Anchor, Vec<usize>)> {
+        let own = [a.statement];
+        match self.revised(request, a.statement, &own, true) {
+            None => Some((a, own.to_vec())),
+            Some((_, true)) => self.refuse(),
+            Some((id, false)) => {
+                let terms = self.terms(request, Voice::User);
+                match self.day(id, &terms, request) {
+                    Some((day, Grain::Day, true)) => Some((
+                        Anchor {
+                            statement: id,
+                            day,
+                            grain: Grain::Day,
+                            ..a
+                        },
+                        vec![a.statement, id],
+                    )),
+                    _ => self.refuse(),
+                }
+            }
+        }
+    }
+    /// "How long since I ordered the turbine?" when the user only ever ordered
+    /// a crane: the statement tells the action of the request about an object
+    /// that the request does not name, and the requested one was never told.
+    fn stranger(&self, request: &str, id: usize) -> bool {
+        const ENGLISH: &[&str] = &["the", "my", "our", "a", "an"];
+        const FRENCH: &[&str] = &[
+            "le", "la", "l", "les", "du", "des", "un", "une", "mon", "ma", "mes", "notre", "nos",
+            "au", "aux",
+        ];
+        let determiner = match text::french(request) {
+            true => FRENCH,
+            false => ENGLISH,
+        };
+        let Some(r) = self.reader else { return false };
+        let q = text::tokenize(request);
+        // "the repair of the motor": the first noun is the action.
+        let word = |i: usize| q.get(i).map_or("", |t| t.lower.as_str());
+        let object = |t: &Term| {
+            (1..q.len()).any(|i| {
+                word(i) == t.surface
+                    && determiner.contains(&word(i - 1))
+                    && !matches!(word(i), "avoir" | "être")
+                    && !matches!(word(i + 1), "of" | "de" | "du" | "des" | "d")
+            })
+        };
+        let terms = self.terms(request, Voice::User);
+        let same = self.memory.session(id);
+        let told = |t: &Term| same.iter().any(|&i| self.memory.supports(i, t));
+        let objects: Vec<&Term> = terms.iter().filter(|t| object(t)).collect();
+        let near = |t: &Term| {
+            let m = r.senses.get(&t.surface);
+            let s = &self.memory.statements[id].tokens;
+            s.iter()
+                .filter(|w| !text::stop(&w.lower))
+                .any(|w| r.senses.get(&w.lower).similarity(&m) >= 0.5)
+        };
+        !objects.is_empty() && objects.iter().all(|t| t.seen == 0. && !told(t) && !near(t))
+    }
     /// Two events of one question are described by two different statements.
     fn pair(&self, a: &str, b: &str, later: Option<bool>) -> Option<(Anchor, Anchor)> {
         let (x, mut y) = (self.anchors(a), self.anchors(b));
@@ -1095,6 +1158,19 @@ impl Reasoner<'_> {
                 return self.refuse();
             }
         }
+        let whose = b.filter(|b| !b.is_empty()).unwrap_or(a);
+        if self.stranger(a, x.statement) || y.is_some_and(|y| self.stranger(whose, y.statement)) {
+            return self.refuse();
+        }
+        let (x, mut evidence) = self.current(x, a)?;
+        let y = match y {
+            Some(y) => {
+                let (y, told) = self.current(y, whose)?;
+                evidence.extend(told);
+                Some(y)
+            }
+            None => None,
+        };
         let end = match y {
             Some(y) => y.day,
             None => self.now?,
@@ -1106,8 +1182,6 @@ impl Reasoner<'_> {
             return None;
         }
         let n = Self::elapsed(x.day, end, unit);
-        let mut evidence = vec![x.statement];
-        evidence.extend(y.map(|y| y.statement));
         Some(Answer {
             text: quantity::render(n * 100, unit, p.french),
             evidence,
@@ -1165,6 +1239,11 @@ impl Reasoner<'_> {
     /// "Did I clean the tent before or after I dried it?"
     fn relation(&self, p: &Plan, a: &str, b: &str) -> Option<Answer> {
         let (x, y) = self.pair(a, b, None)?;
+        if self.stranger(a, x.statement) || self.stranger(b, y.statement) {
+            return self.refuse();
+        }
+        let ((x, mut evidence), (y, told)) = (self.current(x, a)?, self.current(y, b)?);
+        evidence.extend(told);
         if x.day == y.day || x.statement == y.statement {
             return None;
         }
@@ -1176,7 +1255,7 @@ impl Reasoner<'_> {
         };
         Some(Answer {
             text: text.to_owned(),
-            evidence: vec![x.statement, y.statement],
+            evidence,
             operator: "relation",
         })
     }
@@ -1439,8 +1518,17 @@ impl Reasoner<'_> {
     ) -> Option<(Quantity, usize)> {
         let s = &self.memory.statements[id];
         let places = self.places(id, terms);
+        // The 18 of "March 18" counts nothing.
+        let dates = s.mentions();
+        let dated = |q: &Quantity| {
+            q.unit == Unit::Count
+                && dates
+                    .iter()
+                    .any(|m| m.grain == Grain::Day && m.lo <= q.lo && q.hi <= m.hi)
+        };
         s.quantities()
             .into_iter()
+            .filter(|q| !dated(q))
             .filter(|q| Self::typed(q, unit) && !(q.past && unit != Some(Unit::Month)))
             .filter_map(|q| {
                 let a = self.agreement(id, &q, noun);

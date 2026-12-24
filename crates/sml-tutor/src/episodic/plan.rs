@@ -329,7 +329,7 @@ fn request(q: &str, voice: Voice) -> String {
     }
     s.to_owned()
 }
-/// `gifts for my aunt`, `uncle` becomes `gifts for my aunt`, `gifts for uncle`.
+/// `parts for the crane`, `winch` becomes `parts for the crane`, `parts for winch`.
 fn share_head(v: &mut [String]) {
     let low = v[0].to_lowercase();
     let Some(i) = [" for ", " from ", " pour "]
@@ -1427,7 +1427,7 @@ pub fn plan(question: &str, now: Option<i32>, kinds: Option<&Kinds>) -> Plan {
             let about = q.to_owned();
             other.push(Operation::Joint { unit, about });
         }
-        // `how many plants for tomatoes and cucumbers` adds two observations.
+        // `how many bolts for the crane and the winch` adds two observations.
         if let Some((_, z)) = cut(q, &low, &["for", "pour"]) {
             let v = alternatives(z, &["and", "et"]);
             if v.len() == 2 && unit == Unit::Count && v.iter().all(|s| text::tokenize(s).len() <= 3)
