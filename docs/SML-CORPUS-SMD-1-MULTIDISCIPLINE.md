@@ -6,7 +6,7 @@ au-delà de 64 Mio, ni ouverture du TEST, ni promotion.
 
 ## Ce que c'est
 
-Un corpus de **80 399 documents** (2,68 Gio TRAIN, 52 Mio DEV, 52 Mio TEST
+Un corpus de **80 440 documents** (2,68 Gio TRAIN, 52 Mio DEV, 52 Mio TEST
 scellé) produit par [`scripts/corpus/smd_v1_build.py`](../scripts/corpus/smd_v1_build.py)
 à partir de révisions Hugging Face épinglées. Il est écrit directement au
 format consommé par le modèle :
@@ -28,8 +28,10 @@ format consommé par le modèle :
 Chaque document fait de 2 048 à 262 144 octets UTF-8 (NFC, fins de ligne LF,
 caractères de contrôle retirés) : bornes compatibles à la fois avec la
 liste A5 et avec `stream-fit` (128 o à 2 Mio). Les longs textes sont coupés
-aux frontières de paragraphe ; les sections d'un même livre (DOAB,
-LibreTexts, Pressbooks) sont regroupées dans l'ordre jusqu'à 256 Kio.
+aux frontières de paragraphe ; les sections consécutives d'un même livre
+(DOAB, LibreTexts, Pressbooks) **sous le même libellé de droits** sont
+regroupées dans l'ordre jusqu'à 256 Kio, et `provenance.jsonl.gz` garde
+l'URL, l'auteur, le titre et la licence de chaque section (`sections`).
 
 ## Sources et licences
 
@@ -108,12 +110,18 @@ python3 -I scripts/corpus/smd_v1_context_curve.py OUT  # courbe données × cont
 
 Les empreintes ne valent que pour les révisions épinglées : un fragment
 parquet indisponible (limite de débit) est sauté et change le résultat.
-Empreintes de l'exécution du 24 décembre 2026 : manifeste natif
-`786d7d0416ca003ed605b5436966f569888b8a14c45aa0b601031ebbc02381b1`,
+Empreintes de l'exécution du 24 décembre 2026 (version 1.1, après la revue
+de #1336) : manifeste natif
+`2b19da964706633235eb3dcfd7323cba38792109b1e1917008c216f9359ab75b`,
 politique `e717f1b881d800bc293c0e1815a2b07ce24f748695b51adf15f6e3e3914c7d47`,
-préfixe 64 Mio `7ff7fe9c9792c0a8820908a4e921b87697edd16ecf5d796742c7775015e60cb1`,
-512 Mio `76d45bca4b94195da94d839d220a46355dfa3bc619562739bbd92bc98cf8f654`,
-1 Gio `2cf366e6f01e79fb0507bcdcf7c2294e529332ccd6034ccb5b6ebad738437529`.
+préfixe 64 Mio `52c395bc1a41c774cb1c5404822c929d2620149efe2cb61f68f8c255079a171c`,
+512 Mio `44e580ce15450bc336952eb753027f9676ef2d71658b6a03d50dca2200eaf0e9`,
+1 Gio `80b1b82fb43b9cccb7fdb549133edf7d915706b1bf40e11306e2b499122a838f`.
+L'entraînement de validation et la courbe ci-dessous ont été mesurés sur la
+version 1.0 (manifeste `786d7d04…`, 80 399 documents). La version 1.1
+redécoupe LibreTexts (1 790 → 1 831 documents), unifie l'identité de
+12 dépôts de code, et déplace donc quelques documents entre DEV, TEST et TRAIN
+(DEV 1 536 → 1 531, TEST 1 464 → 1 458).
 
 ## Limites connues
 
@@ -129,6 +137,8 @@ préfixe 64 Mio `7ff7fe9c9792c0a8820908a4e921b87697edd16ecf5d796742c7775015e60cb
 - Les mathématiques identifiées comme telles sont faibles (29 Mio LibreTexts) ;
   arXiv n'a pas de catégorie dans la métadonnée et compte en « sciences exactes ».
 - Groupe d'auteur : premier auteur normalisé, sinon identifiant de l'œuvre.
+  Pour le code, dépôt et propriétaire ont une seule identité pour Rust,
+  Python et C.
   Les éditeurs institutionnels ne servent pas de groupe d'auteur.
 - Pas de dé-césure des textes OCR, pas de classifieur de qualité appris.
 
