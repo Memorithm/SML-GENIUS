@@ -223,6 +223,7 @@ pub fn math_curriculum(lessons: usize, inputs: u8, degree: u8, seed: u64) -> Anf
 /// has more monomials than `max_train` cannot be determined by the witness.
 /// With `chain`, each lesson has the previous one as prerequisite (its
 /// checkpoint is then re-examined and offered as a reusable library).
+/// Families that need more distinct inputs than `inputs` are skipped.
 pub fn compositional_curriculum(
     families: &[AnfFamily],
     inputs: u8,
@@ -244,6 +245,9 @@ pub fn compositional_curriculum(
     let mut specs: Vec<LessonSpec> = Vec::new();
     let mut params = BTreeMap::new();
     for (i, &family) in families.iter().enumerate() {
+        if !family.fits(inputs) {
+            continue;
+        }
         let lesson_seed = seed
             .wrapping_mul(0x9e37_79b9_7f4a_7c15)
             .wrapping_add(i as u64);
