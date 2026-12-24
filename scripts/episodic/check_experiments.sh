@@ -26,6 +26,15 @@ M	1	I have 14 locks.
 M	2	I have 25 keys.
 M	3	I have 7 left.
 Q	-	How many keys do I have left?
+M	1	2024/03/01 user I have 12 tokens.
+M	2	2025/01/01 user I have 4 tokens left.
+Q	-	@2026-01-01 How many tokens did I have in March 2024?
+M	1	2024/03/01 user Je possède 12 jetons.
+M	2	2025/01/01 user Il me reste 4 jetons.
+Q	-	@2026-01-01 Combien de jetons ai-je en mars 2024 ?
+M	1	2024/03/01 user I have 12 tokens.
+M	2	2025/01/01 user I have 4 tokens left.
+Q	-	@2026-01-01 How many tokens do I have left?
 DATA
 run() {
     "$bin" "$1" "$image" "$a26" "$lessons" "$taught" epa journal | cut -f2- >"$2"
@@ -42,6 +51,9 @@ I don't know.
 6 days [#0] [#1]
 4 [#0] [#1]
 I don't know.
+12 [#0]
+12 [#0]
+4 [#1]
 ANSWERS
 cut -f7 guarded | cmp expected -
 awk -F '\t' '$2>1024 || (NR==3 && $6!="0:21:0,1:33:1") || (NR==4 && $6!="0:5:0,1:7:1") { exit 1 }' guarded

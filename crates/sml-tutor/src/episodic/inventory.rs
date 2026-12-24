@@ -1,6 +1,7 @@
 //! Narrow two-turn inventory updates. A bare remainder only has a referent
 //! if the user gave one explicit count, with no competing object or scope.
 use super::{
+    calendar,
     memory::Memory,
     quantity,
     reason::{Answer, BUDGET},
@@ -64,52 +65,55 @@ pub(super) fn resolve(m: &Memory<'_>, q: &str, now: Option<i32>) -> Option<Optio
         ["combien", "de" | "d", rest @ ..] | ["how", "many", rest @ ..] => rest,
         _ => return None,
     };
-    let noun = *after.first()?;
-    if quantity::unit(noun).is_some()
-        || !any(after, &["i", "je", "me", "m"])
-        || !any(
-            after,
-            &[
-                "have", "keep", "left", "remain", "reste", "restera", "ai", "gardé", "gardées",
-                "gardés",
-            ],
-        )
-        || any(
-            after,
-            &[
-                "for",
-                "pour",
-                "between",
-                "entre",
-                "before",
-                "avant",
-                "since",
-                "depuis",
-                "total",
-                "together",
-                "altogether",
-                "more",
-                "plus",
-                "than",
-                "moins",
-                "and",
-                "et",
-                "or",
-                "ou",
-                "had",
-                "avais",
-            ],
-        )
-    {
+    let (noun, tail) = after.split_first()?;
+    if quantity::unit(noun).is_some() {
         return None;
     }
-    if any(after, &["if", "si", "would", "could"]) {
+    // A time stamp on the question is an upper bound, not its requested
+    // period. Bind an explicit month/year before looking for a remainder.
+    // Other temporal and compound scopes belong to the ordinary planner.
+    let (form, month) = match tail {
+        [form @ .., "in" | "en", name, year] => {
+            let year = year
+                .parse::<i32>()
+                .ok()
+                .filter(|y| (1900..2200).contains(y))?;
+            (form, Some((year, calendar::month(name)?)))
+        }
+        _ => (tail, None),
+    };
+    if any(form, &["if", "si", "would", "could"]) {
         return Some(None);
     }
+    match form {
+        ["did", "i", "have"] | ["avais", "je"] if month.is_some() => {}
+        ["do", "i", "have"]
+        | ["do", "i", "have", "left"]
+        | ["ai", "je"]
+        | ["me", "reste", "t", "il"] => {}
+        ["do", "i", "currently", "have"]
+        | ["do", "i", "have", "now"]
+        | ["ai", "je", "actuellement"]
+        | ["ai", "je", "en", "tout"]
+        | ["me", "reste", "t", "il", "exactement"]
+        | ["do", "i", "have", "left", "exactly"]
+        | ["did", "i", "keep"]
+        | ["ai", "je", "gardé" | "gardées" | "gardés"]
+            if month.is_none() => {}
+        _ => return None,
+    }
+    let noun = *noun;
     let mut lines = Vec::new();
     for (id, s) in m.statements.iter().enumerate() {
         if !s.user || s.question || s.day.zip(now).is_some_and(|(d, n)| d > n) {
             continue;
+        }
+        if let Some(period) = month {
+            let Some(day) = s.day else { continue };
+            let (y, m, _) = calendar::civil(day);
+            if (y, m) != period {
+                continue;
+            }
         }
         let ts = text::tokenize(&s.text);
         let w = words(&ts);
@@ -230,6 +234,9 @@ pub(super) fn resolve(m: &Memory<'_>, q: &str, now: Option<i32>) -> Option<Optio
     if lines.len() > 1 && lines.iter().all(|r| m.statements[r.0].day.is_some()) {
         lines.sort_by_key(|r| m.statements[r.0].day);
     }
+    if month.is_some() && lines.is_empty() {
+        return Some(None);
+    }
     let &(last, n, direct, bare, remainder, corrected) = lines.last()?;
     if direct {
         if any(
@@ -269,6 +276,58 @@ mod tests {
         }
         resolve(&m, q, None)
     }
+    #[test]
+    fn month_is_applied_before_selection_and_cannot_borrow_a_referent() {
+        let mut m = Memory::new(None);
+        m.append(1, "2024/03/01 user I have 12 tokens.");
+        m.append(2, "2025/01/01 user I have 4 tokens left.");
+        let now = Some(calendar::days(2026, 1, 1));
+        for q in [
+            "How many tokens did I have in March 2024?",
+            "Combien de tokens avais-je en mars 2024 ?",
+        ] {
+            let a = resolve(&m, q, now).unwrap().unwrap();
+            assert_eq!(a.text, "12");
+            assert_eq!(a.evidence, [0]);
+        }
+        assert_eq!(
+            resolve(&m, "How many tokens do I have left?", now)
+                .unwrap()
+                .unwrap()
+                .text,
+            "4"
+        );
+        for q in [
+            "How many tokens did I have in March 2023?",
+            "How many tokens did I have in January 2027?",
+        ] {
+            assert_eq!(resolve(&m, q, now), Some(None));
+        }
+        for q in [
+            "How many tokens did I have last month?",
+            "How many tokens did I have in 2024?",
+            "Combien de tokens ai-je au premier trimestre ?",
+            "How many tokens did I have before March 2024?",
+        ] {
+            assert_eq!(resolve(&m, q, now), None);
+        }
+        let mut bare = Memory::new(None);
+        bare.append(1, "2024/03/01 user I have 12 tokens.");
+        bare.append(2, "2025/01/01 user I have 4 left.");
+        assert_eq!(
+            resolve(&bare, "How many tokens did I have in January 2025?", now),
+            Some(None)
+        );
+        assert_eq!(
+            resolve(
+                &m,
+                "How many tokens did I have in March 2024?",
+                Some(calendar::days(2024, 2, 1))
+            ),
+            Some(None)
+        );
+    }
+
     #[test]
     fn word_remainder_has_both_sources_and_ignores_assistant() {
         for (q, start, update, want) in [
