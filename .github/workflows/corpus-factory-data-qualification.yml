@@ -1,0 +1,68 @@
+name: Corpus Factory DataTrove real synthetic qualification
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/corpus-factory-data-qualification.yml'
+      - 'scripts/corpus/datatrove*'
+      - 'scripts/corpus/test_datatrove*'
+      - 'scripts/corpus/test_corpus_factory.py'
+      - 'crates/sml-core/src/bin/sml-corpus-factory.rs'
+      - 'crates/sml-core/src/next_byte_eval.rs'
+      - 'crates/sml-tutor/src/bin/sml-tutor-check-cohort-metadata.rs'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/corpus-factory-data-qualification.yml'
+      - 'scripts/corpus/datatrove*'
+      - 'scripts/corpus/test_datatrove*'
+      - 'scripts/corpus/test_corpus_factory.py'
+      - 'crates/sml-core/src/bin/sml-corpus-factory.rs'
+      - 'crates/sml-core/src/next_byte_eval.rs'
+      - 'crates/sml-tutor/src/bin/sml-tutor-check-cohort-metadata.rs'
+permissions:
+  contents: read
+jobs:
+  datatrove-factory-synthetic:
+    runs-on: ${{ fromJSON(toJSON(github.event.repository.private) == 'false' && '["ubuntu-24.04"]' || '["self-hosted","Linux","X64","remoteops","ci-isolated"]') }}
+    timeout-minutes: 20
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_BUILD_JOBS: '2'
+      RUSTFLAGS: '-D warnings'
+    steps:
+      - name: Checkout exact source without persistent credentials
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install Rust 1.89
+        uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88
+        with:
+          toolchain: 1.89.0
+      - name: Build native admission and cohort reader
+        run: cargo build --locked -p sml-core -p sml-tutor --bin sml-corpus-factory --bin sml-tutor-check-cohort-metadata
+      - name: Install hash-pinned public CPU fixture dependencies
+        shell: bash
+        env:
+          PIP_CONFIG_FILE: /dev/null
+          PIP_DISABLE_PIP_VERSION_CHECK: '1'
+        run: |
+          set -euo pipefail
+          python3 -c 'import platform,sys; assert sys.version_info[:2]==(3,12) and platform.machine()=="x86_64" and platform.system()=="Linux"'
+          python3 -m venv "$RUNNER_TEMP/corpus-factory-datatrove"
+          py="$RUNNER_TEMP/corpus-factory-datatrove/bin/python"
+          "$py" -m pip install --no-deps --require-hashes --only-binary=:all: --no-cache-dir --index-url https://pypi.org/simple -r scripts/corpus/datatrove-0.11.0-linux-x64-py312.lock
+          "$py" -m pip check
+      - name: Actual DataTrove synthetic MinHash, interruption and native destination checks
+        shell: bash
+        env:
+          HF_HUB_OFFLINE: '1'
+          HF_DATASETS_OFFLINE: '1'
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          py="$RUNNER_TEMP/corpus-factory-datatrove/bin/python"
+          target_dir="${CARGO_TARGET_DIR:-target}"
+          timeout 90s "$py" -B scripts/corpus/test_datatrove_real_pipeline.py "$target_dir/debug/sml-corpus-factory" "$target_dir/debug/sml-tutor-check-cohort-metadata"
