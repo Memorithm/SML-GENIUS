@@ -2,7 +2,10 @@
 //! context bank. Does not publish the source text, weights, or serving state.
 use super::{load, read, save, Digest, Path, Result};
 use sml_core::{
-    posit::nli::progressive::qualification::{self, Admission, IndependentPanel},
+    posit::nli::progressive::{
+        coverage,
+        qualification::{self, Admission, IndependentPanel},
+    },
     tutor::{
         agentic_learning::{case_id, connected::ExamRow, held_out_pin, HeldOutCase, Verdict},
         domain::Domain,
@@ -23,6 +26,7 @@ pub(super) struct Inputs<'a> {
     pub exclusions: &'a Path,
     pub exclusions_pin: Digest,
     pub output: &'a Path,
+    pub selection: Option<[Digest; 2]>,
 }
 fn pinned_bytes(path: &Path, pin: Digest, cap: usize) -> Result<Vec<u8>> {
     let bytes = read(path, cap)?;
@@ -87,6 +91,130 @@ fn parse_exclusions(data: &str) -> Result<(BTreeSet<Digest>, BTreeSet<Digest>)> 
     }
     Ok((cases, families))
 }
+fn parse_sources(data: &str) -> Result<Vec<coverage::SourceRow<'_>>> {
+    let mut rows = Vec::new();
+    for line in data.lines() {
+        let cols: Vec<_> = line.split('\t').collect();
+        if cols.len() != 4 || rows.len() >= 100_000 {
+            return Err("expected language, family digest, premise, hypothesis (no label)".into());
+        }
+        let language = match cols[0] {
+            "en" => Domain::English,
+            "fr" => Domain::French,
+            _ => return Err("unsupported language".into()),
+        };
+        let family = Digest::from_hex(cols[1])
+            .filter(|x| *x != Digest::ZERO)
+            .ok_or("family")?;
+        rows.push(coverage::SourceRow {
+            premise: cols[2],
+            hypothesis: cols[3],
+            identity: coverage::Identity {
+                case: case_id(cols[2], cols[3]),
+                family,
+                language,
+            },
+        });
+    }
+    Ok(rows)
+}
+
+pub(super) fn cover(input: Inputs<'_>) -> Result<()> {
+    let a = String::from_utf8(pinned_bytes(input.panel_a, input.panel_a_pin, 128 << 20)?)?;
+    let b = String::from_utf8(pinned_bytes(input.panel_b, input.panel_b_pin, 128 << 20)?)?;
+    let exclude = String::from_utf8(pinned_bytes(
+        input.exclusions,
+        input.exclusions_pin,
+        128 << 20,
+    )?)?;
+    let (ex_cases, ex_families) = parse_exclusions(&exclude)?;
+    let a = parse_sources(&a)?;
+    let b = parse_sources(&b)?;
+    let bank = load(input.bank, 25000, input.bank_pin)?;
+    let anchor = pinned_bytes(input.anchor, input.anchor_pin, 3 << 20)?;
+    let plans = coverage::plan(
+        &bank,
+        &anchor,
+        coverage::Admission {
+            bank_pin: input.bank_pin,
+            anchor_pin: input.anchor_pin,
+            pools: [&a, &b],
+            excluded_cases: &ex_cases,
+            excluded_families: &ex_families,
+        },
+        || false,
+    )?;
+    let mut output = String::from("SML_G25_COVERAGE_V1\n");
+    writeln!(
+        output,
+        "bank\t{}\nanchor\t{}\nexclusions\t{}\npool_a\t{}\npool_b\t{}",
+        input.bank_pin.to_hex(),
+        input.anchor_pin.to_hex(),
+        input.exclusions_pin.to_hex(),
+        input.panel_a_pin.to_hex(),
+        input.panel_b_pin.to_hex()
+    )?;
+    for (i, p) in plans.iter().enumerate() {
+        let pin = coverage::selection_pin(
+            input.bank_pin,
+            input.anchor_pin,
+            input.exclusions_pin,
+            i,
+            &p.selected,
+        );
+        writeln!(
+            output,
+            "panel\t{i}\t{}\t{}\t{}\t{}\t{}\t{}",
+            p.rows,
+            p.selected.len(),
+            p.covered(),
+            p.wrong_language,
+            p.unrouted,
+            pin.to_hex()
+        )?;
+        for id in &p.selected {
+            writeln!(
+                output,
+                "select\t{i}\t{}\t{}\t{}",
+                id.case.to_hex(),
+                id.family.to_hex(),
+                id.language.name()
+            )?;
+        }
+        for (unit, c) in p.families.iter().enumerate() {
+            writeln!(output, "unit\t{i}\t{unit}\t{c}")?;
+        }
+    }
+    save(input.output, output.as_bytes())?;
+    println!("coverage_a={} coverage_b={} units=25000 selected_a={} selected_b={} report_sha={} certified=0 promotion=none",plans[0].covered(),plans[1].covered(),plans[0].selected.len(),plans[1].selected.len(),Digest::of(output.as_bytes()).to_hex());
+    Ok(())
+}
+
+fn verify_selection(input: &Inputs<'_>, rows: [&[ExamRow<'_>]; 2]) -> Result<()> {
+    if let Some(expected) = input.selection {
+        for (i, panel) in rows.iter().enumerate() {
+            let ids: Vec<_> = panel
+                .iter()
+                .map(|r| coverage::Identity {
+                    case: r.case.case,
+                    family: r.case.family,
+                    language: r.case.language,
+                })
+                .collect();
+            if coverage::selection_pin(
+                input.bank_pin,
+                input.anchor_pin,
+                input.exclusions_pin,
+                i,
+                &ids,
+            ) != expected[i]
+            {
+                return Err("labeled panel differs from frozen source selection".into());
+            }
+        }
+    }
+    Ok(())
+}
 pub(super) fn run(input: Inputs<'_>) -> Result<()> {
     let a = String::from_utf8(pinned_bytes(input.panel_a, input.panel_a_pin, 128 << 20)?)?;
     let b = String::from_utf8(pinned_bytes(input.panel_b, input.panel_b_pin, 128 << 20)?)?;
@@ -98,6 +226,7 @@ pub(super) fn run(input: Inputs<'_>) -> Result<()> {
     let (ex_cases, ex_families) = parse_exclusions(&exclude)?;
     let a = parse_rows(&a)?;
     let b = parse_rows(&b)?;
+    verify_selection(&input, [&a, &b])?;
     let pin = |rows: &[ExamRow<'_>]| held_out_pin(&rows.iter().map(|r| r.case).collect::<Vec<_>>());
     let bank = load(input.bank, 25000, input.bank_pin)?;
     let checkpoint = pinned_bytes(input.anchor, input.anchor_pin, 3 << 20)?;
@@ -161,6 +290,37 @@ mod tests {
             rows[0].case.case,
             case_id("Sensor reads ten.", "A valve is broken.")
         );
+        let source = format!("en\t{family}\tSensor reads ten.\tA valve is broken.");
+        assert_eq!(
+            parse_sources(&source).unwrap()[0].identity.case,
+            rows[0].case.case
+        );
+        assert!(parse_sources(&data).is_err());
+        let pin = Digest::of(b"test input");
+        let path = Path::new("unused");
+        let mut input = Inputs {
+            bank: path,
+            bank_pin: pin,
+            anchor: path,
+            anchor_pin: pin,
+            panel_a: path,
+            panel_a_pin: pin,
+            panel_b: path,
+            panel_b_pin: pin,
+            exclusions: path,
+            exclusions_pin: pin,
+            output: path,
+            selection: None,
+        };
+        let ids = [parse_sources(&source).unwrap()[0].identity];
+        input.selection = Some([
+            coverage::selection_pin(pin, pin, pin, 0, &ids),
+            coverage::selection_pin(pin, pin, pin, 1, &ids),
+        ]);
+        assert!(verify_selection(&input, [&rows, &rows]).is_ok());
+        assert!(verify_selection(&input, [&rows, &[]]).is_err());
+        let altered = data.replace("Sensor reads ten.", "Sensor reads twenty.");
+        assert!(verify_selection(&input, [&parse_rows(&altered).unwrap(), &rows]).is_err());
         assert!(parse_rows("en\tinvalid\t1\tx\ty").is_err());
         assert!(parse_rows(&data.replace("\t1\t", "\t9\t")).is_err());
         assert!(parse_exclusions(&format!("case\t{family}")).is_err());

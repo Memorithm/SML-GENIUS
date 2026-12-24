@@ -189,3 +189,45 @@ poids réellement autorisés, après revue et admission distinctes. Le
 binaire code les contrôles d'intégrité et de comportement ; ni les 25 000
 poids privés ni les nouveaux panels ne sont fournis par ce dépôt. Aucun
 nouvel essai physique n'est déclaré dans cette PR.
+
+### Prospective source-only coverage before qualification
+
+Two independently split, operator-approved **unlabelled** pools use four fields
+`en|fr<TAB>family_sha256<TAB>premise<TAB>hypothesis`. Freeze their byte hashes,
+family membership (translations, paraphrases and shared source events belong to
+the same family), and the complete historical exposure inventory before
+running the native `Observe` path. The stable case-digest order selects a row
+when it contributes a new family to an expert that still lacks its two-family
+minimum, or supplies the first example of a language. Incorrect language routes
+never count. No forced expert, gold label, prediction class, gain or loss drives
+selection. This monotone cover preserves all attainable two-family coverage
+within each frozen pool, but is not a minimum-cardinality set-cover solver.
+At most twice the population size plus two rows are selected per pool. Unseen
+and inadequately covered units stay visible; zero coverage is not mastery.
+
+```text
+sml-g25-campaign coverage-independent PACK_DIR BANK_PIN ANCHOR ANCHOR_PIN \
+  POOL_A A_SHA256 POOL_B B_SHA256 EXCLUSIONS EXCLUSIONS_SHA256 REPORT_TSV
+```
+
+The private report binds both pool hashes, bank, anchor, exclusions, selected
+case/family/language IDs, and all 25,000 per-panel coverage counts (saturated at
+two). It logs no text, label, predicted class or expert weight. Preserve the
+report immutably before revealing labels. The operator independently verifies
+source-family provenance; digests alone do not identify translations or
+paraphrases. The examiner then adjudicates exactly the selected cases, freezes
+the labelled file hashes and uses:
+
+```text
+sml-g25-campaign qualify-selected PACK_DIR BANK_PIN ANCHOR ANCHOR_PIN \
+  PANEL_A A_SHA256 PANEL_B B_SHA256 EXCLUSIONS EXCLUSIONS_SHA256 REPORT_TSV \
+  SELECT_A_SHA256 SELECT_B_SHA256
+```
+
+The selection digests from the coverage receipt bind exact case/family/language
+membership to the same bank, anchor, exclusions and panel index. Labels remain
+separately bound to the examiner-issued file hashes. This still runs the full
+dense audit and native paired qualification: coverage by itself does not
+certify any expert. The targeted panels are not unbiased global accuracy
+estimates; retain a separate unselected independent evaluation and retention
+suite. No training, serving activation or access to remote hosts is implied.
