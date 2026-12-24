@@ -5,6 +5,10 @@ use crate::diff_logic::HardGate;
 use crate::train::TruthTable2;
 use std::mem::size_of;
 
+#[path = "anf_gpu_plan.rs"]
+mod gpu_plan;
+pub use gpu_plan::{NativeAnfGpuLimits, NativeAnfGpuPlan};
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NativeAnfOp {
     Truth2 {
@@ -29,6 +33,12 @@ pub enum NativeProgramError {
     Allocation,
     Gate(WideAnfError),
 }
+impl std::fmt::Display for NativeProgramError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+impl std::error::Error for NativeProgramError {}
 impl From<WideAnfError> for NativeProgramError {
     fn from(e: WideAnfError) -> Self {
         Self::Gate(e)
