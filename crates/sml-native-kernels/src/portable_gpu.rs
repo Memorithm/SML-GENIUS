@@ -7,6 +7,12 @@
 use crate::PtxOperation;
 use wgpu::util::DeviceExt;
 
+#[cfg(feature = "portable-anf")]
+#[path = "portable_anf.rs"]
+mod anf;
+#[cfg(feature = "portable-anf")]
+pub use anf::{AnfGpuReceipt, PortableAnfError, PortableAnfLimits, PreparedPortableAnf};
+
 /// Verbatim WGSL source; entry points share the PTX symbol names.
 pub const WGSL: &str = include_str!("../wgsl/boolean_words.wgsl");
 

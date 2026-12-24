@@ -505,6 +505,88 @@ impl WideAnfGate {
     }
 }
 
+/// Internal stream shared by the portable lowering and the native gate.
+/// Parent IDs are local to the root (ID 0); end is the exclusive zero-based
+/// traversal cursor after the subtree. Global source addresses are retained.
+pub(crate) enum PortablePrefixEvent {
+    Header {
+        nodes: usize,
+        probes: usize,
+        constant: bool,
+        dense: bool,
+    },
+    Probe([usize; 3]),
+    Node {
+        parent: usize,
+        source: usize,
+        end: usize,
+        terminal: bool,
+    },
+}
+
+impl WideAnfGate {
+    pub(crate) fn portable_prefix_upper(&self) -> Result<usize, WideAnfError> {
+        match &self.execution {
+            Execution::Dense(g) => Ok(g.monomial_count()),
+            Execution::Sparse(b) => b
+                .nodes
+                .len()
+                .checked_add(17)
+                .ok_or(WideAnfError::BudgetExceeded),
+        }
+    }
+
+    /// No new global ANF expansion. Dense gates enumerate their existing
+    /// bounded local monomial slots; sparse gates reuse the native preorder,
+    /// terminal and exact probe plan. Compiler scratch is explicitly capped.
+    pub(crate) fn emit_portable_prefix(
+        &self,
+        max_extra_bytes: usize,
+        mut emit: impl FnMut(PortablePrefixEvent) -> Result<(), WideAnfError>,
+    ) -> Result<(), WideAnfError> {
+        match &self.execution {
+            Execution::Dense(gate) => {
+                let nodes = gate.monomial_count() - 1;
+                emit(PortablePrefixEvent::Header {
+                    nodes,
+                    probes: 0,
+                    constant: gate.coefficient(0),
+                    dense: true,
+                })?;
+                for mask in 1..=nodes {
+                    emit(PortablePrefixEvent::Node {
+                        parent: mask & (mask - 1),
+                        source: self.inputs[mask.trailing_zeros() as usize],
+                        end: mask,
+                        terminal: gate.coefficient(mask),
+                    })?;
+                }
+            }
+            Execution::Sparse(body) => {
+                let plan = self.prepare_pruning(max_extra_bytes)?;
+                emit(PortablePrefixEvent::Header {
+                    nodes: body.nodes.len(),
+                    probes: plan.probes.len(),
+                    constant: plan.constant,
+                    dense: false,
+                })?;
+                for &probe in &plan.probes {
+                    emit(PortablePrefixEvent::Probe(probe))?;
+                }
+                for (i, node) in body.nodes.iter().enumerate() {
+                    emit(PortablePrefixEvent::Node {
+                        parent: node.parent,
+                        source: self.inputs[node.variable],
+                        end: plan.ends[i],
+                        terminal: plan.terminal[i] != 0,
+                    })?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Explicit evaluation policy. The legacy evaluator remains the default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WideAnfPruningPolicy {

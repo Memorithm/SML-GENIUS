@@ -4,6 +4,9 @@ on:
     branches: [main]
     paths:
       - "crates/sml-native-kernels/**"
+      - "crates/sml-core/src/anf_gpu_plan.rs"
+      - "crates/sml-core/src/anf_native_program.rs"
+      - "crates/sml-core/src/anf_wide_sparse.rs"
       - ".github/workflows/native-a2-portable-gpu.yml"
       - "Cargo.toml"
       - "Cargo.lock"
@@ -11,6 +14,9 @@ on:
     branches: [main]
     paths:
       - "crates/sml-native-kernels/**"
+      - "crates/sml-core/src/anf_gpu_plan.rs"
+      - "crates/sml-core/src/anf_native_program.rs"
+      - "crates/sml-core/src/anf_wide_sparse.rs"
       - ".github/workflows/native-a2-portable-gpu.yml"
       - "Cargo.toml"
       - "Cargo.lock"
@@ -45,7 +51,7 @@ jobs:
           if cargo tree --locked -p sml-native-kernels -e normal | grep -q wgpu; then
             echo "wgpu leaked into default build"; exit 1
           fi
-      - name: Three-way oracle (CPU-ref / asm / portable GPU), adapter REQUIRED
+      - name: Three-way and native ANF oracles (adapter REQUIRED)
         env:
           SML_PORTABLE_GPU_REQUIRED: "1"
-        run: cargo test --locked -p sml-native-kernels --features portable-gpu -- --nocapture
+        run: cargo test --locked -p sml-native-kernels --features portable-anf -- --nocapture

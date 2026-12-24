@@ -1303,7 +1303,9 @@ dependencies = [
 name = "sml-native-kernels"
 version = "0.1.0"
 dependencies = [
+ "naga",
  "pollster",
+ "sml-core",
  "wgpu",
 ]
 

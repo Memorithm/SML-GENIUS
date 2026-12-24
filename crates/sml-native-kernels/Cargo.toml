@@ -16,11 +16,20 @@ default = []
 cuda-driver = []
 # Vendor-neutral GPU (WGSL -> SPIR-V/Metal/DXIL via wgpu). No vendor SDK.
 portable-gpu = ["dep:wgpu", "dep:pollster"]
+# Native ANF lowering; no CUDA, no device required for the WGSL static gate.
+portable-anf = ["portable-gpu", "dep:sml-core", "dep:naga"]
 
 [dependencies]
 wgpu = { version = "25", optional = true }
 pollster = { version = "0.4", optional = true }
+sml-core = { path = "../sml-core", optional = true }
+naga = { version = "25", features = ["wgsl-in"], optional = true }
 
 [[example]]
 name = "native_bitkernels"
+test = false
+
+[[example]]
+name = "native_anf_gpu_bench"
+required-features = ["portable-anf"]
 test = false
