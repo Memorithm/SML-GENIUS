@@ -199,7 +199,9 @@ target/release/sml-sparse-gradient-stream-fit --stream-50m-msb OUT/data OUT/nati
 ```
 
 Le balayage enregistre chaque lot terminé dans `OUT/shards/` : relancé sur
-le même dossier après une coupure, il reprend au premier lot manquant.
+le même dossier après une coupure, il reprend au premier lot manquant. Un
+lot dont les textes ont disparu (écriture finale interrompue) est relu, et
+les sorties partielles sont refaites. Un dossier terminé est refusé.
 
 Empreintes de l'exécution du 24 décembre 2026 (deux exécutions complètes
 indépendantes, avant et après la reprise du regroupement par œuvre et par

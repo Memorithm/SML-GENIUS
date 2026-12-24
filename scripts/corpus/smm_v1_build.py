@@ -594,20 +594,26 @@ def _doc_hits(args: tuple[str, str]) -> tuple[str, dict[str, int]]:
 _EVAL: dict[str, "np.ndarray"] = {}
 
 
+def _set_eval(grams: dict[str, "np.ndarray"]) -> None:
+    """Worker initializer: the hashes are passed explicitly, so the check does
+    not depend on fork inheritance (forkserver and spawn start empty)."""
+    _EVAL.clear()
+    _EVAL.update(grams)
+
+
 def contamination(out: Path, docs: list[dict], evals: list[Path], workers: int) -> dict:
     """Documents sharing at least one 13-word sequence (same line) with an evaluation file."""
     if not evals:
         return {}
-    for p in evals:
-        _EVAL[p.name] = gram_hashes(p.read_text(errors="replace"))
-    hits: dict[str, list] = {name: [] for name in _EVAL}
+    grams = {p.name: gram_hashes(p.read_text(errors="replace")) for p in evals}
+    hits: dict[str, list] = {name: [] for name in grams}
     jobs = [(str(out / "stage" / f"{d['sha']}.txt"), d["sha"]) for d in docs]
-    with ProcessPoolExecutor(workers) as pool:  # workers inherit _EVAL on fork
+    with ProcessPoolExecutor(workers, initializer=_set_eval, initargs=(grams,)) as pool:
         for sha, counts in pool.map(_doc_hits, jobs, chunksize=64):
             for name, c in counts.items():
                 if c:
                     hits[name].append(sha)
-    return {name: {"grams": int(len(_EVAL[name])), "documents": len(v), "sha": v[:20], "all": v}
+    return {name: {"grams": int(len(grams[name])), "documents": len(v), "sha": v[:20], "all": v}
             for name, v in hits.items()}
 
 
@@ -658,6 +664,33 @@ def select(candidates: list[dict], smd1: tuple[set, set, set], scale: float) -> 
     return docs, rejects
 
 
+RESUMABLE = ("stage", "cache", "shards", "candidates.jsonl.gz")
+
+
+def _output(name: str) -> bool:
+    return name in ("data", "evaluator-only-test", "cohort", "provenance.jsonl.gz", "stats.json",
+                    "subsets.json", "rejects.json", "contamination.json") or (
+        name.startswith("native-manifest") and name.endswith(".tsv"))
+
+
+def prepare_out(out: Path) -> None:
+    """OUT_DIR is new, empty, or an unfinished build of this script. Outputs
+    left by an interrupted write are removed: they are rebuilt, and the texts
+    they took from stage/ are rescanned."""
+    if not out.exists():
+        return
+    names = {p.name for p in out.iterdir()}
+    if "native-manifest.tsv" in names and "stage" not in names:
+        raise SystemExit("OUT_DIR holds a finished build: write a new build to a new directory")
+    if names and (not names & set(RESUMABLE) or any(n not in RESUMABLE and not _output(n) for n in names)):
+        raise SystemExit("OUT_DIR must be new, empty, or hold an unfinished build of this script")
+    for n in sorted(names):
+        if _output(n):
+            p = out / n
+            shutil.rmtree(p) if p.is_dir() else p.unlink()
+            print(f"[resume] removed partial output {n}", file=sys.stderr)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("out", type=Path)
@@ -667,26 +700,50 @@ def main() -> None:
     ap.add_argument("--dev-mib", type=float, default=24)
     ap.add_argument("--test-mib", type=float, default=24)
     ap.add_argument("--eval", type=Path, nargs="*", default=[], help="evaluation files for the contamination report")
-    ap.add_argument("--only", nargs="*", help="scan only these sources; with a finished scan, rescan them")
+    ap.add_argument("--only", nargs="*", help="scan only these sources; with a finished scan, rescan them and keep the rest")
     a = ap.parse_args()
     stage = a.out / "stage"
-    resume = (a.out / "candidates.jsonl.gz").exists()
-    if not resume and a.out.exists() and any(p.name not in ("stage", "cache", "shards") for p in a.out.iterdir()):
-        raise SystemExit("OUT_DIR must be new, empty, or hold a scan in progress (shards/) or finished (candidates.jsonl.gz)")
+    prepare_out(a.out)
     stage.mkdir(parents=True, exist_ok=True)
     smd1 = load_smd1(a.smd1)
-    scans = [s for s in plan(a.scale) if not a.only or s.name in a.only]
     t0 = time.time()
-    candidates = []
-    if not resume:
+    done_dir = a.out / "shards"
+    cache = a.out / "candidates.jsonl.gz"
+
+    def saved(scan: Scan) -> Path:
+        return done_dir / f"{scan.order:04d}.json.gz"
+
+    def staged(cands: list[dict]) -> bool:
+        return all((stage / f"{c['sha']}.txt").exists() for c in cands)
+
+    candidates = None
+    scans = [s for s in plan(a.scale) if not a.only or s.name in a.only]
+    if cache.exists():
+        # A finished scan: keep the shards it was made of; with --only, rescan
+        # those sources and keep the rest.
+        full = plan(a.scale)
+        scans = [s for s in full if saved(s).exists() or (a.only and s.name in a.only)] or full
+        if a.only:
+            for scan in scans:
+                if scan.name in a.only:
+                    saved(scan).unlink(missing_ok=True)
+        else:
+            with gzip.open(cache, "rt") as fh:
+                candidates = [json.loads(line) for line in fh]
+            if not staged(candidates):  # texts lost (interrupted write): rescan what lacks them
+                candidates = None
+        if candidates is None:
+            cache.unlink()
+    if candidates is None:
         # The largest shards start first; results are merged in plan order anyway.
-        # Each finished shard is saved, so an interrupted scan resumes where it stopped.
-        done_dir = a.out / "shards"
+        # Each finished shard is saved with its staged texts, so an interrupted
+        # scan resumes where it stopped; a shard whose texts are gone is rescanned.
         done_dir.mkdir(exist_ok=True)
-
-        def saved(scan: Scan) -> Path:
-            return done_dir / f"{scan.order:04d}.json.gz"
-
+        for scan in scans:
+            if saved(scan).exists():
+                with gzip.open(saved(scan), "rt") as fh:
+                    if not staged(json.load(fh)):
+                        saved(scan).unlink()
         todo = sorted((s for s in scans if not saved(s).exists()),
                       key=lambda s: (s.name not in ("pubmed", "doab"), s.order))
         with ProcessPoolExecutor(a.workers) as pool:
@@ -699,26 +756,13 @@ def main() -> None:
                 tmp.rename(saved(scan))
                 print(f"[{scan.name} {scan.path}] {len(got)} pieces, {sum(g['bytes'] for g in got) / MIB:.1f} MiB, "
                       f"{time.time() - t0:.0f}s", file=sys.stderr, flush=True)
+        candidates = []
         for scan in scans:
             with gzip.open(saved(scan), "rt") as fh:
                 candidates += json.load(fh)
-        with gzip.open(a.out / "candidates.jsonl.gz", "wt") as fh:
+        with gzip.open(cache, "wt") as fh:
             for c in candidates:
                 fh.write(json.dumps(c) + "\n")
-    else:
-        with gzip.open(a.out / "candidates.jsonl.gz", "rt") as fh:
-            candidates = [json.loads(line) for line in fh]
-        if a.only:  # rescan these sources only and replace their candidates
-            names = {s.name for s in scans}
-            sources = {"commoncorpus": ("openalex", "commoncorpus-fr"), "gallica": ("gallica-fr",)}
-            drop = {x for n in names for x in sources.get(n, (n,))}
-            candidates = [c for c in candidates if c["source"] not in drop]
-            with ProcessPoolExecutor(a.workers) as pool:
-                for got in pool.map(scan_shard, [(s, str(stage)) for s in scans]):
-                    candidates += got
-            with gzip.open(a.out / "candidates.jsonl.gz", "wt") as fh:
-                for c in candidates:
-                    fh.write(json.dumps(c) + "\n")
     docs, rejects = select(candidates, smd1, a.scale)
     (a.out / "rejects.json").write_text(json.dumps(dict(sorted(rejects.items())), indent=1))
     report = contamination(a.out, docs, a.eval, a.workers)
