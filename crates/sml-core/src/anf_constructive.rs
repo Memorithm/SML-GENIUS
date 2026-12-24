@@ -30,6 +30,7 @@ pub enum ConstructiveError {
     Candidate(usize),
     FanIn(usize),
     Empty,
+    BudgetExceeded,
 }
 
 impl fmt::Display for ConstructiveError {
@@ -80,12 +81,17 @@ fn validate_data(
     for block in &data.blocks {
         if block.steps == 0
             || block.valid == 0
-            || block.inputs.len() != block.steps * data.input_bits
-            || block.targets.len() != block.steps * data.target_bits
+            || block.steps.checked_mul(data.input_bits) != Some(block.inputs.len())
+            || block.steps.checked_mul(data.target_bits) != Some(block.targets.len())
         {
             return Err(ConstructiveError::Shape);
         }
-        samples += u64::from(block.valid.count_ones()) * block.steps as u64;
+        let count = u64::from(block.valid.count_ones())
+            .checked_mul(block.steps as u64)
+            .ok_or(ConstructiveError::BudgetExceeded)?;
+        samples = samples
+            .checked_add(count)
+            .ok_or(ConstructiveError::BudgetExceeded)?;
     }
     if samples == 0 {
         return Err(ConstructiveError::Empty);
@@ -253,6 +259,209 @@ pub fn fit_residual_gate(
     })
 }
 
+/// Explicit limits for the adaptive, dense local-gate search.
+/// Logical coefficient bits are not allocator bytes or an execution-time claim.
+/// Row probes count one packed truth-table address per lane-block timestep.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AdaptiveArityBudget {
+    pub max_fan_in: usize,
+    pub max_coefficient_bits: usize,
+    pub max_subsets: usize,
+    pub max_train_row_probes: u64,
+    pub max_validation_packed_steps: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AdaptiveArityTarget {
+    pub gate_index: usize,
+    pub target_bit: usize,
+    pub baseline_input: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArityTrial {
+    pub fan_in: usize,
+    pub coefficient_bits: usize,
+    pub nonzero_monomials: usize,
+    pub train_errors: u64,
+    pub validation_errors: u64,
+    pub inputs: Vec<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdaptiveArityDecision {
+    pub selected_fan_in: Option<usize>,
+    pub baseline_validation_errors: u64,
+    pub validation_samples: u64,
+    pub train_samples: u64,
+    pub examined_subsets: usize,
+    pub train_row_probes: u64,
+    pub trials: Vec<ArityTrial>,
+}
+
+fn choose_count(n: usize, k: usize) -> usize {
+    // n<=16, k<=8 by admission.
+    (0..k).fold(1, |v, j| v * (n - j) / (j + 1))
+}
+
+fn packed_steps(data: &LaneData) -> Result<u64, ConstructiveError> {
+    data.blocks.iter().try_fold(0u64, |sum, block| {
+        sum.checked_add(block.steps as u64)
+            .ok_or(ConstructiveError::BudgetExceeded)
+    })
+}
+
+/// Fit the best TRAIN gate at every affordable arity, then choose among
+/// these frozen finalists on a separate validation split. All source subsets
+/// at an arity are considered; no greedy single-input filter discards XOR
+/// synergy. Equal validation loss prefers the smaller table. Only strict
+/// improvement over the untouched network commits. TEST remains caller-owned.
+///
+/// This is a bounded dense refinement of the native A6-C1 residual gate path,
+/// not an unrestricted topology search or a production-weight promotion.
+/// It leaves the original fit_residual_gate API and its k<=4 contract intact.
+pub fn fit_validate_adaptive_arity(
+    network: &mut LocalAnfNetwork,
+    train: &LaneData,
+    validation: &LaneData,
+    target: AdaptiveArityTarget,
+    candidates: &[usize],
+    budget: AdaptiveArityBudget,
+) -> Result<AdaptiveArityDecision, ConstructiveError> {
+    let AdaptiveArityTarget {
+        gate_index,
+        target_bit,
+        baseline_input,
+    } = target;
+    let train_samples = validate_data(network, train, target_bit, baseline_input)?;
+    let validation_samples = validate_data(network, validation, target_bit, baseline_input)?;
+    if gate_index >= network.state_bits() {
+        return Err(ConstructiveError::Candidate(gate_index));
+    }
+    if candidates.is_empty() || candidates.len() > MAX_CONSTRUCTIVE_CANDIDATES {
+        return Err(ConstructiveError::Shape);
+    }
+    if budget.max_fan_in == 0
+        || budget.max_fan_in > LOCAL_ANF_MAX_FAN_IN
+        || budget.max_fan_in > candidates.len()
+    {
+        return Err(ConstructiveError::FanIn(budget.max_fan_in));
+    }
+    for (j, &source) in candidates.iter().enumerate() {
+        if source >= network.source_width()
+            || candidates[..j].contains(&source)
+            || depends_on_gate(network, source, gate_index)
+        {
+            return Err(ConstructiveError::Candidate(source));
+        }
+    }
+
+    let train_steps = packed_steps(train)?;
+    let max_k = (1..=budget.max_fan_in)
+        .take_while(|&k| (1usize << k) <= budget.max_coefficient_bits)
+        .last()
+        .ok_or(ConstructiveError::BudgetExceeded)?;
+    let mut examined_subsets = 0usize;
+    let mut train_row_probes = 0u64;
+    for k in 1..=max_k {
+        let n = choose_count(candidates.len(), k);
+        examined_subsets += n;
+        let probes = (n as u64)
+            .checked_mul(1u64 << k)
+            .and_then(|v| v.checked_mul(train_steps))
+            .ok_or(ConstructiveError::BudgetExceeded)?;
+        train_row_probes = train_row_probes
+            .checked_add(probes)
+            .ok_or(ConstructiveError::BudgetExceeded)?;
+    }
+    let val_steps = packed_steps(validation)?
+        .checked_mul((max_k + 1) as u64)
+        .ok_or(ConstructiveError::BudgetExceeded)?;
+    if examined_subsets > budget.max_subsets
+        || train_row_probes > budget.max_train_row_probes
+        || val_steps > budget.max_validation_packed_steps
+    {
+        return Err(ConstructiveError::BudgetExceeded);
+    }
+
+    let trajectory = Trajectory::simulate(network, train)?;
+    let mut finalists = Vec::with_capacity(max_k);
+    // Freeze *all* fitted gates before consulting validation labels.
+    for k in 1..=max_k {
+        let mut best_errors = u64::MAX;
+        let mut best_counts = Vec::new();
+        let mut best_inputs = Vec::new();
+        visit_subsets(candidates, k, 0, &mut Vec::new(), &mut |subset| {
+            let counts = residual_counts(
+                network,
+                train,
+                &trajectory,
+                subset,
+                target_bit,
+                baseline_input,
+            );
+            let errors = counts.iter().map(|c| c[0].min(c[1])).sum();
+            if errors < best_errors {
+                best_errors = errors;
+                best_counts = counts;
+                best_inputs = subset.to_vec();
+            }
+        });
+        let table: Vec<bool> = best_counts.iter().map(|c| c[1] > c[0]).collect();
+        let gate = LocalAnfGate::from_truth_table(best_inputs, &table, network.source_width())?;
+        finalists.push((gate, best_errors));
+    }
+
+    let (baseline_errors, samples) =
+        residual_output_errors(network, validation, gate_index, target_bit, baseline_input)?;
+    if samples != validation_samples {
+        return Err(ConstructiveError::Shape);
+    }
+    let mut best_validation_errors = baseline_errors;
+    let mut selected = None;
+    let mut trials = Vec::with_capacity(max_k);
+    for (gate, train_errors) in finalists {
+        let mut candidate = network.clone();
+        candidate.gates_mut()[gate_index] = gate.clone();
+        let (errors, samples) = residual_output_errors(
+            &candidate,
+            validation,
+            gate_index,
+            target_bit,
+            baseline_input,
+        )?;
+        if samples != validation_samples {
+            return Err(ConstructiveError::Shape);
+        }
+        trials.push(ArityTrial {
+            fan_in: gate.fan_in(),
+            coefficient_bits: gate.monomial_count(),
+            nonzero_monomials: gate.nonzero_monomials(),
+            train_errors,
+            validation_errors: errors,
+            inputs: gate.inputs().to_vec(),
+        });
+        // Increasing arity order means ties retain the cheaper gate.
+        if errors < best_validation_errors {
+            best_validation_errors = errors;
+            selected = Some(gate);
+        }
+    }
+    let selected_fan_in = selected.as_ref().map(LocalAnfGate::fan_in);
+    if let Some(gate) = selected {
+        network.gates_mut()[gate_index] = gate;
+    }
+    Ok(AdaptiveArityDecision {
+        selected_fan_in,
+        baseline_validation_errors: baseline_errors,
+        validation_samples,
+        train_samples,
+        examined_subsets,
+        train_row_probes,
+        trials,
+    })
+}
+
 /// Score XOR(baseline current input, hidden state gate) with the existing
 /// native two-input ANF readout; no teacher forcing or future targets enter
 /// the model. Only the actual label is used to count errors.
@@ -403,6 +612,237 @@ mod tests {
         assert_eq!(samples, 48 * 64);
         assert_eq!(trained.gates()[0], triple.gate);
         assert_eq!(&trained.gates()[1..], &network.gates()[1..]);
+    }
+
+    fn adaptive_target() -> AdaptiveArityTarget {
+        AdaptiveArityTarget {
+            gate_index: 0,
+            target_bit: 0,
+            baseline_input: 8,
+        }
+    }
+
+    fn arity_budget(max_fan_in: usize, bits: usize) -> AdaptiveArityBudget {
+        AdaptiveArityBudget {
+            max_fan_in,
+            max_coefficient_bits: bits,
+            max_subsets: 65_536,
+            max_train_row_probes: 10_000_000,
+            max_validation_packed_steps: 10_000,
+        }
+    }
+
+    fn current_input_fixture() -> LocalAnfNetwork {
+        // Eight inputs plus an independent baseline, no teacher state.
+        let width = 10;
+        let gate = LocalAnfGate::zero(vec![1], width).unwrap();
+        let readout = LocalAnfGate::zero(vec![1], width).unwrap();
+        LocalAnfNetwork::with_input_bits(1, 9, vec![gate], readout).unwrap()
+    }
+
+    fn input_parity_fixture(seed: u64, arity: usize, steps: usize) -> LaneData {
+        let mut rng = SplitMix64::new(seed);
+        let mut inputs = vec![0u64; steps * 9];
+        for word in &mut inputs {
+            *word = rng.next_u64();
+        }
+        let targets = inputs
+            .chunks_exact(9)
+            .map(|w| w[..arity].iter().fold(w[8], |a, b| a ^ b))
+            .collect();
+        LaneData {
+            input_bits: 9,
+            target_bits: 1,
+            blocks: vec![LaneBlock {
+                steps,
+                inputs,
+                targets,
+                valid: u64::MAX,
+            }],
+        }
+    }
+
+    #[test]
+    fn adaptive_arity_recovers_eight_input_interaction() {
+        let mut adaptive = current_input_fixture();
+        let mut fixed_two = adaptive.clone();
+        let mut fixed_four = adaptive.clone();
+        let train = input_parity_fixture(31, 8, 128);
+        let dev = input_parity_fixture(67, 8, 64);
+        let test = input_parity_fixture(97, 8, 64);
+        let sources = [1, 2, 3, 4, 5, 6, 7, 8];
+        let decision = fit_validate_adaptive_arity(
+            &mut adaptive,
+            &train,
+            &dev,
+            adaptive_target(),
+            &sources,
+            arity_budget(8, 256),
+        )
+        .unwrap();
+        assert_eq!(decision.selected_fan_in, Some(8));
+        assert_eq!(decision.examined_subsets, 255);
+        assert_eq!(decision.train_row_probes, 128 * (3u64.pow(8) - 1));
+        assert_eq!(decision.trials[7].train_errors, 0);
+        assert_eq!(decision.trials[7].validation_errors, 0);
+        assert_eq!(decision.trials[7].nonzero_monomials, 8);
+        assert_eq!(adaptive.gates()[0].monomial_count(), 256);
+        let (errors, samples) = residual_output_errors(&adaptive, &test, 0, 0, 8).unwrap();
+        assert_eq!((errors, samples), (0, 4096));
+
+        for (reference, k) in [(&mut fixed_two, 2), (&mut fixed_four, 4)] {
+            fit_validate_adaptive_arity(
+                reference,
+                &train,
+                &dev,
+                adaptive_target(),
+                &sources,
+                arity_budget(k, 256),
+            )
+            .unwrap();
+            let (err, total) = residual_output_errors(reference, &test, 0, 0, 8).unwrap();
+            assert!(err > 1900);
+            assert_eq!(total, samples);
+            println!("held-out parity k={k}: {err}/{total} errors");
+        }
+    }
+
+    #[test]
+    fn adaptive_arity_selects_smallest_exact_gate_and_retains_parent() {
+        let mut network = current_input_fixture();
+        let train = input_parity_fixture(13, 1, 64);
+        let dev = input_parity_fixture(17, 1, 32);
+        let test = input_parity_fixture(23, 1, 32);
+        let sources = [1, 2, 3, 4, 5, 6, 7, 8];
+        let decision = fit_validate_adaptive_arity(
+            &mut network,
+            &train,
+            &dev,
+            adaptive_target(),
+            &sources,
+            arity_budget(8, 256),
+        )
+        .unwrap();
+        assert_eq!(decision.selected_fan_in, Some(1));
+        assert_eq!(network.gates()[0].monomial_count(), 2);
+        assert_eq!(
+            residual_output_errors(&network, &test, 0, 0, 8).unwrap(),
+            (0, 2048)
+        );
+        let frozen = network.clone();
+        let again = fit_validate_adaptive_arity(
+            &mut network,
+            &train,
+            &dev,
+            adaptive_target(),
+            &sources,
+            arity_budget(8, 256),
+        )
+        .unwrap();
+        assert_eq!(again.selected_fan_in, None);
+        assert_eq!(network, frozen);
+    }
+
+    #[test]
+    fn adaptive_arity_abstains_when_validation_contradicts_training() {
+        let mut network = current_input_fixture();
+        let frozen = network.clone();
+        let train = input_parity_fixture(211, 1, 128);
+        let mut dev = input_parity_fixture(223, 1, 64);
+        for word in &mut dev.blocks[0].targets {
+            *word = !*word;
+        }
+        let sources = [1, 2, 3, 4, 5, 6, 7, 8];
+        let decision = fit_validate_adaptive_arity(
+            &mut network,
+            &train,
+            &dev,
+            adaptive_target(),
+            &sources,
+            arity_budget(8, 256),
+        )
+        .unwrap();
+        assert_eq!(decision.selected_fan_in, None);
+        assert!(decision
+            .trials
+            .iter()
+            .all(|trial| trial.validation_errors >= decision.baseline_validation_errors));
+        assert_eq!(network, frozen);
+    }
+
+    #[test]
+    fn adaptive_arity_rejects_excess_and_dependency_without_mutation() {
+        let mut network = current_input_fixture();
+        let frozen = network.clone();
+        let train = input_parity_fixture(47, 3, 16);
+        let dev = input_parity_fixture(53, 3, 16);
+        let sources = [1, 2, 3, 4, 5, 6, 7, 8];
+        let mut budget = arity_budget(8, 256);
+        budget.max_train_row_probes = 10;
+        assert_eq!(
+            fit_validate_adaptive_arity(
+                &mut network,
+                &train,
+                &dev,
+                adaptive_target(),
+                &sources,
+                budget,
+            ),
+            Err(ConstructiveError::BudgetExceeded)
+        );
+        assert_eq!(network, frozen);
+        let mut budget = arity_budget(8, 256);
+        budget.max_validation_packed_steps = 1;
+        assert_eq!(
+            fit_validate_adaptive_arity(
+                &mut network,
+                &train,
+                &dev,
+                adaptive_target(),
+                &sources,
+                budget,
+            ),
+            Err(ConstructiveError::BudgetExceeded)
+        );
+        assert_eq!(network, frozen);
+        let mut budget = arity_budget(8, 256);
+        budget.max_subsets = 254;
+        assert_eq!(
+            fit_validate_adaptive_arity(
+                &mut network,
+                &train,
+                &dev,
+                adaptive_target(),
+                &sources,
+                budget,
+            ),
+            Err(ConstructiveError::BudgetExceeded)
+        );
+        assert_eq!(network, frozen);
+        assert_eq!(
+            fit_validate_adaptive_arity(
+                &mut network,
+                &train,
+                &dev,
+                adaptive_target(),
+                &[0, 1],
+                arity_budget(2, 4),
+            ),
+            Err(ConstructiveError::Candidate(0))
+        );
+        assert_eq!(network, frozen);
+        let capped = fit_validate_adaptive_arity(
+            &mut network,
+            &train,
+            &dev,
+            adaptive_target(),
+            &sources,
+            arity_budget(8, 8),
+        )
+        .unwrap();
+        assert_eq!(capped.trials.len(), 3);
+        assert_eq!(capped.selected_fan_in, Some(3));
+        assert_eq!(capped.examined_subsets, 8 + 28 + 56);
     }
 
     #[test]
