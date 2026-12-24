@@ -1272,6 +1272,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "sml-compose"
+version = "0.1.0"
+dependencies = [
+ "sml-core",
+ "sml-decision",
+]
+
+[[package]]
 name = "sml-core"
 version = "0.1.0"
 
@@ -1350,6 +1358,7 @@ dependencies = [
  "ccos-enterprise-tenancy",
  "serde",
  "serde_json",
+ "sml-compose",
  "sml-core",
 ]
 
