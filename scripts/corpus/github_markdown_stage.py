@@ -16,7 +16,7 @@ import re
 import tempfile
 import urllib.request
 from datatrove_rank_guard import canonical,digest
-from datatrove_export_adapter import read_pinned,unique_pairs
+from datatrove_export_adapter import read_pinned,read_pinned_bytes,unique_pairs
 
 MAX_DOCS=64
 MAX_DOC=256*1024
@@ -120,7 +120,7 @@ def stage(root,registry,registry_sha,out):
     rows=load_registry(registry,registry_sha);fds=[];receipts=[];remaining=MAX_TOTAL
     for r in rows:
         expected_url=r['url']
-        raw_path=root/(r['id']+'.md');raw=read_pinned(raw_path,r['sha256'],min(remaining,MAX_DOC))
+        raw_path=root/(r['id']+'.md');raw=read_pinned_bytes(raw_path,r['sha256'],min(remaining,MAX_DOC))
         check_raw(r,raw)
         remaining-=len(raw);text,comments,markers=clean_markdown(raw)
         fds.append({'id':r['id'],'text':text,'media':[], 'metadata':{

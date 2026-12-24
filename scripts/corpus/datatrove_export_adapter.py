@@ -35,7 +35,8 @@ def unique_pairs(pairs):
     return out
 
 
-def read_pinned(path, pin, remaining):
+def read_pinned_bytes(path, pin, remaining):
+    """Verify regular-file identity and immutable bytes, independent of file format."""
     if not path.is_absolute() or path.resolve(strict=True) != path:
         raise ValueError('shard path alias')
     info = path.lstat()
@@ -49,7 +50,14 @@ def read_pinned(path, pin, remaining):
         end = os.fstat(f.fileno())
         if (end.st_size, end.st_mtime_ns) != (opened.st_size, opened.st_mtime_ns):
             raise ValueError('shard changed during read')
-    if len(data) != info.st_size or H(data) != pin or not data.endswith(b'\n'):
+    if len(data) != info.st_size or H(data) != pin:
+        raise ValueError('unpinned or incomplete shard')
+    return data
+
+
+def read_pinned(path, pin, remaining):
+    data = read_pinned_bytes(path, pin, remaining)
+    if not data.endswith(b'\n'):
         raise ValueError('unpinned or incomplete shard')
     return data
 

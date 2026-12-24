@@ -28,6 +28,16 @@ class SourceStage(unittest.TestCase):
         result=stage(acquired,self.registry,self.pin,out);self.assertFalse(result['admitted']);self.assertFalse(result['rights_review_minted'])
         data=json.loads((out/'fr.jsonl').read_text());self.assertNotIn('English original hidden',data['text']);self.assertNotIn('#include',data['text']);self.assertIn('Fin du texte',data['text']);self.assertEqual(data['metadata']['translation_group'],'chapter1')
         self.assertEqual(result['records'][0]['mdbook_marker_lines_removed'],1)
+    def test_raw_without_final_newline(self):
+        self.raw=self.raw.rstrip(b'\n');self.record.update(bytes=len(self.raw),sha256=digest(self.raw),blob=hashlib.sha1(f'blob {len(self.raw)}\0'.encode()+self.raw).hexdigest());self.write_registry()
+        acquired=self.root/'acquired';out=self.root/'cleaned';acquire(self.registry,self.pin,acquired,self.fetch)
+        self.assertEqual((acquired/'sample-fr.md').read_bytes(),self.raw)
+        result=stage(acquired,self.registry,self.pin,out)
+        self.assertEqual(result['records'][0]['raw_sha256'],digest(self.raw));self.assertEqual(result['records'][0]['raw_bytes'],len(self.raw))
+        self.assertTrue((out/'fr.jsonl').read_bytes().endswith(b'\n'));self.assertFalse(result['admitted'])
+    def test_registry_still_requires_final_newline(self):
+        self.registry.write_bytes(self.registry.read_bytes().rstrip(b'\n'));self.pin=digest(self.registry.read_bytes())
+        with self.assertRaisesRegex(ValueError,'incomplete shard'):acquire(self.registry,self.pin,self.root/'bad',self.fetch)
     def test_tampered_acquisition_and_registry(self):
         bad=self.root/'bad';
         with self.assertRaisesRegex(ValueError,'identity'):acquire(self.registry,self.pin,bad,lambda u,n:b'x'*n)
