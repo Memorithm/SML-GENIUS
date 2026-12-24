@@ -375,6 +375,7 @@ fn main() -> Result<()> {
             || x == "--a24-read"
             || x == "--a25-read"
             || x == "--a26-read"
+            || x == "--episodic-read"
     }) {
         return a6::a7::cli(&a[1..]);
     }
