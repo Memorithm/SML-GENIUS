@@ -48,6 +48,7 @@ pub mod anf_sparse_readout;
 pub mod anf_three_gate_diagnostic;
 pub mod anf_triple_support;
 pub mod anf_wide_active_learn;
+pub mod anf_wide_joint_learn;
 pub mod anf_wide_overlap_learn;
 pub mod anf_wide_sparse;
 pub mod anf_wide_unanchored_learn;

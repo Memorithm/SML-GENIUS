@@ -108,6 +108,66 @@ pub struct WideAnfGate {
     execution: Execution,
 }
 
+/// Conservative logical temporary payload used by the native constructor.
+/// Retained gate payload, allocator metadata and B-tree node overhead are
+/// accounted separately; this bounds the canonical headers, validation
+/// indices and actual transition key/value payload before construction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct WideAnfConstructionBound {
+    pub temporary_bytes: usize,
+    pub evaluation_scratch_words: usize,
+}
+
+fn uses_dense(fan_in: usize, term_count: usize) -> bool {
+    fan_in <= crate::anf_local::LOCAL_ANF_MAX_FAN_IN && term_count >= (1usize << fan_in).div_ceil(4)
+}
+
+pub(crate) fn construction_bound(
+    fan_in: usize,
+    term_count: usize,
+    references: usize,
+    limits: WideAnfLimits,
+) -> Result<WideAnfConstructionBound, WideAnfError> {
+    if fan_in == 0 {
+        return Err(WideAnfError::EmptyFanIn);
+    }
+    let mask_words = fan_in
+        .div_ceil(64)
+        .checked_mul(term_count)
+        .ok_or(WideAnfError::BudgetExceeded)?;
+    if fan_in > limits.max_fan_in
+        || term_count > limits.max_monomials
+        || references > limits.max_term_input_refs
+        || mask_words > limits.max_stored_mask_words
+    {
+        return Err(WideAnfError::BudgetExceeded);
+    }
+    let mut temporary_bytes = fan_in
+        .checked_mul(size_of::<usize>())
+        .and_then(|v| {
+            term_count
+                .checked_mul(size_of::<Vec<usize>>())
+                .and_then(|w| v.checked_add(w))
+        })
+        .ok_or(WideAnfError::BudgetExceeded)?;
+    let evaluation_scratch_words = if uses_dense(fan_in, term_count) {
+        1usize << fan_in
+    } else {
+        let prefix_nodes = references.min(limits.max_prefix_nodes);
+        temporary_bytes = prefix_nodes
+            .checked_mul(size_of::<((usize, usize), usize)>())
+            .and_then(|v| temporary_bytes.checked_add(v))
+            .ok_or(WideAnfError::BudgetExceeded)?;
+        prefix_nodes
+            .checked_add(1)
+            .ok_or(WideAnfError::BudgetExceeded)?
+    };
+    Ok(WideAnfConstructionBound {
+        temporary_bytes,
+        evaluation_scratch_words,
+    })
+}
+
 impl WideAnfGate {
     /// Monomials are lists of gate-local variables; [] is constant one and
     /// an empty list of monomials means the zero function. Inputs address
@@ -176,8 +236,7 @@ impl WideAnfGate {
         let term_count = canonical.len();
         // Fixed density policy: dense only at k<=8 and >=25% occupancy.
         // Otherwise avoid exponential coefficient storage and evaluation.
-        let use_dense =
-            k <= crate::anf_local::LOCAL_ANF_MAX_FAN_IN && term_count >= (1usize << k).div_ceil(4);
+        let use_dense = uses_dense(k, term_count);
 
         let execution = if use_dense {
             let bit_count = 1usize << k;
