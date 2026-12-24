@@ -2,7 +2,7 @@
 //! then asks a dated question or submits a hypothesis. Nothing here opens a
 //! network connection, writes a file or keeps a state between conversations.
 use super::{
-    calendar,
+    calendar, grounding,
     inference::{Judge, Pair, Verdict},
     memory::{Memory, Voice},
     plan,
@@ -129,6 +129,14 @@ impl<'a> Conversation<'a> {
         self.memory.statements.len()
     }
     pub fn ask(&self, question: &str) -> Outcome {
+        self.answer(question, false)
+    }
+    /// Research arm only. Never fall through to a second reader when an
+    /// attribution or event constraint failed.
+    pub fn ask_checked(&self, question: &str) -> Outcome {
+        self.answer(question, true)
+    }
+    fn answer(&self, question: &str, checked: bool) -> Outcome {
         let kinds = Some(&self.engine.reader.kinds);
         let (now, q) = dated(question);
         let p = plan::plan(q, now, kinds);
@@ -140,7 +148,21 @@ impl<'a> Conversation<'a> {
             syntax: Some(&self.engine.syntax),
             refused: Cell::new(false),
         };
-        let Some(a) = r.run(&p) else {
+        let proposed = if checked {
+            match grounding::lifetime(&self.memory, q, now)
+                .or_else(|| super::inventory::resolve(&self.memory, q, now))
+            {
+                Some(None) => return Outcome::Refused,
+                Some(answer) => answer,
+                None => r.run(&p),
+            }
+        } else {
+            r.run(&p)
+        };
+        if checked && !grounding::supported(&self.memory, q, proposed.as_ref()) {
+            return Outcome::Refused;
+        }
+        let Some(a) = proposed else {
             return if r.refused.get() {
                 Outcome::Refused
             } else {
