@@ -28,6 +28,7 @@ pub mod archive;
 pub mod ccos;
 pub mod domain;
 pub mod engine;
+pub mod episodic;
 pub mod executor;
 pub mod g25;
 pub mod g25_population;
