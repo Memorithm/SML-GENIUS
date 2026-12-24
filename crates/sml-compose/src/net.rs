@@ -425,7 +425,6 @@ impl Net {
                     c.gates += 1;
                     c.luts += 1;
                     c.logical_bits += (1u64 << ins.len()) + ins.len() as u64 * ref_bits;
-                    c.ops2 += lut_ops2(ins.len());
                     1 + ins.iter().map(|i| depth[i]).max().unwrap_or(0)
                 }
             };
@@ -433,6 +432,16 @@ impl Net {
         }
         c.depth = depth[&root];
         c.support = support.count_ones();
+        if c.luts > 0 {
+            // Exact two-input gate count after lowering every LUT through its
+            // ANF, with sharing and simplification (not a dense upper bound).
+            let (low, lr) = self.lower_luts(root);
+            c.ops2 = low
+                .reachable(lr)
+                .iter()
+                .filter(|&&id| matches!(low.node(id), Node::And(..) | Node::Xor(..)))
+                .count() as u64;
+        }
         let (compact, r) = self.extract(root);
         c.bytes = compact.encode(r).len() as u64;
         c
@@ -592,13 +601,6 @@ impl Net {
     }
 }
 
-/// Two-input gates needed by the ANF of a dense k-input table, upper bound:
-/// `2^k - k - 1` products (shared prefixes) plus `2^k - 1` XORs.
-const fn lut_ops2(k: usize) -> u64 {
-    let cells = 1u64 << k;
-    (cells - k as u64 - 1) + (cells - 1)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -654,5 +656,11 @@ mod tests {
         assert_eq!(c.bytes, bytes.len() as u64);
         assert_eq!(c.luts, 1);
         assert_eq!(c.support, 5);
+        assert_eq!(c.ops2, gates.len() as u64);
+        // An 8-input LUT that is really x0 AND x1 costs one lowered gate.
+        let mut net = Net::new(8);
+        let ins: Vec<Id> = (0..8).map(|i| net.var(i)).collect();
+        let and = net.lut(ins, vec![0x8888_8888_8888_8888; 4]);
+        assert_eq!(net.cost(and).ops2, 1);
     }
 }

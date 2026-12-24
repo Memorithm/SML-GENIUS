@@ -223,6 +223,7 @@ pub fn math_curriculum(lessons: usize, inputs: u8, degree: u8, seed: u64) -> Anf
 /// has more monomials than `max_train` cannot be determined by the witness.
 /// With `chain`, each lesson has the previous one as prerequisite (its
 /// checkpoint is then re-examined and offered as a reusable library).
+/// Families that need more distinct inputs than `inputs` are skipped.
 pub fn compositional_curriculum(
     families: &[AnfFamily],
     inputs: u8,
@@ -244,6 +245,9 @@ pub fn compositional_curriculum(
     let mut specs: Vec<LessonSpec> = Vec::new();
     let mut params = BTreeMap::new();
     for (i, &family) in families.iter().enumerate() {
+        if !family.fits(inputs) {
+            continue;
+        }
         let lesson_seed = seed
             .wrapping_mul(0x9e37_79b9_7f4a_7c15)
             .wrapping_add(i as u64);
@@ -656,6 +660,11 @@ impl Engine {
         cfg: EngineConfig,
         learner: AnfLearnerMode,
     ) -> Result<(Self, ResumeReport), EngineError> {
+        if curriculum.params.values().any(|p| !p.family.fits(p.inputs)) {
+            return Err(EngineError::Curriculum(
+                "ANF family needs more inputs than the lesson declares".into(),
+            ));
+        }
         let params = Arc::new(curriculum.params);
         let backend = AnfBackend {
             teacher: AnfTeacher {
@@ -818,6 +827,7 @@ impl Engine {
                 s.domain != Domain::Mathematics
                     || !curriculum.params.get(&s.id()).is_some_and(|p| {
                         s.payload == Digest::of(&p.encode())
+                            && p.family.fits(p.inputs)
                             && (4..=10).contains(&p.inputs)
                             && (1..=3).contains(&p.degree)
                     })

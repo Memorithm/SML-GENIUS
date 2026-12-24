@@ -69,7 +69,29 @@ impl AnfFamily {
         out
     }
 
+    /// Distinct inputs the family's generator consumes.
+    #[must_use]
+    pub fn needed_inputs(self) -> usize {
+        match self {
+            Self::Dense => 0,
+            Self::ProductOfParities { factors, width } => usize::from(factors) * usize::from(width),
+            Self::MaskedInnerProduct { pairs, width } => {
+                2 * usize::from(pairs) + usize::from(width)
+            }
+            Self::MajorityOfParities { width } => 3 * usize::from(width),
+        }
+    }
+
+    /// True when the family can be generated over `inputs` variables.
+    #[must_use]
+    pub fn fits(self, inputs: u8) -> bool {
+        self.needed_inputs() <= usize::from(inputs)
+    }
+
     fn oracle(self, inputs: u8, seed: u64) -> Option<tasks::Task> {
+        if !self.fits(inputs) {
+            return None;
+        }
         Some(match self {
             Self::Dense => return None,
             Self::ProductOfParities { factors, width } => {
@@ -308,6 +330,16 @@ mod tests {
                 oracle.label(u64::from(x))
             );
         }
+    }
+
+    #[test]
+    fn oversized_families_are_refused_instead_of_hanging() {
+        let fam = AnfFamily::ProductOfParities {
+            factors: 3,
+            width: 3,
+        };
+        assert!(!fam.fits(8));
+        assert!(fam.anf(8, 1).is_none());
     }
 
     #[test]

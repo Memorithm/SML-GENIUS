@@ -48,7 +48,8 @@ est complète ; `two_input_gates` abaisse tout modèle (LUT comprises, par
 transformée de Möbius) vers le format natif `GateSpec`/`TruthTable2`.
 
 Coûts exacts mesurés par `Net::cost` sur le sous-DAG atteignable : portes,
-`ops2` (portes à 2 entrées après abaissement), profondeur, support, **bits
+`ops2` (portes à 2 entrées comptées sur le DAG réellement abaissé, partage et
+simplifications compris), profondeur, support, **bits
 logiques** (4 bits de table par porte binaire, `2^k` par LUT, plus le câblage
 explicite `⌈log2 signaux⌉` par référence) et **octets réels** du checkpoint
 sérialisé (`SMLCMP01`, décodage validé : magic, longueurs, acyclicité,
@@ -119,6 +120,22 @@ de comparaison (vote majoritaire sur un support criblé). Points de jonction :
   `Net::eval` / `Net::eval_cols` (oracle bit-exact).
 - **Checkpoint** : `SMLCMP01` (§2.1) ; décodeur strict `Net::decode`.
 
+**État après fusion d'ARITY-01 (#1339, `32e051a`, fusionné dans cette branche
+par `33882e9`).** L'API réelle est
+`sml_core::anf_constructive::fit_validate_adaptive_arity(network, train,
+validation, AdaptiveArityTarget, candidates, AdaptiveArityBudget)` : elle
+raffine **une** porte récurrente nommée d'un `LocalAnfNetwork` (k = 1..8,
+≤ 16 candidats, sous-ensembles exhaustifs, choix DEV, parent inchangé en cas de
+refus) et rend un `AdaptiveArityDecision` (`trials[]` avec `fan_in`,
+`coefficient_bits`, `nonzero_monomials`, `inputs`). CSL-1 ne l'appelle pas
+encore et ne la duplique pas. L'adaptateur prévu, non écrit dans cette PR :
+(1) réseau à un pas dont les entrées sont les colonnes du `Dataset` ;
+(2) candidats = support criblé par `flat::screen` (≤ 16) ; (3) la porte retenue
+est importée dans `Net` soit par sa table (`Net::lut`), soit par ses monômes
+non nuls (`Net::monomial` + `Net::xor_many`), ce qui la rend coûtée par
+`Net::cost` comme les autres candidats du portfolio. `JuntaLut` reste le
+substitut de banc tant que cet adaptateur n'est pas mesuré.
+
 ## 4. Protocole
 
 - n = 24 entrées, 5 graines, TRAIN ∈ {128, 256, 512, 1024, 2048, 4096} lignes
@@ -160,7 +177,7 @@ de comparaison (vote majoritaire sur un support criblé). Points de jonction :
 | produit 4×4 (512) | **compose** (seul exact) | 28 | 448 | 301 | 6 | 1,6 |
 | somme 2 produits (1024) | parci. d3 | 29 | 464 | 298 | 6 | 1,08 |
 | | **compose** | **20** | **286** | **221** | 7 | 1,07 |
-| junta 6 (4096) | LUT-8 | 1 LUT (502 ops2) | 288 | 99 | 1 | 13,0 |
+| junta 6 (4096) | LUT-8 | 1 LUT (68 portes après abaissement) | 288 | 99 | 1 | 12,6 |
 | | compose | 48 | 774 | 465 | 13 | 1,6 |
 | parité 12, IP masqué, majorité | tous les exacts | identiques (11 / 13 / 53 portes) | | | | |
 
@@ -170,7 +187,9 @@ l'ANF plate s'abstient (produits, somme de produits, junta 6 dès 1024 lignes).
 produit 3×3, et −31 % de portes sur la somme de produits ; il retrouve le même
 modèle que l'ANF dense quand celle-ci est déjà minimale (parité, IP masqué,
 majorité). La LUT-8 est la plus compacte en octets sur la junta non structurée
-mais 8× plus lente à évaluer et exige 4× plus de lignes.
+(68 portes à 2 entrées une fois abaissée, contre 48 pour compose) mais exige
+4× plus de lignes ; sa latence de 12,6 ns/ligne mesure l'évaluateur LUT de
+référence (énumération des cellules), pas un exécuteur optimisé.
 
 ### 5.C Bruit (3 % TRAIN)
 
