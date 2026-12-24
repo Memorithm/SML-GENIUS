@@ -1,7 +1,7 @@
 //! Bounded exact joint GF(2) coefficient learner for a *declared* monomial basis.
 //! No free support search, noisy fit, TEST input, or implicit model mutation.
 use crate::anf_local_incremental::LaneData;
-use crate::anf_wide_sparse::{WideAnfError, WideAnfGate, WideAnfLimits};
+use crate::anf_wide_sparse::{construction_bound, WideAnfError, WideAnfGate, WideAnfLimits};
 use std::mem::size_of;
 
 const MAX_DECLARED: usize = 4096;
@@ -43,6 +43,8 @@ pub struct JointReceipt {
     pub active_terms: usize,
     /// Logical temporary payload only; allocator overhead and gate representation are separate.
     pub workspace_bytes: usize,
+    /// Conservative extra logical temporary payload of the native constructor.
+    pub construction_temporary_bytes: usize,
     pub feature_ands: u64,
     pub row_scans: u64,
     pub word_xors: u64,
@@ -280,6 +282,25 @@ pub fn fit_joint_wide_anf(
     if active_terms > limits.gate.max_monomials || active_refs > limits.gate.max_term_input_refs {
         return Err(JointError::Budget);
     }
+    // Bound the constructor BEFORE allocating the exported basis or calling
+    // WideAnfGate: canonical headers, cloned validation indices and sparse
+    // transition keys/values can dominate a small basis with a long term.
+    let construction = construction_bound(k, active_terms, active_refs, limits.gate)?;
+    let workspace_bytes = add_bytes(
+        bytes
+            .checked_add(construction.temporary_bytes)
+            .ok_or(JointError::Budget)?,
+        construction.evaluation_scratch_words,
+        size_of::<u64>(),
+    )?;
+    let export_step_ceiling = (construction.evaluation_scratch_words as u64)
+        .checked_add(active_terms as u64)
+        .and_then(|v| v.checked_mul(train.blocks.len() as u64))
+        .ok_or(JointError::Budget)?;
+    if workspace_bytes > limits.max_workspace_bytes || export_step_ceiling > limits.max_export_steps
+    {
+        return Err(JointError::Budget);
+    }
     let mut active = Vec::new();
     active
         .try_reserve_exact(active_terms)
@@ -290,8 +311,11 @@ pub fn fit_joint_wide_anf(
         }
     }
     let gate = WideAnfGate::from_monomials(copy(wiring)?, active, train.input_bits, limits.gate)?;
-    // Exported gate's native evaluation scratch counted separately from the solver.
-    let workspace_bytes = add_bytes(bytes, gate.scratch_words(), 8)?;
+    // The preflight already covered this upper bound. Fail closed if a future
+    // constructor implementation exceeds its declared logical scratch bound.
+    if gate.scratch_words() > construction.evaluation_scratch_words {
+        return Err(JointError::Budget);
+    }
     let export_steps = (gate.scratch_words() as u64)
         .checked_add(gate.active_monomials() as u64)
         .and_then(|v| v.checked_mul(train.blocks.len() as u64))
@@ -315,6 +339,7 @@ pub fn fit_joint_wide_anf(
             rank,
             active_terms,
             workspace_bytes,
+            construction_temporary_bytes: construction.temporary_bytes,
             feature_ands,
             row_scans: scans,
             word_xors: xors,
@@ -664,5 +689,58 @@ mod tests {
                 truth
             );
         }
+    }
+    #[test]
+    fn long_sparse_term_constructor_is_preflight_bounded() {
+        let k = 4096;
+        let wiring = (0..k).collect::<Vec<_>>();
+        let feature = vec![wiring.clone()];
+        let train = LaneData {
+            input_bits: k,
+            target_bits: 1,
+            blocks: vec![LaneBlock {
+                steps: 1,
+                inputs: vec![u64::MAX; k],
+                targets: vec![1],
+                valid: 1,
+            }],
+        };
+        let plenty = fit_joint_wide_anf(&train, &wiring, &feature, fit_limits()).unwrap();
+        assert_eq!(plenty.receipt.active_terms, 1);
+        assert_eq!(plenty.gate.scratch_words(), k + 1);
+        let bound = construction_bound(k, 1, k, gate_limits()).unwrap();
+        assert_eq!(
+            bound.temporary_bytes,
+            k * size_of::<usize>()
+                + size_of::<Vec<usize>>()
+                + k * size_of::<((usize, usize), usize)>()
+        );
+        assert_eq!(
+            plenty.receipt.construction_temporary_bytes,
+            bound.temporary_bytes
+        );
+        let old_limit = plenty.receipt.workspace_bytes - bound.temporary_bytes;
+        let mut restricted = fit_limits();
+        restricted.max_workspace_bytes = old_limit;
+        assert!(matches!(
+            fit_joint_wide_anf(&train, &wiring, &feature, restricted),
+            Err(JointError::Budget)
+        ));
+        restricted.max_workspace_bytes = plenty.receipt.workspace_bytes - 1;
+        assert!(matches!(
+            fit_joint_wide_anf(&train, &wiring, &feature, restricted),
+            Err(JointError::Budget)
+        ));
+        restricted.max_workspace_bytes = plenty.receipt.workspace_bytes;
+        assert_eq!(
+            fit_joint_wide_anf(&train, &wiring, &feature, restricted)
+                .unwrap()
+                .gate,
+            plenty.gate
+        );
+        println!(
+            "old_limit={old_limit} corrected_bound={} constructor_temporary={}",
+            plenty.receipt.workspace_bytes, bound.temporary_bytes
+        );
     }
 }

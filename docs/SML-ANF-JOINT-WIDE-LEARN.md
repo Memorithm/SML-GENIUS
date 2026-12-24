@@ -20,7 +20,13 @@ TEST is not an argument to the learner or qualification function.
 Explicit limits include rows, feature references, conservative logical workspace
 payload, feature ANDs, column scans, elimination word XORs, backsolve word
 operations, native gate construction limits and export evaluation steps. Native
-candidate gate payload is reported separately. Paired evaluation bounds rows,
+candidate gate payload is reported separately. The conservative workspace preflight also
+bounds the constructor’s validation indices, canonical vector headers and
+sparse transition map key/value payload, plus an upper bound on native
+evaluation scratch, before allocating the exported basis. It intentionally
+excludes retained gate payload and allocator/B-tree node overhead; the separate
+gate limits bound representation size. A 4,096-variable single-monomial
+negative control rejects the former insufficient workspace limit. Paired evaluation bounds rows,
 number of gate calls, scratch words and logical evaluation steps. These are
 algorithmic resource proxies, not allocator/RSS or physical time bounds.
 Input provenance, independent panels and a production admission remain the
