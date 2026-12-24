@@ -537,6 +537,7 @@ impl Session<'_> {
     }
 }
 
+pub mod coverage;
 pub mod gpu;
 pub mod qualification;
 pub mod relations;
@@ -778,6 +779,19 @@ mod tests {
                 label: Verdict::Indeterminate,
             },
         };
+        let source = coverage::SourceRow {
+            premise: p,
+            hypothesis: h,
+            identity: coverage::Identity {
+                case: case_id(p, h),
+                family: Digest::of(b"source family"),
+                language: crate::tutor::domain::Domain::English,
+            },
+        };
+        let cover = coverage::select_panel(&model, &b, 64, &[source], &|| false).unwrap();
+        assert_eq!(cover.selected, vec![source.identity]);
+        assert_eq!(cover.families[0], 1);
+        assert!(cover.families[1..].iter().all(|&f| f == 0));
         let panel = qualification::evaluate_panel(&model, &b, 64, &[row], &|| false).unwrap();
         assert_eq!(
             panel.effects[0],
