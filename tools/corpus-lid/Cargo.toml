@@ -1,0 +1,19 @@
+[package]
+name = "sml-corpus-lid"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+license = "PolyForm-Noncommercial-1.0.0"
+authors = ["Tarek Zekriti"]
+
+# Standalone offline corpus tools, not a model-runtime dependency.
+[workspace]
+
+[dependencies]
+sml-core = { path = "../../crates/sml-core" }
+whatlang = { version = "=0.18.0", default-features = false }
+
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+incremental = false
