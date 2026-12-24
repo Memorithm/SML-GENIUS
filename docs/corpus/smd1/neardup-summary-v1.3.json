@@ -1,0 +1,22 @@
+{
+ "checked_docs": 556,
+ "cc_s1b_payload": 524332346,
+ "near_duplicates": {},
+ "containment_histogram": {
+  "DEV|code-c|0": 30,
+  "DEV|code-c|<0.2": 2,
+  "DEV|code-c|<0.5": 2,
+  "DEV|code-python|0": 67,
+  "DEV|code-python|<0.2": 5,
+  "DEV|code-python|<0.5": 4,
+  "DEV|commoncorpus-fr|0": 187,
+  "TEST|code-c|0": 29,
+  "TEST|code-c|<0.2": 1,
+  "TEST|code-c|<0.5": 2,
+  "TEST|code-python|0": 70,
+  "TEST|code-python|<0.2": 3,
+  "TEST|code-python|<0.5": 2,
+  "TEST|commoncorpus-fr|0": 151,
+  "TEST|commoncorpus-fr|<0.2": 1
+ }
+}
