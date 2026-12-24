@@ -176,12 +176,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo build --locked -p sml-core -p sml-tutor --bin sml-corpus-factory --bin sml-tutor-check-cohort-metadata
+          cargo build --locked -p sml-core -p sml-tutor --bin sml-corpus-factory --bin sml-tutor-check-cohort-metadata --bin sml-corpus-index
           target_dir="${CARGO_TARGET_DIR:-target}"
           python3 -B scripts/corpus/test_corpus_factory.py "$target_dir/debug/sml-corpus-factory" "$target_dir/debug/sml-tutor-check-cohort-metadata"
           python3 -B scripts/corpus/test_datatrove_export_adapter.py "$target_dir/debug/sml-corpus-factory" "$target_dir/debug/sml-tutor-check-cohort-metadata"
           python3 -B scripts/corpus/test_datatrove_rank_guard.py
           python3 -B scripts/corpus/test_github_markdown_stage.py
+          python3 -B scripts/corpus/test_persistent_index.py "$target_dir/debug/sml-corpus-index"
       - name: BDE-0 supervised learning measurement evidence
         shell: bash
         run: |
