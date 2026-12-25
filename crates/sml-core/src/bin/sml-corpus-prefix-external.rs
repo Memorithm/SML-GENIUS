@@ -216,15 +216,18 @@ impl Parts {
         Ok(b)
     }
 }
-fn set(b: &[u8]) -> R<Vec<Digest>> {
+fn set(b: &[u8], allow_short: bool) -> R<(Vec<Digest>, usize)> {
     let s = std::str::from_utf8(b)?;
     let norm = s
         .split_whitespace()
         .map(str::to_lowercase)
         .collect::<Vec<_>>()
         .join(" ");
-    let w: Vec<_> = norm.split(' ').collect();
+    let w: Vec<_> = norm.split_whitespace().collect();
     if w.len() < 5 {
+        if allow_short {
+            return Ok((Vec::new(), w.len()));
+        }
         return fail("too few words");
     }
     let mut result: Vec<_> = w
@@ -236,7 +239,7 @@ fn set(b: &[u8]) -> R<Vec<Digest>> {
     if result.is_empty() {
         return fail("empty shingle set");
     }
-    Ok(result)
+    Ok((result, w.len()))
 }
 fn prefix(n: usize) -> usize {
     n - (4 * n).div_ceil(5) + 1
@@ -253,6 +256,9 @@ fn load_set(f: &mut fs::File, d: &Doc) -> R<Vec<Digest>> {
     Ok(result)
 }
 fn exact(a: &[Digest], b: &[Digest], work: &mut u64) -> R<bool> {
+    if a.is_empty() || b.is_empty() {
+        return fail("undefined empty-set near similarity");
+    }
     let (mut i, mut j, mut n) = (0, 0, 0);
     while i < a.len() && j < b.len() {
         *work += 1;
@@ -354,13 +360,17 @@ fn rare_prefix(
             start = end;
         }
     }
-    if total_docs != docs.len() {
+    if total_docs != docs.iter().filter(|d| d.len != 0).count() {
         return fail("ranked roster incomplete");
     }
     output.close()?;
     drop(ranked);
     fs::remove_dir_all(stage.join("ranked"))?;
     Ok((output, entries))
+}
+struct JoinOptions {
+    rare: bool,
+    allow_short: bool,
 }
 fn execute(
     stage: &Path,
@@ -369,8 +379,9 @@ fn execute(
     catalog: Digest,
     disk: u64,
     part: u64,
-    rare: bool,
+    options: JoinOptions,
 ) -> R<()> {
+    let JoinOptions { rare, allow_short } = options;
     let started = Instant::now();
     let scroll = stage.join("vectors.bin");
     let mut w = BufWriter::new(
@@ -386,17 +397,47 @@ fn execute(
     )?;
     let mut docs = Vec::with_capacity(inputs.len());
     let (mut entries, mut prefix_entries) = (0u64, 0u64);
+    let mut short_count = 0usize;
+    let mut short_bytes = 0u64;
+    let mut short_ledger = Vec::new();
+    if allow_short {
+        short_ledger
+            .extend_from_slice(b"document_sha256\tcontent_sha256\tbytes\twords\tdisposition\n");
+    }
     for (i, d) in inputs.iter().enumerate() {
         let b = read(&d.path, d.bytes)?;
         if b.len() as u64 != d.bytes || hex(&sha256(&b)) != d.hash {
             return fail("candidate body digest mismatch");
         }
-        let v = set(&b)?;
+        let (v, words) = set(&b, allow_short)?;
         let len = u32::try_from(v.len())?;
         docs.push(Doc {
             start: entries * 32,
             len,
         });
+        if len == 0 {
+            // Undefined five-gram Jaccard: retain in the original identity/provenance
+            // index and record a pinned quarantine, never infer a near edge.
+            short_count += 1;
+            short_bytes += d.bytes;
+            let row = format!(
+                "{}\t{}\t{}\t{}\tWITHHELD_NO_FIVEGRAMS\n",
+                hex(&d.id),
+                d.hash,
+                d.bytes,
+                words
+            );
+            if short_ledger
+                .len()
+                .checked_add(row.len())
+                .ok_or("short ledger overflow")? as u64
+                > META_CAP
+            {
+                return fail("short ledger cap");
+            }
+            short_ledger.extend_from_slice(row.as_bytes());
+            continue;
+        }
         entries += u64::from(len);
         budget.add(u64::from(len) * 32)?;
         for k in &v {
@@ -411,6 +452,19 @@ fn execute(
             prefix_entries += 1;
         }
     }
+    let short_pin = if allow_short {
+        budget.add(short_ledger.len() as u64)?;
+        let mut f = fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(stage.join("short-documents.tsv"))?;
+        f.write_all(&short_ledger)?;
+        f.sync_all()?;
+        Some(hex(&sha256(&short_ledger)))
+    } else {
+        None
+    };
+    drop(short_ledger);
     w.flush()?;
     w.get_ref().sync_all()?;
     drop(w);
@@ -534,7 +588,10 @@ fn execute(
     fs::remove_dir_all(stage.join("prefix"))?;
     fs::remove_dir_all(stage.join("pairs"))?;
     fs::remove_file(scroll)?;
-    let receipt=format!("schema\tSML_CORPUS_EXTERNAL_PREFIX_V1\nprefix_order\t{}\ncatalog_pin_sequence_sha256\t{}\nexact_sha256\t{}\ndocuments\t{}\ninput_bytes\t{input_bytes}\nshingle_entries\t{entries}\nprefix_entries\t{prefix_entries}\nprefix_visits\t{visits}\npair_occurrences\t{occurrences}\nunique_candidates\t{candidates}\nexact_positive\t{verified}\ncomparison_work\t{work}\nspool_written_bytes\t{}\ncomplete_prefix_join\ttrue\nrights_admitted\tfalse\ntraining_started\tfalse\n",if rare {"global_document_frequency_then_sha256"} else {"sha256"},hex(&catalog),hex(&sha.finish()),inputs.len(),budget.used);
+    let mut receipt=format!("schema\tSML_CORPUS_EXTERNAL_PREFIX_V1\nprefix_order\t{}\ncatalog_pin_sequence_sha256\t{}\nexact_sha256\t{}\ndocuments\t{}\ninput_bytes\t{input_bytes}\nshingle_entries\t{entries}\nprefix_entries\t{prefix_entries}\nprefix_visits\t{visits}\npair_occurrences\t{occurrences}\nunique_candidates\t{candidates}\nexact_positive\t{verified}\ncomparison_work\t{work}\nspool_written_bytes\t{}\ncomplete_prefix_join\ttrue\nrights_admitted\tfalse\ntraining_started\tfalse\n",if rare {"global_document_frequency_then_sha256"} else {"sha256"},hex(&catalog),hex(&sha.finish()),inputs.len(),budget.used);
+    if let Some(pin) = short_pin {
+        receipt.push_str(&format!("near_scope\tnonempty_fivegram_sets\nnear_eligible_documents\t{}\nshort_no_fivegrams_documents\t{short_count}\nshort_no_fivegrams_bytes\t{short_bytes}\nshort_ledger_sha256\t{pin}\nall_documents_near_evaluated\t{}\nall_originals_identity_provenance_index_required\ttrue\n", inputs.len() - short_count, short_count == 0));
+    }
     let mut f = fs::OpenOptions::new()
         .create_new(true)
         .write(true)
@@ -546,10 +603,21 @@ fn execute(
 }
 fn run() -> R<()> {
     let a: Vec<_> = env::args().skip(1).collect();
-    let rare = a.first().is_some_and(|x| x == "--rare-first");
-    let a = if rare { &a[1..] } else { &a[..] };
+    let mut rare = false;
+    let mut allow_short = false;
+    let mut start = 0;
+    while let Some(flag) = a.get(start) {
+        match flag.as_str() {
+            "--rare-first" if !rare => rare = true,
+            "--short-quarantine" if !allow_short => allow_short = true,
+            s if s.starts_with("--") => return fail("unknown or repeated prefix option"),
+            _ => break,
+        }
+        start += 1;
+    }
+    let a = &a[start..];
     if a.len() < 6 || (a.len() - 4) % 2 != 0 {
-        return fail("usage: sml-corpus-prefix-external [--rare-first] OUT MAX_INPUT_BYTES MAX_SPOOL_BYTES MAX_PARTITION_BYTES (ROOT CANDIDATE_SHA)+");
+        return fail("usage: sml-corpus-prefix-external [--rare-first] [--short-quarantine] OUT MAX_INPUT_BYTES MAX_SPOOL_BYTES MAX_PARTITION_BYTES (ROOT CANDIDATE_SHA)+");
     }
     let out = Path::new(&a[0]);
     let parent = out.parent().ok_or("output parent")?;
@@ -593,7 +661,15 @@ fn run() -> R<()> {
     }
     dir.create(&stage)?;
     let result = (|| -> R<()> {
-        execute(&stage, &docs, n, catalog, disk, part, rare)?;
+        execute(
+            &stage,
+            &docs,
+            n,
+            catalog,
+            disk,
+            part,
+            JoinOptions { rare, allow_short },
+        )?;
         if out.exists() || out.is_symlink() {
             return fail("output appeared");
         }
