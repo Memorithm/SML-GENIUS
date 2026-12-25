@@ -22,7 +22,9 @@
 //! (an Occam bound against spurious GF(2) structure). Insufficient evidence
 //! returns `None` (abstention), never a guess.
 
-use super::{linear_fit_with_margin, FitContext, Model, StructureLearner};
+use super::{
+    flat::SparseAnf, linear_fit_with_margin, portfolio, Budget, FitContext, Model, StructureLearner,
+};
 use crate::bits::Col;
 use crate::data::Dataset;
 use crate::gf2;
@@ -113,6 +115,42 @@ impl StructureLearner for Compose {
         let model = Model::new(self.name(), &st.net, root);
         (model.cost().gates <= self.cfg.max_gates).then_some(model)
     }
+}
+
+/// Tutor's exact TRAIN-only representation choice, with one bounded
+/// alternative when the historical exact portfolio abstains. Existing exact
+/// choices are returned unchanged; the fallback disables greedy factors but
+/// retains the same depth, visit, gate, margin and accuracy constraints.
+#[must_use]
+pub fn exact_portfolio_with_factor_fallback(
+    data: &Dataset,
+    ctx: &FitContext,
+    budget: &Budget,
+    holdout_every: usize,
+) -> Option<Model> {
+    // Model::accuracy(empty) is 1.0; do not mistake an empty holdout for
+    // independent evidence. The caller's final DEV/TEST/TESTTEST is separate.
+    if ctx.noise != 0.0 || holdout_every < 2 || data.len() < holdout_every {
+        return None;
+    }
+    let compose = Compose::default();
+    let sparse2 = SparseAnf { degree: 2 };
+    let sparse3 = SparseAnf { degree: 3 };
+    let historical: [&dyn StructureLearner; 3] = [&compose, &sparse2, &sparse3];
+    let exact = |learners: &[&dyn StructureLearner]| {
+        portfolio(learners, data, ctx, budget, holdout_every, 1.0)
+            .chosen
+            .filter(|m| m.accuracy(data) == 1.0 && budget.admits(&m.cost()))
+    };
+    exact(&historical).or_else(|| {
+        let nofactor = Compose {
+            cfg: ComposeConfig {
+                use_factors: false,
+                ..ComposeConfig::default()
+            },
+        };
+        exact(&[&nofactor])
+    })
 }
 
 struct State<'a> {
@@ -547,5 +585,69 @@ mod tests {
         let warm = Compose::default().fit(&small, &warm_ctx).unwrap();
         assert!(sets[2].iter().all(|&x| warm.eval(x) == b(x)));
         assert!(cold.is_none_or(|m| sets[2].iter().any(|&x| m.eval(x) != b(x))));
+    }
+
+    #[test]
+    fn exact_portfolio_retries_pivots_when_greedy_factors_abstain() {
+        let n = 8;
+        let oracle = |x: u64| {
+            (parity(x, 204) && (parity(x, 233) ^ (parity(x, 61) && parity(x, 204))))
+                ^ (x & 14 == 14)
+        };
+        let xs = vec![
+            218, 166, 145, 159, 41, 2, 232, 209, 208, 225, 20, 113, 120, 201, 74, 138, 181, 206,
+            121, 170, 129, 140, 108, 147, 67, 114, 37, 95, 162, 58, 21, 6, 163, 203, 49, 51, 255,
+            11, 234, 197, 15, 236, 134, 156, 187, 53, 135, 80, 193, 239, 87, 45, 60, 29, 13, 150,
+            59, 3, 168, 9, 251, 31, 154, 164, 19, 111, 230, 205, 250, 175, 233, 65, 244, 36, 72,
+            186, 102, 62, 248, 64, 119, 40, 213, 128, 231, 10, 221, 122, 216, 63, 183, 35, 52, 253,
+            100, 28, 30, 115, 124, 199,
+        ];
+        let data = Dataset::labelled(n, xs.clone(), oracle);
+        let independent =
+            Dataset::labelled(n, (0..256).filter(|x| !xs.contains(x)).collect(), oracle);
+        let ctx = FitContext::exact(n);
+        let compose = Compose::default();
+        let sparse2 = SparseAnf { degree: 2 };
+        let sparse3 = SparseAnf { degree: 3 };
+        let learners: [&dyn StructureLearner; 3] = [&compose, &sparse2, &sparse3];
+        let budget = Budget::default();
+        let original = portfolio(&learners, &data, &ctx, &budget, 5, 1.0);
+        assert!(original.chosen.is_none());
+        let rescued = exact_portfolio_with_factor_fallback(&data, &ctx, &budget, 5)
+            .expect("independent pivot-only path");
+        assert_eq!(rescued.learner, "compose-nofactor");
+        assert_eq!(rescued.accuracy(&data), 1.0);
+        assert_eq!(rescued.accuracy(&independent), 1.0);
+
+        // A contradictory TRAIN row must not be rescued. Neither does a
+        // zero-gate output budget admit this nonconstant function.
+        let mut bad = xs;
+        let mut labels: Vec<_> = bad.iter().copied().map(oracle).collect();
+        labels.push(!labels[0]);
+        bad.push(bad[0]);
+        assert!(exact_portfolio_with_factor_fallback(
+            &Dataset::new(n, bad, &labels),
+            &ctx,
+            &budget,
+            5
+        )
+        .is_none());
+        let no_budget = Budget {
+            max_ops2: Some(0),
+            ..Budget::default()
+        };
+        assert!(exact_portfolio_with_factor_fallback(&data, &ctx, &no_budget, 5).is_none());
+        let no_holdout = Dataset::labelled(n, vec![0, 1, 2, 3], |_| false);
+        assert!(exact_portfolio_with_factor_fallback(&no_holdout, &ctx, &budget, 5).is_none());
+
+        // On a successful historical route, the exact encoded model remains
+        // unchanged rather than being replaced by the alternative.
+        let simple = Dataset::labelled(n, (0..256).collect(), |x| parity(x, 5));
+        let before = portfolio(&learners, &simple, &ctx, &budget, 5, 1.0)
+            .chosen
+            .unwrap();
+        let after = exact_portfolio_with_factor_fallback(&simple, &ctx, &budget, 5).unwrap();
+        assert_eq!(before.learner, after.learner);
+        assert_eq!(before.net.encode(before.root), after.net.encode(after.root));
     }
 }
