@@ -1,0 +1,14 @@
+{
+  "repo": "Memorithm/SML-GENIUS",
+  "product_entries": [
+    "bin:sml-cli:sml-cli",
+    "bin:sml-tutor:sml-tutord",
+    "bin:sml-publication:sml-publication",
+    "bin:sml-publication:sml-production-publisher",
+    "bin:sml-publication:sml-promotion-review",
+    "bin:sml-runtime:sml-cycloid-physical-probe"
+  ],
+  "activity_days": 30,
+  "giant_module_loc": 8000,
+  "accepted": {}
+}

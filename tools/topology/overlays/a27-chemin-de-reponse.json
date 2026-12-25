@@ -1,0 +1,664 @@
+{
+ "id": "a27",
+ "title": "Chemin de réponse A27",
+ "layer": "A27",
+ "entry": "sml-tutor-a5 --a27-read",
+ "description": "Chemin d'une question dans `sml-tutor-a5 --a27-read` : le lecteur épisodique répond d'abord, le repli natif prend le reste. En bas, ce qui produit les poids. Chaque boîte et chaque flèche porte une preuve relue dans le code à chaque analyse.",
+ "viewBox": [
+  1200,
+  700
+ ],
+ "sections": [
+  {
+   "y": 440,
+   "label": "Apprentissage et poids"
+  }
+ ],
+ "nodes": [
+  {
+   "id": "J",
+   "x": 20,
+   "y": 60,
+   "w": 190,
+   "title": "Journal",
+   "sub": "lignes M D E T Q R N L",
+   "state": "on",
+   "desc": "Flux ordonné de lignes. Une observation change la mémoire vue par toutes les questions suivantes (fonction `stream`). Les lignes L n'existent que sous `--a27-r3-read`.",
+   "evidence": [
+    {
+     "file": "crates/sml-tutor/src/bin/sml-tutor-a5/native.rs",
+     "pattern": "^fn stream\\("
+    }
+   ]
+  },
+  {
+   "id": "IMG",
+   "x": 20,
+   "y": 200,
+   "w": 190,
+   "title": "Images épinglées",
+   "sub": "A26 + épisodique, 2 SHA",
+   "state": "on",
+   "desc": "`Image::open` et `Engine::open` vérifient les deux empreintes avant la première réponse.",
+   "evidence": [
+    {
+     "file": "crates/sml-tutor/src/bin/sml-tutor-a5/native.rs",
+     "pattern": "Image::open\\("
+    },
+    {
+     "file": "crates/sml-tutor/src/bin/sml-tutor-a5/native.rs",
+     "pattern": "Engine::open\\("
+    }
+   ]
+  },
+  {
+   "id": "EP",
+   "x": 270,
+   "y": 60,
+   "w": 200,
+   "title": "Lecteur épisodique",
+   "sub": "ask_checked, profil EPA",
+   "state": "on",
+   "desc": "Répond en premier, en lecture seule. `Refused` est final, `Unknown` passe au repli natif.",
+   "evidence": [
+    {
+     "file": "crates/sml-tutor/src/bin/sml-tutor-a5/native.rs",
+     "pattern": "ask_checked\\("
+    }
+   ]
+  },
+  {
+   "id": "MEM",
+   "x": 270,
+   "y": 200,
+   "w": 200,
+   "title": "CCOS-Enterprise",
+   "sub": "mémoire durable épinglée",
+   "state": "on",
+   "desc": "Archive de passages lue par la sélection (bras local, ccos ou oracle).",
+   "evidence": [
+    {
+     "file": "crates/sml-tutor/Cargo.toml",
+     "pattern": "ccos-enterprise-qpages = \\{ git"
+    }
+   ]
+  },
+  {
+   "id": "NIR",
+   "x": 270,
+   "y": 340,
+   "w": 200,
+   "title": "Runtime natif NIR",
+   "sub": "plans, ordonnanceur, registre",
+   "state": "off",
+   "desc": "`sml-runtime::native_exec` (NIR-00 à NIR-03). Seuls des tests l'appellent ; `sml-tutor` le déclare en dépendance mais seul son test `nir_episodic_paired` l'utilise.",
+   "evidence": [
+    {
+     "module": "sml-runtime::native_exec",
+     "status": [
+      "test_ci",
+      "test_seul",
+      "lib_seul",
+      "orphelin"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "SEL",
+   "x": 530,
+   "y": 60,
+   "w": 200,
+   "title": "Sélection CCOS",
+   "sub": "select, fill sous budget",
+   "state": "on",
+   "desc": "Choisit les pages puis les remplit sous le budget d'octets. Premier pas du repli `Native::answer`.",
+   "evidence": [
+    {
+     "file": "crates/sml-tutor/src/bin/sml-tutor-a5/native.rs",
+     "pattern": "memory\\.select\\("
+    },
+    {
+     "file": "crates/sml-tutor/src/bin/sml-tutor-a5/native.rs",
+     "pattern": "\\.fill\\(&pick, budget"
+    }
+   ]
+  },
+  {
+   "id": "FAC",
+   "x": 530,
+   "y": 200,
+   "w": 200,
+   "title": "Facettes A24 + chronologie",
+   "sub": "route, restrict, a13",
+   "state": "on",
+   "desc": "Restreint les pages par date, réserve des corps de passages et corrige la chronologie après génération.",
+   "evidence": [
+    {
+     "file": "crates/sml-tutor/src/bin/sml-tutor-a5/native.rs",
+     "pattern": "profile\\.route\\("
+    },
+    {
+     "file": "crates/sml-tutor/src/bin/sml-tutor-a5/native.rs",
+     "pattern": "a11::a13::chronology"
+    }
+   ]
+  },
+  {
+   "id": "POS",
+   "x": 790,
+   "y": 20,
+   "w": 190,
+   "title": "Experts POSIT",
+   "sub": "lignes N (inférence NLI)",
+   "state": "on",
+   "desc": "`image.experts.predict` en mode `posit::coupled::Apply`, seulement pour une hypothèse.",
+   "evidence": [
+    {
+     "file": "crates/sml-tutor/src/bin/sml-tutor-a5/native.rs",
+     "pattern": "posit::coupled::Mode::Apply"
+    }
+   ]
+  },
+  {
+   "id": "GEN",
+   "x": 790,
+   "y": 130,
+   "w": 190,
+   "title": "Générateur a11 + lecteur a10",
+   "sub": "pointer.bin, selector.bin, A22",
+   "state": "on",
+   "desc": "Produit la réponse, guidé par le lecteur a10 (banque de poids de l'image A26).",
+   "evidence": [
+    {
+     "file": "crates/sml-tutor/src/bin/sml-tutor-a5/native.rs",
+     "pattern": "a11::Generator::load"
+    },
+    {
+     "file": "crates/sml-tutor/src/bin/sml-tutor-a5/native.rs",
+     "pattern": "a10::Reader::load"
+    }
+   ]
+  },
+  {
+   "id": "GUA",
+   "x": 790,
+   "y": 240,
+   "w": 190,
+   "title": "Garde de révision",
+   "sub": "non citée → « Je ne sais pas »",
+   "state": "on",
+   "desc": "Remplace une réponse qui reprend une révision non citée par « Je ne sais pas ».",
+   "evidence": [
+    {
+     "file": "crates/sml-tutor/src/bin/sml-tutor-a5/native.rs",
+     "pattern": "fn uncited_revision"
+    }
+   ]
+  },
+  {
+   "id": "OUT",
+   "x": 1030,
+   "y": 130,
+   "w": 150,
+   "title": "Réponse",
+   "sub": "texte + citations",
+   "state": "on",
+   "desc": "Une ligne par question : latence, octets lus, références et texte.",
+   "evidence": []
+  },
+  {
+   "id": "R3",
+   "x": 530,
+   "y": 350,
+   "w": 200,
+   "title": "Organe linguistique R3",
+   "sub": "atlas MSB Q4, 2 octets",
+   "state": "opt",
+   "desc": "Chargé seulement par `--a27-r3-read` ou `--episodic-r3-probe`. Il classe des continuations proposées (lignes L) et ne produit ni n'ingère de texte. Voir l'onglet Activations.",
+   "go": "activations",
+   "evidence": [
+    {
+     "flag": "--a27-r3-read"
+    },
+    {
+     "file": "crates/sml-tutor/src/bin/sml-tutor-a5/native.rs",
+     "pattern": "r3_language::Expert::open"
+    }
+   ]
+  },
+  {
+   "id": "CK",
+   "x": 270,
+   "y": 470,
+   "w": 200,
+   "title": "Checkpoint R3",
+   "sub": "Q4 + 3 empreintes",
+   "state": "opt",
+   "desc": "Reçu, métriques, instantané et Q4 vérifiés au chargement.",
+   "evidence": [
+    {
+     "file": "crates/sml-tutor/src/bin/sml-tutor-a5/r3_language.rs",
+     "pattern": "fn open\\(root: &Path, q4"
+    }
+   ]
+  },
+  {
+   "id": "SMD",
+   "x": 20,
+   "y": 470,
+   "w": 190,
+   "title": "Corpus SMD-1",
+   "sub": "FR + EN + code",
+   "state": "on",
+   "desc": "Manifeste natif, droits audités, DEV/TEST séparés, TEST scellé.",
+   "evidence": [
+    {
+     "file": "docs/SML-CORPUS-SMD-1-MULTIDISCIPLINE.md",
+     "pattern": "SMD-1"
+    }
+   ]
+  },
+  {
+   "id": "SMM",
+   "x": 20,
+   "y": 590,
+   "w": 190,
+   "title": "Corpus SMM-1",
+   "sub": "métacognition",
+   "state": "opt",
+   "desc": "Construit et archivé ; aucun checkpoint SMM-1 n'alimente A27.",
+   "evidence": [
+    {
+     "file": "docs/SML-CORPUS-SMM-1-METACOGNITION.md",
+     "pattern": "SMM-1"
+    }
+   ]
+  },
+  {
+   "id": "TR",
+   "x": 270,
+   "y": 590,
+   "w": 200,
+   "title": "Entraîneur MSB en flux",
+   "sub": "sml-sparse-gradient-stream-fit",
+   "state": "on",
+   "desc": "SGD sur 50 000 896 slots, export Q4. Les modes de reprise exigent un parent lié au même manifeste.",
+   "evidence": [
+    {
+     "file": "crates/sml-core/src/bin/sml-sparse-gradient-stream-fit.rs",
+     "pattern": "q4_sha"
+    }
+   ]
+  },
+  {
+   "id": "TUT",
+   "x": 790,
+   "y": 470,
+   "w": 190,
+   "title": "Tutor",
+   "sub": "sml-tutord, examinateur, leçons",
+   "state": "on",
+   "desc": "Moteur d'apprentissage continu ; produit les leçons de l'image épisodique.",
+   "evidence": [
+    {
+     "module": "sml-tutor::engine",
+     "status": [
+      "produit",
+      "workflow"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "CMP",
+   "x": 1010,
+   "y": 470,
+   "w": 170,
+   "title": "Compose / Witness",
+   "sub": "CSL-1, ANF compositionnelle",
+   "state": "on",
+   "desc": "Les entrées ANF du Tutor passent en mode Compose.",
+   "evidence": [
+    {
+     "file": "crates/sml-tutor/src/engine.rs",
+     "pattern": "AnfLearnerMode::Compose"
+    }
+   ]
+  },
+  {
+   "id": "RES",
+   "x": 1010,
+   "y": 590,
+   "w": 170,
+   "title": "Mécanismes de recherche",
+   "sub": "MOR runtime, copie H-2c, SBG",
+   "state": "off",
+   "desc": "Pile MOR runtime atteinte seulement par des tests ; aucun n'a de chemin vers A27.",
+   "evidence": [
+    {
+     "module": "sml-core::mor_runtime",
+     "status": [
+      "test_ci",
+      "test_seul",
+      "lib_seul",
+      "orphelin"
+     ]
+    }
+   ]
+  }
+ ],
+ "edges": [
+  {
+   "from": "J",
+   "to": "EP",
+   "label": "questions",
+   "kind": "active",
+   "evidence": [
+    {
+     "file": "crates/sml-tutor/src/bin/sml-tutor-a5/native.rs",
+     "pattern": "ask_checked\\(q\\)"
+    }
+   ]
+  },
+  {
+   "from": "IMG",
+   "to": "EP",
+   "label": "image épisodique",
+   "kind": "active",
+   "evidence": [
+    {
+     "file": "crates/sml-tutor/src/bin/sml-tutor-a5/native.rs",
+     "pattern": "Engine::open\\("
+    }
+   ]
+  },
+  {
+   "from": "IMG",
+   "to": "GEN",
+   "label": "poids a10",
+   "kind": "active",
+   "evidence": [
+    {
+     "file": "crates/sml-tutor/src/bin/sml-tutor-a5/native.rs",
+     "pattern": "a10::Reader::load"
+    }
+   ]
+  },
+  {
+   "from": "EP",
+   "to": "SEL",
+   "label": "Unknown → repli",
+   "kind": "active",
+   "evidence": [
+    {
+     "file": "crates/sml-tutor/src/bin/sml-tutor-a5/native.rs",
+     "pattern": "Outcome::Unknown"
+    }
+   ]
+  },
+  {
+   "from": "MEM",
+   "to": "SEL",
+   "label": "passages",
+   "kind": "active",
+   "evidence": [
+    {
+     "file": "crates/sml-tutor/src/bin/sml-tutor-a5/native.rs",
+     "pattern": "memory\\.select\\("
+    }
+   ]
+  },
+  {
+   "from": "SEL",
+   "to": "FAC",
+   "label": "pages",
+   "kind": "active",
+   "evidence": [
+    {
+     "file": "crates/sml-tutor/src/bin/sml-tutor-a5/native.rs",
+     "pattern": "profile\\.route\\("
+    }
+   ]
+  },
+  {
+   "from": "FAC",
+   "to": "GEN",
+   "label": "contexte borné",
+   "kind": "active",
+   "evidence": []
+  },
+  {
+   "from": "FAC",
+   "to": "POS",
+   "label": "passage + hypothèse",
+   "kind": "active",
+   "evidence": []
+  },
+  {
+   "from": "POS",
+   "to": "OUT",
+   "label": "classe",
+   "kind": "active",
+   "evidence": []
+  },
+  {
+   "from": "GEN",
+   "to": "GUA",
+   "label": "candidate",
+   "kind": "active",
+   "evidence": [
+    {
+     "file": "crates/sml-tutor/src/bin/sml-tutor-a5/native.rs",
+     "pattern": "uncited_revision\\(&context"
+    }
+   ]
+  },
+  {
+   "from": "GUA",
+   "to": "OUT",
+   "label": "",
+   "kind": "active",
+   "evidence": []
+  },
+  {
+   "from": "EP",
+   "to": "OUT",
+   "label": "réponse vérifiée",
+   "kind": "active",
+   "evidence": []
+  },
+  {
+   "from": "SMD",
+   "to": "TR",
+   "label": "manifeste",
+   "kind": "active",
+   "evidence": [
+    {
+     "file": "crates/sml-core/src/bin/sml-sparse-gradient-stream-fit.rs",
+     "pattern": "manifest_sha"
+    }
+   ]
+  },
+  {
+   "from": "TR",
+   "to": "CK",
+   "label": "palier complet",
+   "kind": "active",
+   "evidence": []
+  },
+  {
+   "from": "CMP",
+   "to": "TUT",
+   "label": "mode Compose",
+   "kind": "active",
+   "evidence": [
+    {
+     "file": "crates/sml-tutor/src/engine.rs",
+     "pattern": "AnfLearnerMode::Compose"
+    }
+   ]
+  },
+  {
+   "from": "TUT",
+   "to": "IMG",
+   "label": "leçons",
+   "kind": "active",
+   "evidence": []
+  },
+  {
+   "from": "CK",
+   "to": "R3",
+   "label": "--a27-r3-read",
+   "kind": "optional",
+   "evidence": [
+    {
+     "flag": "--a27-r3-read"
+    }
+   ]
+  },
+  {
+   "from": "J",
+   "to": "R3",
+   "label": "lignes L",
+   "kind": "optional",
+   "evidence": [
+    {
+     "file": "crates/sml-tutor/src/bin/sml-tutor-a5/native.rs",
+     "pattern": "expert\\.rank\\(body\\)"
+    }
+   ]
+  },
+  {
+   "from": "R3",
+   "to": "OUT",
+   "label": "classement seul",
+   "kind": "optional",
+   "evidence": []
+  },
+  {
+   "from": "SMM",
+   "to": "TR",
+   "label": "essai 64 Mio",
+   "kind": "optional",
+   "evidence": []
+  },
+  {
+   "from": "R3",
+   "to": "GEN",
+   "label": "aucun raccord à la génération",
+   "kind": "missing",
+   "evidence": [
+    {
+     "file": "crates/sml-tutor/src/bin/sml-tutor-a5/a11.rs",
+     "absent": "r3_language|Expert"
+    },
+    {
+     "file": "crates/sml-tutor/src/bin/sml-tutor-a5/a10.rs",
+     "absent": "r3_language"
+    }
+   ],
+   "title": "R3 → génération",
+   "desc": "L'organe ne fait que classer des continuations fournies ; le générateur a11 ne le consulte pas."
+  },
+  {
+   "from": "CK",
+   "to": "IMG",
+   "label": "aucun transfert vers la banque A10",
+   "kind": "missing",
+   "evidence": [
+    {
+     "file": "crates/sml-tutor/src/bin/sml-tutor-a5/a10.rs",
+     "absent": "msb|MsbTree|sparse_gradient_atlas"
+    }
+   ],
+   "title": "R3 → banque A10",
+   "desc": "Aucune conversion d'un checkpoint MSB en banque A10 n'est définie : les connaissances de SMD-1 restent hors de l'image A26."
+  },
+  {
+   "from": "CK",
+   "to": "TR",
+   "label": "reprise impossible",
+   "kind": "missing",
+   "evidence": [
+    {
+     "file": "crates/sml-core/src/bin/sml-sparse-gradient-stream-fit.rs",
+     "pattern": "fields\\[1\\] != roster\\.manifest_sha"
+    }
+   ],
+   "title": "Reprise d'un checkpoint sur un autre corpus",
+   "desc": "`open_verified_parent` lie un parent à son manifeste : aucun checkpoint ne peut être prolongé sur un autre corpus sans nouveau mode d'entraînement.",
+   "curve": true
+  },
+  {
+   "from": "NIR",
+   "to": "EP",
+   "label": "lecteur hors runtime NIR",
+   "kind": "missing",
+   "evidence": [
+    {
+     "file": "crates/sml-tutor/src/**/*.rs",
+     "absent": "sml_runtime::native_exec"
+    },
+    {
+     "file": "crates/sml-tutor/src/bin/sml-tutor-a5.rs",
+     "absent": "sml_runtime"
+    }
+   ],
+   "title": "Runtime NIR → lecteur A26",
+   "desc": "Le runtime natif existe, mais aucune commande A26/A27 ne l'utilise ; seul un test apparié l'appelle."
+  },
+  {
+   "from": "CMP",
+   "to": "IMG",
+   "label": "aucun poids A26 modifié",
+   "kind": "missing",
+   "evidence": [
+    {
+     "file": "crates/sml-tutor/src/bin/sml-tutor-a5/native.rs",
+     "absent": "compose|Compose"
+    }
+   ],
+   "title": "Compose → image A26",
+   "desc": "CSL-1 certifie des leçons en mode Compose, mais le chemin A27 ne lit aucun résultat Compose."
+  },
+  {
+   "from": "RES",
+   "to": "GEN",
+   "label": "aucun chemin vers A27",
+   "kind": "missing",
+   "evidence": [
+    {
+     "file": "crates/sml-tutor/src/bin/sml-tutor-a5/*.rs",
+     "absent": "mor_runtime|delta_kv|sbg_"
+    }
+   ],
+   "title": "Recherche → A27",
+   "desc": "Routage MOR appris, état SBG, Delta-KV, copie H-2c : codés et testés, sans destination dans le chemin de réponse."
+  }
+ ],
+ "notes": [
+  {
+   "id": "hash",
+   "title": "Routeur haché dans R3",
+   "desc": "Les pages sont choisies par un hachage fixe ; la doc du module le dit : « bootstrap, NOT a trained MOR router ».",
+   "evidence": [
+    {
+     "file": "crates/sml-core/src/sparse_gradient_atlas.rs",
+     "pattern": "bootstrap, NOT a trained MOR router"
+    }
+   ]
+  },
+  {
+   "id": "ctx",
+   "title": "Contexte de deux octets",
+   "desc": "R3 ne voit que les octets t−2 et t−1 : pas d'état récurrent ni de mémoire.",
+   "evidence": [
+    {
+     "file": "crates/sml-core/src/sparse_gradient_atlas.rs",
+     "pattern": "a: u8, b: u8"
+    }
+   ]
+  }
+ ]
+}

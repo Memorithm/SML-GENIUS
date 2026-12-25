@@ -1,0 +1,497 @@
+{
+ "repos": {
+  "RemoteOps": "6292f281",
+  "scirust": "dca85566"
+ },
+ "hits": {
+  "bin:sml-bilingual-dialogue-pilot": [
+   "RemoteOps/.github/workflows/sml-bilingual-dialogue-50m-dell.yml"
+  ],
+  "bin:sml-bmx-gru-eval": [
+   "RemoteOps/.github/workflows/bmx-gru-train.yml"
+  ],
+  "bin:sml-boolean-large-corpus-fit": [
+   "RemoteOps/.github/workflows/sml-14-source-boolean-fit.yml",
+   "RemoteOps/.github/workflows/sml-boolean-stream-25gib.yml",
+   "RemoteOps/.github/workflows/sml-large-boolean-fit.yml",
+   "RemoteOps/.github/workflows/sml-sec-finance-10g-fit.yml",
+   "RemoteOps/ops/sml/sec10g/run-finance10g.sh"
+  ],
+  "bin:sml-corpus-overlap-audit": [
+   "RemoteOps/.github/workflows/sml-gb11-p1-s5h-dell.yml",
+   "RemoteOps/.github/workflows/sml-hle-p1-s5h-thor.yml",
+   "RemoteOps/.github/workflows/sml-hyb-h1b-s5h-dell-thor.yml",
+   "RemoteOps/.github/workflows/sml-hyb-h1c-s5h-dell-thor.yml",
+   "RemoteOps/.github/workflows/sml-hyb-h1d-s5h-dell-thor.yml",
+   "RemoteOps/.github/workflows/sml-hyb-h2-s5h-dell-thor.yml",
+   "RemoteOps/.github/workflows/sml-hyb-h3-engine-dell-thor.yml",
+   "RemoteOps/.github/workflows/sml-hyb-h3c-copy-engine-dell-thor.yml",
+   "RemoteOps/.github/workflows/sml50m-s4e-cyber-mix-train-dell.yml",
+   "RemoteOps/.github/workflows/sml50m-s5h-pes2o-mix-train-dell.yml",
+   "RemoteOps/.github/workflows/sml50m-s6-pes2o-scale-train-dell.yml"
+  ],
+  "bin:sml-cycloid-physical-probe": [
+   "RemoteOps/ops/cycloid/run-approved-sml-probe.sh"
+  ],
+  "bin:sml-event-observe": [
+   "RemoteOps/ops/sml/event_observation/README.md"
+  ],
+  "bin:sml-first-document-fit": [
+   "RemoteOps/.github/workflows/sml-first-real-document-fit.yml"
+  ],
+  "bin:sml-g25-campaign": [
+   "RemoteOps/ops/sml/g25-a1/run.sh",
+   "RemoteOps/ops/sml/g25-abstention/run.sh",
+   "RemoteOps/ops/sml/g25-evidence/run.sh",
+   "RemoteOps/ops/sml/g25-independent/build_native.sh",
+   "RemoteOps/ops/sml/g25-independent/run.py",
+   "RemoteOps/ops/sml/g25-passage/run.sh",
+   "RemoteOps/ops/sml/g25-progressive/run.sh",
+   "RemoteOps/ops/sml/g25-relations/run.sh"
+  ],
+  "bin:sml-g25-inventory": [
+   "RemoteOps/ops/sml/g25-inventory/run.sh"
+  ],
+  "bin:sml-gb11-p1-s5h": [
+   "RemoteOps/.github/workflows/sml-gb11-p1-s5h-dell.yml",
+   "RemoteOps/.github/workflows/sml-hyb-h1b-s5h-dell-thor.yml",
+   "RemoteOps/.github/workflows/sml-hyb-h1c-s5h-dell-thor.yml",
+   "RemoteOps/.github/workflows/sml-hyb-h1d-s5h-dell-thor.yml",
+   "RemoteOps/.github/workflows/sml-hyb-h2-s5h-dell-thor.yml",
+   "RemoteOps/.github/workflows/sml-hyb-h3-engine-dell-thor.yml",
+   "RemoteOps/.github/workflows/sml-hyb-h3c-copy-engine-dell-thor.yml"
+  ],
+  "bin:sml-gb5-circuit-cost": [
+   "RemoteOps/.github/workflows/sml-gb5-native-cpu.yml"
+  ],
+  "bin:sml-gb6-reused-bitplanes": [
+   "RemoteOps/.github/workflows/sml-gb6-native-cpu.yml"
+  ],
+  "bin:sml-gb9-pvp6-bitslice": [
+   "RemoteOps/.github/workflows/sml-gb9-native-cpu.yml"
+  ],
+  "bin:sml-hyb-h1-s5h": [
+   "RemoteOps/.github/workflows/sml-hyb-h1-s5h-dell-thor.yml"
+  ],
+  "bin:sml-hyb-h1b-s5h": [
+   "RemoteOps/.github/workflows/sml-hyb-h1b-s5h-dell-thor.yml"
+  ],
+  "bin:sml-hyb-h1c-s5h": [
+   "RemoteOps/.github/workflows/sml-hyb-h1c-s5h-dell-thor.yml"
+  ],
+  "bin:sml-hyb-h1d-s5h": [
+   "RemoteOps/.github/workflows/sml-hyb-h1d-cost-dell.yml",
+   "RemoteOps/.github/workflows/sml-hyb-h1d-s5h-dell-thor.yml"
+  ],
+  "bin:sml-hyb-h2-s5h": [
+   "RemoteOps/.github/workflows/sml-hyb-h2-s5h-dell-thor.yml",
+   "RemoteOps/.github/workflows/sml-hyb-h2c-copy-dell.yml",
+   "RemoteOps/.github/workflows/sml-hyb-h2c-copy-eval4-dell.yml",
+   "RemoteOps/.github/workflows/sml-hyb-h2c-refit-diag-dell.yml",
+   "RemoteOps/.github/workflows/sml-hyb-h2t-templates-dell.yml"
+  ],
+  "bin:sml-hyb-h4-baf-s5h": [
+   "RemoteOps/.github/workflows/sml-baf-h4-real-cal.yml"
+  ],
+  "bin:sml-learned-mor-anf-fit": [
+   "RemoteOps/.github/workflows/sml-learned-mor-anf-dell.yml"
+  ],
+  "bin:sml-mor-anf-rtrl-fit": [
+   "RemoteOps/.github/workflows/sml-hyb2-rtrl-bptt-50m-dell.yml",
+   "RemoteOps/.github/workflows/sml-hybrid-rtrl-bptt-50m-dell.yml",
+   "RemoteOps/.github/workflows/sml-matched-rtrl-bptt-50m-dell.yml",
+   "RemoteOps/.github/workflows/sml-mor-anf-rtrl-dell.yml",
+   "RemoteOps/.github/workflows/sml-paged-mor-anf-bptt-dell.yml",
+   "RemoteOps/.github/workflows/sml-rtlr-elastic-paged-mor-native-dell.yml",
+   "RemoteOps/.github/workflows/sml-rtlr-v2-integrated-checkpoint-dell.yml",
+   "RemoteOps/.github/workflows/sml-rtlr-v2-train-shadow-native-dell.yml",
+   "RemoteOps/.github/workflows/sml-rtrl2-continuity-clip-dell.yml",
+   "RemoteOps/.github/workflows/sml-rtrl3-paged-mor-rtrl2-native-dell.yml"
+  ],
+  "bin:sml-msb-transfer-bench": [
+   "RemoteOps/.github/workflows/sml-msb-transfer-cpu.yml"
+  ],
+  "bin:sml-next-byte-eval": [
+   "RemoteOps/.github/workflows/sml-next-byte-eval-s2a-dell.yml",
+   "RemoteOps/.github/workflows/sml50m-smd1-scale-ladder-dell.yml"
+  ],
+  "bin:sml-noise-sample-phase-h-bench": [
+   "RemoteOps/.github/workflows/sml-f2b-spectral-route-cpu.yml",
+   "RemoteOps/.github/workflows/sml-f2b2-spectral-grid-cpu.yml",
+   "RemoteOps/.github/workflows/sml-f2b3-confidence-null-cpu.yml",
+   "RemoteOps/.github/workflows/sml-f2b4b-majority-prior-cpu.yml",
+   "RemoteOps/.github/workflows/sml-f2b4c2-dual-prior-cpu.yml",
+   "RemoteOps/.github/workflows/sml-genius-isolated-qualify.yml"
+  ],
+  "bin:sml-pceq1-bench": [
+   "RemoteOps/.github/workflows/sml-pceq1-native-bench.yml"
+  ],
+  "bin:sml-pceq3-bench": [
+   "RemoteOps/.github/workflows/sml-pceq3-native-bench.yml"
+  ],
+  "bin:sml-pceq5-bench": [
+   "RemoteOps/.github/workflows/sml-pceq5-native-bench.yml"
+  ],
+  "bin:sml-posit-nli": [
+   "RemoteOps/ops/sml/g25-progressive/run.sh",
+   "RemoteOps/ops/sml/posit-nli/run.sh"
+  ],
+  "bin:sml-qwl07a-bench": [
+   "RemoteOps/.github/workflows/thor-qwl07-sml-hybrid.yml"
+  ],
+  "bin:sml-qwl07b-bench": [
+   "RemoteOps/.github/workflows/thor-qwl07-sml-hybrid.yml"
+  ],
+  "bin:sml-resident-cuda-validate": [
+   "RemoteOps/.github/workflows/sml-thor-resident-cuda-validate-lease.yml",
+   "RemoteOps/.github/workflows/sml-thor-resident-cuda-validate.yml"
+  ],
+  "bin:sml-rtlr-anf-delay-oracle-bench": [
+   "RemoteOps/.github/workflows/sml-rtlr-v3-anf-oracle-cpu.yml"
+  ],
+  "bin:sml-rtlr-boolean-hybrid-bench": [
+   "RemoteOps/.github/workflows/sml-rtlr-v4-paired-hybrid-cpu.yml"
+  ],
+  "bin:sml-rtlr-lag-discovery-bench": [
+   "RemoteOps/.github/workflows/sml-rtlr-v5-unknown-lag-cpu.yml"
+  ],
+  "bin:sml-rtlr-multiscale-bench": [
+   "RemoteOps/.github/workflows/sml-rtlr-v3-matched-anf-cpu.yml",
+   "RemoteOps/.github/workflows/sml-rtlr-v3-temporal-diagnostic-cpu.yml",
+   "RemoteOps/.github/workflows/sml-rtlr-v3-thor-dell-100x-cpu.yml",
+   "RemoteOps/.github/workflows/sml-rtlr-v3-thor-dell-cpu.yml"
+  ],
+  "bin:sml-rtlr-v2-generations": [
+   "RemoteOps/.github/workflows/sml-rtlr-v2-generations-50m-dell.yml"
+  ],
+  "bin:sml-rtlr-v5-pipeline-bench": [
+   "RemoteOps/.github/workflows/sml-rtlr-v5-split-train-cpu.yml"
+  ],
+  "bin:sml-rtlr-v6-route-bench": [
+   "RemoteOps/.github/workflows/sml-rtlr-v6-gated-document-cpu.yml"
+  ],
+  "bin:sml-rtrl3-bench": [
+   "RemoteOps/.github/workflows/sml-rtrl3-synthetic-native-dell.yml"
+  ],
+  "bin:sml-rtrl3-uoro-audit": [
+   "RemoteOps/.github/workflows/sml-rtrl3-uoro-audit-dell.yml"
+  ],
+  "bin:sml-rust-cuda-train": [
+   "RemoteOps/.github/workflows/sml-thor-first-real-rust-epoch.yml",
+   "RemoteOps/.github/workflows/sml-thor-rust-second-epoch.yml",
+   "RemoteOps/ops/sml/thor_resident_cuda/real_epoch_supervisor.py"
+  ],
+  "bin:sml-sparse-gradient-fit": [
+   "RemoteOps/.github/workflows/sml-gradient-50m-dell.yml",
+   "RemoteOps/.github/workflows/sml-sparse-gradient-dell.yml"
+  ],
+  "bin:sml-sparse-gradient-stream-fit": [
+   "RemoteOps/.github/workflows/sml-50m-hf500-cc-stream-train-dell.yml",
+   "RemoteOps/.github/workflows/sml-50m-s2a-8epoch-continue-dell.yml",
+   "RemoteOps/.github/workflows/sml50m-s4e-cyber-mix-train-dell.yml",
+   "RemoteOps/.github/workflows/sml50m-s5h-pes2o-mix-train-dell.yml",
+   "RemoteOps/.github/workflows/sml50m-s6-pes2o-scale-train-dell.yml",
+   "RemoteOps/.github/workflows/sml50m-smd1-scale-ladder-dell.yml"
+  ],
+  "bin:sml-tutor-a5": [
+   "RemoteOps/.github/workflows/sml-a26-episodic-unified-thor.yml",
+   "RemoteOps/.github/workflows/sml-a26-history-restore-thor.yml",
+   "RemoteOps/.github/workflows/sml-a26-retained-recovery-thor.yml",
+   "RemoteOps/.github/workflows/sml-a27-r3-physical-qualification-thor.yml"
+  ],
+  "bin:sml-tutor-check-cohort-metadata": [
+   "RemoteOps/.github/workflows/sml50m-smd1-scale-ladder-dell.yml"
+  ],
+  "bin:sml-tutord": [
+   "RemoteOps/ops/models/inkling-r7e-thor.sh",
+   "RemoteOps/ops/sml-tutor/run-cumulative-supervisor.sh",
+   "RemoteOps/ops/sml-tutor/run-four-domains-supervisor.sh",
+   "RemoteOps/ops/sml-tutor/run-r7e-live-thor.sh",
+   "RemoteOps/ops/sml-tutor/run-r7g-curriculum-thor.sh",
+   "RemoteOps/ops/sml-tutor/run-r7g-endurance-thor.sh",
+   "RemoteOps/ops/sml-tutor/run-r7g-restore-thor.sh",
+   "RemoteOps/ops/sml-tutor/run-rust-r7-shared-crash-thor.sh",
+   "RemoteOps/ops/sml-tutor/run-rust-r7d-thor.sh",
+   "RemoteOps/ops/sml-tutor/run-supervisor-endurance.sh",
+   "RemoteOps/ops/sml-tutor/run-supervisor-sim.sh",
+   "RemoteOps/ops/sml-tutor/run-supervisor-systemd.sh"
+  ],
+  "bin:sml-v888-delayed-xor": [
+   "scirust/.github/workflows/v888-delayed-xor-sml-thor.yml"
+  ],
+  "bin:sml-v888-recurrent-probe": [
+   "RemoteOps/ops/v888/qualify-sml-consumer.sh",
+   "RemoteOps/ops/v888/qualify-sml-full-workspace.sh"
+  ],
+  "example:baf_hardened_compare": [
+   "RemoteOps/.github/workflows/sml-baf-scale-dell-thor.yml"
+  ],
+  "example:boolean_causal_differential": [
+   "RemoteOps/ops/sml-bcd/run-approved-bcd79.sh"
+  ],
+  "example:boolean_causal_physical": [
+   "RemoteOps/ops/sml-bcd/run-approved-physical-dell.sh"
+  ],
+  "example:dec10_grammar_heads": [
+   "RemoteOps/.github/workflows/sml-dec10-richer-grammar-thor.yml"
+  ],
+  "example:dec11_capacity_heads": [
+   "RemoteOps/.github/workflows/sml-dec11-capacity-thor.yml"
+  ],
+  "example:dec12_router_heads": [
+   "RemoteOps/.github/workflows/sml-dec12-router-thor.yml"
+  ],
+  "example:dec13_scope_heads": [
+   "RemoteOps/.github/workflows/sml-dec13-scope-thor.yml"
+  ],
+  "example:dec14_anchor_heads": [
+   "RemoteOps/.github/workflows/sml-dec14-anchor-thor.yml"
+  ],
+  "example:dec15_polarity_heads": [
+   "RemoteOps/.github/workflows/sml-dec15-polarity-thor.yml"
+  ],
+  "example:dec16_loso_heads": [
+   "RemoteOps/.github/workflows/sml-dec16-loso-thor.yml"
+  ],
+  "example:dec2_text_heads": [
+   "RemoteOps/.github/workflows/sml-dec2-boolean-heads-thor.yml"
+  ],
+  "example:dec3_lm_heads": [
+   "RemoteOps/.github/workflows/sml-dec3-lm-features-thor.yml"
+  ],
+  "example:dec4_instr_heads": [
+   "RemoteOps/.github/workflows/sml-dec4-instr-reading-thor.yml"
+  ],
+  "example:dec5_meaning_heads": [
+   "RemoteOps/.github/workflows/sml-dec5-word-meaning-thor.yml"
+  ],
+  "example:dec6_lexicon_heads": [
+   "RemoteOps/.github/workflows/sml-dec6-lexicon-heads-thor.yml"
+  ],
+  "example:dec7_polarity_heads": [
+   "RemoteOps/.github/workflows/sml-dec7-negation-polarity-thor.yml"
+  ],
+  "example:dec8_fresh_heads": [
+   "RemoteOps/.github/workflows/sml-dec8-fresh-wordings-thor.yml"
+  ],
+  "example:dec9_grammar_heads": [
+   "RemoteOps/.github/workflows/sml-dec9-grammar-wordings-thor.yml"
+  ],
+  "example:g1_latency_rss": [
+   "RemoteOps/.github/workflows/sml-g1-realtext-run-dell.yml",
+   "RemoteOps/.github/workflows/sml-g1-realtext-v2-run-dell.yml"
+  ],
+  "example:gb_cuda_11b_native": [
+   "RemoteOps/ops/sml-gb-cuda-11b/run-dell.sh"
+  ],
+  "example:gb_cuda_11c_native": [
+   "RemoteOps/ops/sml-gb-cuda-11c/run-dell.sh"
+  ],
+  "example:gb_cuda_11d_native": [
+   "RemoteOps/ops/sml-gb-cuda-11d/run-dell.sh"
+  ],
+  "example:gb_cuda_11e_native": [
+   "RemoteOps/ops/sml-gb-cuda-11e/run-dell.sh"
+  ],
+  "example:native_a10_gpu_delta": [
+   "RemoteOps/.github/workflows/sml-a26-language-qualification-thor.yml"
+  ],
+  "example:sml_tutor_bilingual_l1": [
+   "RemoteOps/ops/sml-tutor/run-engine-l1-physical.sh"
+  ],
+  "example:sml_tutor_composed_addition": [
+   "RemoteOps/ops/sml-tutor/run-addition.sh"
+  ],
+  "example:sml_tutor_composition4_acquire": [
+   "RemoteOps/ops/sml-tutor/run-composition-acquire-v8.sh",
+   "RemoteOps/ops/sml-tutor/run-engine-l1-physical.sh",
+   "RemoteOps/ops/sml-tutor/run-linguistic-en-l1.sh",
+   "RemoteOps/ops/sml-tutor/run-linguistic-l1.sh",
+   "RemoteOps/ops/sml-tutor/run-publish-composition-v9.sh",
+   "RemoteOps/ops/sml-tutor/run-publish-en-l1.sh",
+   "RemoteOps/ops/sml-tutor/run-publish-fr-l1.sh"
+  ],
+  "example:sml_tutor_composition_gain": [
+   "RemoteOps/ops/sml-tutor/run-composition-acquire-v8.sh",
+   "RemoteOps/ops/sml-tutor/run-publish-composition-v9.sh"
+  ],
+  "example:sml_tutor_composition_gap": [
+   "RemoteOps/ops/sml-tutor/run-composition-acquire-v8.sh",
+   "RemoteOps/ops/sml-tutor/run-composition-v8.sh",
+   "RemoteOps/ops/sml-tutor/run-publish-composition-v9.sh"
+  ],
+  "example:sml_tutor_composition_gap4": [
+   "RemoteOps/ops/sml-tutor/run-composition-acquire-v8.sh",
+   "RemoteOps/ops/sml-tutor/run-composition-v8.sh",
+   "RemoteOps/ops/sml-tutor/run-publish-composition-v9.sh"
+  ],
+  "example:sml_tutor_dictionary_shard": [
+   "RemoteOps/ops/sml-tutor/run-dictionary-exception-v2.sh",
+   "RemoteOps/ops/sml-tutor/run-dictionary-recall.sh"
+  ],
+  "example:sml_tutor_discover_adder": [
+   "RemoteOps/ops/sml-tutor/run-adder-discovery.sh",
+   "RemoteOps/ops/sml-tutor/run-adder-v5.sh",
+   "RemoteOps/ops/sml-tutor/run-composition-acquire-v8.sh",
+   "RemoteOps/ops/sml-tutor/run-engine-l1-physical.sh",
+   "RemoteOps/ops/sml-tutor/run-linguistic-en-l1.sh",
+   "RemoteOps/ops/sml-tutor/run-linguistic-l1.sh",
+   "RemoteOps/ops/sml-tutor/run-publish-composition-v9.sh",
+   "RemoteOps/ops/sml-tutor/run-publish-en-l1.sh",
+   "RemoteOps/ops/sml-tutor/run-publish-fr-l1.sh",
+   "RemoteOps/ops/sml-tutor/run-sbg-v5.sh",
+   "RemoteOps/ops/sml-tutor/run-selected-clear-v8.sh",
+   "RemoteOps/ops/sml-tutor/run-selected-set-v7.sh",
+   "RemoteOps/ops/sml-tutor/run-selected-v6.sh",
+   "RemoteOps/ops/sml-tutor/run-selected-v7.sh",
+   "RemoteOps/ops/sml-tutor/run-toggle-v5.sh",
+   "RemoteOps/ops/sml-tutor/run-toggle-v6.sh"
+  ],
+  "example:sml_tutor_engine_bench": [
+   "RemoteOps/ops/sml-tutor/run-engine-bench-ab.sh",
+   "RemoteOps/ops/sml-tutor/run-engine-bench-p1.sh"
+  ],
+  "example:sml_tutor_lexical_index": [
+   "RemoteOps/ops/sml-tutor/run-lexical-index.sh"
+  ],
+  "example:sml_tutor_linguistic_roles": [
+   "RemoteOps/ops/sml-tutor/run-c1-dialogue.sh",
+   "RemoteOps/ops/sml-tutor/run-engine-l1-physical.sh",
+   "RemoteOps/ops/sml-tutor/run-four-domains-supervisor.sh",
+   "RemoteOps/ops/sml-tutor/run-linguistic-en-l1.sh",
+   "RemoteOps/ops/sml-tutor/run-linguistic-l1.sh",
+   "RemoteOps/ops/sml-tutor/run-publish-en-l1.sh",
+   "RemoteOps/ops/sml-tutor/run-publish-fr-l1.sh",
+   "RemoteOps/ops/sml-tutor/run-supervisor-endurance.sh",
+   "RemoteOps/ops/sml-tutor/run-supervisor-sim.sh"
+  ],
+  "example:sml_tutor_native_cycle": [
+   "RemoteOps/ops/sml-tutor/run-adder-v5.sh",
+   "RemoteOps/ops/sml-tutor/run-addition.sh",
+   "RemoteOps/ops/sml-tutor/run-composition-acquire-v8.sh",
+   "RemoteOps/ops/sml-tutor/run-engine-l1-physical.sh",
+   "RemoteOps/ops/sml-tutor/run-linguistic-en-l1.sh",
+   "RemoteOps/ops/sml-tutor/run-linguistic-l1.sh",
+   "RemoteOps/ops/sml-tutor/run-native-cycle.sh",
+   "RemoteOps/ops/sml-tutor/run-parity3-cycle.sh",
+   "RemoteOps/ops/sml-tutor/run-physical-feedback.sh",
+   "RemoteOps/ops/sml-tutor/run-publish-composition-v9.sh",
+   "RemoteOps/ops/sml-tutor/run-publish-en-l1.sh",
+   "RemoteOps/ops/sml-tutor/run-publish-fr-l1.sh",
+   "RemoteOps/ops/sml-tutor/run-recurrent-cycle.sh",
+   "RemoteOps/ops/sml-tutor/run-resume-cycle.sh",
+   "RemoteOps/ops/sml-tutor/run-sbg-v5.sh",
+   "RemoteOps/ops/sml-tutor/run-selected-clear-v8.sh",
+   "RemoteOps/ops/sml-tutor/run-selected-set-v7.sh",
+   "RemoteOps/ops/sml-tutor/run-selected-v6.sh",
+   "RemoteOps/ops/sml-tutor/run-selected-v7.sh",
+   "RemoteOps/ops/sml-tutor/run-toggle-v5.sh",
+   "RemoteOps/ops/sml-tutor/run-toggle-v6.sh",
+   "RemoteOps/ops/sml-tutor/run-v3-feedback.sh"
+  ],
+  "example:sml_tutor_parity3": [
+   "RemoteOps/ops/sml-tutor/run-adder-v5.sh",
+   "RemoteOps/ops/sml-tutor/run-addition.sh",
+   "RemoteOps/ops/sml-tutor/run-composition-acquire-v8.sh",
+   "RemoteOps/ops/sml-tutor/run-engine-l1-physical.sh",
+   "RemoteOps/ops/sml-tutor/run-linguistic-en-l1.sh",
+   "RemoteOps/ops/sml-tutor/run-linguistic-l1.sh",
+   "RemoteOps/ops/sml-tutor/run-parity3-cycle.sh",
+   "RemoteOps/ops/sml-tutor/run-publish-composition-v9.sh",
+   "RemoteOps/ops/sml-tutor/run-publish-en-l1.sh",
+   "RemoteOps/ops/sml-tutor/run-publish-fr-l1.sh",
+   "RemoteOps/ops/sml-tutor/run-sbg-v5.sh",
+   "RemoteOps/ops/sml-tutor/run-selected-clear-v8.sh",
+   "RemoteOps/ops/sml-tutor/run-selected-set-v7.sh",
+   "RemoteOps/ops/sml-tutor/run-selected-v6.sh",
+   "RemoteOps/ops/sml-tutor/run-selected-v7.sh",
+   "RemoteOps/ops/sml-tutor/run-toggle-v5.sh",
+   "RemoteOps/ops/sml-tutor/run-toggle-v6.sh"
+  ],
+  "example:sml_tutor_r7_store": [
+   "RemoteOps/ops/sml-tutor/run-r7e-live-thor.sh",
+   "RemoteOps/ops/sml-tutor/run-rust-r7-shared-crash-thor.sh",
+   "RemoteOps/ops/sml-tutor/run-rust-r7ab-thor.sh",
+   "RemoteOps/ops/sml-tutor/run-rust-r7c-thor.sh"
+  ],
+  "example:sml_tutor_r7g_replay": [
+   "RemoteOps/.github/workflows/sml-tutor-r7h-archive-replay.yml"
+  ],
+  "example:sml_tutor_recurrent_memory": [
+   "RemoteOps/ops/sml-tutor/run-adder-v5.sh",
+   "RemoteOps/ops/sml-tutor/run-addition.sh",
+   "RemoteOps/ops/sml-tutor/run-composition-acquire-v8.sh",
+   "RemoteOps/ops/sml-tutor/run-engine-l1-physical.sh",
+   "RemoteOps/ops/sml-tutor/run-linguistic-en-l1.sh",
+   "RemoteOps/ops/sml-tutor/run-linguistic-l1.sh",
+   "RemoteOps/ops/sml-tutor/run-parity3-cycle.sh",
+   "RemoteOps/ops/sml-tutor/run-publish-composition-v9.sh",
+   "RemoteOps/ops/sml-tutor/run-publish-en-l1.sh",
+   "RemoteOps/ops/sml-tutor/run-publish-fr-l1.sh",
+   "RemoteOps/ops/sml-tutor/run-recurrent-cycle.sh",
+   "RemoteOps/ops/sml-tutor/run-sbg-v5.sh",
+   "RemoteOps/ops/sml-tutor/run-selected-clear-v8.sh",
+   "RemoteOps/ops/sml-tutor/run-selected-set-v7.sh",
+   "RemoteOps/ops/sml-tutor/run-selected-v6.sh",
+   "RemoteOps/ops/sml-tutor/run-selected-v7.sh",
+   "RemoteOps/ops/sml-tutor/run-toggle-v5.sh",
+   "RemoteOps/ops/sml-tutor/run-toggle-v6.sh",
+   "RemoteOps/ops/sml-tutor/run-v3-feedback.sh"
+  ],
+  "example:sml_tutor_rust_r4": [
+   "RemoteOps/ops/sml-tutor/run-rust-r4-thor.sh"
+  ],
+  "example:sml_tutor_rust_r5": [
+   "RemoteOps/ops/sml-tutor/run-rust-r5a-thor.sh"
+  ],
+  "example:sml_tutor_rust_r6": [
+   "RemoteOps/ops/sml-tutor/run-rust-r6a-thor.sh",
+   "RemoteOps/ops/sml-tutor/run-rust-r6b-thor.sh"
+  ],
+  "example:sml_tutor_rust_store": [
+   "RemoteOps/ops/sml-tutor/run-rust-store-thor.sh"
+  ],
+  "example:sml_tutor_rust_transaction": [
+   "RemoteOps/ops/sml-tutor/run-rust-r5b-thor.sh",
+   "RemoteOps/ops/sml-tutor/run-rust-r5d-thor.sh"
+  ],
+  "example:sml_tutor_sbg_recurrent": [
+   "RemoteOps/ops/sml-tutor/run-sbg-v5.sh"
+  ],
+  "example:sml_tutor_select_recurrent": [
+   "RemoteOps/ops/sml-tutor/run-selected-clear-v8.sh",
+   "RemoteOps/ops/sml-tutor/run-selected-set-v7.sh",
+   "RemoteOps/ops/sml-tutor/run-selected-v6.sh",
+   "RemoteOps/ops/sml-tutor/run-selected-v7.sh"
+  ],
+  "example:sml_tutor_set_clear": [
+   "RemoteOps/ops/sml-tutor/run-composition-acquire-v8.sh",
+   "RemoteOps/ops/sml-tutor/run-engine-l1-physical.sh",
+   "RemoteOps/ops/sml-tutor/run-linguistic-en-l1.sh",
+   "RemoteOps/ops/sml-tutor/run-linguistic-l1.sh",
+   "RemoteOps/ops/sml-tutor/run-publish-composition-v9.sh",
+   "RemoteOps/ops/sml-tutor/run-publish-en-l1.sh",
+   "RemoteOps/ops/sml-tutor/run-publish-fr-l1.sh",
+   "RemoteOps/ops/sml-tutor/run-selected-clear-v8.sh",
+   "RemoteOps/ops/sml-tutor/run-selected-set-v7.sh",
+   "RemoteOps/ops/sml-tutor/run-selected-v6.sh",
+   "RemoteOps/ops/sml-tutor/run-selected-v7.sh"
+  ],
+  "example:sml_tutor_toggle_memory": [
+   "RemoteOps/ops/sml-tutor/run-composition-acquire-v8.sh",
+   "RemoteOps/ops/sml-tutor/run-engine-l1-physical.sh",
+   "RemoteOps/ops/sml-tutor/run-linguistic-en-l1.sh",
+   "RemoteOps/ops/sml-tutor/run-linguistic-l1.sh",
+   "RemoteOps/ops/sml-tutor/run-publish-composition-v9.sh",
+   "RemoteOps/ops/sml-tutor/run-publish-en-l1.sh",
+   "RemoteOps/ops/sml-tutor/run-publish-fr-l1.sh",
+   "RemoteOps/ops/sml-tutor/run-selected-clear-v8.sh",
+   "RemoteOps/ops/sml-tutor/run-selected-set-v7.sh",
+   "RemoteOps/ops/sml-tutor/run-selected-v6.sh",
+   "RemoteOps/ops/sml-tutor/run-selected-v7.sh",
+   "RemoteOps/ops/sml-tutor/run-toggle-v5.sh",
+   "RemoteOps/ops/sml-tutor/run-toggle-v6.sh"
+  ]
+ },
+ "generated_at": "2026-12-25"
+}

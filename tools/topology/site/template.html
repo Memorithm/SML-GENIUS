@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>__TITLE__</title>
+<meta name="claude:search" content="Tableau de bord vivant de l'architecture d'un dépôt de modèle de langage natif en Rust, régénéré après chaque fusion : santé du code, problèmes classés par gravité avec corrections proposées, liaisons à faire entre modules isolés et points d'entrée, recensement automatique des couches du modèle, évolution des indicateurs, graphe des modules, cartes d'architecture vérifiées contre le code, activations mesurées et prompt global de travail. Fond sombre prune.">
+<style>
+:root{color-scheme:dark;--bg:#1a0f1f;--bg2:#241629;--bg3:#160d1a;--line:#3a2840;--ink:#f6eff8;--mute:#bfaec8;--rose:#ff8fa3;
+--on:#5ec8e5;--opt:#e8d36b;--off:#ff4d6d;
+--st-produit:#338ced;--st-workflow:#00a888;--st-bin:#d28e05;--st-testci:#e24d8b;--st-test:#9887ef;--st-dead:#e76624;
+--sev-critique:#dc3c3d;--sev-eleve:#f18a59;--sev-moyen:#fbb315;--sev-faible:#9c9c9c;--sev-info:#8f7aa8;--good:#0aac23}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,"Segoe UI",system-ui,sans-serif;overflow-x:clip}
+header,section{max-width:1280px;margin:0 auto;padding:0 20px}
+h1{font:300 clamp(24px,3vw,36px)/1.15 "Inter Tight",Inter,system-ui,sans-serif;margin:24px 0 8px;text-wrap:balance}
+h2{font:500 23px/1.2 "Inter Tight",Inter,system-ui,sans-serif;margin:30px 0 10px}
+h3{font:600 16px/1.3 Inter,system-ui,sans-serif;margin:0 0 6px}
+p{margin:0 0 10px}.mute,.k{color:var(--mute)}.sub{color:var(--mute);max-width:80ch}
+code{font:13.5px ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywhere;color:#ffd1db}
+a{color:#9ccfff}
+nav{display:flex;gap:6px;flex-wrap:wrap;margin:14px 0 4px;position:sticky;top:0;background:var(--bg);padding:8px 0;z-index:5;border-bottom:1px solid var(--line)}
+nav a{color:var(--ink);text-decoration:none;border:1px solid var(--line);border-radius:8px;padding:8px 13px;background:var(--bg2);font-size:15px}
+nav a[aria-current=true]{background:#3b2645;border-color:#8f7aa8}
+nav a .n{display:inline-block;min-width:20px;padding:0 6px;margin-left:6px;border-radius:99px;background:var(--sev-critique);color:#fff;font-size:12px;text-align:center}
+button,select,input,textarea{font:inherit;font-size:15px;color:var(--ink);background:var(--bg2);border:1px solid var(--line);border-radius:8px;min-height:38px;padding:6px 12px}
+button{cursor:pointer}button[aria-pressed=true]{background:#3b2645;border-color:#8f7aa8}
+input[type=search]{width:220px}
+:focus-visible{outline:2px solid var(--rose);outline-offset:2px}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:2px;margin:12px 0 16px;background:var(--line);border-radius:10px;overflow:hidden}
+.figs div{background:var(--bg2);padding:12px 14px}.figs b{display:block;font:300 30px/1.05 "Inter Tight",Inter,sans-serif}
+.figs span{color:var(--mute);font-size:13px}.figs .d{font-size:13px;margin-left:6px}.up{color:#ff9b9b}.down{color:#7ee08f}
+.figs svg{display:block;margin-top:6px}
+.wrap{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:12px}
+@media(max-width:920px){.wrap{grid-template-columns:minmax(0,1fr)}}
+.panel{background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:14px 16px;font-size:14px}
+.panel ul{margin:4px 0 10px;padding-left:18px}.panel li{overflow-wrap:anywhere}
+.tag{display:inline-block;padding:1px 8px;border-radius:99px;font-size:12px;font-weight:600;color:#160d1a;white-space:nowrap}
+.sev{display:inline-flex;gap:5px;align-items:center;font-size:12px;font-weight:600;padding:1px 8px;border-radius:99px;color:#160d1a}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+.issues{display:grid;gap:8px}
+.issue{background:var(--bg2);border:1px solid var(--line);border-left:4px solid var(--c,#555);border-radius:10px;padding:11px 14px;font-size:14px}
+.issue h3{display:flex;gap:8px;flex-wrap:wrap;align-items:baseline}
+.issue .meta{color:var(--mute);font-size:13px;display:flex;gap:12px;flex-wrap:wrap}
+.issue .fix{margin:6px 0 0}.issue .fix b{color:var(--mute);font-weight:600}
+.issue details{margin-top:6px}.issue summary{cursor:pointer;color:#9ccfff}
+.new{background:var(--rose);color:#160d1a;font-size:11px;font-weight:700;padding:1px 7px;border-radius:99px}
+.link{border-top:1px dashed var(--line);margin-top:6px;padding-top:6px}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:12px}
+.lots{display:grid;gap:10px}
+.lot{background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.lot ol{margin:6px 0 0;padding-left:20px}.lot li{margin:6px 0}
+.fam{display:grid;grid-template-columns:150px minmax(0,1fr);gap:10px;align-items:start;padding:10px 0;border-bottom:1px solid var(--line)}
+@media(max-width:700px){.fam{grid-template-columns:minmax(0,1fr)}}
+.fam h3{margin:0}.fam .k{font-size:12px}
+.pills{display:flex;flex-wrap:wrap;gap:5px}
+.pill{font-size:12.5px;padding:3px 9px;border-radius:7px;border:1px solid var(--c);background:color-mix(in srgb,var(--c) 18%,transparent);color:var(--ink);cursor:pointer;min-height:30px}
+.pill.live{box-shadow:0 0 0 2px var(--ink) inset}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:13px;color:var(--mute);margin:8px 0}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-1px;margin-right:6px}
+.legend i.line{width:26px;height:0;border-top:2px solid;border-radius:0;vertical-align:middle}
+.small{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:10px}
+.chart{background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:10px 12px;position:relative}
+.chart h3{font-size:14px}.chart svg{width:100%;height:auto;display:block}
+.tip{position:absolute;pointer-events:none;background:#0e0711;border:1px solid var(--line);border-radius:8px;padding:6px 9px;font-size:12.5px;white-space:nowrap;z-index:9}
+table{border-collapse:collapse;width:100%;font-size:13.5px}th,td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--line)}th{color:var(--mute);font-weight:600}td:nth-child(-n+2){white-space:nowrap}td.n{text-align:right;font-variant-numeric:tabular-nums}
+.tw{overflow:auto;max-height:420px;border:1px solid var(--line);border-radius:10px}
+#cy{height:min(74vh,760px);min-height:440px;background:var(--bg3);border:1px solid var(--line);border-radius:12px}
+#info{max-height:min(74vh,760px);overflow:auto}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px}.chip{display:inline-flex;gap:8px;align-items:center;font-size:14px}.chip i{width:12px;height:12px;border-radius:50%;display:inline-block}.chip[aria-pressed=false]{opacity:.4}
+.map{width:100%;height:auto;background:var(--bg3);border:1px solid var(--line);border-radius:12px;display:block}
+.map text{font-family:Inter,system-ui,sans-serif}.mnode{cursor:pointer}.mnode:focus{outline:none}.mnode:focus rect{stroke:var(--rose);stroke-width:2.5}
+.miss{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:10px;margin-top:10px}
+.miss article{background:var(--bg2);border:1px solid var(--line);border-left:3px solid var(--off);border-radius:10px;padding:12px 14px;font-size:14px}
+.miss p{color:var(--mute);margin:0}
+.ok{color:#7ee08f}.bad{color:#ffb3a8}
+.banner{background:#3a1f14;border:1px solid #f18a59;border-radius:10px;padding:10px 14px;margin:10px 0;font-size:14px}
+#prompt{width:100%;min-height:60vh;font:13.5px/1.5 ui-monospace,Menlo,Consolas,monospace;background:var(--bg3);white-space:pre-wrap}
+#txt{font:15px/1.9 ui-monospace,Menlo,Consolas,monospace;background:var(--bg3);border:1px solid var(--line);border-radius:10px;padding:10px 12px;word-break:break-all;white-space:pre-wrap}
+#txt span{cursor:pointer;border-radius:3px}#txt span.cur{outline:2px solid var(--rose)}
+#r3svg{width:100%;height:auto;background:var(--bg3);border:1px solid var(--line);border-radius:12px;display:block}
+.bars div{display:grid;grid-template-columns:110px minmax(0,1fr) 64px;gap:8px;align-items:center;font-size:13px;margin:3px 0}
+.bars .b{height:14px;border-radius:0 4px 4px 0;background:#8f7aa8}.bars .b.hot{background:var(--rose)}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:12px}
+[hidden]{display:none!important}
+footer{max-width:1280px;margin:30px auto 40px;padding:0 20px;color:var(--mute);font-size:13px}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
+@media(forced-colors:active){.pill,.tag,.sev{border:1px solid CanvasText}}
+</style>
+</head>
+<body>
+<header>
+<h1 id="headline"></h1>
+<p class="sub" id="subline"></p>
+<nav aria-label="Vues">
+ <a href="#sante" data-v="sante">Santé</a>
+ <a href="#liaisons" data-v="liaisons">Liaisons à faire</a>
+ <a href="#couches" data-v="couches">Couches</a>
+ <a href="#evolution" data-v="evolution">Évolution</a>
+ <a href="#code" data-v="code">Graphe du code</a>
+ <a href="#cartes" data-v="cartes">Cartes vérifiées</a>
+ <a href="#activations" data-v="activations">Activations</a>
+ <a href="#prompt-v" data-v="prompt-v">Prompt global</a>
+</nav>
+</header>
+
+<section id="v-sante">
+ <div class="figs" id="kpis"></div>
+ <div class="cols">
+  <div class="panel" id="lastmerge"></div>
+  <div class="panel" id="fronts"></div>
+ </div>
+ <h2>Problèmes</h2>
+ <div class="bar" id="sevchips"></div>
+ <div class="bar">
+  <select id="catSel" aria-label="Catégorie"><option value="">Toutes les catégories</option></select>
+  <select id="crateF" aria-label="Crate"><option value="">Tous les crates</option></select>
+  <input id="iq" type="search" placeholder="Chercher…" aria-label="Chercher un problème">
+  <button id="onlyNew" aria-pressed="false">Nouveaux seulement</button>
+  <button id="showAcc" aria-pressed="false">Afficher les acceptés</button>
+  <span class="mute" id="icount"></span>
+ </div>
+ <div class="issues" id="issues"></div>
+ <div class="bar"><button id="more" hidden>Afficher plus</button></div>
+</section>
+
+<section id="v-liaisons" hidden>
+ <p class="sub">Pour chaque module ou couche isolé, les points d'entrée déjà lancés (bins ou exemples exécutés par un workflow, modules du produit) qui partagent ses dépendances, ont été modifiés avec lui ou portent un nom proche. Regroupés par destination : chaque groupe est un lot de raccordement. Une suggestion est un point de départ à vérifier, pas une preuve.</p>
+ <div class="bar"><input id="lq" type="search" placeholder="Filtrer…" aria-label="Filtrer les liaisons"><span class="mute" id="lcount"></span></div>
+ <div class="lots" id="lots"></div>
+ <h2>Sans destination évidente</h2>
+ <p class="sub">Aucun point d'entrée ne ressemble assez à ces modules : les raccorder demande une décision (nouveau point d'entrée, ou archivage).</p>
+ <div class="tw"><table><thead><tr><th>Module</th><th>État</th><th class="n">Lignes</th><th>Depuis</th></tr></thead><tbody id="nolink"></tbody></table></div>
+</section>
+
+<section id="v-couches" hidden>
+ <p class="sub" id="couchesSub"></p>
+ <div class="legend" id="layerLegend"></div>
+ <div class="wrap">
+  <div id="fams"></div>
+  <aside class="panel" id="layerInfo"><h3>Lire les couches</h3><p>Chaque ligne est une famille de couches repérée dans les noms du dépôt (drapeaux, fichiers, documents, workflows). Une pastille cerclée de blanc est la dernière couche en service de sa famille. Cliquez une pastille pour sa fiche.</p></aside>
+ </div>
+</section>
+
+<section id="v-evolution" hidden>
+ <p class="sub" id="evoSub"></p>
+ <div class="small" id="evo"></div>
+ <h2>Points mesurés</h2>
+ <div class="tw"><table id="evoTable"></table></div>
+</section>
+
+<section id="v-code" hidden>
+ <p class="sub">Graphe des modules de bibliothèque, colorés selon ce qui les atteint vraiment (analyse statique des <code>use</code>, des workflows SML-GENIUS et des lanceurs RemoteOps et scirust).</p>
+ <div class="bar">
+  <button id="vMod" aria-pressed="true">Modules</button><button id="vCrate" aria-pressed="false">Crates</button>
+  <button id="tBin" aria-pressed="false">Bins et exemples</button><button id="tAct" aria-pressed="false">Activité récente</button>
+  <input id="q" type="search" placeholder="Chercher un module…" aria-label="Chercher un module"><select id="crateSel" aria-label="Filtrer un crate"><option value="">Tous les crates</option></select><button id="reset">Tout réafficher</button>
+ </div>
+ <div class="chips" id="chips"></div>
+ <div class="wrap"><div id="cy" role="img" aria-label="Graphe des modules"></div><aside class="panel" id="info"><h3>Lire le graphe</h3><p>Chaque cercle est un module, dans le cadre de son crate ; sa taille suit ses lignes. Les cercles à bord blanc n'ont aucun consommateur. Cliquez un module pour sa fiche, ses problèmes et ses liaisons proposées.</p></aside></div>
+</section>
+
+<section id="v-cartes" hidden>
+ <div class="bar"><select id="mapSel" aria-label="Carte"></select><span class="mute" id="mapState"></span></div>
+ <p class="sub" id="mapDesc"></p>
+ <div class="legend"><span><i class="line" style="border-color:var(--on)"></i>connexion active</span><span><i class="line" style="border-color:var(--opt);border-top-style:dashed"></i>raccord optionnel</span><span><i class="line" style="border-color:var(--off);border-top-style:dashed"></i>liaison manquante</span><span><span class="ok">✓</span> preuve retrouvée dans le code</span><span><span class="bad">⚠</span> preuve perdue : à revoir</span></div>
+ <div class="wrap">
+  <svg id="map" class="map" role="img" aria-label="Carte d'architecture déclarée"></svg>
+  <aside class="panel" id="mapInfo"></aside>
+ </div>
+ <h2>Liaisons manquantes déclarées</h2>
+ <div class="miss" id="mapMiss"></div>
+</section>
+
+<section id="v-activations" hidden>
+ <div id="snapHead"></div>
+ <div id="r3root">
+ <p class="sub">L'organe R3 prédit l'octet suivant en huit décisions binaires, du bit de poids fort au plus faible. Chaque décision lit 17 poids sur une page choisie par hachage de (octet t−2, octet t−1, nœud de l'arbre). Cliquez un caractère pour voir ce qui s'active à cet endroit ; la couleur du texte donne le coût en bits de chaque octet.</p>
+ <div class="bar"><select id="trSel" aria-label="Extrait"></select><button id="prev" aria-label="Octet précédent">←</button><button id="next" aria-label="Octet suivant">→</button><span class="mute" id="pos"></span></div>
+ <div id="txt" aria-label="Extrait DEV coloré par coût en bits"></div>
+ <svg id="r3svg" viewBox="0 0 1200 520" role="img" aria-label="Activations d'une prédiction"></svg>
+ <div class="grid2" style="margin-top:12px">
+  <div class="panel" id="headinfo"></div>
+  <div class="panel"><h3>Coût par profondeur de l'arbre (DEV)</h3><div class="bars" id="depth"></div><p class="k" id="depthnote"></p></div>
+ </div>
+ <h2>Capacité réellement activée</h2>
+ <div class="figs" id="r3figs"></div>
+ <div class="grid2">
+  <div class="panel"><h3>Coût par source (DEV)</h3><div class="bars" id="bysrc"></div></div>
+  <div class="panel"><h3>Ce que les chiffres montrent</h3><ul id="r3notes"></ul></div>
+ </div>
+ </div>
+</section>
+
+<section id="v-prompt-v" hidden>
+ <p class="sub">Un seul prompt, prêt à coller dans un agent de code, qui décrit tout le travail de raccordement relevé par cette analyse, par lots et par ordre de gravité.</p>
+ <div class="bar"><button id="copy">Copier le prompt</button><span class="mute" id="copied" aria-live="polite"></span></div>
+ <textarea id="prompt" readonly aria-label="Prompt global"></textarea>
+</section>
+
+<footer id="foot"></footer>
+<!--LIBS-->
+<!--DATA-->
+<!--APP-->
+</body>
+</html>
