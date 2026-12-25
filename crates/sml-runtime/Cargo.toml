@@ -7,8 +7,19 @@ license.workspace = true
 authors.workspace = true
 publish = false
 
+[features]
+default = []
+# Opt-in WGPU candidates of the native execution registry. The default build
+# contains no GPU code and refuses every GPU request.
+portable-gpu = ["dep:sml-native-kernels"]
+
 [dependencies]
 sml-core = { path = "../sml-core" }
+sml-native-kernels = { path = "../sml-native-kernels", features = ["portable-anf"], optional = true }
+
+[[test]]
+name = "native_exec_wgpu"
+required-features = ["portable-gpu"]
 
 [lints]
 workspace = true
