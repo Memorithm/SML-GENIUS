@@ -173,6 +173,8 @@ pub mod pvp6_sbg_routing;
 pub mod pvp6_sbg_trace;
 pub mod q4_checkpoint;
 pub mod q4_decode_reference;
+pub mod r3_context_contrastive;
+pub mod r3_context_residual;
 pub mod routing_train;
 pub mod rtlr_boolean_hybrid;
 pub mod rtlr_cost_gate;
