@@ -15,13 +15,16 @@
 //! * [`Registry`] (NIR-02) selects a qualified implementation for a declared
 //!   target, or refuses. [`program`] applies it to factored ANF programs on
 //!   CPU and, with the `portable-gpu` feature, on WGPU.
+//! * [`derived`] (NIR-03) keeps outputs of pure operations for later plans,
+//!   and rebuilds them exactly once they are gone.
 //!
 //! Byte budgets account for declared outputs and scratch owned by the
 //! scheduler. They are not a measurement of process memory. Nothing here is
-//! evidence of a speed-up. See `docs/SML-NIR-01-EXECUTION-SCHEDULER.md` and
-//! `docs/SML-NIR-02-OPERATOR-REGISTRY.md`.
+//! evidence of a speed-up. See `docs/SML-NIR-01-EXECUTION-SCHEDULER.md`,
+//! `docs/SML-NIR-02-OPERATOR-REGISTRY.md` and `docs/SML-NIR-03-DERIVED-STATE.md`.
 
 pub mod anf;
+pub mod derived;
 mod drive;
 mod plan;
 pub mod program;
