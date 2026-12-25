@@ -91,8 +91,11 @@ const PHRASAL: &[(&str, &str, &str)] = &[
 pub fn phrasal(t: &mut [super::text::Token]) {
     for i in 0..t.len() {
         for &(verb, end, one) in PHRASAL {
+            if t[i].lemma != verb {
+                continue;
+            }
             let near = t.iter().skip(i + 1).take(3).position(|w| w.lower == end);
-            if t[i].lemma != verb || near.is_none() {
+            if near.is_none() {
                 continue;
             }
             // "go in the back", "came with his back".

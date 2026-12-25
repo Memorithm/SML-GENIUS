@@ -632,24 +632,39 @@ pub(crate) fn a26(args: &[OsString]) -> Result<()> {
         eprintln!("a26_profile=baseline_explicit; prefer --a26-baseline-read for replay");
         return replay("--a26-baseline-read", args);
     }
-    checked_a26("--a26-read", args)
+    checked_a26("--a26-read", args, ProfileMode::Checked)
 }
 
 /// A27 candidate uses the same pinned checked reader. No new weights or
 /// qualification follow from the alias.
 pub(crate) fn a27(args: &[OsString]) -> Result<()> {
-    checked_a26("--a27-read", args)
+    checked_a26("--a27-read", args, ProfileMode::Checked)
 }
 
-fn checked_a26(flag: &str, args: &[OsString]) -> Result<()> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ProfileMode {
+    Plain,
+    Checked,
+    Candidate,
+}
+
+pub(crate) fn candidate(args: &[OsString]) -> Result<()> {
+    checked_a26("--a27-candidate-read", args, ProfileMode::Candidate)
+}
+
+fn checked_a26(flag: &str, args: &[OsString], mode: ProfileMode) -> Result<()> {
     let [path, pin, lessons, lessons_pin, input] = args else {
         return Err(format!("{flag} IMAGE PIN EPISODIC PIN JOURNAL").into());
     };
     if [path, pin, lessons, lessons_pin].iter().any(|s| *s == "-") {
         return Err(format!("{flag} requires both pinned images").into());
     }
-    eprintln!("a26_profile=checked_episodic_epa");
-    episodic(
+    if mode == ProfileMode::Candidate {
+        eprintln!("a26_profile=candidate_checked_epa weights=unchanged");
+    } else {
+        eprintln!("a26_profile=checked_episodic_epa");
+    }
+    episodic_profile(
         &[
             path.clone(),
             pin.clone(),
@@ -658,13 +673,23 @@ fn checked_a26(flag: &str, args: &[OsString]) -> Result<()> {
             "epa".into(),
             input.clone(),
         ],
-        true,
+        mode,
     )
 }
 /// The episodic engine answers first and the previous reader keeps every
 /// question it abstains from: A23 with `local`, `ccos` or `oracle`, A26 with
 /// `epa`. `- -` in place of the image leaves the abstention as the answer.
 pub(crate) fn episodic(args: &[OsString], checked: bool) -> Result<()> {
+    episodic_profile(
+        args,
+        if checked {
+            ProfileMode::Checked
+        } else {
+            ProfileMode::Plain
+        },
+    )
+}
+fn episodic_profile(args: &[OsString], mode: ProfileMode) -> Result<()> {
     let [path, pin, lessons, lessons_pin, name, input] = args else {
         return Err(
             "--episodic-read IMAGE|- PIN|- EPISODIC PIN local|ccos|oracle|epa JOURNAL".into(),
@@ -688,7 +713,7 @@ pub(crate) fn episodic(args: &[OsString], checked: bool) -> Result<()> {
     } else {
         Some(load(path, pin, profile)?)
     };
-    stream(model, Some(&engine), arm, input, checked)
+    stream_profile(model, Some(&engine), arm, input, mode)
 }
 pub(crate) fn replay_residual(args: &[OsString]) -> Result<()> {
     let [path, pin, group, width, bytes, strength, input] = args else {
@@ -764,16 +789,23 @@ fn load(path: &OsString, pin: &OsString, profile: Option<facets::Profile>) -> Re
 }
 /// One output row of the episodic engine, in the columns of A23. False when
 /// it abstains and the previous reader is there to answer.
-fn first(talk: &Conversation, q: &str, nli: bool, last: bool, checked: bool) -> Result<bool> {
+fn first(talk: &Conversation, q: &str, nli: bool, last: bool, mode: ProfileMode) -> Result<bool> {
     if !valid_line(q) || q.len() > 8192 {
         return Err("invalid query".into());
     }
     let start = Instant::now();
     let (text, bytes, refs, operator) = if nli {
-        let verdict = talk.judge(q).map_or("-".into(), |v| (v as u8).to_string());
+        let verdict = (if mode == ProfileMode::Candidate {
+            talk.judge_candidate(q)
+        } else {
+            talk.judge(q)
+        })
+        .map_or("-".into(), |v| (v as u8).to_string());
         (verdict, 0, String::new(), "infer")
     } else {
-        match if checked {
+        match if mode == ProfileMode::Candidate {
+            talk.ask_candidate(q)
+        } else if mode == ProfileMode::Checked {
             talk.ask_checked(q)
         } else {
             talk.ask(q)
@@ -806,11 +838,30 @@ fn first(talk: &Conversation, q: &str, nli: bool, last: bool, checked: bool) -> 
     Ok(true)
 }
 fn stream(
-    mut model: Option<Native>,
+    model: Option<Native>,
     engine: Option<&Engine>,
     arm: Arm,
     input: &OsString,
     checked: bool,
+) -> Result<()> {
+    stream_profile(
+        model,
+        engine,
+        arm,
+        input,
+        if checked {
+            ProfileMode::Checked
+        } else {
+            ProfileMode::Plain
+        },
+    )
+}
+fn stream_profile(
+    mut model: Option<Native>,
+    engine: Option<&Engine>,
+    arm: Arm,
+    input: &OsString,
+    mode: ProfileMode,
 ) -> Result<()> {
     let mut file = File::open(input)?;
     if !file.metadata()?.is_file() {
@@ -872,7 +923,7 @@ fn stream(
                 let done = match &talk {
                     _ if nli && model.as_ref().is_some_and(|m| m.replay.is_some()) => false,
                     Some(t) if plain && !quoted || model.is_none() => {
-                        first(t, body, nli, model.is_none(), checked)?
+                        first(t, body, nli, model.is_none(), mode)?
                     }
                     _ => false,
                 };

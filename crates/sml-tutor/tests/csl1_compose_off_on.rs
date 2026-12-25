@@ -1,12 +1,15 @@
 //! CSL-1 destination test: the same curricula, partitions, TRAIN budgets and
 //! examiner, with the compositional learner OFF (witness) and ON.
 
+use sml_core::anf_native_program::NativeProgramLimits;
+use sml_core::anf_wide_sparse::{WideAnfLimits, WideAnfPruningPolicy};
+use sml_tutor::native_executor::NativeExamLimits;
 use std::path::PathBuf;
 
 use sml_tutor::domain::KnowledgeState;
 use sml_tutor::engine::{
-    anf_curriculum, compositional_curriculum, knowledge_key, reexamine_math, AnfCurriculum,
-    AnfFamily, AnfLearnerMode, Engine, EngineConfig, RunSummary,
+    anf_curriculum, compositional_curriculum, knowledge_key, reexamine_math, reexamine_math_native,
+    AnfCurriculum, AnfFamily, AnfLearnerMode, Engine, EngineConfig, RunSummary,
 };
 use sml_tutor::executor::CancellationToken;
 use sml_tutor::store::KnowledgeStore;
@@ -211,7 +214,8 @@ fn normal_tutor_witness_learns_a_new_task_from_a_certified_compose_checkpoint() 
         max_attempts: 1,
         ..EngineConfig::default()
     };
-    let (mut on, _) = Engine::open(&tmp("actual-transfer"), curriculum, cfg).unwrap();
+    let dir = tmp("actual-transfer");
+    let (mut on, _) = Engine::open(&dir, curriculum, cfg).unwrap();
     let result = on.run(&CancellationToken::new()).unwrap();
     assert_eq!(certified(&result), 2);
     let same = make();
@@ -232,6 +236,37 @@ fn normal_tutor_witness_learns_a_new_task_from_a_certified_compose_checkpoint() 
         Some("sml-tutor-anf-compose-v2-witness-transfer")
     );
     assert_eq!(reexamine_math(on.store(), &same).unwrap(), (2, 8192));
+    fn limits() -> NativeExamLimits {
+        NativeExamLimits {
+            max_compose_nodes: 8192,
+            max_cases: 8192,
+            max_extra_bytes: 1 << 22,
+            max_compile_payload_bytes: 1 << 25,
+            program: NativeProgramLimits {
+                max_inputs: 64,
+                max_operations: 8192,
+                max_program_payload_bytes: 1 << 24,
+                max_scratch_words: 1 << 20,
+            },
+            gate: WideAnfLimits::new(1024, 4096, 65536, 65536, 65536),
+        }
+    }
+
+    let before = on.store().snapshot().unwrap();
+    drop(on);
+    let (reopened, _) = Engine::open(&dir, make(), EngineConfig::default()).unwrap();
+    for policy in [
+        WideAnfPruningPolicy::Unconditional,
+        WideAnfPruningPolicy::Adaptive,
+    ] {
+        let (tasks, cases, receipts) =
+            reexamine_math_native(reopened.store(), &same, policy, limits()).unwrap();
+        assert_eq!((tasks, cases, receipts.len()), (2, 8192, 2));
+        assert!(receipts
+            .iter()
+            .all(|r| r.correct == 4096 && r.total == 4096));
+        assert_eq!(before, reopened.store().snapshot().unwrap());
+    }
     let (mut off, _) = Engine::open_with_learner(
         &tmp("actual-transfer-control"),
         make(),

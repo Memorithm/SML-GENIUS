@@ -377,6 +377,7 @@ fn main() -> Result<()> {
             || x == "--a26-read"
             || x == "--a26-baseline-read"
             || x == "--a27-read"
+            || x == "--a27-candidate-read"
             || x == "--a26-residual-read"
             || x == "--episodic-read"
             || x == "--supervised-read"
