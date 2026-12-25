@@ -65,7 +65,7 @@ SML_PORTABLE_GPU_REQUIRED=1 cargo test --locked -p sml-runtime --features portab
 
 No command calls this code. Removing the additions to these four files, the feature and the CI step restores NIR-01. `Pvp6Bank` blocks added with `push` keep their previous path and identity.
 
-The connection to SML-GENIUS stays open. [Issue 1365](https://github.com/Memorithm/SML-GENIUS/issues/1365) tracks it, with its owner, its destination command and what blocks it. NIR-03 (recoverable derived state) can start once this lot is accepted and needs CCOS-Enterprise.
+The connection to SML-GENIUS stays open. [Issue 1365](https://github.com/Memorithm/SML-GENIUS/issues/1365) tracks it, with its owner, its destination command and what blocks it. The next lot is [NIR-03](SML-NIR-03-DERIVED-STATE.md), recoverable derived state.
 
 ## Synthèse française
 

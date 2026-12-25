@@ -13,6 +13,7 @@ use sml_core::pascal_vector_projection::{Pvp6Architecture, Pvp6PopulationProfile
 use sml_core::pvp6_executor::{Pvp6Bank, Pvp6ExecutionPath, Pvp6Gate};
 use sml_core::tutor::hash::{Canonical, Digest};
 
+use super::derived::Metered;
 use super::drive::Backend;
 use super::plan::{
     BackendClass, Effect, OpId, OpRequest, OperatorId, OutputSize, PlanError, Planner,
@@ -353,6 +354,18 @@ impl<const BITS: usize> AnfBackend<BITS> {
             },
         );
         Ok(id)
+    }
+}
+
+/// The work is the number of monomial evaluations that the block stands for,
+/// one per monomial and address. It does not depend on the selected arm.
+impl<const BITS: usize> Metered for AnfBackend<BITS> {
+    fn execute_metered(&self, order: &WorkOrder) -> Result<(Vec<u8>, u64), Fault> {
+        let bytes = self.execute(order)?;
+        let block = &self.blocks[&order.op()];
+        let gates = block.bank.gates().iter();
+        let monomials: usize = gates.map(|g| g.monomials().len()).sum();
+        Ok((bytes, (monomials * block.count) as u64))
     }
 }
 
