@@ -31,6 +31,17 @@ def test(index,lid,prefix):
             out=root/'global';r=g.run(*common,out,32<<20,1<<20,512<<20,60)
             assert r['status']=='exact_global_preparation_complete' and r['complete_prefix_join'] and r['split_admitted'] is False
             recheck=json.loads((out/'positive-recheck'/'receipt.json').read_bytes());assert recheck['verified_pairs']==1 and recheck['all_positive_edges_reverified'] and not recheck['admitted']
+            window_out=root/'global-window';wr=g.run(*common,window_out,32<<20,1<<20,512<<20,60,True)
+            assert wr['status']=='exact_global_preparation_complete' and wr['complete_prefix_join'] and not wr['split_admitted']
+            assert wr['pair_enumeration_profile']=='length_window_exact'
+            assert wr['enumerated_pair_visits']==wr['pair_occurrences']
+            assert wr['length_rejected_pair_visits']==wr['prefix_visits']-wr['pair_occurrences']
+            assert (out/'near'/'exact.tsv').read_bytes()==(window_out/'near'/'exact.tsv').read_bytes()
+            assert g.exact_pair_budget(g.MAX_VISITS+1,1,True) and not g.exact_pair_budget(g.MAX_VISITS+1,1,False)
+            assert not g.exact_pair_budget(g.MAX_VISITS+1,g.MAX_VISITS+1,True)
+            try:g.check_window_receipt({'pair_enumeration':'length_window_exact','enumerated_pair_visits':'2','length_rejected_pair_visits':'9','legacy_theoretical_visit_cap_fits':'true'},10,1)
+            except ValueError:pass
+            else:raise AssertionError('forged work receipt accepted')
             blocked=g.run(*common,root/'blocked',1,40,512<<20,60)
             assert blocked['status']=='blocked_collision_census_budget' and not blocked['complete_prefix_join']
             (prepared/'candidate-roots.tsv').write_bytes(cr+b'foreign')

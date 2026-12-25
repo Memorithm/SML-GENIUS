@@ -247,6 +247,57 @@ fn prefix(n: usize) -> usize {
 fn length_ok(a: u32, b: u32) -> bool {
     5 * u64::from(a.min(b)) >= 4 * u64::from(a.max(b))
 }
+/// Exact length-compatible occurrence enumeration for one shared prefix.
+/// The ordinary theoretical pair count is retained for comparison. Only
+/// the explicit compact-window profile may substitute this actual-work cap.
+/// Sorted lengths make the left boundary monotone; no valid pair is skipped.
+fn window_pairs(entries: &mut [(u32, u32)], mut emit: impl FnMut(u32, u32) -> R<()>) -> R<u64> {
+    entries.sort_unstable();
+    let mut left = 0;
+    let mut count = 0u64;
+    for right in 0..entries.len() {
+        while left < right && !length_ok(entries[left].0, entries[right].0) {
+            left += 1;
+        }
+        let j = entries[right].1;
+        for &(_, i) in &entries[left..right] {
+            if i == j {
+                return fail("duplicate window ordinal");
+            }
+            emit(i.min(j), i.max(j))?;
+            count = count.checked_add(1).ok_or("window occurrence overflow")?;
+        }
+    }
+    Ok(count)
+}
+
+fn window_entries(group: &[[u8; 36]], docs: &[Doc], entries: &mut Vec<(u32, u32)>) -> R<()> {
+    entries.clear();
+    let mut prior = None;
+    for row in group {
+        let i = get_u32(&row[32..]);
+        if prior.is_some_and(|p| p >= i) {
+            return fail("duplicate or nonordered prefix posting");
+        }
+        prior = Some(i);
+        let len = docs
+            .get(i as usize)
+            .ok_or("prefix ordinal escaped roster")?
+            .len;
+        if len == 0 {
+            return fail("empty-set prefix posting");
+        }
+        entries.push((len, i));
+    }
+    Ok(())
+}
+
+fn pair_budget_fits(visits: u64, occurrences: u64, window: bool) -> bool {
+    occurrences <= visits
+        && occurrences <= MAX_PAIR_OCCURRENCES
+        && (window || visits <= MAX_PAIR_OCCURRENCES)
+}
+
 fn load_set(f: &mut fs::File, d: &Doc) -> R<Vec<Digest>> {
     f.seek(SeekFrom::Start(d.start))?;
     let mut result = vec![[0u8; 32]; d.len as usize];
@@ -496,6 +547,7 @@ fn execute(
             rare,
             started,
             expected_census: None,
+            length_window: false,
         },
     )
 }
@@ -512,6 +564,7 @@ struct PreparedJoin {
     rare: bool,
     started: Instant,
     expected_census: Option<(u64, u64)>,
+    length_window: bool,
 }
 
 fn finish_pairs(
@@ -534,11 +587,16 @@ fn finish_pairs(
         rare,
         started,
         expected_census,
+        length_window,
     } = prepared;
+    if length_window && expected_census.is_none() {
+        return fail("length window requires an exact compact census");
+    }
     let scroll = stage.join("vectors.bin");
     let mut pairs = Parts::new(stage.join("pairs"), part)?;
     let mut occurrences = 0u64;
     let mut visits = 0u64;
+    let mut lengths = Vec::new();
     for bin in 0..BINS {
         let data = prefix_files.get(bin)?;
         if data.len() % 36 != 0 {
@@ -555,6 +613,32 @@ fn finish_pairs(
             let mut end = start + 1;
             while end < records.len() && records[start][..32] == records[end][..32] {
                 end += 1;
+            }
+            if length_window {
+                let n = (end - start) as u64;
+                visits = visits
+                    .checked_add(n.checked_mul(n - 1).ok_or("window visits overflow")? / 2)
+                    .ok_or("window visits overflow")?;
+                window_entries(&records[start..end], &docs, &mut lengths)?;
+                let before = occurrences;
+                let measured = window_pairs(&mut lengths, |i, j| {
+                    occurrences = occurrences
+                        .checked_add(1)
+                        .ok_or("window occurrence overflow")?;
+                    if occurrences > MAX_PAIR_OCCURRENCES {
+                        return fail("pair occurrence cap");
+                    }
+                    let mut key = [0u8; 8];
+                    key[..4].copy_from_slice(&i.to_be_bytes());
+                    key[4..].copy_from_slice(&j.to_be_bytes());
+                    pairs.push(inputs[i as usize].id[0] as usize, &key, &mut budget)?;
+                    Ok(())
+                })?;
+                if measured != occurrences - before {
+                    return fail("window occurrence accounting");
+                }
+                start = end;
+                continue;
             }
             for a in start..end {
                 let i = get_u32(&records[a][32..]);
@@ -655,6 +739,9 @@ fn finish_pairs(
     let mut receipt=format!("schema\tSML_CORPUS_EXTERNAL_PREFIX_V1\nprefix_order\t{}\ncatalog_pin_sequence_sha256\t{}\nexact_sha256\t{}\ndocuments\t{}\ninput_bytes\t{input_bytes}\nshingle_entries\t{entries}\nprefix_entries\t{prefix_entries}\nprefix_visits\t{visits}\npair_occurrences\t{occurrences}\nunique_candidates\t{candidates}\nexact_positive\t{verified}\ncomparison_work\t{work}\nspool_written_bytes\t{}\ncomplete_prefix_join\ttrue\nrights_admitted\tfalse\ntraining_started\tfalse\n",if rare {"global_document_frequency_then_sha256"} else {"sha256"},hex(&catalog),hex(&sha.finish()),inputs.len(),budget.used);
     if expected_census.is_some() {
         receipt.push_str("prefix_storage\tcompact_ordinal_recomputed\n");
+    }
+    if length_window {
+        receipt.push_str(&format!("pair_enumeration\tlength_window_exact\nenumerated_pair_visits\t{occurrences}\nlength_rejected_pair_visits\t{}\nlegacy_theoretical_visit_cap_fits\t{}\n", visits - occurrences, visits <= MAX_PAIR_OCCURRENCES));
     }
     if let Some(pin) = short_pin {
         receipt.push_str(&format!("near_scope\tnonempty_fivegram_sets\nnear_eligible_documents\t{}\nshort_no_fivegrams_documents\t{short_count}\nshort_no_fivegrams_bytes\t{short_bytes}\nshort_ledger_sha256\t{pin}\nall_documents_near_evaluated\t{}\nall_originals_identity_provenance_index_required\ttrue\n", inputs.len() - short_count, short_count == 0));
@@ -770,6 +857,7 @@ fn capacity(
 struct CensusOptions {
     join: JoinOptions,
     full: bool,
+    length_window: bool,
 }
 
 fn collision_census(
@@ -784,9 +872,10 @@ fn collision_census(
     let CensusOptions {
         join: options,
         full,
+        length_window,
     } = census;
     let started = Instant::now();
-    if full && !options.rare {
+    if (full && !options.rare) || (length_window && !full) {
         return fail("compact join requires rare prefix");
     }
     let mut budget = Budget { used: 0, cap: disk };
@@ -996,7 +1085,7 @@ fn collision_census(
     if full {
         // The entire prefix census is exact; reject before any vector or
         // pair write if the existing visit/occurrence limits cannot fit.
-        if visits > MAX_PAIR_OCCURRENCES || occurrences > MAX_PAIR_OCCURRENCES {
+        if !pair_budget_fits(visits, occurrences, length_window) {
             return fail("compact prefix collision census cap");
         }
         let base_write = entries
@@ -1100,6 +1189,7 @@ fn collision_census(
                 rare: true,
                 started,
                 expected_census: Some((visits, occurrences)),
+                length_window,
             },
         );
     }
@@ -1122,6 +1212,7 @@ fn run() -> R<()> {
     let mut capacity_only = false;
     let mut census_only = false;
     let mut compact_full = false;
+    let mut length_window = false;
     let mut start = 0;
     while let Some(flag) = a.get(start) {
         match flag.as_str() {
@@ -1133,6 +1224,11 @@ fn run() -> R<()> {
                 rare = true;
                 compact_full = true;
             }
+            "--compact-window-rare-first" if !rare && !compact_full => {
+                rare = true;
+                compact_full = true;
+                length_window = true;
+            }
             s if s.starts_with("--") => return fail("unknown or repeated prefix option"),
             _ => break,
         }
@@ -1143,7 +1239,7 @@ fn run() -> R<()> {
     }
     let a = &a[start..];
     if a.len() < 6 || (a.len() - 4) % 2 != 0 {
-        return fail("usage: sml-corpus-prefix-external [--rare-first|--compact-rare-first] [--short-quarantine] [--capacity-only|--collision-census] OUT MAX_INPUT_BYTES MAX_SPOOL_BYTES MAX_PARTITION_BYTES (ROOT CANDIDATE_SHA)+");
+        return fail("usage: sml-corpus-prefix-external [--rare-first|--compact-rare-first|--compact-window-rare-first] [--short-quarantine] [--capacity-only|--collision-census] OUT MAX_INPUT_BYTES MAX_SPOOL_BYTES MAX_PARTITION_BYTES (ROOT CANDIDATE_SHA)+");
     }
     let out = Path::new(&a[0]);
     let parent = out.parent().ok_or("output parent")?;
@@ -1208,6 +1304,7 @@ fn run() -> R<()> {
                 CensusOptions {
                     join: JoinOptions { rare, allow_short },
                     full: compact_full,
+                    length_window,
                 },
             )?;
         } else {
@@ -1247,5 +1344,107 @@ fn main() {
     if let Err(e) = run() {
         eprintln!("CORPUS_EXTERNAL_PREFIX_REFUSED: {e}");
         std::process::exit(2);
+    }
+}
+
+#[cfg(test)]
+mod window_tests {
+    use super::*;
+
+    fn compare(lengths: &[u32]) {
+        let mut entries: Vec<_> = lengths
+            .iter()
+            .copied()
+            .enumerate()
+            .map(|(i, l)| (l, i as u32))
+            .collect();
+        let mut got = Vec::new();
+        let count = window_pairs(&mut entries, |i, j| {
+            got.push((i, j));
+            Ok(())
+        })
+        .unwrap();
+        got.sort_unstable();
+        let mut expected = Vec::new();
+        for i in 0..lengths.len() {
+            for j in i + 1..lengths.len() {
+                if length_ok(lengths[i], lengths[j]) {
+                    expected.push((i as u32, j as u32));
+                }
+            }
+        }
+        assert_eq!(got, expected);
+        assert_eq!(count, expected.len() as u64);
+    }
+
+    #[test]
+    fn exhaustive_length_window_matches_brute_pair_identity() {
+        let choices = [1u32, 4, 5, 6, 8, 10];
+        for n in 0..=6u32 {
+            for mut assignment in 0..choices.len().pow(n) {
+                let mut lengths = Vec::new();
+                for _ in 0..n {
+                    lengths.push(choices[assignment % choices.len()]);
+                    assignment /= choices.len();
+                }
+                compare(&lengths);
+            }
+        }
+        compare(&[u32::MAX, u32::MAX - 1, 1, 0x80000000, 0x80000001]);
+    }
+
+    #[test]
+    fn window_input_duplicate_zero_and_outside_ordinals_refuse() {
+        let docs = [Doc { start: 0, len: 5 }, Doc { start: 160, len: 0 }];
+        let row = |i: u32| {
+            let mut r = [0u8; 36];
+            r[32..].copy_from_slice(&i.to_be_bytes());
+            r
+        };
+        let mut tmp = Vec::new();
+        assert!(window_entries(&[row(0)], &docs, &mut tmp).is_ok());
+        assert_eq!(tmp, vec![(5, 0)]);
+        assert!(window_entries(&[row(0), row(0)], &docs, &mut tmp).is_err());
+        assert!(window_entries(&[row(1)], &docs, &mut tmp).is_err());
+        assert!(window_entries(&[row(2)], &docs, &mut tmp).is_err());
+    }
+
+    #[test]
+    fn explicit_profile_uses_actual_occurrence_cap_without_changing_legacy_gate() {
+        let mut entries = Vec::new();
+        let mut len = 100u32;
+        for band in 0..20u32 {
+            for i in 0..708u32 {
+                entries.push((len, band * 708 + i));
+            }
+            len = len * 4 / 3 + 1;
+        }
+        entries.reverse();
+        let n = entries.len() as u64;
+        let theoretical = n * (n - 1) / 2;
+        let expected = 20 * 708 * 707 / 2;
+        assert!(theoretical > MAX_PAIR_OCCURRENCES);
+        assert!(expected < MAX_PAIR_OCCURRENCES);
+        assert!(!pair_budget_fits(theoretical, expected, false));
+        assert!(pair_budget_fits(theoretical, expected, true));
+        assert!(!pair_budget_fits(
+            theoretical,
+            MAX_PAIR_OCCURRENCES + 1,
+            true
+        ));
+        assert!(!pair_budget_fits(1, 2, true));
+        // All and only within-band pairs: the neighbouring bands are
+        // separated by more than the 5/4 admissible length ratio.
+        let mut seen = 0u64;
+        assert_eq!(
+            window_pairs(&mut entries, |i, j| {
+                assert!(i < j && i / 708 == j / 708);
+                seen += 1;
+                Ok(())
+            })
+            .unwrap(),
+            expected
+        );
+        assert_eq!(seen, expected);
     }
 }

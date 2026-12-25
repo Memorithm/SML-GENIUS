@@ -212,3 +212,42 @@ mints exposure roles. Synthetic CI exercises the complete actual native
 chain, budget refusal, mutated catalog refusal and the >600,000-posting
 wide filter with a real exact positive body pair. No source download or
 model training occurs in CI.
+
+### R10 opt-in exact length-window enumeration
+
+The exact rare-first compact join now has a separate, explicit
+`--compact-window-rare-first` profile. The existing compact and ordinary
+modes retain their original theoretical 100,000,000 prefix-pair visit cap.
+For the new profile the same pre-pair collision census is mandatory; the
+100,000,000 bound instead applies to **actual length-compatible pair
+occurrences**. The disk, partition, document, input/metadata and exact
+intersection work limits are unchanged.
+
+For each shared prefix, sort the document ordinals by (five-gram set
+cardinality, ordinal). If `a <= b`, Jaccard 4/5 is impossible when
+`5*a < 4*b`. As the right position increases, the lower compatible
+position only moves right. Enumerate exactly the contiguous compatible
+left interval, emitting canonical ordered ordinals, then retain the
+existing external sort/dedup and independent exact intersection verifier.
+Duplicate, zero-length and out-of-roster postings are refused. The
+additional per-group vector is bounded by the existing one-million
+document cap (two u32 values per entry, at most 8 MB).
+The theoretical `prefix_visits` continues to mean the full unordered
+shared-prefix count; new receipt fields distinguish
+`enumerated_pair_visits`, `length_rejected_pair_visits`, and
+`legacy_theoretical_visit_cap_fits`. Exact census/actual occurrence
+agreement remains required. A dense length-homogeneous collision still
+fails at the same actual occurrence cap.
+
+The high-level native join exposes this only through an explicit
+`--length-window-profile` option. It validates the new receipt fields
+and still requires the source catalogue and independently rechecks
+every positive. There is no automatic corpus admission, training,
+capacity claim or threshold change for the ordinary profile.
+A synthetic 14,160-posting group (20 disjoint length bands, 708 each)
+has 100,245,720 theoretical pairs but only 5,005,560 emitted pairs; its
+legacy profile refuses and the explicit profile's occurrence budget
+fits. This is a bounded helper-level qualification, not an actual
+Science corpus collision count, GPU result or input-cap expansion.
+All new groups still require source-file rights, SEEN, independent
+split/retention evidence and compatible training lineage.
