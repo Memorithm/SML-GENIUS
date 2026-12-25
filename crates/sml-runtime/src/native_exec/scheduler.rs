@@ -708,15 +708,18 @@ impl Scheduler {
         }
     }
 
-    /// Terminal state without an output. Its memory is released.
+    /// Terminal state without a published output. An output already handed to
+    /// a submitted operation stays counted until that operation completes.
     fn end(&mut self, key: u64, i: usize, end: End) {
         let op = self.op_mut(key, i);
         op.step(end.phase());
         op.end = Some(end);
-        op.output = None;
-        let freed = std::mem::take(&mut op.held);
-        self.held -= freed;
+        if op.output.take().is_none() {
+            let freed = std::mem::take(&mut op.held);
+            self.held -= freed;
+        }
         self.inputs_done(key, i);
+        self.release_if_unused(key, i);
     }
 
     /// The operation will not read its dependencies again.
@@ -733,7 +736,7 @@ impl Scheduler {
 
     fn release_if_unused(&mut self, key: u64, i: usize) {
         let op = self.op_mut(key, i);
-        if op.phase == Phase::Committed && op.readers == 0 {
+        if op.phase.is_terminal() && op.readers == 0 {
             op.output = None;
             let freed = std::mem::take(&mut op.held);
             self.held -= freed;

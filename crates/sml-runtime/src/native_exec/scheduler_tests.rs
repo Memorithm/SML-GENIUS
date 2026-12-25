@@ -127,6 +127,16 @@ fn check(s: &Scheduler) {
     for (l, op) in ops().filter(|(l, _)| flying(l)) {
         assert_eq!(l.held, op.peak_bytes(), "in-flight memory was released");
     }
+    // The backend still reads the inputs of a submitted operation, even after
+    // their producer has been cancelled.
+    for p in s.plans.values() {
+        for (live, op) in p.ops.iter().zip(&p.plan.ops) {
+            for &d in op.deps.iter().filter(|_| live.phase == Phase::Submitted) {
+                let bytes = p.plan.ops[d].output_bytes();
+                assert_eq!(p.ops[d].held, bytes, "an input in use was released");
+            }
+        }
+    }
     if s.is_idle() {
         assert_eq!((s.held, s.in_flight, s.live_ops), (0, 0, 0));
     }

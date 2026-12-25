@@ -15,7 +15,7 @@ Requested -> Admitted -> Planned -> Submitted -> Completed -> Examined -> Commit
 | Guarantee | Mechanism |
 |---|---|
 | Same records as the serial reference | Operators are pure functions of their order. Records are emitted in plan order, exactly one per operation |
-| Memory in use is never released | A cancelled or stale operation keeps its reservation until the backend reports completion |
+| Memory in use is never released | A cancelled or stale operation keeps its reservation, and the outputs it reads stay counted, until the backend reports completion |
 | Bounded memory and queues | Checked integer sums on declared bytes, maximum in flight, maximum live operations, retryable backpressure |
 | No deadlock on memory | An operation starts only if all remaining work could still run one at a time within the budget |
 | No indefinite wait | Oldest eligible work first. After `max_bypass` younger starts, a waiting operation blocks the younger ones |
@@ -34,7 +34,7 @@ The examiner checks the generation, the size and the digest of an output. It doe
 - 24 composed ANF plans against an independent evaluation of their monomials.
 - Checked episodic questions, scheduled and direct, before and after a correction.
 
-Nineteen deliberate defects were introduced one at a time in a scratch copy, for example skipping the digest check or releasing memory on cancellation. The tests detected all of them. This was a one-off check, not a CI job.
+Nineteen deliberate defects were introduced one at a time in a scratch copy, for example skipping the digest check or releasing memory on cancellation. The tests detected all of them. This was a one-off check, not a CI job. Review then found a defect that they missed: cancelling a plan stopped counting an uncommitted output still read by a submitted operation. It is fixed, and the invariant is now checked at every step of the exhaustive tests.
 
 ```bash
 cargo test --locked -p sml-runtime native_exec
