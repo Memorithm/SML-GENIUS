@@ -72,6 +72,17 @@ impl Engine {
         let pair = Pair::new(premise, hypothesis, &self.syntax, &r.senses, &r.kinds);
         self.judge.judge(&pair, &r.senses)
     }
+
+    pub fn follows_with_votes<E>(
+        &self,
+        premise: &str,
+        hypothesis: &str,
+        reduce: impl FnOnce(&[u32]) -> Result<[i32; super::inference::CLASSES], E>,
+    ) -> Result<Verdict, E> {
+        let r = &self.reader;
+        let pair = Pair::new(premise, hypothesis, &self.syntax, &r.senses, &r.kinds);
+        self.judge.judge_with_votes(&pair, &r.senses, reduce)
+    }
 }
 
 /// An answer with the statements that support it.
@@ -83,6 +94,35 @@ pub struct Reply {
     pub bytes: usize,
     pub operator: &'static str,
 }
+/// An NLI verdict and the exact observations actually presented to the judge.
+/// A class without this receipt is not a grounded NLI answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Judgement {
+    pub verdict: Verdict,
+    /// Statement and session of each compared observation, in premise order.
+    pub evidence: Vec<(usize, u64)>,
+    /// Bytes of the actual premise string, including between-statement separators.
+    pub bytes: usize,
+}
+
+/// No-evidence and over-budget attempts are different routing outcomes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NliOutcome {
+    Answer(Judgement),
+    /// No relevant complete observation was found; another reader may try.
+    Unknown,
+    /// Compared observations exceed the bound; no partial-page fallback.
+    Refused,
+}
+impl NliOutcome {
+    fn answer(self) -> Option<Judgement> {
+        match self {
+            Self::Answer(r) => Some(r),
+            Self::Unknown | Self::Refused => None,
+        }
+    }
+}
+
 /// Result of a question.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -107,6 +147,10 @@ pub fn dated(q: &str) -> (Option<i32>, &str) {
         Some((day, rest)) => (Some(day), rest),
         None => (None, q),
     }
+}
+// Reject punctuation-only hypotheses or premises before invoking learned votes.
+fn inference_text(s: &str) -> bool {
+    s.chars().any(char::is_alphanumeric)
 }
 impl<'a> Conversation<'a> {
     pub fn new(engine: &'a Engine) -> Self {
@@ -141,12 +185,23 @@ impl<'a> Conversation<'a> {
         self.answer(question, true, true)
     }
     pub fn judge_candidate(&self, hypothesis: &str) -> Option<Verdict> {
-        if self.whole {
-            if let Some(v) = super::candidate::universal(self.premise.trim(), hypothesis) {
-                return Some(v);
+        self.judge_candidate_with_evidence(hypothesis)
+            .map(|r| r.verdict)
+    }
+    pub fn judge_candidate_with_evidence(&self, hypothesis: &str) -> Option<Judgement> {
+        self.judge_candidate_outcome(hypothesis).answer()
+    }
+    pub fn judge_candidate_outcome(&self, hypothesis: &str) -> NliOutcome {
+        if !inference_text(hypothesis) {
+            return NliOutcome::Refused;
+        }
+        if self.whole && self.statements() != 0 && inference_text(&self.premise) {
+            let premise = self.premise.trim();
+            if let Some(v) = super::candidate::universal(premise, hypothesis) {
+                return NliOutcome::Answer(self.judgement(v, premise.len(), 0..self.statements()));
             }
         }
-        self.judge(hypothesis)
+        self.judge_outcome(hypothesis)
     }
     fn answer(&self, question: &str, checked: bool, candidate: bool) -> Outcome {
         let kinds = Some(&self.engine.reader.kinds);
@@ -226,32 +281,171 @@ impl<'a> Conversation<'a> {
     /// Judge a hypothesis against the observations, or against the closest
     /// statements when there are too many to compare.
     pub fn judge(&self, hypothesis: &str) -> Option<Verdict> {
+        self.judge_with_evidence(hypothesis).map(|r| r.verdict)
+    }
+
+    fn judgement(
+        &self,
+        verdict: Verdict,
+        bytes: usize,
+        ids: impl IntoIterator<Item = usize>,
+    ) -> Judgement {
+        Judgement {
+            verdict,
+            evidence: ids
+                .into_iter()
+                .map(|i| (i, self.memory.statements[i].session))
+                .collect(),
+            bytes,
+        }
+    }
+
+    /// Retain the short-premise decision unchanged. In a long history, select
+    /// complete statements only within the existing 2048-byte premise budget.
+    /// No empty or oversized premise may silently produce a learned class.
+    pub fn judge_with_evidence(&self, hypothesis: &str) -> Option<Judgement> {
+        self.judge_outcome(hypothesis).answer()
+    }
+    pub fn judge_outcome(&self, hypothesis: &str) -> NliOutcome {
+        self.judge_outcome_via(hypothesis, |p, h| {
+            Ok::<_, std::convert::Infallible>(self.engine.follows(p, h))
+        })
+        .unwrap_or_else(|never| match never {})
+    }
+    pub fn judge_outcome_with_votes<E>(
+        &self,
+        hypothesis: &str,
+        reduce: impl FnOnce(&[u32]) -> Result<[i32; super::inference::CLASSES], E>,
+    ) -> Result<NliOutcome, E> {
+        self.judge_outcome_via(hypothesis, |p, h| {
+            self.engine.follows_with_votes(p, h, reduce)
+        })
+    }
+    fn judge_outcome_via<E>(
+        &self,
+        hypothesis: &str,
+        compare: impl FnOnce(&str, &str) -> Result<Verdict, E>,
+    ) -> Result<NliOutcome, E> {
+        if !inference_text(hypothesis) {
+            return Ok(NliOutcome::Refused);
+        }
         if self.statements() == 0 {
-            return None;
+            return Ok(NliOutcome::Unknown);
         }
         if self.whole {
-            return Some(self.engine.follows(self.premise.trim_end(), hypothesis));
+            let premise = self.premise.trim_end();
+            if premise.len() > PREMISE || !inference_text(premise) {
+                return Ok(NliOutcome::Refused);
+            }
+            return Ok(NliOutcome::Answer(self.judgement(
+                compare(premise, hypothesis)?,
+                premise.len(),
+                0..self.statements(),
+            )));
         }
         let terms = self.memory.terms(hypothesis, Voice::User);
-        let mut best: Vec<usize> = self
-            .memory
-            .search(&terms, Voice::User)
-            .iter()
-            .take(4)
-            .map(|h| h.statement)
-            .collect();
+        let mut best = Vec::new();
+        let mut bytes = 0usize;
+        for hit in self.memory.search(&terms, Voice::User).iter().take(4) {
+            let statement = &self.memory.statements[hit.statement].text;
+            let separator = usize::from(!best.is_empty());
+            let Some(size) = bytes
+                .checked_add(separator)
+                .and_then(|n| n.checked_add(statement.len()))
+            else {
+                return Ok(NliOutcome::Refused);
+            };
+            if size > PREMISE {
+                // Never omit or truncate a ranked observation: its negation
+                // or subject could lie in the removed suffix. A page-reader
+                // fallback could expose exactly such an incomplete fragment.
+                return Ok(NliOutcome::Refused);
+            }
+            bytes = size;
+            best.push(hit.statement);
+        }
+        if best.is_empty() {
+            return Ok(NliOutcome::Unknown);
+        }
         best.sort_unstable();
-        let premise: Vec<&str> = best
+        let premise = best
             .iter()
             .map(|&i| self.memory.statements[i].text.as_str())
-            .collect();
-        Some(self.engine.follows(&premise.join("\n"), hypothesis))
+            .collect::<Vec<_>>()
+            .join("\n");
+        debug_assert_eq!(premise.len(), bytes);
+        if !inference_text(&premise) {
+            return Ok(NliOutcome::Refused);
+        }
+        Ok(NliOutcome::Answer(self.judgement(
+            compare(&premise, hypothesis)?,
+            bytes,
+            best,
+        )))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn retrieval_has_evidence_and_respects_the_declared_premise_budget() {
+        use super::super::{
+            inference::{BITS, CLASSES},
+            kinds::Kinds,
+            signature::Signatures,
+            syntax::{Forms, Votes, ARC_BITS, ARC_ROW, TAG_BITS, TAG_ROW},
+        };
+        // Valid synthetic vote tables: Follows is the fixed learned prior.
+        // No real model, training material, or benchmark data are used.
+        let mut labels = vec![0i8; CLASSES << BITS];
+        for row in labels.chunks_exact_mut(CLASSES) {
+            row[0] = 1;
+        }
+        let votes = Votes {
+            tag: vec![0; TAG_ROW << TAG_BITS],
+            arc: vec![0; ARC_ROW << ARC_BITS],
+        };
+        let engine = Engine {
+            reader: Reader::new(Signatures::default(), Kinds::default(), vec![0], 1.).unwrap(),
+            syntax: Syntax::new([votes.clone(), votes], [Forms::default(), Forms::default()])
+                .unwrap(),
+            judge: Judge::new(labels).unwrap(),
+        };
+        let h = "Xylophor quazmib orvex.";
+        let unrelated = "Zabruf flonid trevot. ".repeat(130);
+        assert_eq!(engine.follows("", h), Verdict::Follows);
+        assert!(unrelated.len() > PREMISE);
+        let mut talk = Conversation::new(&engine);
+        talk.observe(1, &unrelated);
+        assert_eq!(talk.judge(h), None);
+        assert_eq!(talk.judge_candidate(h), None);
+        // Short matching evidence still reaches exactly the existing judge.
+        talk.observe(1, "Xylophor quazmib orvex.");
+        assert_eq!(talk.judge(h), Some(Verdict::Follows));
+        assert_eq!(talk.judge("?"), None);
+        assert_eq!(talk.judge_outcome("?"), NliOutcome::Refused);
+        assert_eq!(talk.judge_candidate_outcome("?"), NliOutcome::Refused);
+        let mut direct = Conversation::new(&engine);
+        direct.observe(1, h);
+        assert_eq!(direct.judge(h), Some(Verdict::Follows));
+        let mut oversized = Conversation::new(&engine);
+        oversized.observe(1, &("Quazmib ".repeat(350) + "orvex."));
+        assert_eq!(oversized.judge(h), None);
+        assert_eq!(oversized.judge_outcome(h), NliOutcome::Refused);
+        // Each sentence individually fits, but the selected joined premise
+        // cannot exceed the budget through several matching hits.
+        let mut joined = Conversation::new(&engine);
+        for _ in 0..3 {
+            joined.observe(
+                1,
+                &("quazmib ".to_owned() + &"xylophor ".repeat(100) + "orvex."),
+            );
+        }
+        assert_eq!(joined.judge(h), None);
+        assert_eq!(joined.judge_outcome(h), NliOutcome::Refused);
+    }
+
     #[test]
     fn a_question_may_carry_its_day() {
         assert_eq!(

@@ -4,6 +4,8 @@
 mod facets;
 #[path = "g25_trial.rs"]
 mod g25_trial;
+#[path = "nir_route.rs"]
+mod nir_route;
 #[path = "r3_language.rs"]
 mod r3_language;
 pub(crate) fn g25(args: &[OsString]) -> Result<()> {
@@ -19,7 +21,7 @@ use ccos_enterprise_qpages::{
 use sml_core::tutor::hash::Canonical;
 use sml_tutor::{
     ccos::{image::Image, BUDGET, MAX_PAGES},
-    episodic::engine::{dated, Conversation, Engine, Outcome},
+    episodic::engine::{dated, Conversation, Engine, NliOutcome, Outcome},
 };
 use std::{
     io::{Seek, SeekFrom},
@@ -689,6 +691,38 @@ pub(crate) fn r3(args: &[OsString], probe: bool) -> Result<()> {
         ],
         ProfileMode::Checked,
         Some(expert),
+        None,
+    )
+}
+
+/// Qualification-only route through the ordinary checked A26 reader.
+pub(crate) fn nir_read(args: &[OsString], probe: bool) -> Result<()> {
+    let [path, pin, lessons, lessons_pin, input, tenant] = args else {
+        return Err("expected IMAGE PIN EPISODIC PIN JOURNAL TENANT_PIN".into());
+    };
+    if (probe && (path != "-" || pin != "-"))
+        || (!probe && (path == "-" || pin == "-"))
+        || lessons == "-"
+        || lessons_pin == "-"
+    {
+        return Err("NIR route requires declared pinned images".into());
+    }
+    let tenant = Digest::from_hex(tenant.to_str().ok_or("tenant pin")?).ok_or("tenant pin")?;
+    if tenant == Digest::ZERO {
+        return Err("zero tenant pin".into());
+    }
+    episodic_profile_with_language(
+        &[
+            path.clone(),
+            pin.clone(),
+            lessons.clone(),
+            lessons_pin.clone(),
+            "epa".into(),
+            input.clone(),
+        ],
+        ProfileMode::Checked,
+        None,
+        Some((tenant, probe)),
     )
 }
 
@@ -730,12 +764,13 @@ pub(crate) fn episodic(args: &[OsString], checked: bool) -> Result<()> {
     )
 }
 fn episodic_profile(args: &[OsString], mode: ProfileMode) -> Result<()> {
-    episodic_profile_with_language(args, mode, None)
+    episodic_profile_with_language(args, mode, None, None)
 }
 fn episodic_profile_with_language(
     args: &[OsString],
     mode: ProfileMode,
     expert: Option<r3_language::Expert>,
+    nir: Option<(Digest, bool)>,
 ) -> Result<()> {
     let [path, pin, lessons, lessons_pin, name, input] = args else {
         return Err(
@@ -760,7 +795,22 @@ fn episodic_profile_with_language(
     } else {
         Some(load(path, pin, profile)?)
     };
-    stream_profile(model, Some(&engine), arm, input, mode, expert)
+    let nir_session = if let Some((tenant, probe)) = nir {
+        if mode != ProfileMode::Checked || name != "epa" || expert.is_some() {
+            return Err("invalid NIR profile".into());
+        }
+        let image = if probe {
+            Digest::of(b"SML_NIR_EPISODIC_PROBE_ONLY_V1")
+        } else {
+            Digest::from_hex(pin.to_str().ok_or("NIR image pin")?).ok_or("NIR image pin")?
+        };
+        Some(nir_route::NirSession::new(
+            &engine, image, expected, tenant, probe,
+        )?)
+    } else {
+        None
+    };
+    stream_profile(model, Some(&engine), arm, input, mode, expert, nir_session)
 }
 pub(crate) fn replay_residual(args: &[OsString]) -> Result<()> {
     let [path, pin, group, width, bytes, strength, input] = args else {
@@ -836,19 +886,44 @@ fn load(path: &OsString, pin: &OsString, profile: Option<facets::Profile>) -> Re
 }
 /// One output row of the episodic engine, in the columns of A23. False when
 /// it abstains and the previous reader is there to answer.
-fn first(talk: &Conversation, q: &str, nli: bool, last: bool, mode: ProfileMode) -> Result<bool> {
+fn first(
+    talk: &Conversation,
+    q: &str,
+    nli: bool,
+    last: bool,
+    mode: ProfileMode,
+    nir: Option<&mut nir_route::NirSession<'_>>,
+) -> Result<bool> {
     if !valid_line(q) || q.len() > 8192 {
         return Err("invalid query".into());
     }
     let start = Instant::now();
     let (text, bytes, refs, operator) = if nli {
-        let verdict = (if mode == ProfileMode::Candidate {
-            talk.judge_candidate(q)
+        match if let Some(nir) = nir {
+            nir.judge(talk, q)?
+        } else if mode == ProfileMode::Candidate {
+            talk.judge_candidate_outcome(q)
         } else {
-            talk.judge(q)
-        })
-        .map_or("-".into(), |v| (v as u8).to_string());
-        (verdict, 0, String::new(), "infer")
+            talk.judge_outcome(q)
+        } {
+            NliOutcome::Answer(judgement) => {
+                let refs: Vec<_> = judgement
+                    .evidence
+                    .iter()
+                    .map(|(i, s)| format!("{i}:{s}:{i}"))
+                    .collect();
+                (
+                    (judgement.verdict as u8).to_string(),
+                    judgement.bytes,
+                    refs.join(","),
+                    "infer",
+                )
+            }
+            // An ungrounded episodic attempt is unknown, not a final class.
+            // Keep the existing native/CCOS fall-through when available.
+            NliOutcome::Unknown if !last => return Ok(false),
+            NliOutcome::Unknown | NliOutcome::Refused => ("-".into(), 0, String::new(), "abstain"),
+        }
     } else {
         match if mode == ProfileMode::Candidate {
             talk.ask_candidate(q)
@@ -902,6 +977,7 @@ fn stream(
             ProfileMode::Plain
         },
         None,
+        None,
     )
 }
 fn stream_profile(
@@ -911,6 +987,7 @@ fn stream_profile(
     input: &OsString,
     mode: ProfileMode,
     mut expert: Option<r3_language::Expert>,
+    mut nir: Option<nir_route::NirSession<'_>>,
 ) -> Result<()> {
     let mut file = File::open(input)?;
     if !file.metadata()?.is_file() {
@@ -937,6 +1014,11 @@ fn stream_profile(
         let (Some(kind), Some(key), Some(body)) = (parts.next(), parts.next(), parts.next()) else {
             return Err("journal columns".into());
         };
+        if matches!(kind, "M" | "D" | "E" | "T" | "Z" | "H") {
+            if let Some(nir) = &mut nir {
+                nir.observe(kind, key, body)?;
+            }
+        }
         match kind {
             "D" | "E" if arm == Arm::Local => {}
             "Z" | "H" => {
@@ -986,7 +1068,7 @@ fn stream_profile(
                 let done = match &talk {
                     _ if nli && model.as_ref().is_some_and(|m| m.replay.is_some()) => false,
                     Some(t) if plain && !quoted || model.is_none() => {
-                        first(t, body, nli, model.is_none(), mode)?
+                        first(t, body, nli, model.is_none(), mode, nir.as_mut())?
                     }
                     _ => false,
                 };
@@ -1005,6 +1087,9 @@ fn stream_profile(
                     }
                     archive = Archive::default();
                     talk = engine.map(Conversation::new);
+                    if let Some(nir) = &mut nir {
+                        nir.reset()?;
+                    }
                     plain = true;
                 }
                 clock = (i64::MAX, i64::MAX);
@@ -1017,6 +1102,9 @@ fn stream_profile(
     }
     if let Some(expert) = expert {
         expert.finish()?;
+    }
+    if let Some(nir) = nir {
+        nir.finish();
     }
     Ok(())
 }

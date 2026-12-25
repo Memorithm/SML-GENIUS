@@ -111,11 +111,34 @@ fn family(p: &Parsed, i: usize) -> u32 {
         _ => 0,
     }
 }
+// Preserve the historical combined decision for uncertain or same-language
+// inputs. Distinct strong evidence must not make an English contraction use
+// French elision or vice versa. A margin of two function-word/accent votes is
+// deliberately only a syntactic guard, not a general language classifier.
+fn pair_languages(p: &str, h: &str) -> (bool, bool) {
+    let strong = |s: &str| {
+        let (fr, en) = text::language_evidence(s);
+        if fr >= en.saturating_add(2) {
+            Some(true)
+        } else if en >= fr.saturating_add(2) {
+            Some(false)
+        } else {
+            None
+        }
+    };
+    if let (Some(a), Some(b)) = (strong(p), strong(h)) {
+        if a != b {
+            return (a, b);
+        }
+    }
+    let french = text::french(&format!("{p} {h}"));
+    (french, french)
+}
 impl Pair {
     pub fn new(p: &str, h: &str, syntax: &Syntax, senses: &Signatures, kinds: &Kinds) -> Self {
-        let french = text::french(&format!("{p} {h}"));
-        let p = Parsed::new(p, french, syntax, senses, kinds);
-        let h = Parsed::new(h, french, syntax, senses, kinds);
+        let (pf, hf) = pair_languages(p, h);
+        let p = Parsed::new(p, pf, syntax, senses, kinds);
+        let h = Parsed::new(h, hf, syntax, senses, kinds);
         let (given, claims) = (p.facts(), h.facts());
         let link = (0..h.len())
             .map(|j| {
@@ -396,23 +419,45 @@ impl Judge {
         }
         out
     }
-    pub fn judge(&self, pair: &Pair, senses: &Signatures) -> Verdict {
+    /// Exact vote reduction over already extracted indices. No text, evidence,
+    /// or parser state enters the reduction. Reject a malformed or empty
+    /// feature list instead of turning it into an implicit zero-vote result.
+    pub fn votes_for_features(&self, features: &[u32]) -> Option<[i32; CLASSES]> {
+        if self.votes.len() != CLASSES << BITS
+            || features.is_empty()
+            || features.last().is_some_and(|&f| f >= 1u32 << BITS)
+            || features.windows(2).any(|w| w[0] >= w[1])
+        {
+            return None;
+        }
+        let mut out = [0i32; CLASSES];
+        for &i in features {
+            for (c, o) in out.iter_mut().enumerate() {
+                *o = o.checked_add(i32::from(self.votes[i as usize * CLASSES + c]))?;
+            }
+        }
+        Some(out)
+    }
+
+    fn rule_verdict(pair: &Pair) -> Option<Verdict> {
         if let Some(v) = pair.surface() {
-            return v;
+            return Some(v);
         }
         match pair.proof {
-            Some(Proof::Proved) if pair.supported() => return Verdict::Follows,
-            Some(Proof::Opposed) if pair.supported() => return Verdict::Contradicts,
+            Some(Proof::Proved) if pair.supported() => Some(Verdict::Follows),
+            Some(Proof::Opposed) if pair.supported() => Some(Verdict::Contradicts),
             // The same words in other roles, or under a condition, prove nothing.
             // Long sentences are left to the votes: their trees are less sure.
             Some(Proof::Swapped | Proof::Unsettled | Proof::Other)
                 if pair.covered() && pair.p.len() <= SURE =>
             {
-                return Verdict::Open
+                Some(Verdict::Open)
             }
-            _ => {}
+            _ => None,
         }
-        let v = self.votes(pair, senses);
+    }
+
+    fn verdict_from_votes(v: [i32; CLASSES]) -> Verdict {
         if v[1] >= v[0].max(v[2]) {
             Verdict::Open
         } else if v[0] >= v[2] {
@@ -420,5 +465,59 @@ impl Judge {
         } else {
             Verdict::Contradicts
         }
+    }
+
+    pub fn judge(&self, pair: &Pair, senses: &Signatures) -> Verdict {
+        Self::rule_verdict(pair)
+            .unwrap_or_else(|| Self::verdict_from_votes(self.votes(pair, senses)))
+    }
+
+    /// Only the vote branch is delegated. Existing surface/proof decisions
+    /// retain priority. A refused reduction is propagated, never replaced by
+    /// the historical vote implementation.
+    pub fn judge_with_votes<E>(
+        &self,
+        pair: &Pair,
+        senses: &Signatures,
+        reduce: impl FnOnce(&[u32]) -> Result<[i32; CLASSES], E>,
+    ) -> Result<Verdict, E> {
+        if let Some(v) = Self::rule_verdict(pair) {
+            return Ok(v);
+        }
+        let mut features = Vec::new();
+        pair.features(senses, &mut features);
+        reduce(&features).map(Self::verdict_from_votes)
+    }
+}
+
+#[cfg(test)]
+mod language_tests {
+    use super::super::syntax::{Forms, Votes, ARC_BITS, ARC_ROW, TAG_BITS, TAG_ROW};
+    use super::*;
+
+    #[test]
+    fn mixed_pair_preserves_each_strong_language_tokenization() {
+        let en = "The operator didn't start the unit.";
+        let fr =
+            "L’opérateur ne l’a pas démarrée et il ne la remet pas en marche quand elle est ici.";
+        assert!(text::french(&format!("{en} {fr}")));
+        assert_eq!(pair_languages(en, fr), (false, true));
+        assert_eq!(pair_languages(fr, en), (true, false));
+        for (p, h) in [(en, "motor"), (fr, "moteur"), (en, en), (fr, fr)] {
+            let old = text::french(&format!("{p} {h}"));
+            assert_eq!(pair_languages(p, h), (old, old));
+        }
+        let senses = Signatures::default();
+        let kinds = Kinds::default();
+        let votes = Votes {
+            tag: vec![0; TAG_ROW << TAG_BITS],
+            arc: vec![0; ARC_ROW << ARC_BITS],
+        };
+        let syntax =
+            Syntax::new([votes.clone(), votes], [Forms::default(), Forms::default()]).unwrap();
+        let pair = Pair::new(en, fr, &syntax, &senses, &kinds);
+        assert!(pair.p.nodes.iter().any(|n| n.word.lower == "n't"));
+        let reversed = Pair::new(fr, en, &syntax, &senses, &kinds);
+        assert!(reversed.h.nodes.iter().any(|n| n.word.lower == "n't"));
     }
 }

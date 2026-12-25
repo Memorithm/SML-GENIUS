@@ -102,6 +102,12 @@ pub(crate) fn cli(a: &[OsString]) -> Result<()> {
     if a.first().is_some_and(|s| s == "--g25-read") {
         return dialogue::a8::native::g25(&a[1..]);
     }
+    if a.first().is_some_and(|s| s == "--a26-nir-read") {
+        return dialogue::a8::native::nir_read(&a[1..], false);
+    }
+    if a.first().is_some_and(|s| s == "--episodic-nir-probe") {
+        return dialogue::a8::native::nir_read(&a[1..], true);
+    }
     if a.first().is_some_and(|s| s == "--a26-read") {
         return dialogue::a8::native::a26(&a[1..]);
     }

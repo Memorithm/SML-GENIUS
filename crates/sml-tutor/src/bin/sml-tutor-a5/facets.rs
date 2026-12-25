@@ -31,6 +31,9 @@ impl Notes {
         let i = a.pages.len().checked_sub(1).ok_or("orphan annotation")?;
         if raw.len() > 8192
             || !a.pages[i].cold
+            // A Z annotation addresses an entire immutable observation.
+            // Never bind it to only the final overlap chunk of a long turn.
+            || a.pages[i].turn_start != i
             || a.pages[i].meta.claim < 1 << 63
             || self.entries.contains_key(&i)
         {
@@ -465,6 +468,38 @@ impl Profile {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn annotation_cannot_bind_only_the_tail_of_a_split_observation() {
+        let mut a = Archive::default();
+        let mut notes = Notes::default();
+        let label = serde_json::to_string(&Labels {
+            topic: String::new(),
+            metric: None,
+            episode: Some(f::Episode {
+                episode: 1,
+                occurred_at: 1,
+                ordinal: 0,
+                outcome: f::Outcome::Observed,
+            }),
+            procedure: None,
+            analogy: None,
+            target: None,
+        })
+        .unwrap();
+        // A 513-character cold observation is split into two overlap pages.
+        a.append("D", "7", &"x".repeat(513), 0).unwrap();
+        assert_eq!(a.pages.len(), 2);
+        assert_ne!(a.pages[1].turn_start, 1);
+        assert!(notes.note(&a, &label).is_err());
+        assert!(notes.entries.is_empty());
+
+        // The next complete cold observation is still valid and its own
+        // assigned page, even though a previous turn was split.
+        a.append("D", "7", "Complete evidence.", 0).unwrap();
+        notes.note(&a, &label).unwrap();
+        assert!(notes.entries.contains_key(&2));
+    }
+
     #[test]
     fn windows_spend_only_spare_capacity_and_preserve_rank() {
         let mut a = Archive::default();
