@@ -9,6 +9,7 @@ pub mod artifact;
 pub mod cycloid_access;
 pub mod cycloid_dispatch;
 pub mod cycloid_order_guard;
+pub mod native_exec;
 pub mod ram;
 
 pub use artifact::{

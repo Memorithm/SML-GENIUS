@@ -17,6 +17,9 @@ serde_json = "1"
 sml-compose = { path = "../sml-compose" }
 sml-core = { path = "../sml-core" }
 
+[dev-dependencies]
+sml-runtime = { path = "../sml-runtime" }
+
 [lints]
 workspace = true
 
