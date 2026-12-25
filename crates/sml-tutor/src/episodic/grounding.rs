@@ -75,11 +75,9 @@ fn speaker<'m>(m: &'m Memory<'_>, id: usize) -> Option<&'m str> {
 fn subject<'m>(m: &'m Memory<'_>, q: &[Token]) -> Option<&'m str> {
     // Require a genuine dialogue convention, not a single heading.
     let mut speakers = BTreeMap::new();
-    for i in 0..m.statements.len() {
-        if m.turn(i).start == i {
-            if let Some(name) = speaker(m, i) {
-                *speakers.entry(name).or_insert(0usize) += 1;
-            }
+    for i in m.turn_starts() {
+        if let Some(name) = speaker(m, i) {
+            *speakers.entry(name).or_insert(0usize) += 1;
         }
     }
     speakers.retain(|_, n| *n >= 2);

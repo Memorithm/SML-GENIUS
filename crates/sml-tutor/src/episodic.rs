@@ -4,6 +4,7 @@
 //! observations and 256-bit word signatures. There is no attention, no
 //! embedding matrix and no floating-point product between layers.
 pub mod calendar;
+mod candidate;
 pub mod engine;
 mod grounding;
 pub mod inference;

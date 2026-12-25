@@ -129,16 +129,46 @@ impl<'a> Conversation<'a> {
         self.memory.statements.len()
     }
     pub fn ask(&self, question: &str) -> Outcome {
-        self.answer(question, false)
+        self.answer(question, false, false)
     }
     /// Research arm only. Never fall through to a second reader when an
     /// attribution or event constraint failed.
     pub fn ask_checked(&self, question: &str) -> Outcome {
-        self.answer(question, true)
+        self.answer(question, true, false)
     }
-    fn answer(&self, question: &str, checked: bool) -> Outcome {
+    /// Separate preflight. Does not read or update any new weights.
+    pub fn ask_candidate(&self, question: &str) -> Outcome {
+        self.answer(question, true, true)
+    }
+    pub fn judge_candidate(&self, hypothesis: &str) -> Option<Verdict> {
+        if self.whole {
+            if let Some(v) = super::candidate::universal(self.premise.trim(), hypothesis) {
+                return Some(v);
+            }
+        }
+        self.judge(hypothesis)
+    }
+    fn answer(&self, question: &str, checked: bool, candidate: bool) -> Outcome {
         let kinds = Some(&self.engine.reader.kinds);
         let (now, q) = dated(question);
+        if candidate
+            && question.starts_with('@')
+            && (now.is_none()
+                || q.trim().is_empty()
+                || q.trim_start().starts_with('@')
+                || !question.as_bytes().get(1..11).is_some_and(|d| {
+                    d.iter().enumerate().all(|(i, b)| {
+                        if i == 4 || i == 7 {
+                            *b == b'-'
+                        } else {
+                            b.is_ascii_digit()
+                        }
+                    })
+                })
+                || question.as_bytes().get(11) != Some(&b' '))
+        {
+            return Outcome::Refused;
+        }
         let p = plan::plan(q, now, kinds);
         let r = Reasoner {
             memory: &self.memory,
@@ -148,8 +178,11 @@ impl<'a> Conversation<'a> {
             syntax: Some(&self.engine.syntax),
             refused: Cell::new(false),
         };
-        let proposed = if checked {
-            match grounding::lifetime(&self.memory, q, now)
+        let mut proposed = if checked {
+            match candidate
+                .then(|| super::candidate::preference(&self.memory, q, now))
+                .flatten()
+                .or_else(|| grounding::lifetime(&self.memory, q, now))
                 .or_else(|| super::inventory::resolve(&self.memory, q, now))
             {
                 Some(None) => return Outcome::Refused,
@@ -160,6 +193,9 @@ impl<'a> Conversation<'a> {
             r.run(&p)
         };
         if checked && !grounding::supported(&self.memory, q, proposed.as_ref()) {
+            return Outcome::Refused;
+        }
+        if candidate && !super::candidate::verify(&self.memory, q, now, &mut proposed) {
             return Outcome::Refused;
         }
         let Some(a) = proposed else {

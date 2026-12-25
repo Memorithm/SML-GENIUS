@@ -78,6 +78,12 @@ def audit(assets,results,suite,width,budget,arms):
     for arm in arms:
         key=f"{prefix}-{arm}"
         metrics=(results/(key+".log")).read_text().splitlines()
+        # A26 on the historical six-argument grammar announces its profile
+        # before the load record. Older readers emit only the load record.
+        if metrics and metrics[0] == "a26_profile=baseline_explicit; prefer --a26-baseline-read for replay":
+            metrics=metrics[1:]
+        if len(metrics)!=len(cases)+2 or not metrics[0].startswith("load_us="):
+            raise ValueError("unexpected reader profile or observation count")
         _,elapsed,_,ram=metrics[-1].split()
         lines=(results/(key+".out")).read_text().splitlines()
         stats=[]
