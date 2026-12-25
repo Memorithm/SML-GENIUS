@@ -1,6 +1,6 @@
 # NIR-00: native entry points, contracts, fixtures and budgets
 
-Inventory for the [native inference runtime roadmap](https://github.com/Memorithm/SML-GENIUS/blob/a865ad5/docs/SML-NATIVE-INFERENCE-RUNTIME-ROADMAP.md), read on 2026-12-25 at revision `53b755844e9741a092edc3ae419c42658ef87a3a`. `main` had not moved since the roadmap was written. This page comes from reading the source. It measures nothing.
+Inventory for the [native inference runtime roadmap](SML-NATIVE-INFERENCE-RUNTIME-ROADMAP.md), read on 2026-12-25 at revision `53b755844e9741a092edc3ae419c42658ef87a3a`. The only later commit on `main` at the time of this work adds the roadmap itself (`077ea2d`). This page comes from reading the source. It measures nothing.
 
 ## The A26 answer path
 
