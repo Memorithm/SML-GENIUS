@@ -22,6 +22,14 @@ on:
       - 'scripts/corpus/common_corpus_prose_segments.py'
       - 'scripts/corpus/test_common_corpus_scientific.py'
       - 'scripts/corpus/test_native_catalog.py'
+      - 'scripts/corpus/dgt_acquis_stage.py'
+      - 'scripts/corpus/verify_dgt_chain.py'
+      - 'scripts/corpus/merge_index_catalog.py'
+      - 'scripts/corpus/test_dgt_acquis_stage.py'
+      - 'scripts/corpus/test_dgt_chain.py'
+      - 'scripts/corpus/test_wide_index.py'
+      - 'scripts/corpus/test_index_catalog.py'
+      - 'scripts/corpus/test_short_quarantine.py'
       - 'crates/sml-core/src/bin/sml-corpus-factory/**'
       - 'crates/sml-core/src/bin/sml-corpus-prefix-external.rs'
       - 'crates/sml-core/src/bin/sml-sparse-gradient-stream-fit.rs'
@@ -52,6 +60,14 @@ on:
       - 'scripts/corpus/common_corpus_prose_segments.py'
       - 'scripts/corpus/test_common_corpus_scientific.py'
       - 'scripts/corpus/test_native_catalog.py'
+      - 'scripts/corpus/dgt_acquis_stage.py'
+      - 'scripts/corpus/verify_dgt_chain.py'
+      - 'scripts/corpus/merge_index_catalog.py'
+      - 'scripts/corpus/test_dgt_acquis_stage.py'
+      - 'scripts/corpus/test_dgt_chain.py'
+      - 'scripts/corpus/test_wide_index.py'
+      - 'scripts/corpus/test_index_catalog.py'
+      - 'scripts/corpus/test_short_quarantine.py'
       - 'crates/sml-core/src/bin/sml-corpus-factory/**'
       - 'crates/sml-core/src/bin/sml-corpus-prefix-external.rs'
       - 'crates/sml-core/src/bin/sml-sparse-gradient-stream-fit.rs'
@@ -129,3 +145,15 @@ jobs:
           python3 -B scripts/corpus/test_corpus_prefix_external.py "$target_dir/debug/sml-corpus-prefix-external"
           python3 -B scripts/corpus/test_native_catalog.py "$target_dir/debug/sml-sparse-gradient-stream-fit"
           "$RUNNER_TEMP/corpus-factory-datatrove/bin/python" -B scripts/corpus/test_common_corpus_scientific.py
+      - name: Wide persistent index, quarantined short documents and pinned DGT window chain
+        shell: bash
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          target_dir="${CARGO_TARGET_DIR:-target}"
+          timeout 150s python3 -B scripts/corpus/test_wide_index.py "$target_dir/debug/sml-corpus-index"
+          timeout 90s python3 -B scripts/corpus/test_index_catalog.py "$target_dir/debug/sml-corpus-index"
+          timeout 90s python3 -B scripts/corpus/test_short_quarantine.py "$target_dir/debug/sml-corpus-prefix-external" "$target_dir/debug/sml-corpus-index"
+          timeout 30s python3 -B scripts/corpus/test_dgt_acquis_stage.py
+          timeout 30s python3 -B scripts/corpus/test_dgt_chain.py

@@ -18,6 +18,9 @@ const MAX_ROWS: usize = 8192;
 const MAX_LINE: u64 = 1024;
 const MAX_SEGMENTS: usize = 32;
 const MAX_POSTINGS: u64 = 600_000;
+const MAX_WIDE_POSTINGS: u64 = 6_000_000;
+const MAX_WIDE_NEAR_PAIRS: usize = 1_000_000;
+const MAX_WIDE_NEAR_READ: u64 = 16 * 1024 * 1024 * 1024;
 type Digest = [u8; 32];
 type Posting = [u8; SIZE];
 fn fail<T>(s: &str) -> R<T> {
@@ -401,8 +404,8 @@ impl Cursor {
         Ok(Some(p))
     }
 }
-fn merge(specs: &[(PathBuf, Digest)], out: &Path, cap: u64) -> R<()> {
-    if specs.is_empty() || specs.len() > MAX_SEGMENTS || cap == 0 || cap > MAX_POSTINGS {
+fn merge(specs: &[(PathBuf, Digest)], out: &Path, cap: u64, ceiling: u64) -> R<()> {
+    if specs.is_empty() || specs.len() > MAX_SEGMENTS || cap == 0 || cap > ceiling {
         return fail("segment or posting cap");
     }
     // Whole identical segment retries are idempotent; require a unique path per pin
@@ -613,7 +616,7 @@ fn body_shingles(root: &Path, doc: &Identity, remaining: &mut u64) -> R<BTreeSet
         .map(|p| sha256(p.join(" ").as_bytes()))
         .collect())
 }
-fn read_index(index: &Path, index_pin: Digest) -> R<(Vec<Identity>, Components)> {
+fn read_index(index: &Path, index_pin: Digest, cap: u64) -> R<(Vec<Identity>, Components)> {
     let mut ids = Vec::new();
     let mut components = Components::new();
     let mut cur = Cursor::new(index, index_pin)?;
@@ -623,7 +626,7 @@ fn read_index(index: &Path, index_pin: Digest) -> R<(Vec<Identity>, Components)>
     // document must supply exactly one posting of every kind and the same record hash.
     while let Some(p) = cur.next()? {
         count += 1;
-        if count > MAX_POSTINGS {
+        if count > cap {
             return fail("index posting cap");
         }
         let id = get_digest(&p[33..65]);
@@ -670,17 +673,48 @@ fn read_index(index: &Path, index_pin: Digest) -> R<(Vec<Identity>, Components)>
     }
     Ok((ids, components))
 }
+#[derive(Clone, Copy)]
+struct Limits {
+    postings: u64,
+    pairs: usize,
+    read: u64,
+}
+const LEGACY_LIMITS: Limits = Limits {
+    postings: MAX_POSTINGS,
+    pairs: 4096,
+    read: NEAR_READ_LIMIT,
+};
+impl Limits {
+    fn wide(postings: u64, pairs: usize, read: u64) -> R<Self> {
+        if !(1..=MAX_WIDE_POSTINGS).contains(&postings)
+            || !(1..=MAX_WIDE_NEAR_PAIRS).contains(&pairs)
+            || !(1..=MAX_WIDE_NEAR_READ).contains(&read)
+        {
+            return fail("wide index resource envelope");
+        }
+        Ok(Self {
+            postings,
+            pairs,
+            read,
+        })
+    }
+    fn near_bytes(self) -> u64 {
+        // 64 hex + tab + 64 hex + newline, plus canonical header.
+        (130 * self.pairs as u64 + NEAR_HEADER.len() as u64).max(4 * 1024 * 1024)
+    }
+}
 fn visit_near_pairs(
     near: &Path,
     near_pin: Digest,
     body_root: &Path,
     ids: &[Identity],
+    limits: Limits,
     mut visit: impl FnMut(usize, usize, usize, usize) -> R<()>,
 ) -> R<usize> {
     if !body_root.is_absolute() || body_root.canonicalize()? != body_root || !body_root.is_dir() {
         return fail("body root alias");
     }
-    let table = pinned_bytes(near, near_pin, 4 * 1024 * 1024)?;
+    let table = pinned_bytes(near, near_pin, limits.near_bytes())?;
     let mut r = BufReader::new(std::io::Cursor::new(table));
     let mut h = Sha256::default();
     let mut line = Vec::new();
@@ -690,11 +724,11 @@ fn visit_near_pairs(
     h.update(&line);
     let mut near_count = 0;
     let mut prior = None;
-    let mut remaining = NEAR_READ_LIMIT;
+    let mut remaining = limits.read;
     while read_line(&mut r, &mut line)? {
         h.update(&line);
         near_count += 1;
-        if near_count > 4096 {
+        if near_count > limits.pairs {
             return fail("near pair cap");
         }
         let f = std::str::from_utf8(&line[..line.len() - 1])?
@@ -731,7 +765,7 @@ fn filter_near(
     body_root: &Path,
     out: &Path,
 ) -> R<()> {
-    let (ids, _) = read_index(index, index_pin)?;
+    let (ids, _) = read_index(index, index_pin, MAX_POSTINGS)?;
     let mut accepted = NEAR_HEADER.as_bytes().to_vec();
     let mut rejected =
         b"left_document_sha256\tright_document_sha256\tintersection\tunion\treason\n".to_vec();
@@ -745,6 +779,7 @@ fn filter_near(
         proposal_pin,
         body_root,
         &ids,
+        LEGACY_LIMITS,
         |i, j, n, total| {
             let a = hex(&ids[i].id);
             let b = hex(&ids[j].id);
@@ -787,11 +822,12 @@ fn reconcile(
     (near, near_pin): (&Path, Digest),
     body_root: &Path,
     out: &Path,
+    limits: Limits,
 ) -> R<()> {
     if !body_root.is_absolute() || body_root.canonicalize()? != body_root || !body_root.is_dir() {
         return fail("body root alias");
     }
-    let (mut ids, mut components) = read_index(index, index_pin)?;
+    let (mut ids, mut components) = read_index(index, index_pin, limits.postings)?;
     let (mut r, mut h, mut line) = open_pinned_table(roles, ROLE_HEADER)?;
     let mut role_count = 0;
     let mut prior = None;
@@ -815,13 +851,14 @@ fn reconcile(
     if h.finish() != role_pin || role_count != ids.len() || ids.iter().any(|d| d.role.is_none()) {
         return fail("history roster or pin mismatch");
     }
-    let near_count = visit_near_pairs(near, near_pin, body_root, &ids, |i, j, n, total| {
-        if 5 * n < 4 * total {
-            return fail("proposed near pair not verified by exact oracle");
-        }
-        components.union(i, j);
-        Ok(())
-    })?;
+    let near_count =
+        visit_near_pairs(near, near_pin, body_root, &ids, limits, |i, j, n, total| {
+            if 5 * n < 4 * total {
+                return fail("proposed near pair not verified by exact oracle");
+            }
+            components.union(i, j);
+            Ok(())
+        })?;
     // Absence of a MinHash candidate is not proof of no near match. The output
     // never certifies a clean split; it only reports conflicts observed so far.
     let mut masks = vec![0u8; ids.len()];
@@ -907,6 +944,15 @@ fn main() -> R<()> {
             (Path::new(&a[5]), exact_pin(&a[6])?),
             Path::new(&a[7]),
             Path::new(&a[8]),
+            LEGACY_LIMITS,
+        ),
+        Some("reconcile-wide") if a.len() == 12 => reconcile(
+            (Path::new(&a[1]), exact_pin(&a[2])?),
+            (Path::new(&a[3]), exact_pin(&a[4])?),
+            (Path::new(&a[5]), exact_pin(&a[6])?),
+            Path::new(&a[7]),
+            Path::new(&a[8]),
+            Limits::wide(a[9].parse()?, a[10].parse()?, a[11].parse()?)?,
         ),
         Some("build") if a.len() == 5 => build(
             Path::new(&a[1]),
@@ -914,16 +960,25 @@ fn main() -> R<()> {
             Path::new(&a[3]),
             a[4].parse()?,
         ),
-        Some("merge") if a.len() >= 5 && (a.len() - 3) % 2 == 0 => {
+        Some("merge" | "merge-wide") if a.len() >= 5 && (a.len() - 3) % 2 == 0 => {
             let specs = a[3..]
                 .chunks_exact(2)
                 .map(|p| Ok((PathBuf::from(&p[0]), exact_pin(&p[1])?)))
                 .collect::<R<Vec<_>>>()?;
-            merge(&specs, Path::new(&a[1]), a[2].parse()?)
+            merge(
+                &specs,
+                Path::new(&a[1]),
+                a[2].parse()?,
+                if a[0] == "merge" {
+                    MAX_POSTINGS
+                } else {
+                    MAX_WIDE_POSTINGS
+                },
+            )
         }
         _ => {
             let _ = io::stderr()
-                .write_all(b"build input pin out max_rows | build-candidates root pin out max_rows byte_cap | merge out cap (segment pin)+ | filter-near index pin proposals pin bodies out | reconcile index pin roles pin near pin bodies out\n");
+                .write_all(b"build input pin out max_rows | build-candidates root pin out max_rows byte_cap | merge out cap (segment pin)+ | merge-wide out cap (segment pin)+ | filter-near index pin proposals pin bodies out | reconcile index pin roles pin near pin bodies out | reconcile-wide index pin roles pin near pin bodies out posting_cap pair_cap read_cap\n");
             fail("arguments")
         }
     }
