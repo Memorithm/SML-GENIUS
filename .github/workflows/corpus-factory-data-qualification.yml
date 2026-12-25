@@ -30,6 +30,15 @@ on:
       - 'scripts/corpus/test_wide_index.py'
       - 'scripts/corpus/test_index_catalog.py'
       - 'scripts/corpus/test_short_quarantine.py'
+      - 'scripts/corpus/native_candidate_catalog.py'
+      - 'scripts/corpus/test_native_candidate_catalog.py'
+      - 'scripts/corpus/native_global_join.py'
+      - 'scripts/corpus/test_native_global_join.py'
+      - 'scripts/corpus/an16_debate_stage.py'
+      - 'scripts/corpus/test_an16_debate_stage.py'
+      - 'scripts/corpus/an_written_qa_stage.py'
+      - 'scripts/corpus/test_an_written_qa_stage.py'
+      - 'scripts/corpus/test_prefix_capacity.py'
       - 'crates/sml-core/src/bin/sml-corpus-factory/**'
       - 'crates/sml-core/src/bin/sml-corpus-prefix-external.rs'
       - 'crates/sml-core/src/bin/sml-sparse-gradient-stream-fit.rs'
@@ -68,6 +77,15 @@ on:
       - 'scripts/corpus/test_wide_index.py'
       - 'scripts/corpus/test_index_catalog.py'
       - 'scripts/corpus/test_short_quarantine.py'
+      - 'scripts/corpus/native_candidate_catalog.py'
+      - 'scripts/corpus/test_native_candidate_catalog.py'
+      - 'scripts/corpus/native_global_join.py'
+      - 'scripts/corpus/test_native_global_join.py'
+      - 'scripts/corpus/an16_debate_stage.py'
+      - 'scripts/corpus/test_an16_debate_stage.py'
+      - 'scripts/corpus/an_written_qa_stage.py'
+      - 'scripts/corpus/test_an_written_qa_stage.py'
+      - 'scripts/corpus/test_prefix_capacity.py'
       - 'crates/sml-core/src/bin/sml-corpus-factory/**'
       - 'crates/sml-core/src/bin/sml-corpus-prefix-external.rs'
       - 'crates/sml-core/src/bin/sml-sparse-gradient-stream-fit.rs'
@@ -145,6 +163,12 @@ jobs:
           python3 -B scripts/corpus/test_corpus_prefix_external.py "$target_dir/debug/sml-corpus-prefix-external"
           python3 -B scripts/corpus/test_native_catalog.py "$target_dir/debug/sml-sparse-gradient-stream-fit"
           "$RUNNER_TEMP/corpus-factory-datatrove/bin/python" -B scripts/corpus/test_common_corpus_scientific.py
+          test -x "$target_dir/debug/sml-corpus-index"
+          test -x "$lid_target/debug/sml-corpus-language"
+          SML_INDEX_BIN="$(realpath "$target_dir/debug/sml-corpus-index")" SML_LID_BIN="$(realpath "$lid_target/debug/sml-corpus-language")" python3 -B scripts/corpus/test_native_candidate_catalog.py
+          python3 -B scripts/corpus/test_an16_debate_stage.py
+          python3 -B scripts/corpus/test_an_written_qa_stage.py
+          timeout 90s python3 -B scripts/corpus/test_native_global_join.py "$target_dir/debug/sml-corpus-index" "$lid_target/debug/sml-corpus-language" "$target_dir/debug/sml-corpus-prefix-external"
       - name: Wide persistent index, quarantined short documents and pinned DGT window chain
         shell: bash
         env:
@@ -155,5 +179,6 @@ jobs:
           timeout 150s python3 -B scripts/corpus/test_wide_index.py "$target_dir/debug/sml-corpus-index"
           timeout 90s python3 -B scripts/corpus/test_index_catalog.py "$target_dir/debug/sml-corpus-index"
           timeout 90s python3 -B scripts/corpus/test_short_quarantine.py "$target_dir/debug/sml-corpus-prefix-external" "$target_dir/debug/sml-corpus-index"
+          timeout 90s python3 -B scripts/corpus/test_prefix_capacity.py "$target_dir/debug/sml-corpus-prefix-external"
           timeout 30s python3 -B scripts/corpus/test_dgt_acquis_stage.py
           timeout 30s python3 -B scripts/corpus/test_dgt_chain.py
