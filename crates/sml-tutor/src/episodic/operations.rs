@@ -16,6 +16,10 @@ use std::collections::BTreeSet;
 mod linked_tests;
 #[path = "operations/links.rs"]
 mod links;
+#[path = "operations/native_anf.rs"]
+mod native_anf;
+pub use native_anf::NumericAnfExecutor;
+use sml_core::anf_native_program::{NativeProgramError, NativeProgramReceipt};
 const LINKED: &[u8; 8] = b"SMLOPS02";
 const MAGIC: &[u8; 8] = b"SMLOPS01";
 const WIDTH: usize = 1 << 18;
@@ -202,7 +206,7 @@ impl Problem {
         }
         found
     }
-    fn answer(&self, p: Program) -> Option<Answer> {
+    fn evidence(&self, p: Program) -> Option<Vec<usize>> {
         let (a, b) = (&self.args[p.a], &self.args[p.b]);
         let mut evidence = vec![a.statement];
         let mut bytes = a.bytes;
@@ -210,7 +214,11 @@ impl Problem {
             evidence.push(b.statement);
             bytes += b.bytes;
         }
-        (bytes <= BUDGET).then(|| Answer {
+        (bytes <= BUDGET).then_some(evidence)
+    }
+    fn answer(&self, p: Program) -> Option<Answer> {
+        let evidence = self.evidence(p)?;
+        Some(Answer {
             text: self.value(p).to_string(),
             operator: OPS[p.op],
             evidence,
@@ -238,6 +246,41 @@ impl Selector {
     /// Select the feature layout encoded in the frozen lesson.
     pub fn predict(&self, q: &str, passage: &str) -> Option<Answer> {
         self.answer(&Problem::parse(q, passage, self.linked())?)
+    }
+    /// Experimental matched execution arm, using the very same frozen selector
+    /// and evidence. `None` receipt means READ or abstention, never a hidden
+    /// fallback for an admitted ADD/GAP. ANF failures are propagated.
+    pub fn predict_anf(
+        &self,
+        q: &str,
+        passage: &str,
+        executor: &mut NumericAnfExecutor,
+    ) -> Result<(Option<Answer>, Option<NativeProgramReceipt>), NativeProgramError> {
+        let Some(x) = Problem::parse(q, passage, self.linked()) else {
+            return Ok((None, None));
+        };
+        let p = self.program(&x, None);
+        let Some(evidence) = x.evidence(p) else {
+            return Ok((None, None));
+        };
+        let a = x.args[p.a].value;
+        let b = x.args[p.b].value;
+        let (value, receipt) = match p.op {
+            READ => (a, None),
+            ADD | GAP => {
+                let (value, receipt) = executor.execute(p.op == GAP, a, b)?;
+                (value, Some(receipt))
+            }
+            _ => return Err(NativeProgramError::Shape),
+        };
+        Ok((
+            Some(Answer {
+                text: value.to_string(),
+                operator: OPS[p.op],
+                evidence,
+            }),
+            receipt,
+        ))
     }
     fn score(&self, f: &[u32], slot: usize) -> i64 {
         indices(f, slot).map(|k| i64::from(self.weights[k])).sum()

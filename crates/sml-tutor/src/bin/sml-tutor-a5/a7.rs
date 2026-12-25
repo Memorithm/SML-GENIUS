@@ -107,6 +107,9 @@ pub(crate) fn cli(a: &[OsString]) -> Result<()> {
     {
         return dialogue::a8::native::episodic(&a[1..], mode == "--supervised-read");
     }
+    if a.first().is_some_and(|s| s == "--a26-residual-read") {
+        return dialogue::a8::native::replay_residual(&a[1..]);
+    }
     if let Some(flag @ ("--a24-read" | "--a25-read" | "--a26-read")) =
         a.first().and_then(|s| s.to_str())
     {

@@ -25,6 +25,12 @@ fn rows(raw: &str) -> Result<Vec<Case<'_>>> {
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.as_slice() {
+        [mode, source, source_pin, root, fr, fr_pin, en, en_pin, evidence, out] if mode=="attach-language-residual" => {
+            let id=image::attach_language_residual(image::LanguageUpdate {
+                source:Path::new(source),source_pin:Digest::from_hex(source_pin).ok_or("source pin")?,root:Path::new(root),fr_catalog:Path::new(fr),fr_catalog_pin:Digest::from_hex(fr_pin).ok_or("FR catalog pin")?,en_catalog:Path::new(en),en_catalog_pin:Digest::from_hex(en_pin).ok_or("EN catalog pin")?,source_evidence_pin:Digest::from_hex(evidence).ok_or("evidence pin")?,output:Path::new(out),
+            })?;
+            println!("residual_candidate={} promoted=false",id.to_hex());
+        }
         [mode, source, source_pin, root, fr, fr_pin, en, en_pin, evidence, out] if mode=="continue-language" => {
             let id=image::continue_language(image::LanguageUpdate {
                 source:Path::new(source),source_pin:Digest::from_hex(source_pin).ok_or("source pin")?,root:Path::new(root),fr_catalog:Path::new(fr),fr_catalog_pin:Digest::from_hex(fr_pin).ok_or("FR catalog pin")?,en_catalog:Path::new(en),en_catalog_pin:Digest::from_hex(en_pin).ok_or("EN catalog pin")?,source_evidence_pin:Digest::from_hex(evidence).ok_or("evidence pin")?,output:Path::new(out),
@@ -64,7 +70,7 @@ fn main() -> Result<()> {
         }
         _ => {
             return Err(
-                "continue-language A26 PIN ROOT FR_CATALOG FR_PIN EN_CATALOG EN_PIN EVIDENCE_PIN NEW_IMAGE | upgrade-time A24 PIN NEW_IMAGE | upgrade-e8 A23 PIN NEW_IMAGE | pack LAB EXPERTS NEW_IMAGE | review IMAGE PIN TRAIN DEV NEW_CANDIDATE".into(),
+                "attach-language-residual A26 PIN ROOT FR_CATALOG FR_PIN EN_CATALOG EN_PIN EVIDENCE_PIN NEW_IMAGE | continue-language A26 PIN ROOT FR_CATALOG FR_PIN EN_CATALOG EN_PIN EVIDENCE_PIN NEW_IMAGE | upgrade-time A24 PIN NEW_IMAGE | upgrade-e8 A23 PIN NEW_IMAGE | pack LAB EXPERTS NEW_IMAGE | review IMAGE PIN TRAIN DEV NEW_CANDIDATE".into(),
             )
         }
     }

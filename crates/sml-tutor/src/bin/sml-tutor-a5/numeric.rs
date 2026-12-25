@@ -2,7 +2,7 @@
 //! No hidden fallback, no deployment, no rewrite of an episodic lesson.
 use sml_core::tutor::hash::Digest;
 use sml_tutor::episodic::{
-    operations::{fit, fit_linked, Selector},
+    operations::{fit, fit_linked, NumericAnfExecutor, Selector},
     text,
 };
 use std::{
@@ -31,13 +31,13 @@ fn model(path: &OsString, pin: &OsString) -> Result<Selector> {
     let bytes = pinned(path, pin, 1 << 20)?;
     Selector::decode(&bytes, Digest::of(&bytes)).ok_or_else(|| "invalid numeric lesson".into())
 }
-fn replay(sel: &Selector, input: &OsString) -> Result<()> {
+fn replay(sel: &Selector, mut stream: impl BufRead, native: bool) -> Result<()> {
+    let mut executor = if native {
+        Some(NumericAnfExecutor::new()?)
+    } else {
+        None
+    };
     let mut item = None;
-    let file = File::open(input)?;
-    if !file.metadata()?.is_file() {
-        return Err("regular journal".into());
-    }
-    let mut stream = BufReader::new(file);
     loop {
         let mut line = String::new();
         if Read::by_ref(&mut stream)
@@ -67,7 +67,10 @@ fn replay(sel: &Selector, input: &OsString) -> Result<()> {
                 let (session, passage) = item.take().ok_or("missing passage")?;
                 let at = Instant::now();
                 let spans = text::sentences(&passage);
-                let a = sel.predict(body, &passage);
+                let (a, receipt) = match &mut executor {
+                    Some(x) => sel.predict_anf(body, &passage, x)?,
+                    None => (sel.predict(body, &passage), None),
+                };
                 let (bytes, op, refs, answer) = match a {
                     Some(a) => {
                         let mut answer = a.text;
@@ -88,6 +91,13 @@ fn replay(sel: &Selector, input: &OsString) -> Result<()> {
                     at.elapsed().as_nanos(),
                     spans.len()
                 );
+                if native {
+                    if let Some(r) = receipt {
+                        eprintln!("SML_NUMERIC_ANF_REQUEST session={session} op={op} executed=true truth2_nodes={} wide_nodes={} no_fallback=true",r.truth2_nodes,r.wide_nodes);
+                    } else {
+                        eprintln!("SML_NUMERIC_ANF_REQUEST session={session} op={op} executed=false truth2_nodes=0 wide_nodes=0 no_fallback=true");
+                    }
+                }
             }
             _ => return Err("one plain passage followed by one numeric question required".into()),
         }
@@ -124,12 +134,28 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
             println!("{:?}", sel.evaluate(std::str::from_utf8(&data)?)?);
         }
         [cmd, weights, pin, file] if cmd == "--numeric-read" => {
-            replay(&model(weights, pin)?, file)?
+            let journal = File::open(file)?;
+            if !journal.metadata()?.is_file() {
+                return Err("regular journal".into());
+            }
+            replay(&model(weights, pin)?, BufReader::new(journal), false)?;
+        }
+        [cmd, weights, pin, file, journal_pin]
+            if cmd == "--numeric-read-pinned" || cmd == "--numeric-read-anf" =>
+        {
+            let selector = model(weights, pin)?;
+            let journal = pinned(file, journal_pin, 128 << 20)?;
+            replay(
+                &selector,
+                BufReader::new(journal.as_slice()),
+                cmd == "--numeric-read-anf",
+            )?;
         }
         _ => {
             return Err(concat!(
                 "--numeric-fit TRAIN PIN NEW | --numeric-fit-linked TRAIN PIN NEW | ",
-                "--numeric-eval OPS PIN EXAM PIN | --numeric-read OPS PIN JOURNAL"
+                "--numeric-eval OPS PIN EXAM PIN | --numeric-read OPS PIN JOURNAL | ",
+                "--numeric-read-pinned OPS PIN JOURNAL PIN | --numeric-read-anf OPS PIN JOURNAL PIN"
             )
             .into())
         }

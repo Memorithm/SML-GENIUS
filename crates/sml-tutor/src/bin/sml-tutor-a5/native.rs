@@ -433,6 +433,7 @@ fn uncited_revision(x: &Index, q: &str, answer: &str) -> bool {
 struct Native {
     image: Image,
     reader: a9::a10::Reader,
+    residual: Option<(a9::a10::Reader, u16)>,
     generator: a11::Generator,
     facets: Option<facets::Profile>,
     replay: Option<g25_trial::Replay>,
@@ -451,6 +452,7 @@ impl Native {
         Ok(Self {
             image,
             reader,
+            residual: None,
             generator,
             facets: None,
             replay: None,
@@ -558,7 +560,13 @@ impl Native {
             .into()
         } else {
             let prior = self.generator.dialogue(&context, None, q, |part| {
-                Ok(self.reader.run(&context, part, &local).ids)
+                Ok(match &self.residual {
+                    None => self.reader.run(&context, part, &local),
+                    Some((other, strength)) => self
+                        .reader
+                        .run_residual(other, *strength, &context, part, &local),
+                }
+                .ids)
             })?;
             // Framing each visible page for the original reader must not
             // promote a continuation into a new speaker or timestamp.
@@ -645,6 +653,39 @@ pub(crate) fn episodic(args: &[OsString], checked: bool) -> Result<()> {
     };
     stream(model, Some(&engine), arm, input, checked)
 }
+pub(crate) fn replay_residual(args: &[OsString]) -> Result<()> {
+    let [path, pin, group, width, bytes, strength, input] = args else {
+        return Err("expected IMAGE PIN MODE WIDTH BYTES RESIDUAL_MILLI JOURNAL".into());
+    };
+    let w: u16 = strength.to_str().ok_or("residual strength")?.parse()?;
+    if w > 1000 {
+        return Err("residual strength outside 0..1000".into());
+    }
+    let mask = group.to_str().ok_or("mask")?;
+    let mut profile = facets::Profile::new(
+        mask,
+        width.to_str().ok_or("width")?.parse()?,
+        bytes.to_str().ok_or("bytes")?.parse()?,
+    )?;
+    profile.chronology = mask != "off";
+    profile.preserve = mask != "off";
+    let arm = if mask == "oracle" {
+        Arm::Oracle
+    } else {
+        Arm::Integrated
+    };
+    let mut model = load(path, pin, Some(profile))?;
+    if w != 0 {
+        let (path, pin) = model
+            .image
+            .residual_weights()?
+            .ok_or("expected explicit residual-candidate image")?;
+        let reader = a9::a10::Reader::load(&path, &pin)?;
+        model.residual = Some((reader, w));
+    }
+    stream(Some(model), None, arm, input, false)
+}
+
 pub(crate) fn replay(flag: &str, args: &[OsString]) -> Result<()> {
     let [path, pin, group, width, bytes, input] = args else {
         return Err("expected IMAGE PIN off|e|p|a|ep|ea|pa|epa|oracle WIDTH BYTES JOURNAL".into());

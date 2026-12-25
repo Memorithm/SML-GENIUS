@@ -203,6 +203,29 @@ impl PreparedNativeAnf<'_> {
     pub const fn extra_payload_bytes(&self) -> usize {
         self.extra_bytes
     }
+    /// Read explicitly selected signals from one evaluation of the same DAG.
+    /// All shape checks precede evaluation; output words remain unchanged on
+    /// error. Scratch layout is private and no output allocation is performed.
+    pub fn evaluate_selected_lanes(
+        &self,
+        inputs: &[u64],
+        scratch: &mut [u64],
+        selected: &[usize],
+        outputs: &mut [u64],
+    ) -> Result<NativeProgramReceipt, NativeProgramError> {
+        let signals = self.program.inputs + self.program.operations.len();
+        if selected.is_empty() || selected.len() > signals || outputs.len() != selected.len() {
+            return Err(NativeProgramError::Shape);
+        }
+        if selected.iter().any(|&i| i >= signals) {
+            return Err(NativeProgramError::ForwardSignal);
+        }
+        let receipt = self.evaluate_lanes(inputs, scratch)?;
+        for (out, &i) in outputs.iter_mut().zip(selected) {
+            *out = scratch[i];
+        }
+        Ok(receipt)
+    }
     /// One packed 64-lane invocation. Caller-owned scratch, no per-call
     /// allocation, and all operation outputs overwritten before use.
     pub fn evaluate_lanes(
@@ -336,6 +359,40 @@ mod tests {
         assert!(b.skipped_prefix_nodes > 0);
         assert!(program.prepare(WideAnfPruningPolicy::Adaptive, 0).is_err());
         assert!(on.evaluate_lanes(&input, &mut scratch[..1]).is_err());
+    }
+    #[test]
+    fn selected_signals_are_exact_and_shape_refusal_is_atomic() {
+        let p = NativeAnfProgram::new(
+            2,
+            vec![NativeAnfOp::Truth2 {
+                left: 0,
+                right: 1,
+                table: TruthTable2::XOR,
+            }],
+            2,
+            limits(),
+        )
+        .unwrap();
+        let plan = p.prepare(WideAnfPruningPolicy::Unconditional, 0).unwrap();
+        let mut scratch = vec![99; p.scratch_words()];
+        let mut out = [77, 88];
+        assert_eq!(
+            plan.evaluate_selected_lanes(&[5, 6], &mut scratch, &[0, 3], &mut out),
+            Err(NativeProgramError::ForwardSignal)
+        );
+        assert_eq!(out, [77, 88]);
+        assert!(scratch.iter().all(|&x| x == 99));
+        assert_eq!(
+            plan.evaluate_selected_lanes(&[5, 6], &mut scratch[..1], &[0, 2], &mut out),
+            Err(NativeProgramError::Budget)
+        );
+        assert_eq!(out, [77, 88]);
+        let receipt = plan
+            .evaluate_selected_lanes(&[5, 6], &mut scratch, &[0, 2], &mut out)
+            .unwrap();
+        assert_eq!(out, [5, 3]);
+        assert_eq!(receipt.truth2_nodes, 1);
+        assert_eq!(receipt.output, 3);
     }
     #[test]
     fn rejects_forward_refs_and_payload_limits() {
