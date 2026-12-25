@@ -54,4 +54,12 @@ jobs:
       - name: Three-way and native ANF oracles (adapter REQUIRED)
         env:
           SML_PORTABLE_GPU_REQUIRED: "1"
-        run: cargo test --locked -p sml-native-kernels --features portable-anf -- --nocapture
+        run: cargo test --locked -p sml-native-kernels --features portable-anf --lib -- --nocapture
+      - name: A26 A10 exact CPU bank continuation and software GPU fit
+        shell: bash
+        env:
+          SML_PORTABLE_GPU_REQUIRED: "1"
+        run: |
+          set -euo pipefail
+          cargo test --locked -p sml-tutor --lib ccos::a10_delta::tests::native_full_size_parent_rebuild_and_continuation_matches_reference_reducer -- --ignored --test-threads=1
+          cargo test --locked -p sml-native-kernels --features portable-anf --example native_a10_gpu_delta full_a10_gpu_delta_equals_independent_native_cpu_fit -- --nocapture --test-threads=1

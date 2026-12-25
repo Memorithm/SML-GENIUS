@@ -1,6 +1,9 @@
 //! SMGCC001 through SMGCC003. Fixed section order, no arbitrary archive entries.
 //! Pin must be supplied by a trusted caller independently of the image.
-use super::{chronology::Chronology, initial, scalar::Tutor, Digest, Memory};
+use super::{
+    a10_delta, chronology::Chronology, initial, rebind_language_scope, scalar::Tutor, Digest,
+    Memory,
+};
 use sml_core::{
     posit::nli::Inference,
     tutor::{
@@ -18,6 +21,8 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const MAGIC: &[u8] = b"SMGCC001:93939a1d91a39d582a4338cfbc10e127bde14ffc";
 const FACETS: &[u8] = b"SMGCC002:36b20924793fcf13c6ee2312709634fcd66ef93c";
 const TIME: &[u8] = b"SMGCC003:36b20924793fcf13c6ee2312709634fcd66ef93c";
+const LANGUAGE: &[u8] = b"SMGCC004:language-candidate-v1";
+const LINEAGE: &str = "SML_A26_LANGUAGE_CANDIDATE_V1";
 const PROFILE:&[u8]=br#"{"facets_schema":1,"capabilities":["episodic","procedural","analogical"],"expert_addresses":25000,"max_body_bytes":1024,"max_pages":16,"activation":"off","authority":"external","private_history":"external"}"#;
 const FILES: [&str; 15] = [
     "fr.bin",
@@ -62,11 +67,60 @@ fn checkpoint(sections: &[&[u8]]) -> Digest {
     }
     id.finish()
 }
+fn bank_pin(fr: &[u8], en: &[u8]) -> String {
+    Digest::of(format!("{}{}", Digest::of(fr).to_hex(), Digest::of(en).to_hex()).as_bytes())
+        .to_hex()
+}
+fn verify_lineage(raw: &[u8], sections: &[&[u8]]) -> Result<()> {
+    let text = std::str::from_utf8(raw)?;
+    if !text.ends_with('\n') || text.contains('\r') || !text.is_ascii() {
+        return Err("language lineage framing".into());
+    }
+    let mut lines = text.lines();
+    if lines.next() != Some(LINEAGE) {
+        return Err("language lineage schema".into());
+    }
+    for key in [
+        "parent_image",
+        "fr_delta_catalog",
+        "en_delta_catalog",
+        "source_evidence",
+        "fr_bank",
+        "en_bank",
+    ] {
+        let (actual, value) = lines
+            .next()
+            .and_then(|line| line.split_once('\t'))
+            .ok_or("missing language lineage pin")?;
+        let pin = Digest::from_hex(value).ok_or("language lineage digest")?;
+        if actual != key || pin == Digest::ZERO || pin.to_hex() != value {
+            return Err("invalid language lineage pin".into());
+        }
+        if (key == "fr_bank" && pin != Digest::of(sections.first().ok_or("missing FR bank")?))
+            || (key == "en_bank" && pin != Digest::of(sections.get(1).ok_or("missing EN bank")?))
+        {
+            return Err("language lineage bank mismatch".into());
+        }
+    }
+    if lines.next() != Some("status\tCANDIDATE_NOT_PROMOTED") || lines.next().is_some() {
+        return Err("language lineage scope".into());
+    }
+    for bank in &sections[..2] {
+        if bank.len() != a10_delta::BANK_BYTES || !bank.starts_with(a10_delta::BANK_MAGIC) {
+            return Err("language bank layout".into());
+        }
+    }
+    Ok(())
+}
+
 fn parse(mut raw: &[u8]) -> Result<Vec<&[u8]>> {
-    let time = raw.starts_with(TIME);
+    let language_candidate = raw.starts_with(LANGUAGE);
+    let time = language_candidate || raw.starts_with(TIME);
     let extended = time || raw.starts_with(FACETS);
     raw = raw
-        .strip_prefix(if time {
+        .strip_prefix(if language_candidate {
+            LANGUAGE
+        } else if time {
             TIME
         } else if extended {
             FACETS
@@ -75,7 +129,11 @@ fn parse(mut raw: &[u8]) -> Result<Vec<&[u8]>> {
         })
         .ok_or("schema")?;
     let mut sections = vec![];
-    for _ in 0..FILES.len() + 2 * usize::from(extended) + usize::from(time) {
+    for _ in 0..FILES.len()
+        + 2 * usize::from(extended)
+        + usize::from(time)
+        + usize::from(language_candidate)
+    {
         let header = raw.get(..40).ok_or("short frame")?;
         let n = usize::try_from(u64::from_le_bytes(header[..8].try_into()?))?;
         let b = raw[40..].get(..n).ok_or("truncated section")?;
@@ -84,6 +142,10 @@ fn parse(mut raw: &[u8]) -> Result<Vec<&[u8]>> {
         }
         sections.push(b);
         raw = &raw[40 + n..];
+    }
+    if language_candidate {
+        let lineage = sections.pop().ok_or("missing candidate lineage")?;
+        verify_lineage(lineage, &sections)?;
     }
     if time && sections.pop() != Some(Chronology::profile()?.manifest().as_bytes()) {
         return Err("unreviewed time lessons".into());
@@ -167,6 +229,96 @@ pub fn pack(lab: &Path, experts: &Path, out: &Path) -> Result<Digest> {
     Ok(pin)
 }
 
+/// Native A26 language continuation from separately pinned sufficient-statistic
+/// catalogs. The original image is never modified, no old delta is re-learned,
+/// and the candidate keeps every non-language section byte-for-byte, except the
+/// canonical CCOS transport scope which is re-bound to the new checkpoint.
+/// The independent source-evidence pin is recorded, not independently minted.
+pub struct LanguageUpdate<'a> {
+    pub source: &'a Path,
+    pub source_pin: Digest,
+    pub root: &'a Path,
+    pub fr_catalog: &'a Path,
+    pub fr_catalog_pin: Digest,
+    pub en_catalog: &'a Path,
+    pub en_catalog_pin: Digest,
+    pub source_evidence_pin: Digest,
+    pub output: &'a Path,
+}
+
+fn repack_language_sections(
+    old: &[&[u8]],
+    fr: &[u8],
+    en: &[u8],
+    snapshot: &[u8],
+    lineage: &[u8],
+) -> Result<Vec<u8>> {
+    if old.len() != FILES.len() {
+        return Err("unexpected parent section roster".into());
+    }
+    let mut sections = old.to_vec();
+    sections[0] = fr;
+    sections[1] = en;
+    sections[14] = snapshot;
+    verify_lineage(lineage, &sections)?;
+    let mut raw = LANGUAGE.to_vec();
+    for body in sections {
+        add(&mut raw, body);
+    }
+    add(&mut raw, PROFILE);
+    add(&mut raw, Tutor::profile()?.manifest().as_bytes());
+    add(&mut raw, Chronology::profile()?.manifest().as_bytes());
+    add(&mut raw, lineage);
+    if raw.len() > LIMIT {
+        return Err("language candidate image size".into());
+    }
+    let parsed = parse(&raw)?;
+    if parsed[2..14] != old[2..14] {
+        return Err("non-language organ drift".into());
+    }
+    Ok(raw)
+}
+
+pub fn continue_language(i: LanguageUpdate<'_>) -> Result<Digest> {
+    if [
+        i.source_pin,
+        i.fr_catalog_pin,
+        i.en_catalog_pin,
+        i.source_evidence_pin,
+    ]
+    .contains(&Digest::ZERO)
+    {
+        return Err("independent nonzero pins required".into());
+    }
+    if fs::symlink_metadata(i.output).is_ok() {
+        return Err("candidate output exists".into());
+    }
+    let raw = bounded(i.source, LIMIT)?;
+    if Digest::of(&raw) != i.source_pin || !(raw.starts_with(TIME) || raw.starts_with(LANGUAGE)) {
+        return Err("expected pinned A26 or language candidate parent".into());
+    }
+    let old = parse(&raw)?;
+    let old_checkpoint = checkpoint(&old);
+    Memory::restore(old[13], old_checkpoint, old[14])?;
+    if old[12].len() != TRIAL_BYTES {
+        return Err("expert size".into());
+    }
+    let _ = restore(old[12], Digest::of(old[12]))?;
+    let fr = a10_delta::continue_bank(old[0], i.root, i.fr_catalog, i.fr_catalog_pin, "FR")?;
+    let en = a10_delta::continue_bank(old[1], i.root, i.en_catalog, i.en_catalog_pin, "EN")?;
+    let mut changed = old.clone();
+    changed[0] = &fr;
+    changed[1] = &en;
+    let new_checkpoint = checkpoint(&changed);
+    let snapshot = rebind_language_scope(old[13], old_checkpoint, old[14], new_checkpoint)?;
+    let lineage=format!("{LINEAGE}\nparent_image\t{}\nfr_delta_catalog\t{}\nen_delta_catalog\t{}\nsource_evidence\t{}\nfr_bank\t{}\nen_bank\t{}\nstatus\tCANDIDATE_NOT_PROMOTED\n",i.source_pin.to_hex(),i.fr_catalog_pin.to_hex(),i.en_catalog_pin.to_hex(),i.source_evidence_pin.to_hex(),Digest::of(&fr).to_hex(),Digest::of(&en).to_hex());
+    let candidate = repack_language_sections(&old, &fr, &en, &snapshot, lineage.as_bytes())?;
+    let mut output = File::create_new(i.output)?;
+    output.write_all(&candidate)?;
+    output.sync_all()?;
+    Ok(Digest::of(&candidate))
+}
+
 struct Stage(PathBuf);
 impl Stage {
     fn create(pin: Digest) -> Result<Self> {
@@ -203,6 +355,7 @@ pub struct Image {
     file: File,
     offset: u64,
     stage: Stage,
+    language_pin: Option<String>,
 }
 impl Image {
     pub fn open(path: &Path, pin: Digest) -> Result<Self> {
@@ -234,17 +387,17 @@ impl Image {
             memory,
             experts,
             tutor: (!raw.starts_with(MAGIC)).then(Tutor::profile).transpose()?,
-            chronology: raw
-                .starts_with(TIME)
+            chronology: (raw.starts_with(TIME) || raw.starts_with(LANGUAGE))
                 .then(Chronology::profile)
                 .transpose()?,
             file,
             offset,
             stage,
+            language_pin: raw.starts_with(LANGUAGE).then(|| bank_pin(s[0], s[1])),
         })
     }
-    pub fn weights(&self) -> (&Path, &'static str) {
-        (&self.stage.0, PIN)
+    pub fn weights(&self) -> (&Path, &str) {
+        (&self.stage.0, self.language_pin.as_deref().unwrap_or(PIN))
     }
     pub fn expand(&mut self, key: &str, wake: bool) -> Result<Vec<super::Expansion>> {
         Ok(self.memory.expand(key, wake, |start, n| {
@@ -303,6 +456,49 @@ mod tests {
         v[..TIME.len()].copy_from_slice(FACETS);
         assert!(parse(&v).is_err());
     }
+    #[test]
+    fn language_candidate_format_preserves_opaque_nonlanguage_sections() {
+        let mut fr = vec![0; a10_delta::BANK_BYTES];
+        fr[..8].copy_from_slice(a10_delta::BANK_MAGIC);
+        let mut en = fr.clone();
+        en[40] = 1;
+        let old: Vec<&[u8]> = FILES.iter().map(|name| name.as_bytes()).collect();
+        let evidence = "1".repeat(64);
+        let parent = "2".repeat(64);
+        let catalog = "3".repeat(64);
+        let record=format!("{LINEAGE}\nparent_image\t{parent}\nfr_delta_catalog\t{catalog}\nen_delta_catalog\t{catalog}\nsource_evidence\t{evidence}\nfr_bank\t{}\nen_bank\t{}\nstatus\tCANDIDATE_NOT_PROMOTED\n",Digest::of(&fr).to_hex(),Digest::of(&en).to_hex());
+        let image = repack_language_sections(
+            &old,
+            &fr,
+            &en,
+            b"new canonical scope fixture",
+            record.as_bytes(),
+        )
+        .unwrap();
+        assert!(image.starts_with(LANGUAGE));
+        let sections = parse(&image).unwrap();
+        assert_eq!(sections[2..14], old[2..14]);
+        assert_eq!(sections[14], b"new canonical scope fixture");
+        assert_eq!(sections[0], fr);
+        assert_eq!(sections[1], en);
+        assert_ne!(bank_pin(&fr, &en), bank_pin(&en, &fr));
+        let bad = record.replace("CANDIDATE_NOT_PROMOTED", "PROMOTED");
+        assert!(repack_language_sections(&old, &fr, &en, b"scope", bad.as_bytes()).is_err());
+        assert!(repack_language_sections(&old, &en, &fr, b"scope", record.as_bytes()).is_err());
+        assert!(continue_language(LanguageUpdate {
+            source: Path::new("missing"),
+            source_pin: Digest::ZERO,
+            root: Path::new("missing"),
+            fr_catalog: Path::new("missing"),
+            fr_catalog_pin: Digest::ZERO,
+            en_catalog: Path::new("missing"),
+            en_catalog_pin: Digest::ZERO,
+            source_evidence_pin: Digest::ZERO,
+            output: Path::new("missing")
+        })
+        .is_err());
+    }
+
     #[test]
     fn strict_framing() {
         let mut v = MAGIC.to_vec();

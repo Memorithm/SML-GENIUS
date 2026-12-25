@@ -13,6 +13,10 @@ mod anf;
 #[cfg(feature = "portable-anf")]
 pub use anf::{AnfGpuReceipt, PortableAnfError, PortableAnfLimits, PreparedPortableAnf};
 
+#[path = "portable_a10.rs"]
+mod a10;
+pub use a10::{PortableA10Delta, A10_DELTA_WORDS, A10_TRIGRAM_WORDS};
+
 /// Verbatim WGSL source; entry points share the PTX symbol names.
 pub const WGSL: &str = include_str!("../wgsl/boolean_words.wgsl");
 
