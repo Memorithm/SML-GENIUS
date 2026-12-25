@@ -478,6 +478,64 @@ fn execute(
     } else {
         prefix_files
     };
+    finish_pairs(
+        stage,
+        inputs,
+        input_bytes,
+        catalog,
+        part,
+        PreparedJoin {
+            docs,
+            prefix_files,
+            budget,
+            entries,
+            prefix_entries,
+            short_count,
+            short_bytes,
+            short_pin,
+            rare,
+            started,
+            expected_census: None,
+        },
+    )
+}
+
+struct PreparedJoin {
+    docs: Vec<Doc>,
+    prefix_files: Parts,
+    budget: Budget,
+    entries: u64,
+    prefix_entries: u64,
+    short_count: usize,
+    short_bytes: u64,
+    short_pin: Option<String>,
+    rare: bool,
+    started: Instant,
+    expected_census: Option<(u64, u64)>,
+}
+
+fn finish_pairs(
+    stage: &Path,
+    inputs: &[Input],
+    input_bytes: u64,
+    catalog: Digest,
+    part: u64,
+    prepared: PreparedJoin,
+) -> R<()> {
+    let PreparedJoin {
+        docs,
+        prefix_files,
+        mut budget,
+        entries,
+        prefix_entries,
+        short_count,
+        short_bytes,
+        short_pin,
+        rare,
+        started,
+        expected_census,
+    } = prepared;
+    let scroll = stage.join("vectors.bin");
     let mut pairs = Parts::new(stage.join("pairs"), part)?;
     let mut occurrences = 0u64;
     let mut visits = 0u64;
@@ -525,6 +583,11 @@ fn execute(
         }
     }
     pairs.close()?;
+    if let Some((expected_visits, expected_occurrences)) = expected_census {
+        if (visits, occurrences) != (expected_visits, expected_occurrences) {
+            return fail("compact census and pair enumeration diverged");
+        }
+    }
     let mut vectors = file(&scroll)?;
     let out = stage.join("exact.tsv");
     let mut result = BufWriter::new(
@@ -583,12 +646,16 @@ fn execute(
     drop(result);
     drop(vectors);
     // Keep only the certificate and exact pairs; every spool path belongs to this private stage.
+    let prefix_dir = prefix_files.dir.clone();
     drop(prefix_files);
     drop(pairs);
-    fs::remove_dir_all(stage.join("prefix"))?;
+    fs::remove_dir_all(prefix_dir)?;
     fs::remove_dir_all(stage.join("pairs"))?;
     fs::remove_file(scroll)?;
     let mut receipt=format!("schema\tSML_CORPUS_EXTERNAL_PREFIX_V1\nprefix_order\t{}\ncatalog_pin_sequence_sha256\t{}\nexact_sha256\t{}\ndocuments\t{}\ninput_bytes\t{input_bytes}\nshingle_entries\t{entries}\nprefix_entries\t{prefix_entries}\nprefix_visits\t{visits}\npair_occurrences\t{occurrences}\nunique_candidates\t{candidates}\nexact_positive\t{verified}\ncomparison_work\t{work}\nspool_written_bytes\t{}\ncomplete_prefix_join\ttrue\nrights_admitted\tfalse\ntraining_started\tfalse\n",if rare {"global_document_frequency_then_sha256"} else {"sha256"},hex(&catalog),hex(&sha.finish()),inputs.len(),budget.used);
+    if expected_census.is_some() {
+        receipt.push_str("prefix_storage\tcompact_ordinal_recomputed\n");
+    }
     if let Some(pin) = short_pin {
         receipt.push_str(&format!("near_scope\tnonempty_fivegram_sets\nnear_eligible_documents\t{}\nshort_no_fivegrams_documents\t{short_count}\nshort_no_fivegrams_bytes\t{short_bytes}\nshort_ledger_sha256\t{pin}\nall_documents_near_evaluated\t{}\nall_originals_identity_provenance_index_required\ttrue\n", inputs.len() - short_count, short_count == 0));
     }
@@ -601,23 +668,482 @@ fn execute(
     println!("CORPUS_EXTERNAL_PREFIX_STAGED documents={} input_bytes={input_bytes} exact_positive={verified} seconds={:.3}",inputs.len(),started.elapsed().as_secs_f64());
     Ok(())
 }
+
+/// Compute the exact pre-pair cumulative spool requirement from the same
+/// verified bodies and five-gram sets as execute(). Do not create vectors or
+/// postings, infer candidate pairs, or claim a clean split.
+fn capacity(
+    stage: &Path,
+    inputs: &[Input],
+    input_bytes: u64,
+    catalog: Digest,
+    disk: u64,
+    part: u64,
+    options: JoinOptions,
+) -> R<()> {
+    let (mut entries, mut prefixes, mut short, mut short_bytes) = (0u64, 0u64, 0usize, 0u64);
+    let mut ordinary_bins = [0u64; BINS];
+    let mut all_bins = [0u64; BINS];
+    let mut ranked_bins = [0u64; BINS];
+    let mut short_ledger_bytes = if options.allow_short {
+        b"document_sha256\tcontent_sha256\tbytes\twords\tdisposition\n".len() as u64
+    } else {
+        0
+    };
+    for d in inputs {
+        let b = read(&d.path, d.bytes)?;
+        if b.len() as u64 != d.bytes || hex(&sha256(&b)) != d.hash {
+            return fail("candidate body digest mismatch");
+        }
+        let (v, words) = set(&b, options.allow_short)?;
+        if v.is_empty() {
+            short += 1;
+            short_bytes += d.bytes;
+            let row = format!(
+                "{}\t{}\t{}\t{}\tWITHHELD_NO_FIVEGRAMS\n",
+                hex(&d.id),
+                d.hash,
+                d.bytes,
+                words
+            );
+            short_ledger_bytes = short_ledger_bytes
+                .checked_add(row.len() as u64)
+                .ok_or("short ledger overflow")?;
+            if short_ledger_bytes > META_CAP {
+                return fail("short ledger cap");
+            }
+            continue;
+        }
+        entries = entries
+            .checked_add(v.len() as u64)
+            .ok_or("entries overflow")?;
+        prefixes = prefixes
+            .checked_add(prefix(v.len()) as u64)
+            .ok_or("prefix overflow")?;
+        for k in &v {
+            all_bins[k[0] as usize] += 36;
+        }
+        for k in &v[..prefix(v.len())] {
+            ordinary_bins[k[0] as usize] += 36;
+        }
+        ranked_bins[d.id[0] as usize] += 40 * v.len() as u64;
+    }
+    // Cumulative writes, not peak resident bytes; precisely the operations in
+    // execute/rare_prefix before pair generation (except later pair files).
+    let vector_bytes = entries.checked_mul(32).ok_or("vector bytes overflow")?;
+    let prefix_bytes = prefixes.checked_mul(36).ok_or("prefix bytes overflow")?;
+    let ordinary_bytes = vector_bytes + prefix_bytes + short_ledger_bytes;
+    let rare_bytes = ordinary_bytes + entries * (36 + 40);
+    let ordinary_max = *ordinary_bins.iter().max().unwrap_or(&0);
+    let all_max = *all_bins.iter().max().unwrap_or(&0);
+    let ranked_max = *ranked_bins.iter().max().unwrap_or(&0);
+    // Rare output prefix partition <= the all-posting partition for the
+    // identical hash bin. The maximum below covers both rare passes.
+    let rare_max_upper = all_max.max(ranked_max);
+    let selected_bytes = if options.rare {
+        rare_bytes
+    } else {
+        ordinary_bytes
+    };
+    let selected_max = if options.rare {
+        rare_max_upper
+    } else {
+        ordinary_max
+    };
+    let receipt = format!(
+        "schema\tSML_CORPUS_EXTERNAL_PREFIX_CAPACITY_V1\ncatalog_pin_sequence_sha256\t{}\ndocuments\t{}\ninput_bytes\t{input_bytes}\nshingle_entries\t{entries}\nprefix_entries\t{prefixes}\nshort_documents\t{short}\nshort_bytes\t{short_bytes}\nvector_bytes\t{vector_bytes}\nordinary_prepair_spool_bytes\t{ordinary_bytes}\nrare_prepair_spool_bytes\t{rare_bytes}\nordinary_max_posting_partition_bytes\t{ordinary_max}\nrare_max_posting_partition_upper_bytes\t{rare_max_upper}\nselected_prepair_spool_bytes\t{selected_bytes}\nselected_partition_upper_bytes\t{selected_max}\nspool_budget\t{disk}\npartition_budget\t{part}\nselected_prepair_spool_fits\t{}\nselected_prepair_partition_fits\t{}\npair_work_proven\tfalse\ncomplete_prefix_join\tfalse\nrights_admitted\tfalse\ntraining_started\tfalse\n",
+        hex(&catalog), inputs.len(), selected_bytes <= disk, selected_max <= part
+    );
+    let mut f = fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(stage.join("receipt.tsv"))?;
+    f.write_all(receipt.as_bytes())?;
+    f.sync_all()?;
+    Ok(())
+}
+
+/// Compact exact prefix-frequency census. No pair candidates or vector
+/// file are written. For rare-first, the ordinal of a shingle in its
+/// lexically sorted distinct vector replaces its 32-byte hash during the
+/// rank-by-document pass. Re-read the pinned body to recover each vector.
+struct CensusOptions {
+    join: JoinOptions,
+    full: bool,
+}
+
+fn collision_census(
+    stage: &Path,
+    inputs: &[Input],
+    input_bytes: u64,
+    catalog: Digest,
+    disk: u64,
+    part: u64,
+    census: CensusOptions,
+) -> R<()> {
+    let CensusOptions {
+        join: options,
+        full,
+    } = census;
+    let started = Instant::now();
+    if full && !options.rare {
+        return fail("compact join requires rare prefix");
+    }
+    let mut budget = Budget { used: 0, cap: disk };
+    let mut lens = Vec::<u32>::new();
+    let mut entries = 0u64;
+    let mut prefixes = 0u64;
+    let mut short = 0usize;
+    let mut postings = Parts::new(
+        stage.join(if options.rare {
+            "census-all"
+        } else {
+            "census-prefix"
+        }),
+        part,
+    )?;
+    for (i, d) in inputs.iter().enumerate() {
+        let b = read(&d.path, d.bytes)?;
+        if b.len() as u64 != d.bytes || hex(&sha256(&b)) != d.hash {
+            return fail("candidate body digest mismatch");
+        }
+        let (v, _) = set(&b, options.allow_short)?;
+        lens.push(u32::try_from(v.len())?);
+        entries = entries
+            .checked_add(v.len() as u64)
+            .ok_or("census entries overflow")?;
+        if v.is_empty() {
+            short += 1;
+            continue;
+        }
+        if options.rare {
+            for (j, k) in v.iter().enumerate() {
+                let mut row = [0; 40];
+                row[..32].copy_from_slice(k);
+                row[32..36].copy_from_slice(&(i as u32).to_be_bytes());
+                row[36..].copy_from_slice(&u32::try_from(j)?.to_be_bytes());
+                postings.push(k[0] as usize, &row, &mut budget)?;
+            }
+        } else {
+            for k in &v[..prefix(v.len())] {
+                let mut row = [0; 36];
+                row[..32].copy_from_slice(k);
+                row[32..].copy_from_slice(&(i as u32).to_be_bytes());
+                postings.push(k[0] as usize, &row, &mut budget)?;
+                prefixes += 1;
+            }
+        }
+    }
+    postings.close()?;
+    let postings = if options.rare {
+        let mut rank = Parts::new(stage.join("census-rank"), part)?;
+        for bin in 0..BINS {
+            let b = postings.get(bin)?;
+            if b.len() % 40 != 0 {
+                return fail("census all framing");
+            }
+            let mut rows: Vec<[u8; 40]> = b
+                .chunks_exact(40)
+                .map(|r| r.try_into().expect("full row"))
+                .collect();
+            drop(b);
+            rows.sort_unstable();
+            let mut start = 0;
+            while start < rows.len() {
+                let mut end = start + 1;
+                while end < rows.len() && rows[start][..32] == rows[end][..32] {
+                    end += 1;
+                }
+                let freq = u32::try_from(end - start)?;
+                let mut prev = None;
+                for r in &rows[start..end] {
+                    let i = get_u32(&r[32..36]);
+                    let ord = get_u32(&r[36..]);
+                    if prev == Some(i) || lens.get(i as usize).is_none_or(|len| ord >= *len) {
+                        return fail("census repeated/invalid ordinal");
+                    }
+                    prev = Some(i);
+                    let mut row = [0; 12];
+                    row[..4].copy_from_slice(&i.to_be_bytes());
+                    row[4..8].copy_from_slice(&freq.to_be_bytes());
+                    row[8..].copy_from_slice(&ord.to_be_bytes());
+                    rank.push(inputs[i as usize].id[0] as usize, &row, &mut budget)?;
+                }
+                start = end;
+            }
+        }
+        rank.close()?;
+        drop(postings);
+        fs::remove_dir_all(stage.join("census-all"))?;
+        let mut output = Parts::new(stage.join("census-prefix"), part)?;
+        let mut ranked_docs = 0usize;
+        for bin in 0..BINS {
+            let b = rank.get(bin)?;
+            if b.len() % 12 != 0 {
+                return fail("census rank framing");
+            }
+            let mut rows: Vec<[u8; 12]> = b
+                .chunks_exact(12)
+                .map(|r| r.try_into().expect("full row"))
+                .collect();
+            drop(b);
+            rows.sort_unstable();
+            let mut start = 0;
+            while start < rows.len() {
+                let i = get_u32(&rows[start][..4]) as usize;
+                let mut end = start + 1;
+                while end < rows.len() && rows[start][..4] == rows[end][..4] {
+                    end += 1;
+                }
+                if end - start != lens[i] as usize {
+                    return fail("census rank count mismatch");
+                }
+                let d = &inputs[i];
+                let b = read(&d.path, d.bytes)?;
+                if b.len() as u64 != d.bytes || hex(&sha256(&b)) != d.hash {
+                    return fail("census body drift");
+                }
+                let (v, _) = set(&b, options.allow_short)?;
+                if v.len() != end - start {
+                    return fail("census vector drift");
+                }
+                let mut seen = vec![false; v.len()];
+                for r in &rows[start..end] {
+                    let ord = get_u32(&r[8..]) as usize;
+                    if ord >= seen.len() || seen[ord] || get_u32(&r[4..8]) == 0 {
+                        return fail("census invalid rank");
+                    }
+                    seen[ord] = true;
+                }
+                // ordinals are in sorted hash order: ties on a frequency
+                // have exactly the legacy hash tie-break order.
+                for r in &rows[start..start + prefix(v.len())] {
+                    let k = &v[get_u32(&r[8..]) as usize];
+                    let mut row = [0; 36];
+                    row[..32].copy_from_slice(k);
+                    row[32..].copy_from_slice(&(i as u32).to_be_bytes());
+                    output.push(k[0] as usize, &row, &mut budget)?;
+                    prefixes += 1;
+                }
+                ranked_docs += 1;
+                start = end;
+            }
+        }
+        if ranked_docs != inputs.len() - short {
+            return fail("census ranked roster incomplete");
+        }
+        output.close()?;
+        drop(rank);
+        fs::remove_dir_all(stage.join("census-rank"))?;
+        output
+    } else {
+        postings
+    };
+    // Count exact join visits and length-admissible occurrences in O(n log n)
+    // rather than O(n²) per prefix group. This is not a near-pair result.
+    let (mut visits, mut occurrences, mut groups, mut max_group) = (0u64, 0u64, 0u64, 0usize);
+    for bin in 0..BINS {
+        let b = postings.get(bin)?;
+        if b.len() % 36 != 0 {
+            return fail("census prefix framing");
+        }
+        let mut rows: Vec<[u8; 36]> = b
+            .chunks_exact(36)
+            .map(|r| r.try_into().expect("full row"))
+            .collect();
+        drop(b);
+        rows.sort_unstable();
+        let mut start = 0;
+        while start < rows.len() {
+            let mut end = start + 1;
+            while end < rows.len() && rows[start][..32] == rows[end][..32] {
+                end += 1;
+            }
+            let n = end - start;
+            let pair_count = (n as u64) * (n as u64 - 1) / 2;
+            visits = visits
+                .checked_add(pair_count)
+                .ok_or("census visits overflow")?;
+            max_group = max_group.max(n);
+            groups += 1;
+            let mut lengths = Vec::with_capacity(n);
+            let mut prev = None;
+            for r in &rows[start..end] {
+                let i = get_u32(&r[32..]);
+                if prev == Some(i) {
+                    return fail("census duplicate prefix");
+                }
+                prev = Some(i);
+                lengths.push(
+                    *lens
+                        .get(i as usize)
+                        .ok_or("census prefix document escaped roster")?,
+                );
+            }
+            lengths.sort_unstable();
+            let mut left = 0;
+            for right in 0..lengths.len() {
+                while left < right && !length_ok(lengths[left], lengths[right]) {
+                    left += 1;
+                }
+                occurrences = occurrences
+                    .checked_add((right - left) as u64)
+                    .ok_or("census occurrences overflow")?;
+            }
+            start = end;
+        }
+    }
+    if full {
+        // The entire prefix census is exact; reject before any vector or
+        // pair write if the existing visit/occurrence limits cannot fit.
+        if visits > MAX_PAIR_OCCURRENCES || occurrences > MAX_PAIR_OCCURRENCES {
+            return fail("compact prefix collision census cap");
+        }
+        let base_write = entries
+            .checked_mul(32)
+            .and_then(|v| occurrences.checked_mul(8).and_then(|o| v.checked_add(o)))
+            .ok_or("compact remaining spool overflow")?;
+        if base_write > budget.cap - budget.used {
+            return fail("compact remaining spool byte cap");
+        }
+        // All rank/all-posting partitions were retired before this pass.
+        // Recreate vectors in the original document order from pinned bodies.
+        let mut docs = Vec::with_capacity(inputs.len());
+        let mut seen_entries = 0u64;
+        let mut short_count = 0usize;
+        let mut short_bytes = 0u64;
+        let mut ledger = Vec::new();
+        if options.allow_short {
+            ledger
+                .extend_from_slice(b"document_sha256\tcontent_sha256\tbytes\twords\tdisposition\n");
+        }
+        let mut vectors = BufWriter::new(
+            fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open(stage.join("vectors.bin"))?,
+        );
+        for (i, d) in inputs.iter().enumerate() {
+            let b = read(&d.path, d.bytes)?;
+            if b.len() as u64 != d.bytes || hex(&sha256(&b)) != d.hash {
+                return fail("compact vector body drift");
+            }
+            let (v, words) = set(&b, options.allow_short)?;
+            let len = u32::try_from(v.len())?;
+            if len != lens[i] {
+                return fail("compact vector length drift");
+            }
+            docs.push(Doc {
+                start: seen_entries * 32,
+                len,
+            });
+            if len == 0 {
+                short_count += 1;
+                short_bytes += d.bytes;
+                let row = format!(
+                    "{}\t{}\t{}\t{}\tWITHHELD_NO_FIVEGRAMS\n",
+                    hex(&d.id),
+                    d.hash,
+                    d.bytes,
+                    words
+                );
+                if ledger
+                    .len()
+                    .checked_add(row.len())
+                    .ok_or("short ledger overflow")? as u64
+                    > META_CAP
+                {
+                    return fail("short ledger cap");
+                }
+                ledger.extend_from_slice(row.as_bytes());
+            } else {
+                seen_entries += u64::from(len);
+                budget.add(u64::from(len) * 32)?;
+                for k in &v {
+                    vectors.write_all(k)?;
+                }
+            }
+        }
+        if seen_entries != entries || short_count != short {
+            return fail("compact vector roster drift");
+        }
+        vectors.flush()?;
+        vectors.get_ref().sync_all()?;
+        drop(vectors);
+        let short_pin = if options.allow_short {
+            budget.add(ledger.len() as u64)?;
+            let mut f = fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open(stage.join("short-documents.tsv"))?;
+            f.write_all(&ledger)?;
+            f.sync_all()?;
+            Some(hex(&sha256(&ledger)))
+        } else {
+            None
+        };
+        return finish_pairs(
+            stage,
+            inputs,
+            input_bytes,
+            catalog,
+            part,
+            PreparedJoin {
+                docs,
+                prefix_files: postings,
+                budget,
+                entries,
+                prefix_entries: prefixes,
+                short_count,
+                short_bytes,
+                short_pin,
+                rare: true,
+                started,
+                expected_census: Some((visits, occurrences)),
+            },
+        );
+    }
+    drop(postings);
+    fs::remove_dir_all(stage.join("census-prefix"))?;
+    let receipt=format!("schema\tSML_CORPUS_EXTERNAL_PREFIX_COLLISION_CENSUS_V1\nprefix_order\t{}\ncatalog_pin_sequence_sha256\t{}\ndocuments\t{}\ninput_bytes\t{input_bytes}\nshingle_entries\t{entries}\nprefix_entries\t{prefixes}\nshort_documents\t{short}\nprefix_groups\t{groups}\nmax_prefix_frequency\t{max_group}\nprefix_visits\t{visits}\npair_occurrences\t{occurrences}\noccurrence_spool_bytes\t{}\ncensus_spool_written_bytes\t{}\nvisit_cap\t{MAX_PAIR_OCCURRENCES}\nvisit_cap_fits\t{}\noccurrence_cap_fits\t{}\npair_work_proven\tfalse\ncomplete_prefix_join\tfalse\nrights_admitted\tfalse\ntraining_started\tfalse\n",if options.rare {"global_document_frequency_then_sha256"} else {"sha256"},hex(&catalog),inputs.len(), occurrences.checked_mul(8).ok_or("occurrence bytes overflow")?,budget.used,visits<=MAX_PAIR_OCCURRENCES,occurrences<=MAX_PAIR_OCCURRENCES);
+    let mut f = fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(stage.join("receipt.tsv"))?;
+    f.write_all(receipt.as_bytes())?;
+    f.sync_all()?;
+    Ok(())
+}
+
 fn run() -> R<()> {
     let a: Vec<_> = env::args().skip(1).collect();
     let mut rare = false;
     let mut allow_short = false;
+    let mut capacity_only = false;
+    let mut census_only = false;
+    let mut compact_full = false;
     let mut start = 0;
     while let Some(flag) = a.get(start) {
         match flag.as_str() {
             "--rare-first" if !rare => rare = true,
             "--short-quarantine" if !allow_short => allow_short = true,
+            "--capacity-only" if !capacity_only => capacity_only = true,
+            "--collision-census" if !census_only => census_only = true,
+            "--compact-rare-first" if !rare && !compact_full => {
+                rare = true;
+                compact_full = true;
+            }
             s if s.starts_with("--") => return fail("unknown or repeated prefix option"),
             _ => break,
         }
         start += 1;
     }
+    if (capacity_only && census_only) || (compact_full && (capacity_only || census_only)) {
+        return fail("choose one preflight mode");
+    }
     let a = &a[start..];
     if a.len() < 6 || (a.len() - 4) % 2 != 0 {
-        return fail("usage: sml-corpus-prefix-external [--rare-first] [--short-quarantine] OUT MAX_INPUT_BYTES MAX_SPOOL_BYTES MAX_PARTITION_BYTES (ROOT CANDIDATE_SHA)+");
+        return fail("usage: sml-corpus-prefix-external [--rare-first|--compact-rare-first] [--short-quarantine] [--capacity-only|--collision-census] OUT MAX_INPUT_BYTES MAX_SPOOL_BYTES MAX_PARTITION_BYTES (ROOT CANDIDATE_SHA)+");
     }
     let out = Path::new(&a[0]);
     let parent = out.parent().ok_or("output parent")?;
@@ -661,21 +1187,55 @@ fn run() -> R<()> {
     }
     dir.create(&stage)?;
     let result = (|| -> R<()> {
-        execute(
-            &stage,
-            &docs,
-            n,
-            catalog,
-            disk,
-            part,
-            JoinOptions { rare, allow_short },
-        )?;
+        if capacity_only {
+            capacity(
+                &stage,
+                &docs,
+                n,
+                catalog,
+                disk,
+                part,
+                JoinOptions { rare, allow_short },
+            )?;
+        } else if census_only || compact_full {
+            collision_census(
+                &stage,
+                &docs,
+                n,
+                catalog,
+                disk,
+                part,
+                CensusOptions {
+                    join: JoinOptions { rare, allow_short },
+                    full: compact_full,
+                },
+            )?;
+        } else {
+            execute(
+                &stage,
+                &docs,
+                n,
+                catalog,
+                disk,
+                part,
+                JoinOptions { rare, allow_short },
+            )?;
+        }
         if out.exists() || out.is_symlink() {
             return fail("output appeared");
         }
         fs::rename(&stage, out)?;
         fs::File::open(parent)?.sync_all()?;
-        println!("CORPUS_EXTERNAL_PREFIX_COMMITTED");
+        println!(
+            "{}",
+            if capacity_only {
+                "CORPUS_EXTERNAL_PREFIX_CAPACITY_COMMITTED"
+            } else if census_only {
+                "CORPUS_EXTERNAL_PREFIX_COLLISION_CENSUS_COMMITTED"
+            } else {
+                "CORPUS_EXTERNAL_PREFIX_COMMITTED"
+            }
+        );
         Ok(())
     })();
     if result.is_err() {

@@ -764,8 +764,9 @@ fn filter_near(
     (proposals, proposal_pin): (&Path, Digest),
     body_root: &Path,
     out: &Path,
+    limits: Limits,
 ) -> R<()> {
-    let (ids, _) = read_index(index, index_pin, MAX_POSTINGS)?;
+    let (ids, _) = read_index(index, index_pin, limits.postings)?;
     let mut accepted = NEAR_HEADER.as_bytes().to_vec();
     let mut rejected =
         b"left_document_sha256\tright_document_sha256\tintersection\tunion\treason\n".to_vec();
@@ -779,7 +780,7 @@ fn filter_near(
         proposal_pin,
         body_root,
         &ids,
-        LEGACY_LIMITS,
+        limits,
         |i, j, n, total| {
             let a = hex(&ids[i].id);
             let b = hex(&ids[j].id);
@@ -937,6 +938,14 @@ fn main() -> R<()> {
             (Path::new(&a[3]), exact_pin(&a[4])?),
             Path::new(&a[5]),
             Path::new(&a[6]),
+            LEGACY_LIMITS,
+        ),
+        Some("filter-near-wide") if a.len() == 10 => filter_near(
+            (Path::new(&a[1]), exact_pin(&a[2])?),
+            (Path::new(&a[3]), exact_pin(&a[4])?),
+            Path::new(&a[5]),
+            Path::new(&a[6]),
+            Limits::wide(a[7].parse()?, a[8].parse()?, a[9].parse()?)?,
         ),
         Some("reconcile") if a.len() == 9 => reconcile(
             (Path::new(&a[1]), exact_pin(&a[2])?),
@@ -978,7 +987,7 @@ fn main() -> R<()> {
         }
         _ => {
             let _ = io::stderr()
-                .write_all(b"build input pin out max_rows | build-candidates root pin out max_rows byte_cap | merge out cap (segment pin)+ | merge-wide out cap (segment pin)+ | filter-near index pin proposals pin bodies out | reconcile index pin roles pin near pin bodies out | reconcile-wide index pin roles pin near pin bodies out posting_cap pair_cap read_cap\n");
+                .write_all(b"build input pin out max_rows | build-candidates root pin out max_rows byte_cap | merge out cap (segment pin)+ | merge-wide out cap (segment pin)+ | filter-near index pin proposals pin bodies out | filter-near-wide index pin proposals pin bodies out posting_cap pair_cap read_cap | reconcile index pin roles pin near pin bodies out | reconcile-wide index pin roles pin near pin bodies out posting_cap pair_cap read_cap\n");
             fail("arguments")
         }
     }
