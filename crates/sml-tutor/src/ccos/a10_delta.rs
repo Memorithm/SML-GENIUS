@@ -64,7 +64,13 @@ struct Entry {
     path: PathBuf,
     digest: Digest,
 }
-fn roster(root: &Path, catalog: &Path, pin_expected: Digest, language: &str) -> Result<Vec<Entry>> {
+fn roster_scope(
+    root: &Path,
+    catalog: &Path,
+    pin_expected: Digest,
+    language: &str,
+    parent_required: bool,
+) -> Result<Vec<Entry>> {
     if !root.is_absolute()
         || fs::canonicalize(root)? != root
         || !fs::symlink_metadata(root)?.is_dir()
@@ -96,7 +102,7 @@ fn roster(root: &Path, catalog: &Path, pin_expected: Digest, language: &str) -> 
             return Err("delta catalog row".into());
         };
         let phase = match *phase {
-            "PARENT" if !seen_new => Phase::Parent,
+            "PARENT" if parent_required && !seen_new => Phase::Parent,
             "NEW" => {
                 seen_new = true;
                 Phase::New
@@ -114,11 +120,31 @@ fn roster(root: &Path, catalog: &Path, pin_expected: Digest, language: &str) -> 
             digest,
         });
     }
-    if !seen_new || entries.first().is_none_or(|e| e.phase != Phase::Parent) {
+    if !seen_new || (parent_required && entries.first().is_none_or(|e| e.phase != Phase::Parent)) {
         return Err("missing parent or new sufficient statistics".into());
     }
     Ok(entries)
 }
+fn roster(root: &Path, catalog: &Path, pin_expected: Digest, language: &str) -> Result<Vec<Entry>> {
+    roster_scope(root, catalog, pin_expected, language, true)
+}
+
+/// Separate language residual, built only from independently pinned NEW data.
+/// Never attempts to infer or replace the parent's sufficient statistics.
+pub(super) fn residual_bank(
+    root: &Path,
+    catalog: &Path,
+    pin_expected: Digest,
+    language: &str,
+) -> Result<Vec<u8>> {
+    let rows = roster_scope(root, catalog, pin_expected, language, false)?;
+    let mut a = Accumulator::new()?;
+    for row in &rows {
+        a.add(row)?;
+    }
+    a.bank()
+}
+
 struct Accumulator {
     totals: [u64; 4],
     weights: Vec<i64>,
@@ -311,6 +337,26 @@ mod tests {
             assert!(roster(&f.0, &path, Digest::of(b.as_bytes()), "FR").is_err());
         }
     }
+    #[test]
+    fn residual_roster_allows_only_new_stats() {
+        let f = Fixture::new();
+        let path = f.0.join("catalog");
+        fs::write(f.0.join("one"), b"x").unwrap();
+        let p = "a".repeat(64);
+        let good = format!("SML_A10_DELTA_CATALOG_V1\nFR\nphase\tpath\tsha256\nNEW\tone\t{p}\n");
+        fs::write(&path, &good).unwrap();
+        assert_eq!(
+            roster_scope(&f.0, &path, Digest::of(good.as_bytes()), "FR", false)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(roster(&f.0, &path, Digest::of(good.as_bytes()), "FR").is_err());
+        let bad = good.replace("NEW\t", "PARENT\t");
+        fs::write(&path, &bad).unwrap();
+        assert!(roster_scope(&f.0, &path, Digest::of(bad.as_bytes()), "FR", false).is_err());
+    }
+
     #[test]
     #[ignore = "full native A10 bank allocation and sparse 128MiB delta fixture; dedicated qualification"]
     fn native_full_size_parent_rebuild_and_continuation_matches_reference_reducer() {

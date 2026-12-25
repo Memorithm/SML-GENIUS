@@ -375,6 +375,7 @@ fn main() -> Result<()> {
             || x == "--a24-read"
             || x == "--a25-read"
             || x == "--a26-read"
+            || x == "--a26-residual-read"
             || x == "--episodic-read"
             || x == "--supervised-read"
             || x.to_string_lossy().starts_with("--numeric-")

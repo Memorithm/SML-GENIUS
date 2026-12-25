@@ -91,6 +91,30 @@ impl Reader {
         println!(".");
     }
     pub(crate) fn run(&self, x: &Index, q: &str, ids: &[u64]) -> Output {
+        self.run_inner(x, q, ids, None)
+    }
+    /// A separately reviewed residual can affect ranking, never overwrite the
+    /// parent bank. Zero strength takes the exact legacy execution path.
+    pub(crate) fn run_residual(
+        &self,
+        other: &Reader,
+        strength: u16,
+        x: &Index,
+        q: &str,
+        ids: &[u64],
+    ) -> Output {
+        if strength == 0 {
+            return self.run(x, q, ids);
+        }
+        self.run_inner(x, q, ids, Some((other, f64::from(strength) / 1000.)))
+    }
+    fn run_inner(
+        &self,
+        x: &Index,
+        q: &str,
+        ids: &[u64],
+        residual: Option<(&Reader, f64)>,
+    ) -> Output {
         let local = suffix(q);
         let bank = if self.banks[1].cost(local) < self.banks[0].cost(local) {
             &self.banks[1]
@@ -99,6 +123,14 @@ impl Reader {
         };
         let t = focus(q);
         let query = bank.embed(&t.join(" "));
+        let residual = residual.map(|(other, w)| {
+            let b = if other.banks[1].cost(local) < other.banks[0].cost(local) {
+                &other.banks[1]
+            } else {
+                &other.banks[0]
+            };
+            (b, b.embed(&t.join(" ")), w)
+        });
         let mut scores = Vec::new();
         for (rank, &id) in ids.iter().enumerate() {
             let s = &x.docs[&id].text;
@@ -107,6 +139,13 @@ impl Reader {
             let base = -0.16 * rank as f64 + 0.35 * tf as f64 + personal;
             let semantic = 1.6 * dot(&query, &bank.embed(s));
             let lm = -0.09 * bank.cost(s);
+            let (semantic, lm) = match residual.as_ref() {
+                None => (semantic, lm),
+                Some((b, q, w)) => (
+                    (1. - w) * semantic + w * 1.6 * dot(q, &b.embed(s)),
+                    (1. - w) * lm + w * (-0.09 * b.cost(s)),
+                ),
+            };
             scores.push((id, [base + semantic + lm, base + lm, base + semantic]));
         }
         let order = |column: usize| {
@@ -337,6 +376,49 @@ mod tests {
         assert_eq!(protect("extrait", unknown), "extrait");
         assert_eq!(protect("extrait", "synthèse"), "synthèse");
     }
+    #[test]
+    fn residual_zero_retains_exact_rank_and_full_strength_matches_new_bank() -> Result<()> {
+        let make = |patch: bool| {
+            let bank = || {
+                let mut b = vec![0; 40 + TRI + N * DIM];
+                if patch {
+                    let x = b"red";
+                    let i =
+                        (usize::from(x[0]) << 16) + (usize::from(x[1]) << 8) + usize::from(x[2]);
+                    b[40 + i] = 255;
+                }
+                Bank { bytes: b }
+            };
+            Reader {
+                banks: [bank(), bank()],
+            }
+        };
+        let base = make(false);
+        let other = make(true);
+        let mut x = Index::default();
+        for s in [
+            "2024/03/01 (Fri) 11:00 user My bicycle color was blue.",
+            "2025/03/01 (Sat) 11:00 user My bicycle color is red red red red red red red red red red red red red red red red red red red red.",
+        ] {
+            x.restore(frame(s, "OK", false))?;
+        }
+        let ids = [1, 0];
+        let q = "current bicycle color";
+        let orig = base.run(&x, q, &ids);
+        let zero = base.run_residual(&other, 0, &x, q, &ids);
+        assert_eq!(orig.ids, zero.ids);
+        assert_eq!(orig.text, zero.text);
+        assert_eq!(orig.no_vector, zero.no_vector);
+        assert_eq!(orig.no_cost, zero.no_cost);
+        assert_eq!(orig.plain, zero.plain);
+        let full = base.run_residual(&other, 1000, &x, q, &ids);
+        let alternative = other.run(&x, q, &ids);
+        assert_eq!(full.ids, alternative.ids);
+        assert_eq!(full.text, alternative.text);
+        assert_ne!(orig.ids, full.ids);
+        Ok(())
+    }
+
     #[test]
     fn zero_safe() {
         assert_eq!(dot(&[0.; DIM], &[0.; DIM]), 0.);
