@@ -20,6 +20,8 @@ use std::{
     time::Instant,
 };
 
+#[path = "sml-sparse-gradient-stream-fit/catalog.rs"]
+mod catalog;
 #[path = "sml-sparse-gradient-stream-fit/prospective.rs"]
 mod prospective;
 
@@ -95,7 +97,7 @@ fn checked_path(root: &Path, relative: &str) -> Result<PathBuf> {
     Ok(canonical)
 }
 
-fn load_roster(
+fn load_roster_single(
     root: &Path,
     manifest: &Path,
     minimum_train: u64,
@@ -203,6 +205,17 @@ fn load_roster(
         train_files,
         dev_files,
     })
+}
+
+fn load_roster(
+    root: &Path,
+    manifest: &Path,
+    minimum_train: u64,
+    minimum_dev: u64,
+) -> Result<Roster> {
+    // Training accepts exactly the pre-existing single-manifest format until
+    // the global cohort/continuation gate for catalogs is qualified.
+    load_roster_single(root, manifest, minimum_train, minimum_dev)
 }
 
 fn load_document(entry: &Document) -> Result<Vec<u8>> {
@@ -867,7 +880,7 @@ fn cli(args: &[String]) -> Result<()> {
     {
         return prospective::run_cli(args);
     }
-    let usage = "usage: sml-sparse-gradient-stream-fit (--stream-50m-msb|--stream-50m-bits) DATA_ROOT MANIFEST.tsv NEW_OUTPUT_DIR | --continue-50m-msb-8 PARENT_MODEL DATA_ROOT MANIFEST.tsv NEW_OUTPUT_DIR | --continue-50m-msb-8-pinned-v1 PARENT_MODEL INDEPENDENT_PARENT_METRICS_SHA BASE_RECEIPT DATA_ROOT MANIFEST.tsv NEW_OUTPUT_DIR | --continue-50m-msb-8-tutor-plan-v1 PARENT_MODEL INDEPENDENT_PARENT_METRICS_SHA BASE_RECEIPT DATA_ROOT MANIFEST.tsv PLAN.tsv INDEPENDENT_PLAN_SHA NEW_OUTPUT_DIR | --verify-pinned-continuation-v1 PARENT_RECEIPT INDEPENDENT_PARENT_METRICS_SHA BASE_RECEIPT";
+    let usage = "usage: sml-sparse-gradient-stream-fit (--stream-50m-msb|--stream-50m-bits) DATA_ROOT MANIFEST.tsv NEW_OUTPUT_DIR | --continue-50m-msb-8 PARENT_MODEL DATA_ROOT MANIFEST.tsv NEW_OUTPUT_DIR | --continue-50m-msb-8-pinned-v1 PARENT_MODEL INDEPENDENT_PARENT_METRICS_SHA BASE_RECEIPT DATA_ROOT MANIFEST.tsv NEW_OUTPUT_DIR | --continue-50m-msb-8-tutor-plan-v1 PARENT_MODEL INDEPENDENT_PARENT_METRICS_SHA BASE_RECEIPT DATA_ROOT MANIFEST.tsv PLAN.tsv INDEPENDENT_PLAN_SHA NEW_OUTPUT_DIR | --verify-pinned-continuation-v1 PARENT_RECEIPT INDEPENDENT_PARENT_METRICS_SHA BASE_RECEIPT | --verify-corpus-catalog-v1 DATA_ROOT CATALOG.tsv EXPECTED_CATALOG_SHA";
     if let [_, flag, receipt, pin, base] = args {
         if flag == "--verify-pinned-continuation-v1" {
             let raw = read_checkpoint_receipt(Path::new(receipt), 4096)?;
@@ -879,6 +892,25 @@ fn cli(args: &[String]) -> Result<()> {
                 },
             )?;
             println!("SML_PINNED_CONTINUATION_RECEIPTS_OK exposure_bytes={bytes} supervised_bits={bits} model_opened=false test=UNOPENED");
+            return Ok(());
+        }
+    }
+    if let [_, flag, root, catalog, pin] = args {
+        if flag == "--verify-corpus-catalog-v1" {
+            if !catalog::looks_like_catalog(Path::new(catalog))? {
+                return Err("not an explicit catalog".into());
+            }
+            let roster = catalog::load_catalog(
+                Path::new(root),
+                Path::new(catalog),
+                Some(pin),
+                MIN_TRAIN_BYTES,
+                MIN_DEV_BYTES,
+            )?;
+            for e in &roster.entries {
+                load_document(e)?;
+            }
+            println!("SML_NATIVE_CATALOG_VERIFIED manifest_sha256={} train_files={} train_bytes={} dev_files={} dev_bytes={} test=UNOPENED model_opened=false training_started=false",roster.manifest_sha,roster.train_files,roster.train_bytes,roster.dev_files,roster.dev_bytes);
             return Ok(());
         }
     }
