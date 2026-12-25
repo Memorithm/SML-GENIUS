@@ -275,6 +275,52 @@ pub fn prerequisite_library(inputs: u8, checkpoints: &[&[u8]]) -> Library {
     Library::from_models(inputs, &refs, 32)
 }
 
+// Keep the admitted model/feature cap distinct from the scan budget. Skipped
+// non-circuit, foreign, or oversized checkpoints need not consume a model slot.
+const WITNESS_FEATURES: usize = 32;
+const WITNESS_MAX_CIRCUIT_NODES: usize = 512;
+const WITNESS_MAX_CHECKPOINT_BYTES: usize = 64 * 1024;
+const WITNESS_MAX_INSPECTED: usize = 4 * WITNESS_FEATURES;
+// Preserve the previous worst-case total bytes handed to the decoder.
+const WITNESS_MAX_DECODE_BYTES: usize = WITNESS_FEATURES * WITNESS_MAX_CHECKPOINT_BYTES;
+
+fn witness_models(inputs: u8, checkpoints: &[&[u8]]) -> Vec<Model> {
+    let mut models = Vec::new();
+    let mut decode_bytes = 0usize;
+    for b in checkpoints.iter().take(WITNESS_MAX_INSPECTED) {
+        if models.len() == WITNESS_FEATURES {
+            break;
+        }
+        // The serialized circuit layout is magic, input width, little-endian
+        // node count, root, then nodes. The cheap prefix check is only a
+        // rejection filter; the full decoder remains authoritative.
+        if b.len() > WITNESS_MAX_CHECKPOINT_BYTES
+            || !b.starts_with(CIRCUIT_MAGIC)
+            || b.get(8) != Some(&inputs)
+        {
+            continue;
+        }
+        let Some(count) = b.get(9..13) else {
+            continue;
+        };
+        let count = u32::from_le_bytes(count.try_into().expect("four-byte count"));
+        if count as usize > WITNESS_MAX_CIRCUIT_NODES {
+            continue;
+        }
+        if b.len() > WITNESS_MAX_DECODE_BYTES - decode_bytes {
+            // A later smaller admissible candidate may still fit.
+            continue;
+        }
+        decode_bytes += b.len();
+        if let Ok(Hypothesis::Circuit { net, root }) = Hypothesis::decode(b) {
+            if net.inputs() == inputs && net.len() <= WITNESS_MAX_CIRCUIT_NODES {
+                models.push(Model::new("certified-compose", &net, root));
+            }
+        }
+    }
+    models
+}
+
 /// Witness learns a new XOR of raw variables and nonlinear features from
 /// previously certified circuit checkpoints. Only admitted TRAIN labels are
 /// used, never a teacher circuit's predictions as labels. The caller must pass
@@ -285,8 +331,6 @@ pub(crate) fn witness_from_compose(
     examples: &[(u32, bool)],
     checkpoints: &[&[u8]],
 ) -> Option<Hypothesis> {
-    const FEATURES: usize = 32;
-    const MAX_CIRCUIT_NODES: usize = 512;
     if !(1..=crate::anf_lesson::MAX_INPUTS).contains(&inputs)
         || examples.len() > (1usize << inputs)
         || examples.len() < 12
@@ -300,25 +344,12 @@ pub(crate) fn witness_from_compose(
     {
         return None;
     }
-    let models: Vec<_> = checkpoints
-        .iter()
-        .take(FEATURES)
-        .filter(|b| b.len() <= 64 * 1024)
-        .filter_map(|b| Hypothesis::decode(b).ok())
-        .filter_map(|h| match h {
-            Hypothesis::Circuit { net, root }
-                if net.inputs() == inputs && net.len() <= MAX_CIRCUIT_NODES =>
-            {
-                Some(Model::new("certified-compose", &net, root))
-            }
-            _ => None,
-        })
-        .collect();
+    let models = witness_models(inputs, checkpoints);
     if models.is_empty() {
         return None;
     }
     let refs: Vec<_> = models.iter().collect();
-    let mut lib = Library::from_models(inputs, &refs, FEATURES);
+    let mut lib = Library::from_models(inputs, &refs, WITNESS_FEATURES);
     let data = Dataset::new(
         inputs,
         examples.iter().map(|&(x, _)| u64::from(x)).collect(),
@@ -350,8 +381,26 @@ pub(crate) fn witness_from_compose(
             return None;
         }
     }
-    if chosen.len() == raw || fit.len() < chosen.len() + 6 || hold.is_empty() {
+    if chosen.len() == raw || fit.len() < raw + 7 || hold.is_empty() {
         return None;
+    }
+    if fit.len() < chosen.len() + 6 {
+        // The entire nonlinear library exceeds the fit margin. Try the
+        // smallest possible genuinely nonlinear feature set, in stable
+        // library order, using only FIT. At most the existing feature quota
+        // of single-feature solves; HOLD is accessible only after selection.
+        // If no minimal candidate fits, abstain rather than weaken margins.
+        let mut selected = None;
+        for i in raw..ids.len() {
+            let trial: Vec<usize> = (0..raw).chain(std::iter::once(i)).collect();
+            let cols: Vec<&Col> = trial.iter().map(|&j| &columns[j]).collect();
+            let solve = sml_compose::gf2::solve(&cols, fit.y(), &Col::ones(fit.len()));
+            if solve.consistent && solve.rank == trial.len() && solve.coeffs.last() == Some(&true) {
+                selected = Some(trial);
+                break;
+            }
+        }
+        chosen = selected?;
     }
     let features: Vec<&Col> = chosen.iter().map(|&i| &columns[i]).collect();
     let solution = sml_compose::gf2::solve(&features, fit.y(), &Col::ones(fit.len()));
@@ -372,7 +421,7 @@ pub(crate) fn witness_from_compose(
         .collect();
     let root = lib.net.xor_many(&selected);
     let model = Model::new("witness-transfer", &lib.net, root);
-    if model.net.len() > MAX_CIRCUIT_NODES
+    if model.net.len() > WITNESS_MAX_CIRCUIT_NODES
         || model.accuracy(&hold) != 1.0
         || model.accuracy(&data) != 1.0
     {
@@ -507,10 +556,143 @@ mod tests {
         for x in 0..256u32 {
             assert_eq!(model.eval(u64::from(x)), oracle(x));
         }
+        // A mixture of malformed/foreign entries formerly exhausted the
+        // first-32 position cap. The exact same certified circuit must now
+        // transfer without changing any TRAIN or independent oracle label.
+        let foreign = Hypothesis::Circuit {
+            net: Net::new(7),
+            root: Net::ONE,
+        }
+        .encode();
+        let mut late = Vec::<&[u8]>::new();
+        for _ in 0..16 {
+            late.extend([b"junk".as_slice(), foreign.as_slice()]);
+        }
+        late.push(&parent);
+        let late_model = witness_from_compose(8, &train, &late)
+            .expect("valid circuit after 32 ineligible entries")
+            .to_model();
+        for x in 0..256u32 {
+            assert_eq!(late_model.eval(u64::from(x)), oracle(x));
+        }
         let mut bad = train.clone();
         bad[0].1 ^= true;
         assert!(witness_from_compose(8, &bad, &[&parent]).is_none());
         assert!(witness_from_compose(8, &train[..8], &[&parent]).is_none());
         assert!(witness_from_compose(7, &train, &[&parent]).is_none());
+    }
+
+    #[test]
+    fn witness_model_selection_has_independent_scan_and_decode_budgets() {
+        let mut net = Net::new(8);
+        let a = net.var(0);
+        let b = net.var(1);
+        let root = net.and(a, b);
+        let valid = Hypothesis::Circuit { net, root }.encode();
+
+        let truncated = &valid[..17];
+        assert!(Hypothesis::decode(truncated).is_err());
+        let mut after_malformed = vec![truncated; WITNESS_FEATURES];
+        after_malformed.push(&valid);
+        assert_eq!(witness_models(8, &after_malformed).len(), 1);
+
+        // Malformed circuit passing cheap prefix checks; charged before
+        // decoding, even though its trailing bytes will be rejected.
+        let mut padded = valid.clone();
+        padded.resize(WITNESS_MAX_CHECKPOINT_BYTES, 0);
+        assert!(Hypothesis::decode(&padded).is_err());
+        let mut before_decode_cap = vec![padded.as_slice(); WITNESS_FEATURES - 1];
+        before_decode_cap.push(&valid);
+        assert_eq!(witness_models(8, &before_decode_cap).len(), 1);
+        let mut at_decode_cap = vec![padded.as_slice(); WITNESS_FEATURES];
+        at_decode_cap.push(&valid);
+        assert!(witness_models(8, &at_decode_cap).is_empty());
+
+        // These are rejected without decoding and do not consume its byte
+        // allowance. They do consume the explicit metadata scan allowance.
+        let oversized = vec![0; WITNESS_MAX_CHECKPOINT_BYTES + 1];
+        let mut node_overflow = valid.clone();
+        node_overflow[9..13]
+            .copy_from_slice(&((WITNESS_MAX_CIRCUIT_NODES + 1) as u32).to_le_bytes());
+        let mut before_scan_cap = vec![oversized.as_slice(); WITNESS_MAX_INSPECTED - 2];
+        before_scan_cap.extend([node_overflow.as_slice(), valid.as_slice()]);
+        assert_eq!(witness_models(8, &before_scan_cap).len(), 1);
+        let mut past_scan_cap = vec![oversized.as_slice(); WITNESS_MAX_INSPECTED];
+        past_scan_cap.push(&valid);
+        assert!(witness_models(8, &past_scan_cap).is_empty());
+
+        let repeated = vec![valid.as_slice(); WITNESS_FEATURES + 1];
+        assert_eq!(witness_models(8, &repeated).len(), WITNESS_FEATURES);
+    }
+    /// Diagnose the FIT-margin sensitivity to an unrelated certified feature.
+    /// This records admission, not a required pattern of refusal: future
+    /// selectors may improve coverage but must keep every admitted circuit
+    /// correct on the complete independently evaluated Boolean domain.
+    #[test]
+    fn witness_margin_nuisance_diagnostic() {
+        let circuit = |a, b| {
+            let mut net = Net::new(12);
+            let x = net.var(a);
+            let y = net.var(b);
+            let root = net.and(x, y);
+            Hypothesis::Circuit { net, root }.encode()
+        };
+        let relevant = circuit(0, 1);
+        let nuisance = circuit(2, 3);
+        let oracle = |x: u32| ((x & 3) == 3) ^ (x & 2048 != 0);
+        let mut admitted = [0usize; 4];
+        let joint_oracle = |x: u32| oracle(x) ^ ((x & 12) == 12);
+        let mut joint_admitted = [0usize; 4];
+        for seed in 1..=64u32 {
+            let mut state = seed.wrapping_mul(87654321).wrapping_add(1);
+            let mut seen = BTreeSet::new();
+            let mut train = Vec::new();
+            while train.len() < 26 {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                let x = state & 4095;
+                if seen.insert(x) {
+                    train.push((x, oracle(x)));
+                }
+            }
+            let joint_train: Vec<_> = train.iter().map(|&(x, _)| (x, joint_oracle(x))).collect();
+            for (i, (n, parents)) in [
+                (24, vec![relevant.as_slice()]),
+                (24, vec![relevant.as_slice(), nuisance.as_slice()]),
+                (26, vec![relevant.as_slice()]),
+                (26, vec![relevant.as_slice(), nuisance.as_slice()]),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if let Some(h) = witness_from_compose(12, &train[..n], &parents) {
+                    admitted[i] += 1;
+                    let model = h.to_model();
+                    assert!((0..4096u32).all(|x| model.eval(u64::from(x)) == oracle(x)));
+                }
+                if let Some(h) = witness_from_compose(12, &joint_train[..n], &parents) {
+                    joint_admitted[i] += 1;
+                    let model = h.to_model();
+                    assert!((0..4096u32).all(|x| model.eval(u64::from(x)) == joint_oracle(x)));
+                }
+            }
+        }
+        assert!(admitted[0] > 0 && admitted[2] > 0);
+        // An irrelevant certified input must not lower coverage in this
+        // counterbalanced diagnostic. Exactness remains checked above.
+        assert!(admitted[1] >= admitted[0] && admitted[3] >= admitted[2]);
+        // The extra feature is indispensable in the joint variant. One
+        // feature and an insufficient-margin two-feature fit are not
+        // promoted by the new search; the adequately supported pair works.
+        assert_eq!(&joint_admitted[..3], &[0, 0, 0]);
+        assert!(joint_admitted[3] > 0);
+        println!("WITNESS_JOINT admitted={joint_admitted:?}/64");
+        for ((n, k), count) in [(24, 1), (24, 2), (26, 1), (26, 2)]
+            .into_iter()
+            .zip(admitted)
+        {
+            println!("WITNESS_NUISANCE train={n} prerequisites={k} admitted={count}/64");
+        }
     }
 }
