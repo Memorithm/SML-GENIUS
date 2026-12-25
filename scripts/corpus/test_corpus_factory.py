@@ -3,10 +3,12 @@
 import csv, hashlib, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
 ROOT=Path(__file__).parent
-if len(sys.argv) != 3:
-    raise SystemExit('usage: test_corpus_factory.py FACTORY_BIN COHORT_BIN')
+if len(sys.argv) not in (3,5):
+    raise SystemExit('usage: test_corpus_factory.py FACTORY_BIN COHORT_BIN [TUTOR_BIN READER_BIN]')
 BIN=Path(sys.argv[1]).resolve(strict=True)
 CHECK=Path(sys.argv[2]).resolve(strict=True)
+TUTOR=Path(sys.argv[3]).resolve(strict=True) if len(sys.argv)==5 else None
+READER=Path(sys.argv[4]).resolve(strict=True) if len(sys.argv)==5 else None
 H=lambda b:hashlib.sha256(b).hexdigest()
 S=lambda p:H(p.read_bytes())
 
@@ -91,6 +93,38 @@ with tempfile.TemporaryDirectory(prefix='corpus-factory-fixture-') as td:
     assert len(list((out/'evaluator-only-test/docs').glob('*.txt')))==int(receipt['TEST_docs'])
     for line in native.splitlines()[1:]:
         role,path,n,sha,label=line.split('\t');body=(out/'data'/path).read_bytes();assert H(body)==sha and len(body)==int(n)
+    # Actual destination preflight and priority handshake at the ordinary
+    # A26 reader's entry. No private model or real TEST is touched.
+    if TUTOR is not None:
+        import fcntl,time
+        priority=work/'priority';assert 'SML_STUDY_PRIORITY_INITIALIZED' in call([TUTOR,'study','init',priority])
+        need=work/'need.tsv';need.write_text('schema\tSML_IDLE_STUDY_NEED_V1\nparent_sha256\t'+H(b'synthetic parent')+'\ngap_evidence_sha256\t'+H(b'synthetic observed gap')+'\nsource_catalog_sha256\t'+H(b'synthetic catalogue')+'\ntopic\tfr-language\nmax_documents\t256\nmax_bytes\t8388608\n')
+        args=[TUTOR,'study','packet',priority,need,S(need),out,S(out/'receipt.tsv'),S(out/'native-manifest.tsv')]
+        baseline=call(args);assert 'SML_STUDY_PACKET_VERIFIED' in baseline and 'training_started=false' in baseline
+        # TEST directory withheld entirely, exact packet preflight still succeeds.
+        tests_only=out/'evaluator-only-test';hidden=work/'evaluator-held';tests_only.rename(hidden)
+        try:assert call(args)==baseline
+        finally:hidden.rename(tests_only)
+        bad_args=args.copy();bad_args[-2]='1'*64;assert 'SML_STUDY_REFUSED' in call(bad_args,1)
+        with (priority/'inference-intent.lock').open('rb') as intent:
+            fcntl.flock(intent,fcntl.LOCK_SH);assert 'SML_STUDY_DEFERRED' in call(args)
+        # Prove the real ordinary reader announces pending intent before
+        # opening its deliberately unavailable synthetic input files.
+        with (priority/'study-resource.lock').open('rb') as resource:
+            fcntl.flock(resource,fcntl.LOCK_EX)
+            env=dict(os.environ,SML_STUDY_PRIORITY_ROOT=str(priority));proc=subprocess.Popen([str(READER),'--a26-read','/nonexistent-study-fixture','1'*64,'/nonexistent-study-lessons','2'*64,'/nonexistent-study-journal'],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+            try:
+                observed=False
+                for _ in range(100):
+                    with (priority/'inference-intent.lock').open('rb') as intent:
+                        try:fcntl.flock(intent,fcntl.LOCK_EX|fcntl.LOCK_NB);fcntl.flock(intent,fcntl.LOCK_UN)
+                        except BlockingIOError:observed=True;break
+                    time.sleep(.02)
+                assert observed and proc.poll() is None,'ordinary reader did not announce pending inference'
+                fcntl.flock(resource,fcntl.LOCK_UN);proc.communicate(timeout=10);assert proc.returncode!=0
+            finally:
+                if proc.poll() is None:proc.kill();proc.communicate()
+        print('CORPUS_FACTORY_TUTOR_IDLE_PACKET_E2E_OK')
     # Accepted and dedup provenance, independent rejection reasons. No prohibited source body opened (these paths intentionally missing).
     prov=list(csv.DictReader((out/'provenance.tsv').open(),delimiter='\t'))
     dup=list(csv.DictReader((out/'duplicates.tsv').open(),delimiter='\t'))
