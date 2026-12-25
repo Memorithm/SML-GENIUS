@@ -473,19 +473,22 @@ pub fn stop(w: &str) -> bool {
 /// Is a sentence rather French than English? Function words decide, an accent
 /// counts for one word.
 pub fn french(s: &str) -> bool {
+    french_tokens(s, &tokenize(s))
+}
+
+/// Reuse original token spellings before any language bridge or rewriting.
+pub(super) fn french_tokens(s: &str, t: &[Token]) -> bool {
     const FR: &str = "a le la les l un une de des du au aux et est sont ont ai je j il elle ils \
         elles nous vous mon ma mes son sa ses notre votre leur ce cet cette ces quand combien quel \
         quelle où qui que qu dans pour avec par sur sans entre depuis après avant pas ne jours été";
     const EN: &str = "a an the is are was were be been has had have did do does i he she it we they \
         you my your his her our their this that of and or to in on at by from for with than between \
         how what when where which who if but not will days";
-    let t = tokenize(s);
-    let count = |l: &str| {
-        let known = |w: &&Token| l.split_ascii_whitespace().any(|v| v == w.lower);
-        t.iter().filter(known).count()
-    };
+    static F: LazyLock<BTreeSet<&str>> = LazyLock::new(|| FR.split_ascii_whitespace().collect());
+    static E: LazyLock<BTreeSet<&str>> = LazyLock::new(|| EN.split_ascii_whitespace().collect());
+    let count = |l: &BTreeSet<&str>| t.iter().filter(|w| l.contains(w.lower.as_str())).count();
     let accent = s.chars().any(|c| "àâçèéêëîïôùûœ".contains(c));
-    count(FR) + usize::from(accent) > count(EN)
+    count(&F) + usize::from(accent) > count(&E)
 }
 
 #[cfg(test)]

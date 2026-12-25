@@ -158,12 +158,13 @@ impl<'a> Memory<'a> {
     /// each word had in its own language.
     fn read(&self, s: &str) -> (Vec<Token>, Vec<String>) {
         let mut tokens = text::tokenize(s);
+        let french = text::french_tokens(s, &tokens);
         lexicon::phrasal(&mut tokens);
         let concepts = |t: &[Token]| -> Vec<String> {
             let own = t.iter().map(|t| lexicon::concept(&t.lemma).to_owned());
             own.collect()
         };
-        if text::french(s) {
+        if french {
             // The oven is spelled like an English number, the summer like a
             // participle.
             for i in 0..tokens.len() {
@@ -262,6 +263,9 @@ impl<'a> Memory<'a> {
         }
         self.turns.push((first, self.statements.len()));
     }
+    pub(super) fn turn_starts(&self) -> impl Iterator<Item = usize> + '_ {
+        self.turns.iter().filter_map(|&(a, b)| (a < b).then_some(a))
+    }
     pub fn turn(&self, id: usize) -> std::ops::Range<usize> {
         let (a, b) = self.turns[self.statements[id].turn as usize];
         a..b
@@ -345,6 +349,9 @@ impl<'a> Memory<'a> {
         let mut left: Vec<&Term> = terms.iter().collect();
         for id in ids {
             left.retain(|t| !self.supports(id, t));
+            if left.is_empty() {
+                break;
+            }
         }
         let all: f32 = terms.iter().map(|t| t.weight).sum();
         1. - left.iter().map(|t| t.weight).sum::<f32>() / all.max(1e-6)
@@ -398,12 +405,20 @@ impl<'a> Memory<'a> {
             return Vec::new();
         }
         let wanted = voice == Voice::User;
-        let mut seen = std::collections::BTreeSet::new();
+        // Bound storage by the number of statements, even with repeated
+        // terms. Traversal keeps the original sorted, unique tie order.
+        let mut marked = vec![false; self.statements.len()];
         for t in terms {
             for &c in t.concept.iter().chain(&t.kin) {
-                seen.extend(self.postings[c as usize].iter().map(|&v| v as usize));
+                for &i in &self.postings[c as usize] {
+                    marked[i as usize] = true;
+                }
             }
         }
+        let seen = marked
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, hit)| hit.then_some(i));
         let mut turns: BTreeMap<u32, f32> = BTreeMap::new();
         let mut sessions: BTreeMap<u64, f32> = BTreeMap::new();
         let mut out = Vec::new();
