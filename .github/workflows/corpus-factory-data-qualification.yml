@@ -14,6 +14,18 @@ on:
       - 'scripts/corpus/test_corpus_near_oracle.py'
       - 'scripts/corpus/dila_xml_stage.py'
       - 'scripts/corpus/test_dila_xml_stage.py'
+      - 'scripts/corpus/dila_particular_roster.py'
+      - 'scripts/corpus/test_dila_particular_roster.py'
+      - 'scripts/corpus/test_corpus_global_fixture.py'
+      - 'scripts/corpus/test_corpus_prefix_external.py'
+      - 'scripts/corpus/common_corpus_scientific_stage.py'
+      - 'scripts/corpus/common_corpus_prose_segments.py'
+      - 'scripts/corpus/test_common_corpus_scientific.py'
+      - 'scripts/corpus/test_native_catalog.py'
+      - 'crates/sml-core/src/bin/sml-corpus-factory/**'
+      - 'crates/sml-core/src/bin/sml-corpus-prefix-external.rs'
+      - 'crates/sml-core/src/bin/sml-sparse-gradient-stream-fit.rs'
+      - 'crates/sml-core/src/bin/sml-sparse-gradient-stream-fit/catalog.rs'
       - 'crates/sml-core/src/bin/sml-corpus-index.rs'
       - 'crates/sml-core/src/bin/sml-corpus-factory.rs'
       - 'crates/sml-core/src/next_byte_eval.rs'
@@ -32,6 +44,18 @@ on:
       - 'scripts/corpus/test_corpus_near_oracle.py'
       - 'scripts/corpus/dila_xml_stage.py'
       - 'scripts/corpus/test_dila_xml_stage.py'
+      - 'scripts/corpus/dila_particular_roster.py'
+      - 'scripts/corpus/test_dila_particular_roster.py'
+      - 'scripts/corpus/test_corpus_global_fixture.py'
+      - 'scripts/corpus/test_corpus_prefix_external.py'
+      - 'scripts/corpus/common_corpus_scientific_stage.py'
+      - 'scripts/corpus/common_corpus_prose_segments.py'
+      - 'scripts/corpus/test_common_corpus_scientific.py'
+      - 'scripts/corpus/test_native_catalog.py'
+      - 'crates/sml-core/src/bin/sml-corpus-factory/**'
+      - 'crates/sml-core/src/bin/sml-corpus-prefix-external.rs'
+      - 'crates/sml-core/src/bin/sml-sparse-gradient-stream-fit.rs'
+      - 'crates/sml-core/src/bin/sml-sparse-gradient-stream-fit/catalog.rs'
       - 'crates/sml-core/src/bin/sml-corpus-index.rs'
       - 'crates/sml-core/src/bin/sml-corpus-factory.rs'
       - 'crates/sml-core/src/next_byte_eval.rs'
@@ -59,7 +83,7 @@ jobs:
           toolchain: 1.89.0
           components: rustfmt, clippy
       - name: Build native admission and cohort reader
-        run: cargo build --locked -p sml-core -p sml-tutor --bin sml-corpus-factory --bin sml-tutor-check-cohort-metadata --bin sml-corpus-index
+        run: cargo build --locked -p sml-core -p sml-tutor --bin sml-corpus-factory --bin sml-tutor-check-cohort-metadata --bin sml-corpus-index --bin sml-corpus-prefix-external --bin sml-sparse-gradient-stream-fit
       - name: Install hash-pinned public CPU fixture dependencies
         shell: bash
         env:
@@ -98,3 +122,10 @@ jobs:
           python3 -B scripts/corpus/test_dila_xml_stage.py
           python3 -B scripts/corpus/test_corpus_language.py "$lid_target/debug/sml-corpus-language"
           python3 -B scripts/corpus/test_corpus_near_oracle.py "$lid_target/debug/sml-corpus-near-oracle"
+          cargo test --locked --manifest-path "$lid_manifest" --target-dir "$lid_target" --bin sml-corpus-history-audit
+          python3 -B scripts/corpus/test_dila_particular_roster.py
+          target_dir="${CARGO_TARGET_DIR:-target}"
+          python3 -B scripts/corpus/test_corpus_global_fixture.py "$target_dir/debug/sml-corpus-factory" "$target_dir/debug/sml-corpus-index" "$lid_target/debug/sml-corpus-language" "$lid_target/debug/sml-corpus-near-oracle" "$target_dir/debug/sml-tutor-check-cohort-metadata" scripts/corpus/datatrove_export_adapter.py scripts/corpus/test_corpus_language.py
+          python3 -B scripts/corpus/test_corpus_prefix_external.py "$target_dir/debug/sml-corpus-prefix-external"
+          python3 -B scripts/corpus/test_native_catalog.py "$target_dir/debug/sml-sparse-gradient-stream-fit"
+          "$RUNNER_TEMP/corpus-factory-datatrove/bin/python" -B scripts/corpus/test_common_corpus_scientific.py

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Synthetic pinned ZIP, source identity and disposition controls."""
 import json,pathlib,tempfile,zipfile,unittest,hashlib
-from dila_xml_stage import stage,canon,h
+from dila_xml_stage import stage,canon,h,read_xml
 PUB="Direction de l'information légale et administrative"
 NS='http://purl.org/dc/elements/1.1/'
 def xml(id,prose):return f'<Publication xmlns:dc="{NS}"><dc:identifier>{id}</dc:identifier><dc:language>Fr</dc:language><dc:publisher>{PUB}</dc:publisher><dc:rights>https://www.service-public.gouv.fr/a-propos/mentions-legales</dc:rights><Introduction><Paragraphe>{prose}</Paragraphe></Introduction><Reference>EXCLUDED_REFERENCE</Reference></Publication>'.encode()
@@ -28,4 +28,16 @@ class Dila(unittest.TestCase):
   self.raw['F2']=xml('F99','Texte de contrôle. '*20);self.rebuild();r=self.apply('mismatch');self.assertEqual(r['counts']['accepted_unreviewed'],1);self.assertEqual(r['counts']['refused'],3)
  def test_doctype_is_quarantined(self):
   self.raw['F2']=b'<!DOCTYPE test>'+self.raw['F2'];self.rebuild();r=self.apply('doctype');self.assertEqual(r['counts']['refused'],3)
+ def test_utf16_dtd_refused_before_prose(self):
+  # Harmless synthetic internal entity that previously bypassed the byte scan.
+  entity='<!DOCTYPE Publication [<!ENTITY fixture "'+('Texte synthétique de contrôle. '*20)+'">]>'
+  plain=xml('F2','&fixture;').decode('utf-8')
+  for encoding,bom in [('utf-16-le',b'\xff\xfe'),('utf-16-be',b'\xfe\xff')]:
+   with self.subTest(encoding=encoding):
+    raw=bom+('<?xml version="1.0" encoding="UTF-16"?>'+entity+plain).encode(encoding)
+    with self.assertRaisesRegex(ValueError,'xml shape or doctype'):read_xml(raw)
+    self.raw['F2']=raw;self.rebuild();r=self.apply('unsafe-'+encoding)
+    self.assertEqual((r['counts']['accepted_unreviewed'],r['counts']['refused']),(1,3))
+    safe=bom+xml('F2','Texte français de contrôle. '*20).decode('utf-8').encode(encoding)
+    self.assertEqual(read_xml(safe)[1],read_xml(xml('F2','Texte français de contrôle. '*20))[1])
 if __name__=='__main__':unittest.main(verbosity=2)

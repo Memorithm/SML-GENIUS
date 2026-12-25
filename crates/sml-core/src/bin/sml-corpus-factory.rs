@@ -10,6 +10,8 @@ use std::io::Read;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
+#[path = "sml-corpus-factory/global_fixture.rs"]
+mod global_fixture;
 
 type R<T> = Result<T, Box<dyn std::error::Error>>;
 const MAX_ROWS: usize = 1024;
@@ -220,7 +222,12 @@ struct Intake {
     docs: Vec<Doc>,
     rejected: Vec<(String, String)>,
 }
-fn intake(root: &Path, text: &str, review: &BTreeMap<String, Review>) -> R<Intake> {
+fn intake(
+    root: &Path,
+    text: &str,
+    review: &BTreeMap<String, Review>,
+    language_matches: Option<&BTreeSet<String>>,
+) -> R<Intake> {
     let mut result = Intake::default();
     let mut bytes = 0usize;
     let mut ngrams = 0usize;
@@ -259,6 +266,9 @@ fn intake(root: &Path, text: &str, review: &BTreeMap<String, Review>) -> R<Intak
             }
             _ if !(c[12] == "fr" || (c[12] == "en" && c[13] == "technical")) => {
                 Some("language_domain_mismatch")
+            }
+            _ if language_matches.is_some_and(|matches| !matches.contains(&c[0])) => {
+                Some("language_observation_refused")
             }
             _ if n < MIN_DOC_BYTES => Some("too_short"),
             _ => None,
@@ -674,9 +684,11 @@ fn identical(a: &Path, b: &Path) -> R<bool> {
     Ok(am == bm)
 }
 fn run(args: &[String]) -> R<()> {
-    if args.len() != 8 {
+    let global = args.first().is_some_and(|s| s == "--global-fixture");
+    let args = if global { &args[1..] } else { args };
+    if args.len() != (if global { 12 } else { 8 }) {
         return fail(
-            "usage: corpus_factory ROOT CANDIDATES.tsv SHA REVIEWS.tsv SHA SEEN.tsv SHA OUT_DIR",
+            "usage: corpus_factory [--global-fixture] ROOT CANDIDATES.tsv SHA REVIEWS.tsv SHA SEEN.tsv SHA OUT_DIR [OBS.tsv SHA RECON.tsv SHA]",
         );
     }
     let root = PathBuf::from(&args[0]);
@@ -688,8 +700,29 @@ fn run(args: &[String]) -> R<()> {
     let rev = pinned(Path::new(&args[3]), &args[4])?;
     let hist = pinned(Path::new(&args[5]), &args[6])?;
     let hist_meta = history(&hist, &h(POLICY.as_bytes()))?;
-    let intake = intake(&root, &candidate, &reviews(&rev)?)?;
-    let (chosen, removed) = select(&intake.docs, &hist_meta)?;
+    let (intake, chosen, removed, alias_witness) = if global {
+        let obs = pinned(Path::new(&args[8]), &args[9])?;
+        let recon = pinned(Path::new(&args[10]), &args[11])?;
+        let selected = global_fixture::select_witness(
+            &root,
+            &candidate,
+            &reviews(&rev)?,
+            &hist,
+            &hist_meta,
+            &obs,
+            &recon,
+        )?;
+        (
+            selected.intake,
+            selected.selected,
+            selected.duplicates,
+            Some(selected.aliases),
+        )
+    } else {
+        let intake = intake(&root, &candidate, &reviews(&rev)?, None)?;
+        let (chosen, removed) = select(&intake.docs, &hist_meta)?;
+        (intake, chosen, removed, None)
+    };
     let out = PathBuf::from(&args[7]);
     let parent = out.parent().ok_or("missing parent")?;
     let parent = if parent.as_os_str().is_empty() {
@@ -729,6 +762,11 @@ fn run(args: &[String]) -> R<()> {
                 seen: &args[6],
             },
         )?;
+        if let Some(aliases) = alias_witness.as_ref() {
+            write_file(&temp, "global-aliases.tsv", aliases.as_bytes())?;
+            let witness=format!("schema\tSML_CORPUS_FACTORY_GLOBAL_FIXTURE_R4\ninput_sha256\t{}\nlanguage_sha256\t{}\nreconciliation_sha256\t{}\nall_aliases_sha256\t{}\nindependent_complete_graph_bounded\ttrue\nhistory_coverage_verified\tfalse\nproduction_admitted\tfalse\ntraining_started\tfalse\n",args[2],args[9],args[11],h(aliases.as_bytes()));
+            write_file(&temp, "global-receipt.tsv", witness.as_bytes())?;
+        }
         match fs::symlink_metadata(&out) {
             Ok(meta) => {
                 if !meta.is_dir() || !identical(&temp, &out)? {
