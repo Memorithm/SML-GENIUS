@@ -145,3 +145,104 @@ fn engine_refuses_a_custom_curriculum_with_an_oversized_family() {
         "an oversized family must be refused, not certified as a constant task"
     );
 }
+
+#[test]
+fn normal_tutor_entry_point_uses_compose_and_retains_historical_witness() {
+    assert_eq!(AnfLearnerMode::default(), AnfLearnerMode::Compose);
+    let make = || compositional_curriculum(&FAMILIES, 12, 64, MAX_TRAIN, true, 0xC511);
+    let (_baseline, off) = run("default-control", make(), AnfLearnerMode::Witness);
+    assert_eq!(certified(&off), 0);
+    let cfg = EngineConfig {
+        workers: 2,
+        wave: 8,
+        ..EngineConfig::default()
+    };
+    let path = tmp("default-routed");
+    let (mut on, _) = Engine::open(&path, make(), cfg).unwrap();
+    let summary = on.run(&CancellationToken::new()).unwrap();
+    assert_eq!(certified(&summary), FAMILIES.len());
+    assert_eq!(reexamine_math(on.store(), &make()).unwrap(), (5, 5 * 4096));
+    let curriculum = make();
+    assert!(curriculum.specs.iter().any(|spec| on
+        .registry()
+        .get(&spec.id())
+        .and_then(|lesson| lesson.model_version.as_deref())
+        .is_some_and(|version| version == "sml-tutor-anf-compose-v2-compose")));
+}
+
+/// Actual certified checkpoint transfer, rather than a hand-built library.
+/// With these frozen seeds, the first task discovers AND(x5,x7); the next
+/// target XORs that learned feature with a distinct parity. Both tasks are
+/// underdetermined in the historical dense degree-two basis at 64 TRAIN rows.
+#[test]
+fn normal_tutor_witness_learns_a_new_task_from_a_certified_compose_checkpoint() {
+    let make = || {
+        let mut parent = compositional_curriculum(
+            &[AnfFamily::ProductOfParities {
+                factors: 2,
+                width: 1,
+            }],
+            12,
+            64,
+            64,
+            false,
+            4,
+        );
+        let mut child = compositional_curriculum(
+            &[AnfFamily::MaskedInnerProduct { pairs: 1, width: 3 }],
+            12,
+            64,
+            64,
+            false,
+            14,
+        );
+        let mut spec = child.specs.pop().unwrap();
+        let params = child.params.remove(&spec.id()).unwrap();
+        spec.prerequisites.push(parent.specs[0].id());
+        parent.params.insert(spec.id(), params);
+        parent.specs.push(spec);
+        parent
+    };
+    let curriculum = make();
+    assert!(curriculum.params.values().all(|p| p.unknowns() > 64));
+    let cfg = EngineConfig {
+        workers: 1,
+        wave: 1,
+        max_attempts: 1,
+        ..EngineConfig::default()
+    };
+    let (mut on, _) = Engine::open(&tmp("actual-transfer"), curriculum, cfg).unwrap();
+    let result = on.run(&CancellationToken::new()).unwrap();
+    assert_eq!(certified(&result), 2);
+    let same = make();
+    assert_eq!(
+        on.registry()
+            .get(&same.specs[0].id())
+            .unwrap()
+            .model_version
+            .as_deref(),
+        Some("sml-tutor-anf-compose-v2-compose")
+    );
+    assert_eq!(
+        on.registry()
+            .get(&same.specs[1].id())
+            .unwrap()
+            .model_version
+            .as_deref(),
+        Some("sml-tutor-anf-compose-v2-witness-transfer")
+    );
+    assert_eq!(reexamine_math(on.store(), &same).unwrap(), (2, 8192));
+    let (mut off, _) = Engine::open_with_learner(
+        &tmp("actual-transfer-control"),
+        make(),
+        EngineConfig {
+            workers: 1,
+            wave: 1,
+            max_attempts: 1,
+            ..EngineConfig::default()
+        },
+        AnfLearnerMode::Witness,
+    )
+    .unwrap();
+    assert_eq!(certified(&off.run(&CancellationToken::new()).unwrap()), 0);
+}

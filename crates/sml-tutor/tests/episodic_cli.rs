@@ -111,3 +111,70 @@ fn a_wrong_pin_stops_before_the_first_answer() {
     );
     assert!(!o.status.success() && o.stdout.is_empty());
 }
+
+#[test]
+fn a27_requires_both_pinned_artifacts_before_output() {
+    let (bench, pin) = Bench::new("a27-required");
+    let journal = bench.0.join("journal");
+    fs::write(&journal, "M\t1\tThe valve is open.\nQ\t-\tIs it open?\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_sml-tutor-a5"))
+        .args(["--a27-read", "-", "-"])
+        .arg(bench.0.join("image"))
+        .arg(pin)
+        .arg(journal)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("--a27-read requires both pinned images")
+    );
+}
+
+#[test]
+fn a26_default_selects_checked_epa_and_never_silently_drops_the_lessons() {
+    let (bench, pin) = Bench::new("a26-default");
+    let journal = bench.0.join("journal");
+    fs::write(&journal, "M\t1\tThe valve is open.\nQ\t-\tIs it open?\n").unwrap();
+    let command = || Command::new(env!("CARGO_BIN_EXE_sml-tutor-a5"));
+    let no_lessons = command()
+        .args(["--a26-read", "missing-model", &pin])
+        .arg(&journal)
+        .output()
+        .unwrap();
+    assert!(!no_lessons.status.success() && no_lessons.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&no_lessons.stderr)
+        .contains("--a26-read IMAGE PIN EPISODIC PIN JOURNAL"));
+    let wrong_model = command()
+        .args(["--a26-read", "missing-model", &pin])
+        .arg(bench.0.join("image"))
+        .arg(&pin)
+        .arg(&journal)
+        .output()
+        .unwrap();
+    assert!(!wrong_model.status.success() && wrong_model.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&wrong_model.stderr);
+    assert!(stderr.contains("a26_profile=checked_episodic_epa"));
+    assert!(stderr.contains("episodic_load_us="));
+    let baseline = command()
+        .args([
+            "--a26-baseline-read",
+            "missing-model",
+            &pin,
+            "epa",
+            "2",
+            "1024",
+        ])
+        .arg(&journal)
+        .output()
+        .unwrap();
+    let historical = command()
+        .args(["--a26-read", "missing-model", &pin, "epa", "2", "1024"])
+        .arg(&journal)
+        .output()
+        .unwrap();
+    assert!(!baseline.status.success() && baseline.stdout.is_empty());
+    assert!(!historical.status.success() && historical.stdout.is_empty());
+    assert!(!String::from_utf8_lossy(&baseline.stderr).contains("episodic_load_us="));
+    assert!(String::from_utf8_lossy(&historical.stderr).contains("a26_profile=baseline_explicit"));
+}
