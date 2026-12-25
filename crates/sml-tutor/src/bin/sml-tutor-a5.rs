@@ -354,6 +354,40 @@ fn run(manifest: &Path, stream: &Path, dir: &Path, out: &Path) -> Result<()> {
 mod a6;
 fn main() -> Result<()> {
     let a: Vec<_> = env::args_os().collect();
+    // Host opt-in. The actual ordinary readers publish their pending intent
+    // before waiting for a bounded study unit to yield. Existing callers with
+    // no configured priority root see no new lock or behavioral change.
+    let _study_inference = if a.get(1).is_some_and(|x| {
+        matches!(
+            x.to_str(),
+            Some(
+                "--a23-read"
+                    | "--a24-read"
+                    | "--a25-read"
+                    | "--a26-read"
+                    | "--a26-baseline-read"
+                    | "--a26-nir-read"
+                    | "--a26-residual-read"
+                    | "--a27-read"
+                    | "--a27-candidate-read"
+                    | "--a27-r3-read"
+                    | "--episodic-read"
+                    | "--supervised-read"
+                    | "--g25-read"
+            )
+        )
+    }) {
+        if let Some(root) = env::var_os("SML_STUDY_PRIORITY_ROOT") {
+            Some(
+                sml_tutor::study_priority::StudyArbiter::open(std::path::Path::new(&root))?
+                    .inference()?,
+            )
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     if a.get(1).is_some_and(|x| {
         x.to_string_lossy().starts_with("--a7-")
             || x.to_string_lossy().starts_with("--a8-")

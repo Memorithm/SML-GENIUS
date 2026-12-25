@@ -79,6 +79,8 @@ use sml_tutor::supervisor::{
 mod dynamic_control;
 #[path = "sml-tutord/shared_control.rs"]
 mod shared_control;
+#[path = "sml-tutord/study_control.rs"]
+mod study_control;
 
 const GAP_MATH_KIND: &str = "gap-math-v1";
 const ANF_KIND: &str = "anf-m2";
@@ -1110,6 +1112,16 @@ fn pause(root: &Path, ms: u64) {
 
 fn main() {
     let argv: Vec<String> = std::env::args().collect();
+    if argv.get(1).map(String::as_str) == Some("study") {
+        let code = match study_control::execute(&argv[2..]) {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("SML_STUDY_REFUSED reason={e}");
+                1
+            }
+        };
+        std::process::exit(code);
+    }
     if argv.get(1).map(String::as_str) == Some("dynamic-control") {
         let code = match dynamic_control::execute(&argv[2..]) {
             Ok(()) => 0,
