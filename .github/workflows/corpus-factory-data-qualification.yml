@@ -31,6 +31,8 @@ on:
       - 'scripts/corpus/test_index_catalog.py'
       - 'scripts/corpus/test_short_quarantine.py'
       - 'scripts/corpus/native_candidate_catalog.py'
+      - 'scripts/corpus/legi_versioned_stage.py'
+      - 'scripts/corpus/test_legi_versioned_stage.py'
       - 'scripts/corpus/test_native_candidate_catalog.py'
       - 'scripts/corpus/native_global_join.py'
       - 'scripts/corpus/test_native_global_join.py'
@@ -78,6 +80,8 @@ on:
       - 'scripts/corpus/test_index_catalog.py'
       - 'scripts/corpus/test_short_quarantine.py'
       - 'scripts/corpus/native_candidate_catalog.py'
+      - 'scripts/corpus/legi_versioned_stage.py'
+      - 'scripts/corpus/test_legi_versioned_stage.py'
       - 'scripts/corpus/test_native_candidate_catalog.py'
       - 'scripts/corpus/native_global_join.py'
       - 'scripts/corpus/test_native_global_join.py'
@@ -166,6 +170,7 @@ jobs:
           test -x "$target_dir/debug/sml-corpus-index"
           test -x "$lid_target/debug/sml-corpus-language"
           SML_INDEX_BIN="$(realpath "$target_dir/debug/sml-corpus-index")" SML_LID_BIN="$(realpath "$lid_target/debug/sml-corpus-language")" python3 -B scripts/corpus/test_native_candidate_catalog.py
+          python3 -B scripts/corpus/test_legi_versioned_stage.py
           python3 -B scripts/corpus/test_an16_debate_stage.py
           python3 -B scripts/corpus/test_an_written_qa_stage.py
           timeout 90s python3 -B scripts/corpus/test_native_global_join.py "$target_dir/debug/sml-corpus-index" "$lid_target/debug/sml-corpus-language" "$target_dir/debug/sml-corpus-prefix-external"
