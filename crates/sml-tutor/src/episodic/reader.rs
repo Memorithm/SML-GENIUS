@@ -595,7 +595,24 @@ impl Reader {
             })
             .collect();
         let prior: Vec<f32> = pool.iter().map(|v| weight * v.1).collect();
+        let profile = m.analysis.filter(|a| a.profiling());
+        let start = profile.map(|_| std::time::Instant::now());
         let mut all = self.spans(&question, &sentences, &prior);
+        if let Some((a, t)) = profile.zip(start) {
+            a.record(
+                "span_features_and_scoring",
+                t,
+                all.len() * size_of::<Found>(),
+                || {
+                    pool.iter().zip(&prior).fold(
+                        super::nir_analysis::hint(q),
+                        |k, (&(id, _), p)| {
+                            super::nir_analysis::hint((k, &m.statements[id].text, p.to_bits()))
+                        },
+                    )
+                },
+            );
+        }
         // `4. Old Mill - A bakery that sells bread` answers with its entry.
         let heads: Vec<Option<(usize, usize)>> =
             pool.iter().map(|v| head(&m.statements[v.0])).collect();

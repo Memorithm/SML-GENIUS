@@ -142,6 +142,8 @@ pub struct Counters {
     pub rebuilt: u64,
     /// Work reported for `rebuilt`.
     pub rebuilt_work: u64,
+    /// Live, independently rebuildable leaves displaced by the entry cap.
+    pub displaced: u64,
     pub released: u64,
     pub released_bytes: u64,
     pub stored: u64,
@@ -154,6 +156,7 @@ pub struct Counters {
 
 pub(super) struct Entry {
     pub recipe: Recipe,
+    pub(super) tickets: usize,
     /// Order of declaration. Dependencies always come first.
     pub order: u64,
     /// Digest and work of the first verified result.
@@ -311,8 +314,22 @@ impl DerivedCache {
             let named = ids.iter().chain(recipes.iter().flat_map(|r| &r.deps));
             let named: BTreeSet<DerivedId> = named.copied().collect();
             let unneeded = self.unneeded(&named);
-            if self.entries.len() - unneeded.len() + new.len() > self.limits.max_entries {
-                return Err(CacheError::TooManyEntries);
+            let extra = (self.entries.len() - unneeded.len() + new.len())
+                .saturating_sub(self.limits.max_entries);
+            if extra != 0 {
+                // Plan the entire change before touching any receipt. Never
+                // disconnect a DAG, a ticket, a reader or a stored copy.
+                let mut leaves = self.replaceable(&named);
+                if leaves.len() < extra {
+                    return Err(CacheError::TooManyEntries);
+                }
+                leaves.sort_unstable();
+                for ((floor, _, _), id) in leaves.into_iter().take(extra) {
+                    self.floor = self.floor.max(floor);
+                    self.remove_entry(id);
+                    self.counters.displaced += 1;
+                }
+                self.sweep();
             }
             for id in unneeded {
                 self.remove_entry(id);
@@ -329,6 +346,7 @@ impl DerivedCache {
             let row = self.shelf.as_ref().and_then(|s| s.row(*id));
             let entry = Entry {
                 recipe: recipe.clone(),
+                tickets: 0,
                 order: self.declared,
                 digest: row.map(|r| r.payload.digest),
                 work: row.map_or(0, |r| r.work),
@@ -348,6 +366,32 @@ impl DerivedCache {
         Ok(ids)
     }
 
+    /// Inline metadata, including keys and vector capacities. B-tree
+    /// nodes, allocator rounding and payload bytes are separate.
+    #[must_use]
+    pub fn metadata_bytes(&self) -> usize {
+        size_of::<Self>()
+            + self.scopes.len() * size_of::<(Digest, (Scope, u64))>()
+            + self
+                .entries
+                .values()
+                .map(|e| {
+                    size_of::<(DerivedId, Entry)>()
+                        + (e.recipe.deps.capacity() + e.children.len()) * size_of::<DerivedId>()
+                })
+                .sum::<usize>()
+            + self
+                .payloads
+                .values()
+                .map(|p| {
+                    size_of::<(PayloadKey, Payload)>()
+                        + p.owners.len() * size_of::<DerivedId>()
+                        + size_of::<Vec<u8>>()
+                        + 2 * size_of::<usize>()
+                })
+                .sum::<usize>()
+    }
+
     /// Drops the entries that no copy needs for its reconstruction.
     pub fn collect(&mut self) -> usize {
         let unneeded = self.unneeded(&BTreeSet::new());
@@ -363,7 +407,7 @@ impl DerivedCache {
         let mut stack: Vec<DerivedId> = self
             .entries
             .keys()
-            .filter(|id| keep.contains(id) || has_copy(id))
+            .filter(|id| keep.contains(id) || has_copy(id) || self.entries[id].tickets != 0)
             .copied()
             .collect();
         while let Some(id) = stack.pop() {
@@ -384,8 +428,11 @@ impl DerivedCache {
                 dep.children.remove(&id);
             }
         }
-        for p in self.payloads.values_mut() {
-            p.owners.remove(&id);
+        if let Some(digest) = entry.digest {
+            let tenant = entry.recipe.scope.tenant;
+            if let Some(p) = self.payloads.get_mut(&PayloadKey { tenant, digest }) {
+                p.owners.remove(&id);
+            }
         }
     }
 
@@ -496,6 +543,7 @@ impl DerivedCache {
 
     /// The caller has made room for `bytes`.
     fn take(&mut self, id: DerivedId, epoch: u64, bytes: u64) -> Ticket {
+        self.entries.get_mut(&id).expect("declared").tickets += 1;
         self.reserved += bytes;
         self.counters.peak_bytes = self.counters.peak_bytes.max(self.held_bytes());
         Ticket { id, epoch, bytes }
@@ -503,6 +551,11 @@ impl DerivedCache {
 
     pub fn abandon(&mut self, ticket: Ticket) {
         self.reserved -= ticket.bytes;
+        if let Some(e) = self.entries.get_mut(&ticket.id) {
+            if self.scopes[&e.recipe.scope.tenant].1 == ticket.epoch {
+                e.tickets -= 1;
+            }
+        }
     }
 
     /// Admits bytes that match their receipt, their declaration and any
