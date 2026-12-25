@@ -37,6 +37,15 @@ def test(binary):
         compact=run('compact-rare',['--compact-rare-first','--short-quarantine'])
         for k in ('documents','input_bytes','shingle_entries','prefix_entries','prefix_visits','pair_occurrences','unique_candidates','exact_positive','exact_sha256','comparison_work','short_ledger_sha256'):
             assert compact[k]==jr[k],(k,compact[k],jr[k])
+        window=run('compact-window',['--compact-window-rare-first','--short-quarantine'])
+        assert window['pair_enumeration']=='length_window_exact'
+        assert int(window['enumerated_pair_visits'])==int(window['pair_occurrences'])
+        assert int(window['length_rejected_pair_visits'])==int(window['prefix_visits'])-int(window['pair_occurrences'])
+        for k in ('documents','input_bytes','shingle_entries','prefix_entries','prefix_visits','pair_occurrences','unique_candidates','exact_positive','exact_sha256','comparison_work','spool_written_bytes','short_ledger_sha256'):
+            assert compact[k]==window[k],(k,compact[k],window[k])
+        assert (Path(td)/'compact-rare'/'exact.tsv').read_bytes()==(Path(td)/'compact-window'/'exact.tsv').read_bytes()
+        run('window-and-census',['--compact-window-rare-first','--collision-census','--short-quarantine'],success=False)
+        run('window-and-compact',['--compact-window-rare-first','--compact-rare-first','--short-quarantine'],success=False)
         assert compact['prefix_storage']=='compact_ordinal_recomputed'
         assert int(jr['spool_written_bytes'])-int(compact['spool_written_bytes'])==24*int(jr['shingle_entries'])
         run('compact-and-census',['--compact-rare-first','--collision-census','--short-quarantine'],success=False)
@@ -79,5 +88,11 @@ def test(binary):
                 compact=receipt(out)
                 assert all(j[k]==compact[k] for k in ('shingle_entries','prefix_entries','prefix_visits','pair_occurrences','unique_candidates','exact_positive','exact_sha256','comparison_work'))
                 assert int(j['spool_written_bytes'])-int(compact['spool_written_bytes'])==24*int(j['shingle_entries'])
+                window_out=Path(td)/'window'
+                subprocess.run([str(binary),'--compact-window-rare-first',str(window_out),str(total),str(20<<20),str(1<<20),str(root),H(raw)],check=True,capture_output=True,timeout=60)
+                window=receipt(window_out)
+                assert all(compact[k]==window[k] for k in ('shingle_entries','prefix_entries','prefix_visits','pair_occurrences','unique_candidates','exact_positive','exact_sha256','comparison_work','spool_written_bytes'))
+                assert (out/'exact.tsv').read_bytes()==(window_out/'exact.tsv').read_bytes()
+                assert int(window['length_rejected_pair_visits'])==int(window['prefix_visits'])-int(window['pair_occurrences'])
     print('PREFIX_CAPACITY_AND_COLLISION_CENSUS_EXACT_SYNTHETIC_OK')
 if __name__=='__main__':test(sys.argv[1])

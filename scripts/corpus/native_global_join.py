@@ -104,13 +104,24 @@ def verify_positives(index,merged,near,body_map,postings,stage,reserve,timeout):
     data=n.canon(result);(out/'receipt.json').write_bytes(data)
     return n.H(data)
 
-def run(catalog,pin,index,index_pin,prefix,prefix_pin,out,spool,part,reserve,timeout):
+def exact_pair_budget(visits,occ,window_profile):
+    n.need(type(visits) is int and type(occ) is int and 0<=occ<=visits and type(window_profile) is bool,'pair budget shape')
+    return occ<=MAX_VISITS and (window_profile or visits<=MAX_VISITS)
+
+def check_window_receipt(receipt,visits,occ):
+    n.need(receipt['pair_enumeration']=='length_window_exact'
+           and int(receipt['enumerated_pair_visits'])==occ
+           and int(receipt['length_rejected_pair_visits'])==visits-occ
+           and receipt['legacy_theoretical_visit_cap_fits']==str(visits<=MAX_VISITS).lower(),'length-window exact work receipt')
+
+def run(catalog,pin,index,index_pin,prefix,prefix_pin,out,spool,part,reserve,timeout,window_profile=False):
     os.umask(0o077);check_binary(index,index_pin);check_binary(prefix,prefix_pin)
-    n.need(0<spool<=MAX_SPOOL and 40<=part<=MAX_PART and reserve>=512<<20 and 1<=timeout<=3600,'global resource envelope')
+    n.need(type(window_profile) is bool and 0<spool<=MAX_SPOOL and 40<=part<=MAX_PART and reserve>=512<<20 and 1<=timeout<=3600,'global resource envelope')
     n.need(out.is_absolute() and out.parent.resolve(strict=True)==out.parent and not out.exists() and not out.is_symlink() and not out.is_relative_to(catalog.parent) and not catalog.is_relative_to(out),'global output path')
     r,bodies,args=read_bound_catalog(catalog,pin,index_pin);stats=r['totals']
     n.need(enough_free(out.parent,8*(97*stats['postings']+40*4096)+stats['metadata_bytes'],reserve),'global index workspace')
     stage=Path(tempfile.mkdtemp(prefix='.native-global-join-',dir=out.parent));report={'schema':'sml.native-global-preparation/v1','prepared_catalog_sha256':pin,'index_binary_sha256':index_pin,'prefix_binary_sha256':prefix_pin,'source_profile':r['source_profile'],'documents':stats['documents'],'body_bytes':stats['body_bytes'],'postings':stats['postings'],'rights_admitted':False,'history_admitted':False,'split_admitted':False,'training_started':False,'complete_prefix_join':False}
+    if window_profile:report['pair_enumeration_profile']='length_window_exact'
     def finish(status):
         check_binary(index,index_pin);check_binary(prefix,prefix_pin)
         report['status']=status
@@ -140,7 +151,7 @@ def run(catalog,pin,index,index_pin,prefix,prefix_pin,out,spool,part,reserve,tim
         report['collision_census_sha256']=cs
         visits,occ=int(census['prefix_visits']),int(census['pair_occurrences'])
         n.need(0<=occ<=visits and int(census['occurrence_spool_bytes'])==8*occ and census['visit_cap_fits']==str(visits<=MAX_VISITS).lower() and census['occurrence_cap_fits']==str(occ<=MAX_VISITS).lower(),'collision census accounting')
-        if visits>MAX_VISITS or occ>MAX_VISITS:return finish('blocked_exact_pair_budget')
+        if not exact_pair_budget(visits,occ,window_profile):return finish('blocked_exact_pair_budget')
         # Every candidate occurrence produces at most one exact output row.
         # The compact phases retire all/rank data before vectors/pairs, so
         # cumulative writes and maximum simultaneous logical bytes differ.
@@ -149,8 +160,11 @@ def run(catalog,pin,index,index_pin,prefix,prefix_pin,out,spool,part,reserve,tim
         peak=max(52*e,12*e+36*p,32*e+36*p+short+pair_bytes)
         report.update({'compact_cumulative_upper_bytes':cumulative,'compact_live_upper_bytes':peak,'prefix_visits':visits,'pair_occurrences':occ})
         if cumulative>spool or pair_bytes>MAX_SPOOL or not enough_free(stage,peak,reserve):return finish('blocked_compact_join_budget')
-        nr,np=native_prefix(prefix,['--compact-rare-first','--short-quarantine'],stage/'near',stats,args,spool,part,timeout)
+        nr,np=native_prefix(prefix,['--compact-window-rare-first' if window_profile else '--compact-rare-first','--short-quarantine'],stage/'near',stats,args,spool,part,timeout)
         n.need(nr['complete_prefix_join']=='true' and nr['prefix_storage']=='compact_ordinal_recomputed' and int(nr['prefix_visits'])==visits and int(nr['pair_occurrences'])==occ and 0<=int(nr['exact_positive'])<=int(nr['unique_candidates'])<=occ and 0<=int(nr['comparison_work'])<=1_000_000_000 and int(nr['spool_written_bytes'])<=cumulative,'complete compact receipt')
+        if window_profile:
+            check_window_receipt(nr,visits,occ)
+            report.update({'enumerated_pair_visits':occ,'length_rejected_pair_visits':visits-occ})
         report['near_receipt_sha256']=np
         if (stage/'near'/'exact.tsv').stat().st_size>128<<20:return finish('blocked_positive_recheck_capacity')
         report['positive_recheck_sha256']=verify_positives(index,stage/'merged',stage/'near',bodies,stats['postings'],stage,reserve,timeout)
@@ -160,6 +174,6 @@ def run(catalog,pin,index,index_pin,prefix,prefix_pin,out,spool,part,reserve,tim
     except BaseException:shutil.rmtree(stage,ignore_errors=True);raise
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--catalog',nargs=2,required=True);p.add_argument('--index',nargs=2,required=True);p.add_argument('--prefix',nargs=2,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--spool-bytes',type=int,required=True);p.add_argument('--partition-bytes',type=int,required=True);p.add_argument('--reserve-bytes',type=int,required=True);p.add_argument('--step-timeout',type=int,default=600);a=p.parse_args()
-    try:print(json.dumps(run(Path(a.catalog[0]),a.catalog[1],Path(a.index[0]),a.index[1],Path(a.prefix[0]),a.prefix[1],a.out,a.spool_bytes,a.partition_bytes,a.reserve_bytes,a.step_timeout),sort_keys=True))
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--catalog',nargs=2,required=True);p.add_argument('--index',nargs=2,required=True);p.add_argument('--prefix',nargs=2,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--spool-bytes',type=int,required=True);p.add_argument('--partition-bytes',type=int,required=True);p.add_argument('--reserve-bytes',type=int,required=True);p.add_argument('--step-timeout',type=int,default=600);p.add_argument('--length-window-profile',action='store_true');a=p.parse_args()
+    try:print(json.dumps(run(Path(a.catalog[0]),a.catalog[1],Path(a.index[0]),a.index[1],Path(a.prefix[0]),a.prefix[1],a.out,a.spool_bytes,a.partition_bytes,a.reserve_bytes,a.step_timeout,a.length_window_profile),sort_keys=True))
     except (ValueError,OSError,KeyError,TypeError,subprocess.SubprocessError) as e:p.exit(2,f'NATIVE_GLOBAL_PREPARATION_REFUSED: {e}\n')
