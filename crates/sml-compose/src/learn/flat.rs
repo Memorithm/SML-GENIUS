@@ -153,13 +153,28 @@ impl StructureLearner for SparseAnf {
         if s == 0 {
             return None;
         }
-        let support = top_support(&screen(data), s);
-        fit_monomials(
-            self.name(),
-            data,
-            ctx,
-            &monomial_masks(&support, self.degree),
-        )
+        let scores = screen(data);
+        let fit_support = |k| {
+            let support = top_support(&scores, k);
+            fit_monomials(
+                self.name(),
+                data,
+                ctx,
+                &monomial_masks(&support, self.degree),
+            )
+        };
+        // Enough rows for every column does not imply full rank (constant
+        // or dependent inputs are common). Keep the original maximal fit
+        // exactly when it succeeds. Otherwise try one smaller screened
+        // support, without weakening margin or full-rank requirements.
+        // At most one extra fit, strictly fewer monomials than before.
+        fit_support(s).or_else(|| {
+            if s > 1 && ctx.noise == 0.0 {
+                fit_support(s - 1)
+            } else {
+                None
+            }
+        })
     }
 }
 
@@ -186,5 +201,55 @@ mod tests {
         assert!((0..256).all(|x| m.eval(x) == f(x)));
         let small = d.subset(&(0..30).collect::<Vec<_>>());
         assert!(DenseAnf { degree: 2 }.fit(&small, &ctx).is_none());
+    }
+
+    #[test]
+    fn sparse_rank_failure_can_retry_one_smaller_screened_support() {
+        let n = 6;
+        let oracle = |x: u64| (x & 3).count_ones() % 2 == 1;
+        // x5 is constant in TRAIN, yet the maximum support includes it.
+        // In the independent half of the truth table x5 is 1 instead.
+        let train = Dataset::labelled(n, (0..32).collect(), oracle);
+        let independent = Dataset::labelled(n, (32..64).collect(), oracle);
+        let ctx = FitContext::exact(n);
+        let learner = SparseAnf { degree: 2 };
+        assert_eq!(top_support(&screen(&train), 6), vec![0, 1, 2, 3, 4, 5]);
+        assert!(fit_monomials(
+            learner.name(),
+            &train,
+            &ctx,
+            &monomial_masks(&[0, 1, 2, 3, 4, 5], 2),
+        )
+        .is_none());
+        let fitted = learner
+            .fit(&train, &ctx)
+            .expect("smaller identifiable support");
+        assert_eq!(fitted.accuracy(&train), 1.0);
+        assert_eq!(fitted.accuracy(&independent), 1.0);
+
+        // A contradictory copy of one TRAIN row remains inadmissible.
+        let mut xs = train.xs().to_vec();
+        let mut ys: Vec<_> = xs.iter().copied().map(oracle).collect();
+        xs.push(0);
+        ys.push(true);
+        assert!(learner.fit(&Dataset::new(n, xs, &ys), &ctx).is_none());
+        assert!(learner
+            .fit(&Dataset::labelled(n, (0..5).collect(), oracle), &ctx)
+            .is_none());
+
+        // Preserve the original circuit bytes on a full-rank TRAIN roster.
+        let full = Dataset::labelled(n, (0..64).collect(), oracle);
+        let first = fit_monomials(
+            learner.name(),
+            &full,
+            &ctx,
+            &monomial_masks(&[0, 1, 2, 3, 4, 5], 2),
+        )
+        .unwrap();
+        let current = learner.fit(&full, &ctx).unwrap();
+        assert_eq!(
+            first.net.encode(first.root),
+            current.net.encode(current.root)
+        );
     }
 }

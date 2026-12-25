@@ -13,9 +13,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::{Mutex, OnceLock};
 
 use sml_compose::data::Dataset;
-use sml_compose::learn::compose::Compose;
-use sml_compose::learn::flat::SparseAnf;
-use sml_compose::learn::{portfolio, Budget, FitContext, Library, Model, StructureLearner};
+use sml_compose::learn::compose::exact_portfolio_with_factor_fallback;
+use sml_compose::learn::{Budget, FitContext, Library, Model};
 use sml_compose::net::{Id, Net};
 use sml_compose::tasks;
 
@@ -449,15 +448,7 @@ pub fn compose_learn(
         library,
         ..FitContext::exact(inputs)
     };
-    let compose = Compose::default();
-    let sparse2 = SparseAnf { degree: 2 };
-    let sparse3 = SparseAnf { degree: 3 };
-    let learners: [&dyn StructureLearner; 3] = [&compose, &sparse2, &sparse3];
-    let sel = portfolio(&learners, &data, &ctx, &Budget::default(), 5, 1.0);
-    let model = sel.chosen?;
-    if model.accuracy(&data) < 1.0 {
-        return None;
-    }
+    let model = exact_portfolio_with_factor_fallback(&data, &ctx, &Budget::default(), 5)?;
     Some((
         model.learner.clone(),
         Hypothesis::Circuit {

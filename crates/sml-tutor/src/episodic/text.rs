@@ -478,6 +478,17 @@ pub fn french(s: &str) -> bool {
 
 /// Reuse original token spellings before any language bridge or rewriting.
 pub(super) fn french_tokens(s: &str, t: &[Token]) -> bool {
+    let (fr, en) = language_counts(s, t);
+    fr > en
+}
+
+/// The same original-spelling evidence as `french`, retaining both counts
+/// so a bilingual pair can guard against uncertain language assignments.
+pub(super) fn language_evidence(s: &str) -> (usize, usize) {
+    language_counts(s, &tokenize(s))
+}
+
+fn language_counts(s: &str, t: &[Token]) -> (usize, usize) {
     const FR: &str = "a le la les l un une de des du au aux et est sont ont ai je j il elle ils \
         elles nous vous mon ma mes son sa ses notre votre leur ce cet cette ces quand combien quel \
         quelle où qui que qu dans pour avec par sur sans entre depuis après avant pas ne jours été";
@@ -488,7 +499,7 @@ pub(super) fn french_tokens(s: &str, t: &[Token]) -> bool {
     static E: LazyLock<BTreeSet<&str>> = LazyLock::new(|| EN.split_ascii_whitespace().collect());
     let count = |l: &BTreeSet<&str>| t.iter().filter(|w| l.contains(w.lower.as_str())).count();
     let accent = s.chars().any(|c| "àâçèéêëîïôùûœ".contains(c));
-    count(&F) + usize::from(accent) > count(&E)
+    (count(&F) + usize::from(accent), count(&E))
 }
 
 #[cfg(test)]

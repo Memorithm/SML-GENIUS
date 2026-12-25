@@ -342,3 +342,107 @@ fn r3_language_route_uses_real_msb_and_does_not_change_checked_memory() {
     let rejected = command(&qpin, &metrics, &manifest);
     assert!(!rejected.status.success() && rejected.stdout.is_empty());
 }
+
+#[test]
+fn episodic_nli_reports_actual_evidence_and_refuses_unavailable_premise() {
+    let (bench, pin) = Bench::new("nli-evidence");
+    let short = "The valve is open.";
+    let unrelated = "The valve is open. ".repeat(160).trim_end().to_owned();
+    let oversized = format!("{} quokka.", "chronicle ".repeat(320));
+    let relevant = "The quokka rests.";
+    let journal = format!(
+        "M\t11\t{short}\nN\t-\tThe valve is open.\nM\t12\t{unrelated}\nN\t-\tQuokka xylophone jubjub.\nM\t13\t{oversized}\nN\t-\tQuokka.\nM\t14\t{unrelated}\nM\t15\t{relevant}\nN\t-\tQuokka rests.\nM\t16\t{oversized}\nM\t17\t{relevant}\nN\t-\tQuokka rests.\n"
+    );
+    let out = bench.read(&pin, &journal);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8(out.stdout).unwrap();
+    let records: Vec<Vec<&str>> = text
+        .lines()
+        .map(|line| line.split('\t').collect())
+        .collect();
+    assert_eq!(records.len(), 5);
+    assert_eq!(records[0][2], short.len().to_string());
+    assert_eq!(records[0][4], "infer");
+    assert_eq!(records[0][6], "0:11:0");
+    assert_ne!(records[0][7], "-");
+    for row in &records[1..3] {
+        assert_eq!((row[2], row[4], row[6], row[7]), ("0", "abstain", "", "-"));
+    }
+    assert_eq!(records[3][2], relevant.len().to_string());
+    assert_eq!(records[3][4], "infer");
+    assert!(records[3][6].contains(":15:"));
+    assert!(!records[3][6].contains(":14:"));
+    assert_ne!(records[3][7], "-");
+    let row = &records[4];
+    assert_eq!((row[2], row[4], row[6], row[7]), ("0", "abstain", "", "-"));
+}
+
+#[test]
+fn nir_vote_route_preserves_checked_replies_and_separates_conversation_epochs() {
+    let (bench, pin) = Bench::new("nir-vote-route");
+    let journal = bench.0.join("journal");
+    // Two identical lexical-vote NLI requests are intentionally separate
+    // conversations. A cache hit across their epochs would be incorrect.
+    let pair = "M\t17\tThe technician checks a pump.\nN\t-\tThe mechanic repairs a motor.\n";
+    let rule = "M\t18\tIf the pump works, the light glows.\nN\t-\tThe light glows.\n";
+    fs::write(
+        &journal,
+        format!("{pair}{pair}{rule}N\t-\tThe repair is complete.\n"),
+    )
+    .unwrap();
+    let run = |flag: &str, tenant: Option<&str>| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_sml-tutor-a5"));
+        c.args([flag, "-", "-"])
+            .arg(bench.0.join("image"))
+            .arg(&pin);
+        if tenant.is_none() {
+            c.arg("epa");
+        }
+        c.arg(&journal);
+        if let Some(t) = tenant {
+            c.arg(t);
+        }
+        c.output().unwrap()
+    };
+    let baseline = run("--supervised-read", None);
+    let tenant = Digest::of(b"synthetic qualified probe tenant").to_hex();
+    let candidate = run("--episodic-nir-probe", Some(&tenant));
+    let normalized = |o: &Output| {
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .map(|l| l.split_once('\t').unwrap().1.to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(normalized(&baseline), normalized(&candidate));
+    assert_eq!(normalized(&candidate).len(), 4);
+    let receipt = String::from_utf8_lossy(&candidate.stderr);
+    let receipt = receipt
+        .lines()
+        .find(|l| l.starts_with("NIR_A26_VOTE_RECEIPT "))
+        .expect("terminal NIR receipt");
+    for expected in [
+        "probe_only=true",
+        "ordinary_nli=4",
+        "symbolic=1",
+        "unknown=1",
+        "refused=0",
+        "vote_calls=2",
+        "rebuilt=2",
+        "hits=0",
+        "persistent_storage=false",
+    ] {
+        assert!(
+            receipt.split_whitespace().any(|s| s == expected),
+            "{expected}: {receipt}"
+        );
+    }
+    let invalid = run("--episodic-nir-probe", Some(&"0".repeat(64)));
+    assert!(!invalid.status.success() && invalid.stdout.is_empty());
+    let wrong = run("--a26-nir-read", Some(&tenant));
+    assert!(!wrong.status.success() && wrong.stdout.is_empty());
+}
