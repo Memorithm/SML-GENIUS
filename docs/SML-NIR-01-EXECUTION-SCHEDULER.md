@@ -55,7 +55,7 @@ cargo test --locked -p sml-tutor --test nir_episodic_paired
 
 No command calls this module, so there is nothing to switch off. Removing `native_exec`, its tests and the development dependency of `sml-tutor` restores the previous state.
 
-The connection to SML-GENIUS stays open. The episodic test shows that the contract fits the real reader, not that the reader uses it. NIR-02 (operator registry and WGPU) can start once this lot is accepted. NIR-04 will connect `--a26-read` behind an explicit option and needs the private images.
+The connection to SML-GENIUS stays open, tracked in [issue 1365](https://github.com/Memorithm/SML-GENIUS/issues/1365). The episodic test shows that the contract fits the real reader, not that the reader uses it. [NIR-02](SML-NIR-02-OPERATOR-REGISTRY.md) adds the operator registry and WGPU. NIR-04 will connect `--a26-read` behind an explicit option and needs the private images.
 
 ## Synthèse française
 

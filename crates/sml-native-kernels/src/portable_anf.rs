@@ -155,13 +155,21 @@ pub struct PreparedPortableAnf<'a> {
 }
 
 impl PortableGpu {
-    /// Compile and upload the single native program, with no simulation or
-    /// fallback. Physical qualification refuses unknown/virtual/CPU adapters.
-    pub fn prepare_anf<'a>(
-        &'a mut self,
+    /// Device payload of [`Self::prepare_anf`] for the same arguments, or the
+    /// reason it would be refused. Nothing is allocated or compiled.
+    pub fn anf_payload_bytes(
+        &self,
         plan: &NativeAnfGpuPlan,
         limits: PortableAnfLimits,
-    ) -> Result<PreparedPortableAnf<'a>, PortableAnfError> {
+    ) -> Result<usize, PortableAnfError> {
+        self.admit_anf(plan, limits).map(|a| a.total)
+    }
+
+    fn admit_anf(
+        &self,
+        plan: &NativeAnfGpuPlan,
+        limits: PortableAnfLimits,
+    ) -> Result<Allocation, PortableAnfError> {
         if limits.require_physical_adapter
             && !matches!(self.identity.kind.as_str(), "IntegratedGpu" | "DiscreteGpu")
         {
@@ -185,6 +193,18 @@ impl PortableGpu {
         {
             return Err(PortableAnfError::Budget);
         }
+        Ok(a)
+    }
+
+    /// Compile and upload the single native program, with no simulation or
+    /// fallback. Physical qualification refuses unknown/virtual/CPU adapters.
+    pub fn prepare_anf<'a>(
+        &'a mut self,
+        plan: &NativeAnfGpuPlan,
+        limits: PortableAnfLimits,
+    ) -> Result<PreparedPortableAnf<'a>, PortableAnfError> {
+        let a = self.admit_anf(plan, limits)?;
+        let d = &self.device;
         // Parse and validate before opening the WGPU shader error boundary.
         validate_shader()?;
         let mut code = Vec::new();

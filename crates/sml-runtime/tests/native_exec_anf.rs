@@ -4,9 +4,9 @@
 use sml_core::pvp6_executor::{Pvp6Bank, Pvp6Gate};
 use sml_core::tutor::hash::{Canonical, Digest};
 use sml_runtime::native_exec::{
-    anf::{output_words, Addresses, AnfBackend, AnfPlanError},
-    run_threaded, serial_reference, BackendClass, Binding, End, Limits, OpId, Plan, Planner,
-    Record, Scheduler,
+    anf::{bank_registry, output_words, Addresses, AnfBackend, AnfPlanError},
+    run_threaded, serial_reference, BackendClass, Binding, Cost, CostTable, Device, End, Limits,
+    Need, OpId, Placement, Plan, Planner, Record, Rejection, Scheduler, Status, Target,
 };
 use std::sync::{atomic::AtomicBool, Arc};
 
@@ -207,4 +207,85 @@ fn changed_coefficients_change_the_identity_and_invalid_blocks_are_refused() {
         AnfPlanError::ShapeMismatch
     );
     assert_eq!(p.finish().unwrap().len(), 3);
+}
+
+#[test]
+fn every_bank_arm_equals_the_oracle_and_a_gpu_target_is_refused() {
+    let registry = bank_registry::<BITS>();
+    let names: Vec<_> = registry.entries().map(|(d, _)| d.name).collect();
+    assert_eq!(names.len(), 6);
+    let good = |s: &Status| matches!(s, Status::Qualified { .. });
+    assert!(registry.entries().all(|(_, s)| good(s)));
+    let placement = Placement {
+        target: Target::Cpu,
+        max_host_bytes: BUDGET,
+        max_device_bytes: 0,
+    };
+    for name in names {
+        for seed in 1..=8u64 {
+            let mut x = seed;
+            let count = [1, 63, 64, 65, 100, 128, 129, 7][seed as usize - 1];
+            let (first, second) = (bank(&mut x, 10, BITS as u64), bank(&mut x, 3, BITS as u64));
+            let compile = |m: &Monomials| {
+                let gates = m.iter().map(|g| Pvp6Gate::from_monomials(g).unwrap());
+                Arc::new(Pvp6Bank::<BITS>::new(gates.collect()).unwrap())
+            };
+            let cost = |m: &Monomials| Cost {
+                implementation: name,
+                revision: 1,
+                device: Device::Cpu,
+                class: Need {
+                    operator: "",
+                    target: Target::Cpu,
+                    inputs: 10,
+                    blocks: count,
+                    size: m.iter().map(|g| g.len() as u64).sum(),
+                    max_host_bytes: 0,
+                    max_device_bytes: 0,
+                }
+                .class(),
+                nanos: 1,
+            };
+            let mut costs = vec![cost(&first), cost(&second)];
+            if costs[0].class == costs[1].class {
+                costs.pop();
+            }
+            let costs = CostTable::freeze(costs).unwrap();
+            let addresses: Vec<usize> = (0..count)
+                .map(|_| (xorshift(&mut x) % BITS as u64) as usize)
+                .collect();
+            let words: Vec<u64> = addresses
+                .iter()
+                .map(|&a| oracle(&first, a as u64))
+                .collect();
+            let composed: Vec<u64> = words.iter().map(|&w| oracle(&second, w)).collect();
+
+            let mut backend = AnfBackend::new();
+            let mut p = Planner::new(Digest::ZERO, binding(), 8);
+            let mut push = |m, a, placement| {
+                backend.push_on(&mut p, &compile(m), a, placement, &registry, Some(&costs))
+            };
+            let direct = Addresses::Direct(addresses);
+            let on_gpu = Placement {
+                target: Target::Gpu,
+                ..placement
+            };
+            let Err(AnfPlanError::NoImplementation(no)) = push(&first, direct.clone(), on_gpu)
+            else {
+                panic!("the bank has no GPU implementation");
+            };
+            assert!(no.rejected.iter().all(|r| r.1 == Rejection::OtherTarget));
+            let a = push(&first, direct, placement).unwrap();
+            let b = push(&second, Addresses::Composed(vec![a]), placement).unwrap();
+            for id in [a, b] {
+                assert_eq!(backend.selection(id).unwrap().implementation.name, name);
+            }
+            let case = Case {
+                plan: p.finish().unwrap(),
+                ids: vec![a, b],
+                words: vec![words, composed],
+            };
+            assert_oracle(&case, &serial_reference(&case.plan, &backend));
+        }
+    }
 }
