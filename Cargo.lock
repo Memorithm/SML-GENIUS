@@ -1362,6 +1362,7 @@ dependencies = [
  "serde_json",
  "sml-compose",
  "sml-core",
+ "sml-runtime",
 ]
 
 [[package]]
