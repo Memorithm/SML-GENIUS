@@ -446,3 +446,41 @@ fn nir_vote_route_preserves_checked_replies_and_separates_conversation_epochs() 
     let wrong = run("--a26-nir-read", Some(&tenant));
     assert!(!wrong.status.success() && wrong.stdout.is_empty());
 }
+
+#[test]
+fn syntax_options_never_weaken_the_two_pin_contract() {
+    let (bench, pin) = Bench::new("nir-pins");
+    let journal = bench.0.join("journal");
+    fs::write(
+        &journal,
+        "M\t1\tThe pilot turned.\nN\t0\tThe pilot turned.\n",
+    )
+    .unwrap();
+    let zero = Digest::ZERO.to_hex();
+    for flag in ["--a26-read", "--a27-read"] {
+        for (lessons, tenant, policy, cap) in [
+            (&pin, &zero, "lru", "8"),
+            (&pin, &pin, "unknown", "8"),
+            (&pin, &pin, "lru", "0"),
+            (&pin, &pin, "work", "4097"),
+            (&zero, &pin, "lru", "8"),
+            (&pin, &pin, "lru", "8"),
+        ] {
+            let run = Command::new(env!("CARGO_BIN_EXE_sml-tutor-a5"))
+                .args([flag, "missing-image", &pin])
+                .arg(bench.0.join("image"))
+                .arg(lessons)
+                .arg(&journal)
+                .args(["--nir-analysis", tenant, policy, cap])
+                .output()
+                .unwrap();
+            assert!(!run.status.success() && run.stdout.is_empty());
+            let err = String::from_utf8_lossy(&run.stderr);
+            assert!(!err.contains("NIR_ANALYSIS"));
+            assert_eq!(
+                err.contains("episodic_load_us="),
+                lessons == &pin && tenant == &pin && policy == "lru" && cap == "8"
+            );
+        }
+    }
+}

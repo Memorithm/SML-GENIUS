@@ -1,8 +1,8 @@
 //! Plans over derived states: recipes of a plan, rebuilds through its
 //! backend, and a caching [`Backend`] for the scheduler.
 
-use std::collections::BTreeMap;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 use sml_core::tutor::hash::Digest;
 
@@ -100,6 +100,8 @@ pub struct CachedBackend<'a, B> {
     tenant: Digest,
     ids: BTreeMap<OpId, DerivedId>,
     cache: Mutex<DerivedCache>,
+    running: Mutex<BTreeSet<DerivedId>>,
+    ready: Condvar,
 }
 
 impl<'a, B: Metered> CachedBackend<'a, B> {
@@ -110,6 +112,8 @@ impl<'a, B: Metered> CachedBackend<'a, B> {
             tenant,
             ids: BTreeMap::new(),
             cache: Mutex::new(cache),
+            running: Mutex::new(BTreeSet::new()),
+            ready: Condvar::new(),
         }
     }
 
@@ -117,8 +121,20 @@ impl<'a, B: Metered> CachedBackend<'a, B> {
     /// operation is refused as a whole.
     pub fn declare(&mut self, plan: &Plan) -> Result<(), CacheError> {
         let ids = self.cache().declare(&recipes(plan, self.tenant)?)?;
+        // Entry pressure may have displaced an earlier plan. Its operations
+        // still run directly, without retaining unbounded stale mappings.
+        let cache = self.cache.get_mut().unwrap_or_else(PoisonError::into_inner);
+        self.ids.retain(|_, id| cache.entries.contains_key(id));
         let ops = plan.ops.iter().map(|op| op.id);
-        self.ids.extend(ops.zip(ids));
+        let limit = cache.limits.max_entries;
+        for (op, id) in ops.zip(ids) {
+            if self.ids.len() >= limit && !self.ids.contains_key(&op) {
+                // An arbitrary number of task IDs can name a single recipe.
+                // A dropped dispatch hint simply takes the direct path.
+                self.ids.pop_first();
+            }
+            self.ids.insert(op, id);
+        }
         Ok(())
     }
 
@@ -137,6 +153,10 @@ impl<B: Metered> Backend for CachedBackend<'_, B> {
             tenant: self.tenant,
             binding: order.binding(),
         };
+        // One producer per derived identity. A waiting reader rechecks
+        // scope and publication after success, failure or unwind. Distinct
+        // producers may run together, without holding the cache lock.
+        let _flight = Flight::acquire(&self.running, &self.ready, id);
         let ticket = {
             let mut cache = self.cache();
             if let Ok(Some(found)) = cache.lookup(&scope, id) {
@@ -165,6 +185,32 @@ impl<B: Metered> Backend for CachedBackend<'_, B> {
             Err(CacheError::OutputSize { len }) => Err(Fault::OutputSize { len }),
             Err(e) => Err(Fault::Operator(e.to_string())),
         }
+    }
+}
+
+struct Flight<'a> {
+    running: &'a Mutex<BTreeSet<DerivedId>>,
+    ready: &'a Condvar,
+    id: DerivedId,
+}
+
+impl<'a> Flight<'a> {
+    fn acquire(running: &'a Mutex<BTreeSet<DerivedId>>, ready: &'a Condvar, id: DerivedId) -> Self {
+        let mut active = running.lock().unwrap_or_else(PoisonError::into_inner);
+        while !active.insert(id) {
+            active = ready.wait(active).unwrap_or_else(PoisonError::into_inner);
+        }
+        Self { running, ready, id }
+    }
+}
+
+impl Drop for Flight<'_> {
+    fn drop(&mut self) {
+        self.running
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.id);
+        self.ready.notify_all();
     }
 }
 

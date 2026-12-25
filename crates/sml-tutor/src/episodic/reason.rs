@@ -2257,7 +2257,15 @@ impl Reasoner<'_> {
             return None;
         }
         let r = self.reader?;
-        let q = Parsed::new(&p.request, p.french, self.syntax?, &r.senses, &r.kinds);
+        let syntax = self.syntax?;
+        let q = match self.memory.analysis {
+            Some(a)
+                if std::ptr::eq(syntax, &a.engine.syntax) && std::ptr::eq(r, &a.engine.reader) =>
+            {
+                a.parse(&p.request, p.french)
+            }
+            _ => Parsed::new(&p.request, p.french, syntax, &r.senses, &r.kinds),
+        };
         let main = || {
             let fact = q.facts().into_iter().find(|f| f.main)?;
             Some(q.nodes[fact.verb].word.lower.clone())

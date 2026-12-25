@@ -20,7 +20,7 @@ pub enum Policy {
 /// Fixed point of the work per byte.
 const SCALE: u128 = 1 << 20;
 
-type Rank = (u128, u64, PayloadKey);
+pub(super) type Rank = (u128, u64, PayloadKey);
 
 impl DerivedCache {
     /// Payloads whose release frees at least `missing` bytes, with the floor
@@ -60,6 +60,34 @@ impl DerivedCache {
             }
         }
         Ok(chosen)
+    }
+
+    pub(super) fn replaceable(&self, keep: &BTreeSet<DerivedId>) -> Vec<(Rank, DerivedId)> {
+        let absent = BTreeSet::new();
+        self.entries
+            .iter()
+            .filter_map(|(&id, e)| {
+                if e.tickets != 0
+                    || !e.children.is_empty()
+                    || keep.contains(&id)
+                    || self.stored_len(id).is_some()
+                {
+                    return None;
+                }
+                let key = self.payload_key(id)?;
+                let p = self.payloads.get(&key)?;
+                if !p.is_free_of_readers() {
+                    return None;
+                }
+                // Empty and shared payloads can free metadata independently.
+                let rank = if p.len() == 0 || p.owners.len() > 1 {
+                    (0, p.last_use, key)
+                } else {
+                    self.rank(key, &absent)
+                };
+                Some((rank, id))
+            })
+            .collect()
     }
 
     /// Lowest first. Ties go to the least recent, then to the lowest digest.
