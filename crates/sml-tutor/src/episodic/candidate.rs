@@ -130,8 +130,15 @@ pub(super) fn preference(m: &Memory<'_>, q: &str, now: Option<i32>) -> Option<Op
     if topic.len() > 5 {
         return None;
     }
-    let mut best: Option<(Option<i32>, usize, String)> = None;
-    let mut ambiguous = false;
+    // Ambiguity belongs to one date. Undated evidence cannot erase a
+    // dated correction, nor be silently treated as an older statement.
+    struct Claim<'s> {
+        day: Option<i32>,
+        index: usize,
+        value: Option<&'s str>,
+    }
+    let mut dated: Option<Claim<'_>> = None;
+    let mut undated: Option<Claim<'_>> = None;
     for (i, s) in m.statements.iter().enumerate() {
         if (now.is_some() && s.day.is_none())
             || !s.user
@@ -184,7 +191,15 @@ pub(super) fn preference(m: &Memory<'_>, q: &str, now: Option<i32>) -> Option<Op
             continue;
         }
         let value = &t[end + 1..];
-        if value.is_empty()
+        let slot = if s.day.is_some() {
+            &mut dated
+        } else {
+            &mut undated
+        };
+        if slot.as_ref().is_some_and(|prev| prev.day > s.day) {
+            continue;
+        }
+        let ambiguous = value.is_empty()
             || value.len() > 6
             || value.iter().any(|w| {
                 matches!(
@@ -200,36 +215,38 @@ pub(super) fn preference(m: &Memory<'_>, q: &str, now: Option<i32>) -> Option<Op
                         | "sûrement"
                         | "peut"
                 )
-            })
-        {
+            });
+        let literal = (!ambiguous).then(|| &s.text[value[0].lo..value[value.len() - 1].hi]);
+        if let Some(prev) = slot.as_mut().filter(|prev| prev.day == s.day) {
+            if literal != prev.value {
+                prev.value = None;
+            }
+        } else {
+            *slot = Some(Claim {
+                day: s.day,
+                index: i,
+                value: literal,
+            });
+        }
+    }
+    if let (Some(a), Some(b)) = (&dated, &undated) {
+        if a.value != b.value {
             return Some(None);
         }
-        let txt = s.text[value[0].lo..value.last()?.hi].to_owned();
-        if let Some((date, _, old)) = &best {
-            if s.day.is_some() != date.is_some() && old != &txt {
-                return Some(None);
-            }
-            if s.day < *date {
-                continue;
-            }
-            if s.day == *date {
-                ambiguous |= old != &txt;
-            } else {
-                ambiguous = false;
-            }
-        }
-        best = Some((s.day, i, txt));
     }
-    let Some((_, i, value)) = best else {
+    let Some(Claim {
+        index: i,
+        value: Some(value),
+        ..
+    }) = dated.or(undated)
+    else {
         return Some(None);
     };
-    Some(
-        (!ambiguous && m.statements[i].text.len() <= BUDGET).then_some(Answer {
-            text: value,
-            evidence: vec![i],
-            operator: "preference",
-        }),
-    )
+    Some((m.statements[i].text.len() <= BUDGET).then_some(Answer {
+        text: value.to_owned(),
+        evidence: vec![i],
+        operator: "preference",
+    }))
 }
 
 /// Recognize only a directly named device. Unmentioned equipment must not
@@ -518,6 +535,31 @@ mod tests {
                 .text,
             "le vert"
         );
+    }
+
+    #[test]
+    fn only_a_strictly_newer_preference_can_clear_ambiguity() {
+        let q = "What is my favorite drink?";
+        let old = "2026/01/01 user My favorite drink is tea or water.";
+        let new = "2026/02/01 user Correction: my favorite drink is coffee.";
+        for order in [[old, new], [new, old]] {
+            let mut m = Memory::new(None);
+            for (i, record) in order.iter().enumerate() {
+                m.append(i as u64, record);
+            }
+            let answer = preference(&m, q, None).unwrap().unwrap();
+            assert_eq!(answer.text, "coffee");
+            assert!(m.statements[answer.evidence[0]].text.ends_with("coffee."));
+            assert!(preference(&m, q, calendar::header("2026-01-15"))
+                .unwrap()
+                .is_none());
+            m.append(3, "2026/02/01 user My favorite drink is juice or tea.");
+            assert!(preference(&m, q, None).unwrap().is_none());
+            m.append(4, "2026/03/01 user My favorite drink is water.");
+            assert_eq!(preference(&m, q, None).unwrap().unwrap().text, "water");
+            m.append(5, "My favorite drink is tea.");
+            assert!(preference(&m, q, None).unwrap().is_none());
+        }
     }
 
     #[test]
