@@ -78,9 +78,18 @@ fn main() -> Result<()> {
             ),
             Domain::Rust => return Err("fake Rust curriculum".into()),
         };
-        if lesson.teacher.as_deref() != Some(teacher)
-            || lesson.model_version.as_deref() != Some(model)
-        {
+        let actual = lesson.model_version.as_deref();
+        let correct_model = actual == Some(model)
+            || (domain == Domain::Mathematics
+                && matches!(
+                    actual,
+                    Some(
+                        "sml-tutor-anf-compose-v2-witness-transfer"
+                            | "sml-tutor-anf-compose-v2-compose"
+                            | "sml-tutor-anf-compose-v2-sparse-anf"
+                    )
+                ));
+        if lesson.teacher.as_deref() != Some(teacher) || !correct_model {
             return Err("incorrect backend provenance".into());
         }
         let bank = engine.store().get(&key)?.ok_or("missing mixed bank")?;

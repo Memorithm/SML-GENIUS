@@ -1,14 +1,15 @@
-//! Compositional learner path for ANF lessons (CSL-1), OFF by default.
+//! Compositional learner path for ANF lessons (CSL-1), enabled by default.
 //!
 //! With [`AnfLearnerMode::Witness`] the engine behaves exactly as before:
 //! dense GF(2) elimination over every monomial of the declared degree. With
 //! [`AnfLearnerMode::Compose`] the same witness runs first and is kept when it
-//! determines the function; only when it abstains does the compositional
-//! portfolio of `sml-compose` fit a shared Boolean circuit from the same
-//! admitted TRAIN rows, reusing sub-expressions from prerequisite lessons.
+//! determines the function. On abstention, Witness first tries an exact GF(2)
+//! fit over previously certified Compose features, then the compositional
+//! portfolio discovers new shared circuits using the same admitted TRAIN rows.
 //! Teacher, oracle, partitions, examiner and the 100 % rule are unchanged.
 
-use std::collections::HashMap;
+use sml_compose::bits::Col;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Mutex, OnceLock};
 
 use sml_compose::data::Dataset;
@@ -26,9 +27,9 @@ use crate::anf_lesson::{
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AnfLearnerMode {
     /// Dense GF(2) elimination only (the historical engine, kept as witness).
-    #[default]
     Witness,
-    /// Witness first, then the compositional portfolio when it abstains.
+    /// Witness, certified structure transfer, then compositional discovery.
+    #[default]
     Compose,
 }
 
@@ -36,7 +37,7 @@ impl AnfLearnerMode {
     pub(crate) const fn model_version(self) -> &'static str {
         match self {
             Self::Witness => "sml-tutor-anf-gf2-v1",
-            Self::Compose => "sml-tutor-anf-compose-v1",
+            Self::Compose => "sml-tutor-anf-compose-v2",
         }
     }
 }
@@ -274,6 +275,115 @@ pub fn prerequisite_library(inputs: u8, checkpoints: &[&[u8]]) -> Library {
     Library::from_models(inputs, &refs, 32)
 }
 
+/// Witness learns a new XOR of raw variables and nonlinear features from
+/// previously certified circuit checkpoints. Only admitted TRAIN labels are
+/// used, never a teacher circuit's predictions as labels. The caller must pass
+/// prerequisites from the certified store, and the normal examiner decides
+/// whether the new hypothesis can be published.
+pub(crate) fn witness_from_compose(
+    inputs: u8,
+    examples: &[(u32, bool)],
+    checkpoints: &[&[u8]],
+) -> Option<Hypothesis> {
+    const FEATURES: usize = 32;
+    const MAX_CIRCUIT_NODES: usize = 512;
+    if !(1..=crate::anf_lesson::MAX_INPUTS).contains(&inputs)
+        || examples.len() > (1usize << inputs)
+        || examples.len() < 12
+        || examples.iter().any(|&(x, _)| x >= (1u32 << inputs))
+        || examples
+            .iter()
+            .map(|&(x, _)| x)
+            .collect::<BTreeSet<_>>()
+            .len()
+            != examples.len()
+    {
+        return None;
+    }
+    let models: Vec<_> = checkpoints
+        .iter()
+        .take(FEATURES)
+        .filter(|b| b.len() <= 64 * 1024)
+        .filter_map(|b| Hypothesis::decode(b).ok())
+        .filter_map(|h| match h {
+            Hypothesis::Circuit { net, root }
+                if net.inputs() == inputs && net.len() <= MAX_CIRCUIT_NODES =>
+            {
+                Some(Model::new("certified-compose", &net, root))
+            }
+            _ => None,
+        })
+        .collect();
+    if models.is_empty() {
+        return None;
+    }
+    let refs: Vec<_> = models.iter().collect();
+    let mut lib = Library::from_models(inputs, &refs, FEATURES);
+    let data = Dataset::new(
+        inputs,
+        examples.iter().map(|&(x, _)| u64::from(x)).collect(),
+        &examples.iter().map(|&(_, y)| y).collect::<Vec<_>>(),
+    );
+    let (fit, hold) = data.split_every(5);
+    // Pick a deterministic independent column basis using FIT inputs only,
+    // with an explicit intercept and the raw affine features first. The
+    // reduced basis is then frozen before the holdout is scored.
+    let mut ids = vec![Net::ONE];
+    ids.extend((0..inputs).map(|i| lib.net.var(i)));
+    let raw = ids.len();
+    ids.extend(lib.features.iter().copied());
+    let columns = lib.net.eval_cols(&ids, fit.vars());
+    let mut basis: Vec<(usize, Col)> = Vec::new();
+    let mut chosen = Vec::new();
+    for (i, col) in columns.iter().enumerate() {
+        let mut v = col.clone();
+        for (pivot, b) in &basis {
+            if v.get(*pivot) {
+                v = v.xor(b);
+            }
+        }
+        let pivot = v.iter_ones().next();
+        if let Some(pivot) = pivot {
+            basis.push((pivot, v.clone()));
+            chosen.push(i);
+        } else if i < raw {
+            return None;
+        }
+    }
+    if chosen.len() == raw || fit.len() < chosen.len() + 6 || hold.is_empty() {
+        return None;
+    }
+    let features: Vec<&Col> = chosen.iter().map(|&i| &columns[i]).collect();
+    let solution = sml_compose::gf2::solve(&features, fit.y(), &Col::ones(fit.len()));
+    if !solution.consistent || solution.rank != chosen.len() {
+        return None;
+    }
+    if !chosen
+        .iter()
+        .zip(&solution.coeffs)
+        .any(|(&i, &c)| i >= raw && c)
+    {
+        return None;
+    }
+    let selected: Vec<Id> = chosen
+        .iter()
+        .zip(&solution.coeffs)
+        .filter_map(|(&i, &c)| c.then_some(ids[i]))
+        .collect();
+    let root = lib.net.xor_many(&selected);
+    let model = Model::new("witness-transfer", &lib.net, root);
+    if model.net.len() > MAX_CIRCUIT_NODES
+        || model.accuracy(&hold) != 1.0
+        || model.accuracy(&data) != 1.0
+    {
+        return None;
+    }
+    Some(Hypothesis::Circuit {
+        net: model.net,
+        root: model.root,
+    })
+}
+
 /// Compositional fit of admitted, oracle-verified TRAIN rows. Returns `None`
 /// (abstention) unless a model reproduces every TRAIN row and wins the
 /// TRAIN-only holdout choice with 100 % accuracy.
@@ -367,5 +477,40 @@ mod tests {
         let lib = prerequisite_library(6, &[&bytes, &anf.encode(), b"junk"]);
         assert!(lib.features.len() >= 2);
         assert!(Hypothesis::decode(b"junk").is_err());
+    }
+
+    #[test]
+    fn witness_relearns_with_certified_composed_feature_without_teacher_labels() {
+        let mut net = Net::new(8);
+        let a = net.affine(0b0000_0011);
+        let b = net.affine(0b0000_1100);
+        let c = net.affine(0b0011_0000);
+        let root = net.and_many(&[a, b, c]);
+        let parent = Hypothesis::Circuit { net, root }.encode();
+        let oracle = |x: u32| {
+            let odd = |m| (x & m as u32).count_ones() == 1;
+            (odd(3) && odd(12) && odd(48)) ^ (x & 128 != 0)
+        };
+        // 64 distinct TRAIN cases, remaining 192 independent cases, with
+        // varying x7 rather than a fixed prefix.
+        let train: Vec<_> = (0..64u32)
+            .map(|i| (i * 73 + 19) % 256)
+            .map(|x| (x, oracle(x)))
+            .collect();
+        assert!(matches!(
+            crate::anf_lesson::learn(8, 3, &train),
+            crate::anf_lesson::LearnOutcome::Underdetermined { .. }
+        ));
+        assert!(witness_from_compose(8, &train, &[]).is_none());
+        let h = witness_from_compose(8, &train, &[&parent]).expect("transferred structure");
+        let model = h.to_model();
+        for x in 0..256u32 {
+            assert_eq!(model.eval(u64::from(x)), oracle(x));
+        }
+        let mut bad = train.clone();
+        bad[0].1 ^= true;
+        assert!(witness_from_compose(8, &bad, &[&parent]).is_none());
+        assert!(witness_from_compose(8, &train[..8], &[&parent]).is_none());
+        assert!(witness_from_compose(7, &train, &[&parent]).is_none());
     }
 }

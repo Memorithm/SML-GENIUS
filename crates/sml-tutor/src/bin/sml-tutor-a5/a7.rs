@@ -102,6 +102,12 @@ pub(crate) fn cli(a: &[OsString]) -> Result<()> {
     if a.first().is_some_and(|s| s == "--g25-read") {
         return dialogue::a8::native::g25(&a[1..]);
     }
+    if a.first().is_some_and(|s| s == "--a26-read") {
+        return dialogue::a8::native::a26(&a[1..]);
+    }
+    if a.first().is_some_and(|s| s == "--a27-read") {
+        return dialogue::a8::native::a27(&a[1..]);
+    }
     if let Some(mode @ ("--episodic-read" | "--supervised-read")) =
         a.first().and_then(|s| s.to_str())
     {
@@ -110,7 +116,7 @@ pub(crate) fn cli(a: &[OsString]) -> Result<()> {
     if a.first().is_some_and(|s| s == "--a26-residual-read") {
         return dialogue::a8::native::replay_residual(&a[1..]);
     }
-    if let Some(flag @ ("--a24-read" | "--a25-read" | "--a26-read")) =
+    if let Some(flag @ ("--a24-read" | "--a25-read" | "--a26-baseline-read")) =
         a.first().and_then(|s| s.to_str())
     {
         return dialogue::a8::native::replay(flag, &a[1..]);

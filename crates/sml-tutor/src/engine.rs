@@ -574,6 +574,9 @@ trait EngineBackend: Send + Sync {
     fn key(&self, id: &LessonId) -> Digest;
     fn teacher_name(&self, id: &LessonId) -> &str;
     fn model_version(&self, id: &LessonId) -> &str;
+    fn actual_model_version(&self, id: &LessonId, _out: &AttemptOutput) -> &str {
+        self.model_version(id)
+    }
     fn external_retention(&self, _id: &LessonId) -> Vec<Digest> {
         Vec::new()
     }
@@ -598,6 +601,19 @@ impl EngineBackend for AnfBackend {
 
     fn model_version(&self, _id: &LessonId) -> &str {
         self.learner.model_version()
+    }
+
+    fn actual_model_version(&self, id: &LessonId, out: &AttemptOutput) -> &str {
+        if out.checkpoint.is_none() {
+            return self.model_version(id);
+        }
+        match out.detail.as_str() {
+            "" => "sml-tutor-anf-gf2-v1",
+            "learner: witness-transfer" => "sml-tutor-anf-compose-v2-witness-transfer",
+            "learner: compose" => "sml-tutor-anf-compose-v2-compose",
+            "learner: sparse-anf" => "sml-tutor-anf-compose-v2-sparse-anf",
+            _ => self.model_version(id),
+        }
     }
 
     fn attempt(&self, job: &Job) -> AttemptOutput {
@@ -641,6 +657,10 @@ impl EngineBackend for MixedBackend {
         self.select(id).model_version(id)
     }
 
+    fn actual_model_version(&self, id: &LessonId, out: &AttemptOutput) -> &str {
+        self.select(id).actual_model_version(id, out)
+    }
+
     fn external_retention(&self, id: &LessonId) -> Vec<Digest> {
         self.select(id).external_retention(id)
     }
@@ -681,7 +701,7 @@ impl Engine {
         curriculum: AnfCurriculum,
         cfg: EngineConfig,
     ) -> Result<(Self, ResumeReport), EngineError> {
-        Self::open_with_learner(root, curriculum, cfg, AnfLearnerMode::Witness)
+        Self::open_with_learner(root, curriculum, cfg, AnfLearnerMode::default())
     }
 
     /// Same as [`Engine::open`] with an explicit ANF learner. `Witness` is the
@@ -837,6 +857,27 @@ impl Engine {
         r1: Option<R1Input>,
         cfg: EngineConfig,
     ) -> Result<(Self, ResumeReport), EngineError> {
+        Self::open_four_domains_with_learner(
+            root,
+            native_learner,
+            inputs,
+            curriculum,
+            r1,
+            cfg,
+            AnfLearnerMode::default(),
+        )
+    }
+
+    /// Explicit rollback/ablation of the mathematical learner in a mixed engine.
+    pub fn open_four_domains_with_learner(
+        root: &Path,
+        native_learner: &Path,
+        inputs: [L1Input; 2],
+        curriculum: AnfCurriculum,
+        r1: Option<R1Input>,
+        cfg: EngineConfig,
+        learner: AnfLearnerMode,
+    ) -> Result<(Self, ResumeReport), EngineError> {
         if !(1..=2).contains(&cfg.workers)
             || !(1..=2).contains(&cfg.wave)
             || cfg.teacher_lie_every != 0
@@ -887,7 +928,7 @@ impl Engine {
                 params: Arc::clone(&params),
             },
             params,
-            learner: AnfLearnerMode::Witness,
+            learner,
         };
         specs.extend(math);
         let rust = match r1 {
@@ -1330,7 +1371,7 @@ impl Engine {
             l.teacher = Some(self.backend.teacher_name(id).to_string());
             l.test_corpus = Some(out.report.corpus.digest());
             l.train_digest = Some(out.report.corpus.train);
-            l.model_version = Some(self.backend.model_version(id).to_string());
+            l.model_version = Some(self.backend.actual_model_version(id, &out).to_string());
             l.exams.push(out.report.clone());
         }
         let Some(checkpoint) = out.checkpoint else {
@@ -1559,17 +1600,24 @@ fn attempt_lesson(
         (AnfLearnerMode::Compose, other) => {
             let prereq_bytes: Vec<&[u8]> =
                 job.prereqs.iter().map(|(_, _, b)| b.as_slice()).collect();
-            let library = prerequisite_library(p.inputs, &prereq_bytes);
-            match compose_learn(p.inputs, &examples, library) {
-                Some((name, h)) => {
-                    used = if name.starts_with("compose") {
-                        "compose"
-                    } else {
-                        "sparse-anf"
-                    };
-                    Learned::Hypothesis(h)
+            if let Some(h) =
+                compose_backend::witness_from_compose(p.inputs, &examples, &prereq_bytes)
+            {
+                used = "witness-transfer";
+                Learned::Hypothesis(h)
+            } else {
+                let library = prerequisite_library(p.inputs, &prereq_bytes);
+                match compose_learn(p.inputs, &examples, library) {
+                    Some((name, h)) => {
+                        used = if name.starts_with("compose") {
+                            "compose"
+                        } else {
+                            "sparse-anf"
+                        };
+                        Learned::Hypothesis(h)
+                    }
+                    None => Learned::Witness(other),
                 }
-                None => Learned::Witness(other),
             }
         }
     };

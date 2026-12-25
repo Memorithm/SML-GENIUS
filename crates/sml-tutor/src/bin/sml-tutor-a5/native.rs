@@ -624,6 +624,43 @@ pub(crate) fn run(args: &[OsString]) -> Result<()> {
     };
     stream(Some(load(path, pin, None)?), None, arm(name)?, input, false)
 }
+/// A26 defaults to the measured checked episodic+EPA configuration.
+/// The historical six-argument grammar explicitly selects a baseline mask;
+/// preserve it for pinned replay scripts, not as the default reader.
+pub(crate) fn a26(args: &[OsString]) -> Result<()> {
+    if args.len() == 6 {
+        eprintln!("a26_profile=baseline_explicit; prefer --a26-baseline-read for replay");
+        return replay("--a26-baseline-read", args);
+    }
+    checked_a26("--a26-read", args)
+}
+
+/// A27 candidate uses the same pinned checked reader. No new weights or
+/// qualification follow from the alias.
+pub(crate) fn a27(args: &[OsString]) -> Result<()> {
+    checked_a26("--a27-read", args)
+}
+
+fn checked_a26(flag: &str, args: &[OsString]) -> Result<()> {
+    let [path, pin, lessons, lessons_pin, input] = args else {
+        return Err(format!("{flag} IMAGE PIN EPISODIC PIN JOURNAL").into());
+    };
+    if [path, pin, lessons, lessons_pin].iter().any(|s| *s == "-") {
+        return Err(format!("{flag} requires both pinned images").into());
+    }
+    eprintln!("a26_profile=checked_episodic_epa");
+    episodic(
+        &[
+            path.clone(),
+            pin.clone(),
+            lessons.clone(),
+            lessons_pin.clone(),
+            "epa".into(),
+            input.clone(),
+        ],
+        true,
+    )
+}
 /// The episodic engine answers first and the previous reader keeps every
 /// question it abstains from: A23 with `local`, `ccos` or `oracle`, A26 with
 /// `epa`. `- -` in place of the image leaves the abstention as the answer.
@@ -696,7 +733,7 @@ pub(crate) fn replay(flag: &str, args: &[OsString]) -> Result<()> {
         width.to_str().ok_or("width")?.parse()?,
         bytes.to_str().ok_or("bytes")?.parse()?,
     )?;
-    profile.chronology = flag == "--a26-read" && mask != "off";
+    profile.chronology = flag == "--a26-baseline-read" && mask != "off";
     profile.preserve = (flag == "--a25-read" || profile.chronology) && mask != "off";
     let arm = if mask == "oracle" {
         Arm::Oracle
