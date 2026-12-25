@@ -4,6 +4,8 @@
 mod facets;
 #[path = "g25_trial.rs"]
 mod g25_trial;
+#[path = "r3_language.rs"]
+mod r3_language;
 pub(crate) fn g25(args: &[OsString]) -> Result<()> {
     g25_trial::run(args)
 }
@@ -652,6 +654,44 @@ pub(crate) fn candidate(args: &[OsString]) -> Result<()> {
     checked_a26("--a27-candidate-read", args, ProfileMode::Candidate)
 }
 
+/// Explicit language-only requests share the checked A26/A27 journal;
+/// all normal Q/R/N requests retain the same checked model path.
+pub(crate) fn r3(args: &[OsString], probe: bool) -> Result<()> {
+    let [path, pin, lessons, lessons_pin, input, checkpoint, q4, metrics, manifest] = args else {
+        return Err(
+            "expected IMAGE PIN EPISODIC PIN JOURNAL CHECKPOINT Q4_PIN METRICS_PIN MANIFEST_PIN"
+                .into(),
+        );
+    };
+    if (probe && (path != "-" || pin != "-"))
+        || (!probe && (path == "-" || pin == "-"))
+        || lessons == "-"
+        || lessons_pin == "-"
+    {
+        return Err("R3 reader requires the declared model and pinned lessons".into());
+    }
+    let get =
+        |s: &OsString| -> Result<String> { Ok(s.to_str().ok_or("R3 pin encoding")?.to_owned()) };
+    let expert = r3_language::Expert::open(
+        checkpoint.as_ref(),
+        &get(q4)?,
+        &get(metrics)?,
+        &get(manifest)?,
+    )?;
+    episodic_profile_with_language(
+        &[
+            path.clone(),
+            pin.clone(),
+            lessons.clone(),
+            lessons_pin.clone(),
+            "epa".into(),
+            input.clone(),
+        ],
+        ProfileMode::Checked,
+        Some(expert),
+    )
+}
+
 fn checked_a26(flag: &str, args: &[OsString], mode: ProfileMode) -> Result<()> {
     let [path, pin, lessons, lessons_pin, input] = args else {
         return Err(format!("{flag} IMAGE PIN EPISODIC PIN JOURNAL").into());
@@ -690,6 +730,13 @@ pub(crate) fn episodic(args: &[OsString], checked: bool) -> Result<()> {
     )
 }
 fn episodic_profile(args: &[OsString], mode: ProfileMode) -> Result<()> {
+    episodic_profile_with_language(args, mode, None)
+}
+fn episodic_profile_with_language(
+    args: &[OsString],
+    mode: ProfileMode,
+    expert: Option<r3_language::Expert>,
+) -> Result<()> {
     let [path, pin, lessons, lessons_pin, name, input] = args else {
         return Err(
             "--episodic-read IMAGE|- PIN|- EPISODIC PIN local|ccos|oracle|epa JOURNAL".into(),
@@ -713,7 +760,7 @@ fn episodic_profile(args: &[OsString], mode: ProfileMode) -> Result<()> {
     } else {
         Some(load(path, pin, profile)?)
     };
-    stream_profile(model, Some(&engine), arm, input, mode)
+    stream_profile(model, Some(&engine), arm, input, mode, expert)
 }
 pub(crate) fn replay_residual(args: &[OsString]) -> Result<()> {
     let [path, pin, group, width, bytes, strength, input] = args else {
@@ -854,6 +901,7 @@ fn stream(
         } else {
             ProfileMode::Plain
         },
+        None,
     )
 }
 fn stream_profile(
@@ -862,6 +910,7 @@ fn stream_profile(
     arm: Arm,
     input: &OsString,
     mode: ProfileMode,
+    mut expert: Option<r3_language::Expert>,
 ) -> Result<()> {
     let mut file = File::open(input)?;
     if !file.metadata()?.is_file() {
@@ -916,6 +965,20 @@ fn stream_profile(
                 plain = false;
                 clock = (key.parse()?, body.parse()?)
             }
+            "L" => {
+                if key != "-" {
+                    return Err("R3 language row requires '-' key".into());
+                }
+                let expert = expert.as_mut().ok_or("R3 language organ not selected")?;
+                let start = Instant::now();
+                let result = expert.rank(body)?;
+                println!(
+                    "{}\t0\t0\t0\tr3_language_only\t0\t\t{result}",
+                    start.elapsed().as_nanos()
+                );
+                // Never observe a lexical alternative as a fact, nor clear the
+                // checked conversation/archive or alter its clock.
+            }
             "Q" | "R" | "N" => {
                 let nli = kind == "N";
                 // A dated quotation has its own complete lookup in A26.
@@ -951,6 +1014,9 @@ fn stream_profile(
     }
     if let Some(replay) = model.as_ref().and_then(|m| m.replay.as_ref()) {
         g25_trial::summary(replay);
+    }
+    if let Some(expert) = expert {
+        expert.finish()?;
     }
     Ok(())
 }

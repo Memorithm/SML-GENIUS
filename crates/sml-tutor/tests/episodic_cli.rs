@@ -178,3 +178,167 @@ fn a26_default_selects_checked_epa_and_never_silently_drops_the_lessons() {
     assert!(!String::from_utf8_lossy(&baseline.stderr).contains("episodic_load_us="));
     assert!(String::from_utf8_lossy(&historical.stderr).contains("a26_profile=baseline_explicit"));
 }
+
+/// A small, actual MSB Q4 checkpoint, trained on authored text only. Its
+/// scores are compared against the grouped evaluator; it is not the private R3.
+fn r3_fixture(bench: &Bench) -> (PathBuf, String, String, String) {
+    use sml_core::{
+        byte_factorization::ByteFactorization,
+        q4_checkpoint::{STREAM_METRICS_HEADER, STREAM_SCHEMA},
+        sparse_gradient_atlas::{QuantizedSparseAtlas, SparseConfig, SparseGradientAtlas},
+    };
+    let root = bench.0.join("q4");
+    let config = SparseConfig {
+        pages: 8,
+        max_cached_pages: 2,
+        learning_rate: 0.15,
+    };
+    let train = b"the seal arrived. le joint est arrive. the seal arrived. le joint est arrive.";
+    let mut atlas =
+        SparseGradientAtlas::create_with_factorization(&root, config, ByteFactorization::MsbTree)
+            .unwrap();
+    atlas.train_document_grouped(train, 4096).unwrap();
+    atlas.checkpoint(&root).unwrap();
+    let q4 = root.join("weights.q4");
+    atlas.export_q4(&q4).unwrap();
+    let file_pin = |path: &Path| Digest::of(&fs::read(path).unwrap()).to_hex();
+    let qpin = file_pin(&q4);
+    let snap = file_pin(&root.join("snapshot.tsv"));
+    let mpin = Digest::of(b"authored disjoint synthetic training roster").to_hex();
+    let dev = b"the joint arrived";
+    let (f, events) = atlas.evaluate_document_grouped(dev, 4096).unwrap();
+    let mut quantized =
+        QuantizedSparseAtlas::open_with_factorization(&q4, config, ByteFactorization::MsbTree)
+            .unwrap();
+    let (q, _) = quantized.evaluate_document_grouped(dev, 4096).unwrap();
+    let f = f / events as f64;
+    let q = q / events as f64;
+    let c = atlas.counters();
+    let row = format!(
+        "{STREAM_SCHEMA}\t{mpin}\t{}\t{}\t{}\t1\t{}\t{}\t1.000000000\t1\t{}\t{events}\t{f:.9}\t{q:.9}\t{:.9}\t0.001\t1.000\t{}\t{}\tmsb_tree\t{qpin}\t{snap}\tUNOPENED\tNOT_PROMOTED",
+        config.total_parameters(),
+        c.distinct_updated_parameters,
+        c.parameter_updates,
+        train.len(),
+        train.len() - 2,
+        dev.len(),
+        q - f,
+        config.train_master_bytes(),
+        config.packed_q4_bytes(),
+    );
+    fs::write(
+        root.join("metrics.tsv"),
+        format!("{STREAM_METRICS_HEADER}\n{row}\n"),
+    )
+    .unwrap();
+    let metrics = file_pin(&root.join("metrics.tsv"));
+    fs::write(
+        root.join("COMPLETE"),
+        format!("{STREAM_SCHEMA}\t{metrics}\n"),
+    )
+    .unwrap();
+    (root, qpin, metrics, mpin)
+}
+
+#[test]
+fn r3_language_route_uses_real_msb_and_does_not_change_checked_memory() {
+    use sml_core::q4_checkpoint::Q4Checkpoint;
+    let (bench, pin) = Bench::new("r3");
+    let (checkpoint, qpin, metrics, manifest) = r3_fixture(&bench);
+    let journal = bench.0.join("journal");
+    let before = "M\t11\t2026-04-02 I ordered the gearbox on March 28, 2026.\nM\t12\t2026-04-09 I received the gearbox on April 7, 2026.\nR\t-\tHow many days passed between ordering and receiving the gearbox?\n";
+    let after = "R\t-\tHow many days passed between ordering and receiving the gearbox?\nR\t-\tHow many days passed between ordering and receiving the turbine?\n";
+    fs::write(&journal, format!("{before}{after}")).unwrap();
+    let baseline = Command::new(env!("CARGO_BIN_EXE_sml-tutor-a5"))
+        .args(["--supervised-read", "-", "-"])
+        .arg(bench.0.join("image"))
+        .args([&pin, "epa"])
+        .arg(&journal)
+        .output()
+        .unwrap();
+    let baseline = rows(&baseline);
+    assert_eq!(baseline.len(), 3);
+    assert!(baseline[0].2.starts_with("10 days"));
+    assert_eq!(baseline[0], baseline[1]);
+    assert_eq!(baseline[2].2, "I don't know.");
+    // The language request contains fluent text that must never become fact.
+    let a = "e seal arrived.";
+    let b = "e turbine arrived.";
+    let lang = format!("L\t-\tth\t{a}\t{b}\n");
+    fs::write(&journal, format!("{before}{lang}{after}")).unwrap();
+    let command = |q: &str, m: &str, f: &str| {
+        Command::new(env!("CARGO_BIN_EXE_sml-tutor-a5"))
+            .args(["--episodic-r3-probe", "-", "-"])
+            .arg(bench.0.join("image"))
+            .arg(&pin)
+            .arg(&journal)
+            .arg(&checkpoint)
+            .args([q, m, f])
+            .output()
+            .unwrap()
+    };
+    let active = command(&qpin, &metrics, &manifest);
+    let result = rows(&active);
+    assert_eq!(result.len(), 4);
+    assert_eq!(
+        [&result[0], &result[2], &result[3]],
+        [&baseline[0], &baseline[1], &baseline[2]]
+    );
+    assert_eq!(result[1].0, "r3_language_only");
+    assert!(result[1].1.is_empty());
+    let (winner, numeric) = result[1].2.split_once(':').unwrap();
+    let numeric: Vec<f64> = numeric.split(',').map(|s| s.parse().unwrap()).collect();
+    let mut atlas = Q4Checkpoint::open_verified_pinned(&checkpoint, &qpin)
+        .unwrap()
+        .open_atlas()
+        .unwrap();
+    let expected: Vec<_> = [a, b]
+        .into_iter()
+        .map(|s| {
+            let (loss, events) = atlas
+                .evaluate_document_grouped(format!("th{s}").as_bytes(), 4096)
+                .unwrap();
+            assert_eq!(events, s.len() as u64);
+            loss / events as f64
+        })
+        .collect();
+    assert_eq!(numeric.len(), 2);
+    for (x, y) in numeric.iter().zip(&expected) {
+        assert!((x - y).abs() < 1e-8, "{x} {y}");
+    }
+    assert_eq!(winner, if expected[0] <= expected[1] { "0" } else { "1" });
+    assert!(String::from_utf8_lossy(&active.stderr).contains("R3_LANGUAGE_ONLY_COMPLETE rows=1"));
+    for (q, m, f) in [
+        ("1".repeat(64), metrics.clone(), manifest.clone()),
+        (qpin.clone(), "1".repeat(64), manifest.clone()),
+        (qpin.clone(), metrics.clone(), "1".repeat(64)),
+    ] {
+        let rejected = command(&q, &m, &f);
+        assert!(!rejected.status.success() && rejected.stdout.is_empty());
+    }
+    let old = Command::new(env!("CARGO_BIN_EXE_sml-tutor-a5"))
+        .args(["--supervised-read", "-", "-"])
+        .arg(bench.0.join("image"))
+        .args([&pin, "epa"])
+        .arg(&journal)
+        .output()
+        .unwrap();
+    assert!(!old.status.success(), "legacy route must refuse L");
+    // Full A27 must not accept an episodic-only substitute.
+    let invalid = Command::new(env!("CARGO_BIN_EXE_sml-tutor-a5"))
+        .args(["--a27-r3-read", "-", "-"])
+        .arg(bench.0.join("image"))
+        .arg(&pin)
+        .arg(&journal)
+        .arg(&checkpoint)
+        .args([&qpin, &metrics, &manifest])
+        .output()
+        .unwrap();
+    assert!(!invalid.status.success() && invalid.stdout.is_empty());
+    let weights = checkpoint.join("weights.q4");
+    let mut changed = fs::read(&weights).unwrap();
+    changed[0] ^= 1;
+    fs::write(weights, changed).unwrap();
+    let rejected = command(&qpin, &metrics, &manifest);
+    assert!(!rejected.status.success() && rejected.stdout.is_empty());
+}
