@@ -24,6 +24,8 @@ use std::{
 mod catalog;
 #[path = "sml-sparse-gradient-stream-fit/prospective.rs"]
 mod prospective;
+#[path = "sml-sparse-gradient-stream-fit/resident_pack.rs"]
+mod resident_pack;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const HEADER: &str = "role\tpath\tbytes\tsha256\trights_review";
@@ -879,6 +881,24 @@ fn cli(args: &[String]) -> Result<()> {
         .is_some_and(|flag| flag == "--run-prospective-wikimedia-pair-v1")
     {
         return prospective::run_cli(args);
+    }
+    if args
+        .get(1)
+        .is_some_and(|flag| flag == "--prepare-french-resident-pack-v1")
+    {
+        return resident_pack::cli(args);
+    }
+    if args
+        .get(1)
+        .is_some_and(|flag| flag == "--prepare-a10-language-frames-v1")
+    {
+        return resident_pack::a10_cli(args);
+    }
+    if args
+        .get(1)
+        .is_some_and(|flag| flag == "--seal-a10-frame-v1")
+    {
+        return resident_pack::a10_seal_cli(args);
     }
     let usage = "usage: sml-sparse-gradient-stream-fit (--stream-50m-msb|--stream-50m-bits) DATA_ROOT MANIFEST.tsv NEW_OUTPUT_DIR | --continue-50m-msb-8 PARENT_MODEL DATA_ROOT MANIFEST.tsv NEW_OUTPUT_DIR | --continue-50m-msb-8-pinned-v1 PARENT_MODEL INDEPENDENT_PARENT_METRICS_SHA BASE_RECEIPT DATA_ROOT MANIFEST.tsv NEW_OUTPUT_DIR | --continue-50m-msb-8-tutor-plan-v1 PARENT_MODEL INDEPENDENT_PARENT_METRICS_SHA BASE_RECEIPT DATA_ROOT MANIFEST.tsv PLAN.tsv INDEPENDENT_PLAN_SHA NEW_OUTPUT_DIR | --verify-pinned-continuation-v1 PARENT_RECEIPT INDEPENDENT_PARENT_METRICS_SHA BASE_RECEIPT | --verify-corpus-catalog-v1 DATA_ROOT CATALOG.tsv EXPECTED_CATALOG_SHA";
     if let [_, flag, receipt, pin, base] = args {

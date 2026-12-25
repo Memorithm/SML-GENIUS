@@ -8,6 +8,7 @@ use ccos_enterprise_qpages::{
 use sml_core::tutor::{g25::UNITS, hash::Digest};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod a10_delta;
 pub mod chronology;
 pub mod facets;
 pub mod image;
@@ -127,6 +128,30 @@ fn project(graph: &[u8], checkpoint: Digest) -> Result<Projection> {
 
 pub(super) fn initial(graph: &[u8], checkpoint: Digest) -> Result<Vec<u8>> {
     serde_json::to_vec(&project(graph, checkpoint)?.snapshot).map_err(|_| "snapshot encode")
+}
+
+// A language-only candidate must never rewrite graph, active/dormant tiers,
+// grants, versions or evidence; only the canonical checkpoint scope changes.
+fn rebound_snapshot(snapshot: &[u8], new_checkpoint: Digest) -> Result<Vec<u8>> {
+    let mut existing: k::Snapshot =
+        serde_json::from_slice(snapshot).map_err(|_| "CCOS snapshot")?;
+    existing.scope.checkpoint = new_checkpoint.0;
+    serde_json::to_vec(&existing).map_err(|_| "snapshot encode")
+}
+
+pub(super) fn rebind_language_scope(
+    graph: &[u8],
+    old_checkpoint: Digest,
+    old_snapshot: &[u8],
+    new_checkpoint: Digest,
+) -> Result<Vec<u8>> {
+    Memory::restore(graph, old_checkpoint, old_snapshot)?;
+    let new = rebound_snapshot(old_snapshot, new_checkpoint)?;
+    if new != initial(graph, new_checkpoint)? {
+        return Err("non-language projection drift");
+    }
+    Memory::restore(graph, new_checkpoint, &new)?;
+    Ok(new)
 }
 
 pub struct Expansion {
@@ -367,6 +392,22 @@ mod tests {
             offset: vec![(0, data.len())],
         }
     }
+    #[test]
+    fn rebound_snapshot_changes_only_checkpoint_scope() {
+        let m = tiny();
+        let snapshot = m.links.snapshot();
+        let raw = serde_json::to_vec(&snapshot).unwrap();
+        let next = Digest::of(b"language-only-test");
+        let actual = rebound_snapshot(&raw, next).unwrap();
+        let mut expected: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+        expected["scope"]["checkpoint"] = serde_json::to_value(next.0).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&actual).unwrap(),
+            expected
+        );
+        assert!(rebind_language_scope(b"unreviewed", Digest::ZERO, &raw, next).is_err());
+    }
+
     #[test]
     fn cold_links_do_not_self_authorize_or_promote() {
         let mut m = tiny();

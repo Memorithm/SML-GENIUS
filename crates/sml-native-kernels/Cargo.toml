@@ -33,3 +33,8 @@ test = false
 name = "native_anf_gpu_bench"
 required-features = ["portable-anf"]
 test = false
+
+[[example]]
+name = "native_a10_gpu_delta"
+required-features = ["portable-anf"]
+test = true
