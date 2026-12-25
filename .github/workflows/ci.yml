@@ -184,6 +184,7 @@ jobs:
           python3 -B scripts/corpus/test_github_markdown_stage.py
           python3 -B scripts/corpus/test_persistent_index.py "$target_dir/debug/sml-corpus-index"
           python3 -B scripts/corpus/test_datatrove_proposals.py
+          python3 -B scripts/corpus/test_dila_xml_stage.py
       - name: BDE-0 supervised learning measurement evidence
         shell: bash
         run: |

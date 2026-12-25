@@ -9,6 +9,11 @@ on:
       - 'scripts/corpus/test_datatrove*'
       - 'scripts/corpus/test_corpus_factory.py'
       - 'scripts/corpus/test_minhash_recall.py'
+      - 'tools/corpus-lid/**'
+      - 'scripts/corpus/test_corpus_language.py'
+      - 'scripts/corpus/test_corpus_near_oracle.py'
+      - 'scripts/corpus/dila_xml_stage.py'
+      - 'scripts/corpus/test_dila_xml_stage.py'
       - 'crates/sml-core/src/bin/sml-corpus-index.rs'
       - 'crates/sml-core/src/bin/sml-corpus-factory.rs'
       - 'crates/sml-core/src/next_byte_eval.rs'
@@ -22,6 +27,11 @@ on:
       - 'scripts/corpus/test_datatrove*'
       - 'scripts/corpus/test_corpus_factory.py'
       - 'scripts/corpus/test_minhash_recall.py'
+      - 'tools/corpus-lid/**'
+      - 'scripts/corpus/test_corpus_language.py'
+      - 'scripts/corpus/test_corpus_near_oracle.py'
+      - 'scripts/corpus/dila_xml_stage.py'
+      - 'scripts/corpus/test_dila_xml_stage.py'
       - 'crates/sml-core/src/bin/sml-corpus-index.rs'
       - 'crates/sml-core/src/bin/sml-corpus-factory.rs'
       - 'crates/sml-core/src/next_byte_eval.rs'
@@ -47,6 +57,7 @@ jobs:
         uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88
         with:
           toolchain: 1.89.0
+          components: rustfmt, clippy
       - name: Build native admission and cohort reader
         run: cargo build --locked -p sml-core -p sml-tutor --bin sml-corpus-factory --bin sml-tutor-check-cohort-metadata --bin sml-corpus-index
       - name: Install hash-pinned public CPU fixture dependencies
@@ -73,3 +84,17 @@ jobs:
           target_dir="${CARGO_TARGET_DIR:-target}"
           timeout 90s "$py" -B scripts/corpus/test_datatrove_real_pipeline.py "$target_dir/debug/sml-corpus-factory" "$target_dir/debug/sml-tutor-check-cohort-metadata"
           timeout 90s "$py" -B scripts/corpus/test_minhash_recall.py "$target_dir/debug/sml-corpus-index"
+      - name: Native language observation and exact near oracle (synthetic only)
+        shell: bash
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          lid_manifest=tools/corpus-lid/Cargo.toml
+          lid_target="$RUNNER_TEMP/corpus-lid-target"
+          cargo fmt --manifest-path "$lid_manifest" -- --check
+          cargo clippy --locked --manifest-path "$lid_manifest" --target-dir "$lid_target" --all-targets -- -D warnings
+          cargo build --locked --manifest-path "$lid_manifest" --target-dir "$lid_target"
+          python3 -B scripts/corpus/test_dila_xml_stage.py
+          python3 -B scripts/corpus/test_corpus_language.py "$lid_target/debug/sml-corpus-language"
+          python3 -B scripts/corpus/test_corpus_near_oracle.py "$lid_target/debug/sml-corpus-near-oracle"
