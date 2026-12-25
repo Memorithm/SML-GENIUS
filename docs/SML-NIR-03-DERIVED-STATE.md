@@ -64,6 +64,7 @@ Bold marks the losses of `WorkPerByte`. It keeps formerly popular states too lon
 - Failed, panicking and non-reproducible operations, late results, refused reservations, pinned dependencies, two tenants.
 - The NIR-01 scheduler with four workers through the cache, at three memory bounds, equals the oracle.
 - 37 deliberate defects, introduced one at a time in a scratch copy. Four were missed at first: joint choice, weighting by bytes, tenant in file names and removal of a damaged dependency. Tests were added. All 37 are now detected. This was a one-off check, not a CI job.
+- The review of the pull request found three more: a dependency of another tenant accepted when declared in the same call, inputs held too long after a rebuild was skipped, and a reservation kept after a panic. Each has a fix and a test that fails without it.
 
 ```bash
 cargo test --locked -p sml-runtime --lib derived

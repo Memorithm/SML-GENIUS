@@ -559,6 +559,44 @@ fn publication_checks_receipt_size_and_earlier_result() {
 }
 
 #[test]
+fn inputs_are_released_when_equal_bytes_replace_a_rebuild() {
+    // Nodes 1 and 2 have equal bytes and read node 0. The root needs all the
+    // room that node 0 leaves.
+    let nodes = vec![
+        node(&[], 8, 1, 1),
+        node(&[0], 1, 1, 2),
+        node(&[0], 1, 1, 2),
+        node(&[1, 2], 1, 1, 3),
+    ];
+    let mut g = Graph::new(nodes, base());
+    g.recipes[3].scratch_bytes = 1;
+    let mut cache = g.cache(limits(10), Policy::WorkPerByte);
+    g.check(&mut cache, 3);
+    cache.payloads.clear();
+    g.calls();
+    g.check(&mut cache, 3);
+    assert_eq!(g.calls(), [0, 1, 3]);
+}
+
+struct Panics;
+
+impl Rebuild for Panics {
+    fn rebuild(&self, _: DerivedId, _: &[Output]) -> Result<(Vec<u8>, u64), Fault> {
+        std::panic::resume_unwind(Box::new("panics"))
+    }
+}
+
+#[test]
+fn a_panicking_rebuild_returns_its_reservation() {
+    let g = Graph::new(vec![node(&[], 1, 1, 1)], base());
+    let mut cache = g.cache(limits(1), Policy::WorkPerByte);
+    let failed = cache.fetch(&base(), g.ids[0], &Panics);
+    assert_eq!(failed, Err(CacheError::Rebuild(Fault::Panicked)));
+    assert_eq!(cache.held_bytes(), 0);
+    g.check(&mut cache, 0);
+}
+
+#[test]
 fn a_failed_rebuild_is_reported_and_holds_nothing() {
     let mut g = Graph::new(diamond(), base());
     let mut cache = g.cache(limits(100), Policy::WorkPerByte);
@@ -634,6 +672,13 @@ fn tenants_share_nothing() {
     let mut mixed = b.recipes[4].clone();
     mixed.deps = vec![a.ids[2]];
     assert_eq!(cache.declare(&[mixed]), Err(CacheError::Unknown(a.ids[2])));
+    // Also when both recipes arrive together.
+    let mut fresh = a.recipes[0].clone();
+    fresh.input = Digest::of(b"fresh");
+    let mut mixed = b.recipes[4].clone();
+    mixed.deps = vec![fresh.id()];
+    let refused = Err(CacheError::Unknown(fresh.id()));
+    assert_eq!(cache.declare(&[fresh, mixed]), refused);
     // A new generation of one tenant leaves the other alone.
     cache.activate(scope("tenant", "model 2", "memory"));
     b.check(&mut cache, 4);

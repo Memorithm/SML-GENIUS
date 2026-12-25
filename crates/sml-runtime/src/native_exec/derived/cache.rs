@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Arc;
 
 use sml_core::tutor::hash::{Canonical, Digest};
@@ -293,18 +294,17 @@ impl DerivedCache {
     /// Declares recipes, dependencies first. All of them or none.
     pub fn declare(&mut self, recipes: &[Recipe]) -> Result<Vec<DerivedId>, CacheError> {
         let ids: Vec<DerivedId> = recipes.iter().map(Recipe::id).collect();
-        let mut new = BTreeSet::new();
+        let mut new = BTreeMap::new();
         for (recipe, id) in recipes.iter().zip(&ids) {
             self.epoch(&recipe.scope)?;
             for d in &recipe.deps {
-                let owned = |e: &Entry| e.recipe.scope == recipe.scope;
-                // The identity of a new one already covers its scope.
-                if !new.contains(d) && !self.entries.get(d).is_some_and(owned) {
+                let known = self.entries.get(d).map(|e| e.recipe.scope);
+                if new.get(d).copied().or(known) != Some(recipe.scope) {
                     return Err(CacheError::Unknown(*d));
                 }
             }
             if !self.entries.contains_key(id) {
-                new.insert(*id);
+                new.insert(*id, recipe.scope);
             }
         }
         if self.entries.len() + new.len() > self.limits.max_entries {
@@ -635,39 +635,23 @@ impl DerivedCache {
                 }
             }
             for next in missing.into_values() {
-                // Rebuilt in the meantime for another recipe with equal bytes.
-                if self.in_memory(next) {
-                    let output = self.touch(next);
-                    if next == id {
-                        return Ok(output);
-                    }
-                    held.insert(next, output);
-                    continue;
-                }
                 let deps = self.entries[&next].recipe.deps.clone();
-                for d in &deps {
-                    if !held.contains_key(d) {
-                        let Some(found) = self.lookup(scope, *d)? else {
-                            // Its stored copy was damaged: plan again.
-                            continue 'copies;
-                        };
-                        held.insert(*d, found);
+                let output = if self.in_memory(next) {
+                    // Rebuilt in the meantime for a recipe with equal bytes.
+                    self.touch(next)
+                } else {
+                    for d in &deps {
+                        if !held.contains_key(d) {
+                            let Some(found) = self.lookup(scope, *d)? else {
+                                // Its stored copy was damaged: plan again.
+                                continue 'copies;
+                            };
+                            held.insert(*d, found);
+                        }
                     }
-                }
-                let inputs: Vec<Output> = deps.iter().map(|d| Arc::clone(&held[d])).collect();
-                let ticket = self.reserve(scope, next)?;
-                let (bytes, work) = match source.rebuild(next, &inputs) {
-                    Ok(built) => built,
-                    Err(fault) => {
-                        self.abandon(ticket);
-                        return Err(CacheError::Rebuild(fault));
-                    }
+                    let inputs: Vec<Output> = deps.iter().map(|d| Arc::clone(&held[d])).collect();
+                    self.rebuild(scope, next, &inputs, source)?
                 };
-                let digest = Digest::of(&bytes);
-                let output = self.publish(ticket, bytes, digest, work)?;
-                self.counters.rebuilt += 1;
-                self.counters.rebuilt_work = self.counters.rebuilt_work.saturating_add(work);
-                drop(inputs);
                 for d in &deps {
                     let left = readers.get_mut(d).expect("counted above");
                     *left -= 1;
@@ -681,6 +665,30 @@ impl DerivedCache {
                 held.insert(next, output);
             }
         }
+    }
+
+    fn rebuild(
+        &mut self,
+        scope: &Scope,
+        id: DerivedId,
+        inputs: &[Output],
+        source: &impl Rebuild,
+    ) -> Result<Output, CacheError> {
+        let ticket = self.reserve(scope, id)?;
+        // A panic must not keep the reservation.
+        let built = catch_unwind(AssertUnwindSafe(|| source.rebuild(id, inputs)));
+        let (bytes, work) = match built.unwrap_or(Err(Fault::Panicked)) {
+            Ok(built) => built,
+            Err(fault) => {
+                self.abandon(ticket);
+                return Err(CacheError::Rebuild(fault));
+            }
+        };
+        let digest = Digest::of(&bytes);
+        let output = self.publish(ticket, bytes, digest, work)?;
+        self.counters.rebuilt += 1;
+        self.counters.rebuilt_work = self.counters.rebuilt_work.saturating_add(work);
+        Ok(output)
     }
 
     pub(super) fn available(&self, id: DerivedId) -> bool {
