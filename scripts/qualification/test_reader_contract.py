@@ -66,6 +66,16 @@ class Contract(unittest.TestCase):
             self.assertFalse(grade(self.n,row("0","0:17:0",size))["strict"])
         self.assertEqual(session(1),30)
 
+    def test_context_renumbering(self):
+        second = Case("fact", "en", "Q", ("Blue.", "Green."), "Second?", "green", (1,))
+        for address, cite in (("0:30:1", "[#0]"), ("1:30:1", "[#1]"),
+                              ("0:30:1", "[2026-03-02 #0]")):
+            self.assertTrue(grade(second,row("Green "+cite,address,6))["strict"])
+        for address in ("0:17:1", "0:30:0", "0:17:0", "0:30:1,0:17:0",
+                        "0:30:1,1:30:1", "5:30:1"):
+            self.assertFalse(grade(second,row("Green [#0]",address,6))["strict"])
+        self.assertFalse(grade(second,row("Green [#1]","0:30:1",6))["strict"])
+
     def test_citations(self):
         for citation in ("[#0]","[2026-03-02 #0]"):
             self.assertTrue(grade(self.q,row("Blue "+citation,"0:17:0",5,"span"))["strict"])

@@ -162,15 +162,19 @@ def grade(case, row):
     for field in refs.split(",") if refs else ():
         need(re.fullmatch(r"[0-9]+:[0-9]+:[0-9]+", field), "evidence schema")
         addresses.append(tuple(map(int, field.split(":"))))
-    # For single-statement facts shorter than a page, turn, page and
-    # statement ordinals agree. No fabricated mapping for a long fragment.
+    # First field is local to the returned context. Only the third field
+    # identifies the original source for our one-statement, one-page facts.
+    # An episodic receipt can use the statement ordinal in both columns.
     simple = all(len(f) <= 512 for f in case.facts)
-    mismatch = simple and any(i >= len(case.facts) or session(i) != s or i != j
-                              for i, s, j in addresses)
     ids = {i for i, _, _ in addresses}
+    source_ids = {j for _, _, j in addresses}
+    mismatch = simple and (
+        len(ids) != len(addresses) or len(source_ids) != len(addresses)
+        or any(i >= len(case.facts) or j >= len(case.facts) or session(j) != s
+               for i, s, j in addresses))
     citation_mismatch = any(i not in ids for i in cites)
     exact_refs = (simple and not mismatch and not citation_mismatch
-                  and ids == set(case.support) and len(ids) == len(addresses)
+                  and source_ids == set(case.support)
                   and (case.kind == "N" or set(cites) == ids))
     clean_refusal = (not refs and not cites and int(size) == 0)
     supported = clean_refusal if refuse else (exact_refs and 0 < int(size) <= 1024)

@@ -57,6 +57,8 @@ with independent cold-process trials for performance comparisons.
   needs a distinct receipt for cited evidence. Never infer a bad source from
   a missing receipt alone.
 - The address check applies to these controlled, single-statement facts.
+  A native subset can renumber a citation. In 0:30:1, [#0] cites source 1
+  from session 30. The episodic path may repeat the statement index.
   The long incomplete fragment has no admissible evidence. Multi-page
   statements and non-identical page and sentence numbering require separate
   source-span instrumentation. This panel alone neither proves provenance
