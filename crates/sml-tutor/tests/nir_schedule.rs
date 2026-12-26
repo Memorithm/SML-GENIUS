@@ -161,6 +161,44 @@ fn a_conversation_beyond_the_declared_memory_runs_directly() {
     assert!(r.contains("conversations=7 scheduled=6 direct=1"), "{r}");
 }
 
+/// One fact and very many open questions: nothing may be held until the end.
+#[test]
+fn a_very_long_conversation_is_answered_row_by_row() {
+    use std::io::{BufRead, BufReader, Read};
+    let b = Bench::new("long");
+    let mut journal = String::from("M\t1\t2026-04-02 I ordered the gearbox on March 28, 2026.\n");
+    for _ in 0..5_000 {
+        journal.push_str("R\t-\tWhen did I order the gearbox?\n");
+    }
+    let (serial, planned) = (b.read(&journal, None), b.read(&journal, Some("2")));
+    assert_eq!(rows(&planned).len(), 5_000);
+    assert_eq!(rows(&planned), rows(&serial));
+    assert!(receipt(&planned).contains("conversations=1 scheduled=0 direct=1"));
+    // The first answer comes while the reader is blocked on a full pipe, long
+    // before the last question is answered.
+    let path = b.0.join("journal");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_sml-tutor-a5"))
+        .args(["--supervised-read", "-", "-"])
+        .arg(b.0.join("image"))
+        .args([b.1.as_str(), "epa"])
+        .arg(&path)
+        .args(["--nir-schedule", "2"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    let mut first = String::new();
+    out.read_line(&mut first).unwrap();
+    assert!(first.contains("2026-03-28"));
+    let running = child.try_wait().unwrap().is_none();
+    let mut rest = String::new();
+    out.read_to_string(&mut rest).unwrap();
+    assert!(child.wait().unwrap().success());
+    assert!(running);
+    assert_eq!(rest.lines().count(), 4_999);
+}
+
 #[test]
 fn an_unfinished_conversation_is_answered_too() {
     let b = Bench::new("open");

@@ -1246,8 +1246,7 @@ fn stream_profile(
         None if memory.is_some() => engine.map(Conversation::lasting),
         None => engine.map(Conversation::new),
     };
-    // A scheduled conversation is remembered by its operation only.
-    let mut talk = new_talk().filter(|_| schedule.is_none());
+    let mut talk = new_talk();
     let mut rows = Digest::ZERO;
     // With a memory, evidence is read from it and the journal only brings
     // new rows, possibly live from the standard input.
@@ -1338,7 +1337,14 @@ fn stream_profile(
                 _ => return Err("--memory accepts M, Q, R and N rows only".into()),
             }
         }
-        if schedule.is_some() {
+        if let Some(s) = &mut schedule {
+            if rows == Digest::ZERO {
+                let quoted = |q: &str| model.as_ref().is_some_and(|m| m.quoted(q));
+                let last = model.is_none();
+                let ready = s.prepare(|plain, q| nir_schedule::consulted(plain, quoted, last, q));
+                // A scheduled conversation is remembered by its operation only.
+                talk = new_talk().filter(|_| !ready);
+            }
             rows = nir_schedule::chain(&rows, kind, key, body);
         }
         if matches!(kind, "M" | "D" | "E" | "T" | "Z" | "H") {
@@ -1409,12 +1415,6 @@ fn stream_profile(
                 } else {
                     false
                 };
-                if let Some(s) = &mut schedule {
-                    let quoted = |q: &str| model.as_ref().is_some_and(|m| m.quoted(q));
-                    s.prepare(|plain, q| {
-                        nir_schedule::consulted(plain, quoted, model.is_none(), q)
-                    });
-                }
                 let done = handled
                     || match &talk {
                         _ if nli && model.as_ref().is_some_and(|m| m.replay.is_some()) => false,
@@ -1461,7 +1461,7 @@ fn stream_profile(
                         p.notes = facets::Notes::default()
                     }
                     archive = Archive::default();
-                    talk = new_talk().filter(|_| schedule.is_none());
+                    talk = new_talk();
                     rows = Digest::ZERO;
                     if let Some(s) = &mut schedule {
                         s.end_conversation();
