@@ -142,7 +142,7 @@ def run(a):
                         previous, previous_pin = saved, raw.decode("ascii").strip()
                         require(sha(saved) == previous_pin, "snapshot_receipt")
                     old_command = base + [journal]
-                    new_command = candidate + [previous, previous_pin, spec, a.max_case_bytes, query]
+                    new_command = candidate + [previous, previous_pin, spec, a.max_case_bytes, query, "--memory-policy", a.policy]
                     # Alternating order minimizes cache-order bias.
                     phase = "reader"
                     if current % 2:
@@ -153,7 +153,8 @@ def run(a):
                         b, nb = call(new_command, a.timeout, "new")
                     xa, ba = output(x), output(b)
                     changed += xa[1:] != ba[1:]
-                    require(xa[1:] == ba[1:], "non_timing_parity")
+                    if a.policy == "historical":
+                        require(xa[1:] == ba[1:], "non_timing_parity")
                     old.write(x)
                     new.write(b)
                     costs["old"].append(nx)
@@ -172,7 +173,7 @@ def run(a):
                                      ref_refusals=norm(x) in ("i don t know", "je ne sais pas"),
                                      trial_refusals=norm(y) in ("i don t know", "je ne sais pas"))
         require(counts["all"]["n"] == 500, "score_count")
-        receipt = {"schema": "sml.memory-cold-historical-parity/v1", "cases": 500,
+        receipt = {"schema": ("sml.memory-cold-historical-parity/v1" if a.policy == "historical" else "sml.memory-cold-lasting-comparison/v1"), "memory_policy": a.policy, "cases": 500,
                    "two_phase_cases": two_phase, "changed_non_timing_rows": changed,
                    "counts": counts, "wall_ns": {k: {"total": sum(v), "p50": percentile(v, 1, 2),
                                                      "p95": percentile(v, 95, 100)} for k, v in costs.items()},
@@ -198,6 +199,7 @@ if __name__ == "__main__":
     for k in ("reader", "image", "lessons", "journal", "gold", "output"):
         p.add_argument("--" + k, type=Path, required=True)
     p.add_argument("--reader-sha", required=True)
+    p.add_argument("--policy", choices=("historical", "lasting"), default="historical")
     p.add_argument("--max-case-bytes", type=int, required=True)
     p.add_argument("--timeout", type=int, required=True)
     run(p.parse_args())

@@ -33,7 +33,7 @@ delta body is independently rehashed and each boundary verified at query. Inputs
 
 ```text
 sml-tutor-a5 --memory-snapshot-build TENANT_PIN MAX_BYTES PARENT|- PARENT_PIN|- DELTA DELTA_PIN NEW_SNAPSHOT
-sml-tutor-a5 --a27-memory-query A26 PIN EPISODIC PIN SNAPSHOT PIN TENANT_PIN MAX_BYTES QUERY_FILE
+sml-tutor-a5 --a27-memory-query A26 PIN EPISODIC PIN SNAPSHOT PIN TENANT_PIN MAX_BYTES QUERY_FILE [--memory-policy historical|lasting]
 ```
 
 All input pins are SHA-256, not signatures. The builder reads only M/D
@@ -58,7 +58,7 @@ annotations across durable versions are a separate future contract.
 
 A query is one private UTF-8 file with a single question. An optional
 two-line legacy clock/query form is T<TAB>valid-at<TAB>known-at then
-Q<TAB>-<TAB>question, using the native typed claim's own integer axes.
+Q<TAB>-<TAB>question or N<TAB>-<TAB>hypothesis, using the native typed claim's own integer axes. N and explicit Q also accept a single-line query without a clock.
 The host supplies the exact clock again for each query, including after
 restart. A lexical dated question on typed claims is refused without
 both explicit clocks. Plain episodic questions may carry the existing
@@ -67,8 +67,7 @@ and a typed claim's units is assumed. It is not
 stored in the snapshot, is not replayed as a fact, does not alter model
 weights, and does not appear on the command line. The native reader
 indexes the same pinned observations, validates the whole observed
-snapshot's digest before emitting exactly one answer, uses the checked
-episodic reader and the existing native/CCOS fallback; the model image
+snapshot's digest before emitting exactly one answer. The default lasting policy uses the same conservative episodic reader as the durable live memory, including scoped hypothesis comparison and terminal abstention for ordinary text. The historical policy is an explicit rollback and paired control. Typed claim/clock routing and complete dated quotation lookup remain on the existing native/CCOS path. When explicit host clocks prove **all** typed records invisible on at least one of the two axes, the ordinary-text lasting reader can be used without observing any D row. A visible typed record (or missing explicit projection) keeps the native typed model route; the engineering probe refuses instead of treating typed claims as plain text. Lexical dissimilarity is not proof of typed irrelevance; a visible but unrelated typed record remains a conservative routing limitation. The model image
 and episodic image both remain mandatory. A distinct engineering probe
 requires no model image and cannot silently replace the full route.
 No claims of encrypted storage, semantic generalization, throughput,
@@ -105,7 +104,7 @@ python3 -I scripts/episodic/qualify_multisession_cold.py \
   --image "$A26" --lessons "$EPISODIC" \
   --journal "$LONG_IN" --gold "$LONG_GOLD" \
   --max-case-bytes "$AUTHORIZED_BYTES" --timeout "$AUTHORIZED_TIMEOUT" \
-  --output "$NEW_PRIVATE_OUTPUT"
+  --policy historical --output "$NEW_PRIVATE_OUTPUT"
 ```
 
 The historical data is a retention comparison, not a new held-out test.
@@ -145,3 +144,11 @@ as a transport/retention guard, not a new held-out or reader-quality
 claim. Plain M has no shared typed fact ID for paraphrased corrections;
 the next graph/provenance step must learn or verify that relation rather
 than equate lexical overlap with identity.
+
+## Claude memory and NIR integration after #1386
+
+The host-authorized immutable memory now exercises the same lasting conversation policy as the live journal. No ambient memory is created: tenant, snapshot, both model pins, private query file and budget are still mandatory. For text-only snapshots, an episodic refusal cannot be replaced by an unrelated A26 lexical answer. Explicit N queries use the scoped premise/evidence path. The historical procedure remains available via `--memory-policy historical` (and is the default in the old parity harness); `--policy lasting` in the historical qualification tool records paired gains/losses and non-timing differences instead of requiring exact equality. This is a separate historical measurement, not an independent generalization result.
+
+The new regressions exercise the real CLI (public zero-vote fixture), compare the same M observations live and cold, legitimate answers, unknowns, evidence for N and the historical rollback; no physical model result is implied. Typed routing and dated lookup are not relaxed.
+
+NIR-04 (#1384/#1385) is already wired to the ordinary checked A26/A27 journal. It schedules only independent stateless conversations; persistent or snapshot memory remains serial. The reported long synthetic journal had a 19% wall-time improvement on four shared CPU threads, but a 37% slowdown on one and no short-dialogue improvement. It remains an explicit workload choice rather than a blanket global default. The #1386 abstention policy reduced invented answers but also lost three correct answers on the reported historical panel; a real paired test is required before claiming net quality improvement.

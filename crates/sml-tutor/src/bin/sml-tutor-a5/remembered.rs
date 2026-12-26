@@ -26,18 +26,52 @@ fn link(chain: &Digest, session: u64, text: &str) -> Digest {
     c.digest(chain).u64(session).str(text);
     c.finish()
 }
+/// Mutable counterpart to the private snapshot file guard. The host still
+/// authorizes the location; no implicit global memory is created. Existing
+/// files are never opened with create/truncate, and the opened identity is
+/// checked before any write, even if a pathname was replaced concurrently.
+#[cfg(unix)]
+fn open_owned_memory(path: &Path) -> Result<File> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+
+    let private = |m: &fs::Metadata| m.is_file() && m.mode() & 0o077 == 0 && m.nlink() == 1;
+    let before = match fs::symlink_metadata(path) {
+        Ok(meta) if private(&meta) => Some(meta),
+        Ok(_) => return Err("episodic memory must be private, regular and unaliased".into()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+        Err(err) => return Err(err.into()),
+    };
+    let mut options = File::options();
+    options.read(true).append(true);
+    if before.is_none() {
+        options.create_new(true).mode(0o600);
+    }
+    let file = options.open(path)?;
+    let opened = file.metadata()?;
+    let named = fs::symlink_metadata(path)?;
+    let identity = |m: &fs::Metadata| (m.dev(), m.ino());
+    if !private(&opened)
+        || !private(&named)
+        || identity(&opened) != identity(&named)
+        || before
+            .as_ref()
+            .is_some_and(|m| identity(m) != identity(&opened))
+    {
+        return Err("episodic memory file identity".into());
+    }
+    Ok(file)
+}
+
+#[cfg(not(unix))]
+fn open_owned_memory(_path: &Path) -> Result<File> {
+    Err("episodic memory private-file checks require a Unix host".into())
+}
+
 impl Remembered {
     /// Open or create the memory and hand every observation, in order, to
     /// `each` with its session, its text and the position of the text.
     pub fn open(path: &Path, mut each: impl FnMut(u64, &str, u64) -> Result<()>) -> Result<Self> {
-        let mut options = File::options();
-        options.read(true).append(true).create(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let mut file = options.open(path)?;
-        if !file.metadata()?.is_file() {
-            return Err("the episodic memory must be a regular file".into());
-        }
+        let mut file = open_owned_memory(path)?;
         match file.try_lock() {
             Ok(()) => {}
             Err(TryLockError::WouldBlock) => {
