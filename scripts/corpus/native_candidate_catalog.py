@@ -22,6 +22,8 @@ from datatrove_export_adapter import export, HEADER as R0_HEADER, one_record
 from verify_dgt_chain import verify as verify_dgt
 from an16_debate_stage import SHA as AN16_SHA,SIZE as AN16_SIZE,MEMBERS as AN16_MEMBERS
 from an_written_qa_stage import SOURCES as AN_QA_SOURCES
+from legi_versioned_stage import SCHEMA as LEGI_SCHEMA, CATALOGUE as LEGI_CATALOGUE, SOURCE as LEGI_SOURCE, VERSION as LEGI_VERSION, ARTICLE as LEGI_ARTICLE, FAMILY as LEGI_FAMILY, date_field as legi_date
+from datetime import datetime
 
 HEX=re.compile(r'[0-9a-f]{64}\Z')
 GIB=1<<30
@@ -106,6 +108,31 @@ def roster_parts(kind,root,catalog,catalog_pin):
             p=Path(v['path']);need(p==root/f'window-{i:03}','DGT path scope');private(p,True);rp=v['receipt_sha256'];r=json_pinned(p/'receipt.json',rp)
             for k,sh in enumerate(r['shards']):
                 n=f'dgt-{k:05}.jsonl';need(sh['name']==n,'DGT shard order');result.append(Shard(kind,catalog_pin,rp,p/n,pin(sh['sha256']),nonnegative(sh['bytes']),nonnegative(sh['documents'])))
+    elif kind=='legi-versioned':
+        need(m['schema']==LEGI_SCHEMA and all(m[k] is False for k in ('rights_verified','pii_verified','history_verified','admitted','training_started')),'LEGI candidate scope')
+        v=m['source_version'];need(type(v) is str and LEGI_VERSION.fullmatch(v) and m['source_url']==LEGI_SOURCE.format(v) and m['catalogue_url']==LEGI_CATALOGUE and m['catalogue_licence']=='Licence Ouverte / Open Licence','LEGI source identity')
+        asof=datetime.strptime(v,'%Y%m%d-%H%M%S').date();need(m['as_of']==asof.isoformat(),'LEGI as-of mismatch');pin(m['source_receipt_sha256']);pin(m['source_archive_sha256'])
+        lp=root/'source-ledger.jsonl';lh,ln=hash_regular(lp,2<<20);raw=lp.read_bytes();need(lh==m['ledger_sha256']==H(raw) and len(raw)==ln and raw.endswith(b'\n'),'LEGI source ledger binding')
+        ledger={};counts=Counter();expected_body=0;selected={}
+        allowed={'future','expired','as_of_candidate','short_body','contact_pattern','ambiguous_current_versions'}
+        for line in raw.splitlines():
+            x=json.loads(line);ident=x['id'];family=x['family'];st=x['status'];start=legi_date(x['valid_from']);end=legi_date(x['valid_until_exclusive'])
+            need(LEGI_ARTICLE.fullmatch(ident) and LEGI_FAMILY.fullmatch(family) and ident not in ledger and st in allowed and x['as_of']==m['as_of'] and start<end,'LEGI ledger identity')
+            need(x['state'] in ('VIGUEUR','MODIFIE') and ((asof<start and st=='future') or (asof>=end and st=='expired') or (start<=asof<end and st not in ('future','expired'))),'LEGI temporal disposition')
+            pin(x['body_sha256']);pin(x['source_member_sha256']);need(type(x['body_bytes']) is int and 0<x['body_bytes']<=256<<10,'LEGI body bounds');ledger[ident]=x;counts[st]+=1
+            if st=='as_of_candidate':selected['legi-'+ident]=x;expected_body+=x['body_bytes']
+        expected_docs=len(selected);need(len(ledger)==m['census']['versioned_articles'] and len({x['family'] for x in ledger.values()})==m['census']['document_families'] and sum(x['body_bytes'] for x in ledger.values())==m['census']['body_bytes'],'LEGI ledger census')
+        counts['candidate_body_bytes']=expected_body;need(dict(counts)==m['counts'] and expected_docs==m['candidate_documents'] and expected_body==m['candidate_body_bytes'],'LEGI disposition counts')
+        seen=set()
+        for k,sh in enumerate(m['shards']):
+            name=f'candidate-{k:05}.jsonl';need(sh['name']==name,'LEGI shard order');p=root/name;digest,n=hash_regular(p,4<<20);b=p.read_bytes();need(digest==sh['sha256']==H(b) and n==sh['bytes']==len(b) and b.endswith(b'\n'),'LEGI shard pin')
+            lines=b.splitlines();need(len(lines)==sh['documents'],'LEGI shard count')
+            for line in lines:
+                ident,body,meta=one_record(line);doc=json.loads(line);x=selected.get(ident)
+                need(x is not None and ident not in seen and len(body)==x['body_bytes'] and H(body)==x['body_sha256'],'LEGI candidate content binding')
+                f=doc['metadata'];need(f['source']=='dila-legi' and f['revision']==m['source_archive_sha256'] and f['url']==m['source_url'] and f['source_family']==f['translation_group']=='legi-'+x['family'] and f['author_group']=='dila' and f['language']=='fr' and f['domain']=='legal-versioned-candidate' and f['license']=='Etalab-Open-License' and all(f[key]==x[key] for key in ('valid_from','valid_until_exclusive','as_of')) and f['article_state']==x['state'],'LEGI candidate metadata binding');seen.add(ident)
+            result.append(Shard(kind,catalog_pin,catalog_pin,p,digest,n,nonnegative(sh['documents'])))
+        need(seen==set(selected) and 0<expected_docs<=512,'LEGI complete candidate roster')
     elif kind in ('an-debates','an-written-qa'):
         if kind=='an-debates':
             need(m['schema']=='sml.an16-debate-candidate/v1' and m['archive_sha256']==AN16_SHA and m['archive_bytes']==AN16_SIZE and m['counts']['sessions']==AN16_MEMBERS,'exact debate source')
@@ -221,6 +248,7 @@ def add_batch_identities(db,part,expected_docs):
 
 PROFILES={
     'bilingual-base-v1':{'science','dgt'},
+    'french-legi-versioned-pilot-v1':{'legi-versioned'},
     'french-parliament-supplement-v1':{'an-debates','an-written-qa'},
     'bilingual-plus-french-parliament-v1':{'science','dgt','an-debates','an-written-qa'}
 }
