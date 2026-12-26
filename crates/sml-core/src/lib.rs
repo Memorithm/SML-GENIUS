@@ -178,6 +178,7 @@ pub mod r3_binding;
 pub mod r3_binding_frames;
 pub mod r3_context_contrastive;
 pub mod r3_context_residual;
+pub mod r3_support;
 pub mod routing_train;
 pub mod rtlr_boolean_hybrid;
 pub mod rtlr_cost_gate;

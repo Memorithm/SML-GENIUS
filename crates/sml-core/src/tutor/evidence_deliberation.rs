@@ -109,6 +109,9 @@ fn check<'a>(
 
     let mut seen = BTreeSet::new();
     let mut sources = std::collections::BTreeMap::new();
+    // Byte-identical documents may have different host source IDs or spans,
+    // but their exact content cannot count as independently sourced families.
+    let mut document_families = std::collections::BTreeMap::new();
     let mut checked = Vec::with_capacity(spans.len());
     let mut pin = Canonical::new("SML_NLI_EVIDENCE_ROSTER_V1");
     pin.str(claim)
@@ -129,6 +132,9 @@ fn check<'a>(
             || sources
                 .insert(s.source, (s.family, document))
                 .is_some_and(|p| p != (s.family, document))
+            || document_families
+                .insert(document, s.family)
+                .is_some_and(|family| family != s.family)
         {
             return Err("invalid, duplicate, or inconsistent evidence provenance");
         }
@@ -354,6 +360,55 @@ mod tests {
         assert_eq!(same_family.outcome, Outcome::AbstainInsufficient);
         assert_eq!(
             run(&d, &[a, span(2, 8, alias)], stronger).outcome,
+            Outcome::Support
+        );
+    }
+
+    #[test]
+    fn one_exact_document_cannot_mint_independent_families_with_distinct_spans() {
+        let doc = format!("{SUPPORT} {REFUTE}");
+        let a = Span {
+            source: Digest::of(b"alias-a"),
+            family: Digest::of(b"family-a"),
+            document: &doc,
+            start: 0,
+            end: SUPPORT.len(),
+        };
+        let b = Span {
+            source: Digest::of(b"alias-b"),
+            family: Digest::of(b"family-b"),
+            document: &doc,
+            start: SUPPORT.len() + 1,
+            end: doc.len(),
+        };
+        let limits = Limits {
+            min_families: 2,
+            ..LIMITS
+        };
+        assert_eq!(
+            roster_pin(CLAIM, &[a, b], limits),
+            Err("invalid, duplicate, or inconsistent evidence provenance")
+        );
+        assert_eq!(
+            roster_pin(CLAIM, &[b, a], limits),
+            Err("invalid, duplicate, or inconsistent evidence provenance")
+        );
+        let same_family = Span {
+            family: a.family,
+            ..b
+        };
+        // Distinct useful citations from the same document are still allowed,
+        // but conflicting votes are never hidden by a shared family.
+        assert!(roster_pin(CLAIM, &[a, same_family], limits).is_ok());
+        let d = demo();
+        assert_eq!(
+            run(&d, &[a, same_family], limits).outcome,
+            Outcome::AbstainConflicting
+        );
+        let same_claim_two_docs = span(3, 8, "The crane lifts the crate!");
+        assert!(roster_pin(CLAIM, &[a, same_claim_two_docs], limits).is_ok());
+        assert_eq!(
+            run(&d, &[a, same_claim_two_docs], limits).outcome,
             Outcome::Support
         );
     }

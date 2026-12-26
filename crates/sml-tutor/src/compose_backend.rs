@@ -320,6 +320,128 @@ fn witness_models(inputs: u8, checkpoints: &[&[u8]]) -> Vec<Model> {
     models
 }
 
+/// Learn the selected affine readout through the unified wide ANF solver.
+/// Each input column is an already computed raw or certified Compose feature
+/// on FIT only. The first column is the intercept; it is a constant monomial,
+/// never a fake input. Extract coefficients from the native gate at zero and
+/// each unit vector (valid because this declared basis is affine). The caller
+/// independently checks the historical GF(2) witness, holdout and full TRAIN.
+fn native_joint_affine(
+    columns: &[&Col],
+    target: &Col,
+) -> Option<(Vec<bool>, sml_core::anf_wide_joint_learn::JointReceipt)> {
+    use sml_core::{
+        anf_local_incremental::{LaneBlock, LaneData},
+        anf_wide_joint_learn::{fit_joint_wide_anf, JointLimits},
+        anf_wide_sparse::{construction_bound, WideAnfLimits},
+    };
+    use std::mem::size_of;
+
+    let p = columns.len();
+    let k = p.checked_sub(1)?;
+    let rows = target.len();
+    if k == 0
+        || k > usize::from(crate::anf_lesson::MAX_INPUTS) + WITNESS_FEATURES
+        || rows == 0
+        || rows > 1usize << crate::anf_lesson::MAX_INPUTS
+        || rows < p + 6
+        || columns.iter().any(|c| c.len() != rows)
+        || columns[0].count_ones() != rows
+    {
+        return None;
+    }
+    let blocks = rows.div_ceil(64);
+    let wiring: Vec<usize> = (0..k).collect();
+    let declared: Vec<Vec<usize>> = std::iter::once(vec![])
+        .chain((0..k).map(|i| vec![i]))
+        .collect();
+    let train = LaneData {
+        input_bits: k,
+        target_bits: 1,
+        blocks: (0..blocks)
+            .map(|b| {
+                let lanes = (rows - 64 * b).min(64);
+                LaneBlock {
+                    steps: 1,
+                    inputs: columns[1..].iter().map(|c| c.words()[b]).collect(),
+                    targets: vec![target.words()[b]],
+                    valid: if lanes == 64 {
+                        u64::MAX
+                    } else {
+                        (1u64 << lanes) - 1
+                    },
+                }
+            })
+            .collect(),
+    };
+    // These limits are derived from the admitted FIT shape, not independent
+    // tunable confidence thresholds. Keep the existing feature and row caps.
+    let gate = WideAnfLimits::new(k, p, k, k.div_ceil(64) * p, k);
+    let words = (p + 1).div_ceil(64);
+    let base = [
+        (p * words, 8),
+        (words, 8),
+        (words, 8),
+        (p, 8),
+        (p, 1),
+        (p, size_of::<usize>()),
+        (k, size_of::<usize>()),
+        (k, size_of::<usize>()),
+        (p, size_of::<Vec<usize>>()),
+        (k, size_of::<usize>()),
+    ]
+    .iter()
+    .map(|(count, width)| count * width)
+    .sum::<usize>();
+    // The constructor may select either dense or sparse storage depending on
+    // how many coefficients are active. Bound both before asking it to fit.
+    let mut max_workspace = base;
+    let mut max_export_steps = 0usize;
+    for terms in 0..=p {
+        let c = construction_bound(k, terms, k.min(terms), gate).ok()?;
+        max_workspace = max_workspace
+            .max(base + c.temporary_bytes + size_of::<u64>() * c.evaluation_scratch_words);
+        max_export_steps = max_export_steps.max((c.evaluation_scratch_words + terms) * blocks);
+    }
+    let fitted = fit_joint_wide_anf(
+        &train,
+        &wiring,
+        &declared,
+        JointLimits {
+            max_rows: rows as u64,
+            max_feature_refs: k,
+            max_workspace_bytes: max_workspace,
+            max_feature_ands: (k * blocks) as u64,
+            max_row_scans: (2 * rows * p) as u64,
+            max_word_xors: (rows * p * words) as u64,
+            max_backsolve_words: (p * words) as u64,
+            max_export_steps: max_export_steps as u64,
+            gate,
+        },
+    )
+    .ok()?;
+    let receipt = fitted.receipt;
+    if receipt.rank != p
+        || receipt.columns != p
+        || receipt.rows != rows as u64
+        || fitted.gate.input_positions() != wiring
+    {
+        return None;
+    }
+    let mut point = vec![false; k];
+    let bias = fitted.gate.evaluate_scalar(&point).ok()?;
+    let mut coefficients = vec![bias];
+    for i in 0..k {
+        point[i] = true;
+        coefficients.push(fitted.gate.evaluate_scalar(&point).ok()? ^ bias);
+        point[i] = false;
+    }
+    if coefficients.iter().filter(|&&c| c).count() != receipt.active_terms {
+        return None;
+    }
+    Some((coefficients, receipt))
+}
+
 /// Witness learns a new XOR of raw variables and nonlinear features from
 /// previously certified circuit checkpoints. Only admitted TRAIN labels are
 /// used, never a teacher circuit's predictions as labels. The caller must pass
@@ -402,20 +524,23 @@ pub(crate) fn witness_from_compose(
         chosen = selected?;
     }
     let features: Vec<&Col> = chosen.iter().map(|&i| &columns[i]).collect();
+    let (native_coeffs, _receipt) = native_joint_affine(&features, fit.y())?;
+    // The old exact witness remains an independent control of the unique
+    // full-rank solution. Never silently substitute its coefficients.
     let solution = sml_compose::gf2::solve(&features, fit.y(), &Col::ones(fit.len()));
-    if !solution.consistent || solution.rank != chosen.len() {
+    if !solution.consistent || solution.rank != chosen.len() || solution.coeffs != native_coeffs {
         return None;
     }
     if !chosen
         .iter()
-        .zip(&solution.coeffs)
+        .zip(&native_coeffs)
         .any(|(&i, &c)| i >= raw && c)
     {
         return None;
     }
     let selected: Vec<Id> = chosen
         .iter()
-        .zip(&solution.coeffs)
+        .zip(&native_coeffs)
         .filter_map(|(&i, &c)| c.then_some(ids[i]))
         .collect();
     let root = lib.net.xor_many(&selected);
@@ -685,5 +810,61 @@ mod tests {
         {
             println!("WITNESS_NUISANCE train={n} prerequisites={k} admitted={count}/64");
         }
+    }
+
+    #[test]
+    fn native_joint_affine_keeps_exact_lane_bound_and_rank() {
+        let n = 65;
+        let intercept = Col::ones(n);
+        let x = Col::from_fn(n, |r| r & 1 != 0);
+        let y = Col::from_fn(n, |r| r & 2 != 0);
+        let z = Col::from_fn(n, |r| r & 4 != 0);
+        let target = Col::from_fn(n, |r| true ^ x.get(r) ^ z.get(r));
+        let columns = [&intercept, &x, &y, &z];
+        let (coefficients, receipt) = native_joint_affine(&columns, &target).unwrap();
+        assert_eq!(coefficients, vec![true, true, false, true]);
+        assert_eq!(receipt.rows, 65);
+        assert_eq!(receipt.columns, 4);
+        assert_eq!(receipt.rank, 4);
+        assert_eq!(receipt.active_terms, 3);
+        assert_eq!(receipt.feature_ands, 6);
+        let legacy = sml_compose::gf2::solve(&columns, &target, &Col::ones(n));
+        assert_eq!(coefficients, legacy.coeffs);
+
+        // A duplicated column is underdetermined even with many rows.
+        assert!(native_joint_affine(&[&intercept, &x, &x], &target).is_none());
+        // Row 64 repeats the feature vector at row zero: its contradictory
+        // label must be visible (not silently lost after the first lane word).
+        let mut bad = target.clone();
+        bad.set(64, !target.get(64));
+        assert!(native_joint_affine(&columns, &bad).is_none());
+        assert!(native_joint_affine(&[&x, &y, &z], &target).is_none());
+        let tiny = Col::ones(5);
+        assert!(native_joint_affine(&[&tiny, &tiny], &tiny).is_none());
+    }
+
+    #[test]
+    fn native_joint_affine_uses_all_admitted_certified_dimensions() {
+        let k = usize::from(crate::anf_lesson::MAX_INPUTS) + WITNESS_FEATURES;
+        let rows = 128;
+        let mut basis = vec![Col::ones(rows)];
+        basis.extend((0..k).map(|i| Col::from_fn(rows, |r| r == i + 1)));
+        let coefficients: Vec<bool> = (0..=k).map(|i| i % 3 == 0).collect();
+        let target = Col::from_fn(rows, |r| {
+            basis
+                .iter()
+                .zip(&coefficients)
+                .fold(false, |v, (c, a)| v ^ (c.get(r) && *a))
+        });
+        let columns: Vec<_> = basis.iter().collect();
+        let (native, receipt) = native_joint_affine(&columns, &target).unwrap();
+        assert_eq!(native, coefficients);
+        assert_eq!(receipt.rank, k + 1);
+        assert_eq!(receipt.columns, 45);
+        assert_eq!(receipt.rows, 128);
+        assert_eq!(
+            receipt.active_terms,
+            coefficients.iter().filter(|&&c| c).count()
+        );
     }
 }
