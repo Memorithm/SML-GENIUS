@@ -19,3 +19,10 @@ pub mod evidence_deliberation;
 // Opt-in experimental adaptation and internal tool construction.
 pub mod adaptive_review;
 pub mod tool_composition;
+
+// Independent experimental acoustic feature learner.
+pub mod acoustic_head;
+
+// Opt-in causal conversation control; not automatic speech deployment.
+pub mod acoustic_turn;
+pub mod acoustic_waveform;
