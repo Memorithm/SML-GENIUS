@@ -45,6 +45,7 @@ pub mod registry;
 pub mod resources;
 pub mod scheduler;
 pub mod store;
+pub mod study_frames;
 pub mod study_packet;
 pub mod study_priority;
 pub mod supervisor;

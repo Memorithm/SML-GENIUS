@@ -178,7 +178,8 @@ jobs:
           set -euo pipefail
           cargo build --locked -p sml-core -p sml-tutor --bin sml-corpus-factory --bin sml-tutor-check-cohort-metadata --bin sml-corpus-index --bin sml-tutord --bin sml-tutor-a5
           target_dir="${CARGO_TARGET_DIR:-target}"
-          python3 -B scripts/corpus/test_corpus_factory.py "$target_dir/debug/sml-corpus-factory" "$target_dir/debug/sml-tutor-check-cohort-metadata" "$target_dir/debug/sml-tutord" "$target_dir/debug/sml-tutor-a5"
+          rustc --edition=2021 -O scripts/a10/pretrain.rs -o "$RUNNER_TEMP/sml-a10-study-oracle"
+          python3 -B scripts/corpus/test_corpus_factory.py "$target_dir/debug/sml-corpus-factory" "$target_dir/debug/sml-tutor-check-cohort-metadata" "$target_dir/debug/sml-tutord" "$target_dir/debug/sml-tutor-a5" "$RUNNER_TEMP/sml-a10-study-oracle"
           python3 -B scripts/corpus/test_datatrove_export_adapter.py "$target_dir/debug/sml-corpus-factory" "$target_dir/debug/sml-tutor-check-cohort-metadata"
           python3 -B scripts/corpus/test_datatrove_rank_guard.py
           python3 -B scripts/corpus/test_github_markdown_stage.py

@@ -22,7 +22,7 @@ fn pin(s: &str) -> Result<Digest> {
     }
     Ok(d)
 }
-fn pinned(path: &Path, expected: Digest) -> Result<String> {
+pub(crate) fn pinned(path: &Path, expected: Digest) -> Result<String> {
     let info = path.symlink_metadata()?;
     if !path.is_absolute()
         || path.canonicalize()? != path
@@ -109,10 +109,18 @@ pub enum PacketResult {
     },
 }
 
-/// The cumulative byte and document budgets include DEV. The exact R0 receipt
-/// binds the manifest, same reviewed source and history evidence. This verifies
-/// source provenance plumbing only; the host retains responsibility for the
-/// completeness of its independent SEEN ledger and legal/privacy review.
+/// Internal verified metadata used by packet transport. No model or TEST data.
+pub(crate) struct VerifiedPacket {
+    pub need: StudyNeed,
+    pub manifest: FrozenManifest,
+    pub identity: Digest,
+    pub review: Digest,
+    pub seen: Digest,
+    pub train_docs: usize,
+    pub dev_docs: usize,
+    pub bytes: u64,
+}
+
 pub fn verify_packet(
     need_path: &Path,
     need_pin: Digest,
@@ -121,6 +129,38 @@ pub fn verify_packet(
     manifest_pin: Digest,
     lease: &StudyLease,
 ) -> Result<PacketResult> {
+    Ok(
+        match inspect_packet(
+            need_path,
+            need_pin,
+            factory,
+            factory_pin,
+            manifest_pin,
+            lease,
+        )? {
+            None => PacketResult::Deferred,
+            Some(p) => PacketResult::Verified {
+                identity: p.identity,
+                train_docs: p.train_docs,
+                dev_docs: p.dev_docs,
+                bytes: p.bytes,
+            },
+        },
+    )
+}
+
+/// The cumulative byte and document budgets include DEV. The exact R0 receipt
+/// binds the manifest, same reviewed source and history evidence. This verifies
+/// source provenance plumbing only; the host retains responsibility for the
+/// completeness of its independent SEEN ledger and legal/privacy review.
+pub(crate) fn inspect_packet(
+    need_path: &Path,
+    need_pin: Digest,
+    factory: &Path,
+    factory_pin: Digest,
+    manifest_pin: Digest,
+    lease: &StudyLease,
+) -> Result<Option<VerifiedPacket>> {
     let need = StudyNeed::parse(&pinned(need_path, need_pin)?)?;
     if !factory.is_absolute()
         || factory.canonicalize()? != factory
@@ -187,12 +227,12 @@ pub fn verify_packet(
     }
     for e in &manifest.entries {
         if lease.yield_requested()? {
-            return Ok(PacketResult::Deferred);
+            return Ok(None);
         }
         let _bytes = load_verified_document(e)?;
     }
     if lease.yield_requested()? {
-        return Ok(PacketResult::Deferred);
+        return Ok(None);
     }
     let mut c = Canonical::new("SML_IDLE_STUDY_PACKET_V1");
     c.digest(&need_pin)
@@ -203,10 +243,14 @@ pub fn verify_packet(
         .digest(&manifest_pin)
         .digest(&review)
         .digest(&seen);
-    Ok(PacketResult::Verified {
+    Ok(Some(VerifiedPacket {
+        need,
+        manifest,
         identity: c.finish(),
+        review,
+        seen,
         train_docs: train,
         dev_docs: dev,
         bytes: total,
-    })
+    }))
 }
