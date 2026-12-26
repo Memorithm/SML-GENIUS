@@ -232,6 +232,49 @@ impl Question {
     }
 }
 
+/// Content word of a question, its interrogative left out.
+fn asked(t: &Token) -> bool {
+    let form = matches!(
+        t.lower.as_str(),
+        "who"
+            | "whom"
+            | "whose"
+            | "what"
+            | "which"
+            | "when"
+            | "where"
+            | "why"
+            | "how"
+            | "qui"
+            | "quel"
+            | "quelle"
+            | "quels"
+            | "quelles"
+            | "que"
+            | "quoi"
+            | "quand"
+            | "où"
+            | "comment"
+            | "combien"
+            | "pourquoi"
+    );
+    !form && !text::stop(&t.lower)
+}
+
+/// The words of the question are no answer to it.
+fn echo(said: &[Token], question: &[Token]) -> bool {
+    let mut said = said.iter().filter(|t| !text::stop(&t.lower));
+    let known = |t: &Token| question.iter().any(|w| w.lemma == t.lemma);
+    said.next().is_some_and(known) && said.all(known)
+}
+/// Shares of the votes that an answer keeps when the question is asked again
+/// without each of its words in turn. An answer that hangs on a single word is
+/// a guess. A question of one word cannot be asked again.
+fn steady(kept: &[f64]) -> bool {
+    const MEAN: f64 = 0.2;
+    kept.len() < 2 || kept.iter().sum::<f64>() >= MEAN * kept.len() as f64
+}
+
 fn mix(template: u32, a: u32, b: u32, c: u32) -> u32 {
     let mut h = u64::from(template).wrapping_mul(0x9e37_79b9_7f4a_7c15);
     for v in [a, b, c] {
@@ -619,32 +662,50 @@ impl Reader {
             pool.iter().map(|v| head(&m.statements[v.0])).collect();
         all.retain(|f| heads[f.sentence].is_none() || f.lo > 0);
         let named = matches!(question.kind, Kind::What | Kind::Who | Kind::Where);
-        for f in &mut all {
-            if named && heads[f.sentence] == Some((f.lo, f.hi)) {
-                f.score += 4.;
+        let settle = |all: &mut Vec<Found>, named: bool| {
+            for f in all.iter_mut() {
+                if named && heads[f.sentence] == Some((f.lo, f.hi)) {
+                    f.score += 4.;
+                }
             }
-        }
-        all.sort_by(|a, b| {
-            b.score
-                .total_cmp(&a.score)
-                .then((a.sentence, a.lo, a.hi).cmp(&(b.sentence, b.lo, b.hi)))
-        });
-        all.truncate(2000);
+            all.sort_by(|a, b| {
+                b.score
+                    .total_cmp(&a.score)
+                    .then((a.sentence, a.lo, a.hi).cmp(&(b.sentence, b.lo, b.hi)))
+            });
+            all.truncate(2000);
+        };
+        settle(&mut all, named);
         let text = |f: &Found| {
             let s = &m.statements[pool[f.sentence].0];
             &s.text[s.tokens[f.lo].lo..s.tokens[f.hi].hi]
         };
-        let mut votes: Vec<(String, f64, Found)> = Vec::new();
-        for f in &all {
-            let e = f64::from(f.score - all[0].score).exp();
-            if e < 1e-4 {
-                break;
+        let count = |all: &[Found]| {
+            let mut votes: Vec<(String, f64, Found)> = Vec::new();
+            for f in all {
+                let e = f64::from(f.score - all[0].score).exp();
+                if e < 1e-4 {
+                    break;
+                }
+                let key = text(f).to_lowercase();
+                match votes.iter_mut().find(|v| v.0 == key) {
+                    Some(v) => v.1 += e,
+                    None => votes.push((key, e, *f)),
+                }
             }
-            let key = text(f).to_lowercase();
-            match votes.iter_mut().find(|v| v.0 == key) {
-                Some(v) => v.1 += e,
-                None => votes.push((key, e, *f)),
-            }
+            votes
+        };
+        let mut votes = count(&all);
+        let cast: f64 = votes.iter().map(|v| v.1).sum();
+        let words = text::tokenize(q);
+        if certainty > 0.
+            && !words
+                .iter()
+                .any(|w| matches!(w.lower.as_str(), "or" | "ou"))
+        {
+            let said = |f: &Found| &m.statements[pool[f.sentence].0].tokens[f.lo..=f.hi];
+            votes.retain(|v| !echo(said(&v.2), &words));
+            all.retain(|f| !echo(said(f), &words));
         }
         let mut best = votes
             .iter()
@@ -685,9 +746,22 @@ impl Reader {
             let first = if measure { &first } else { &best };
             let keys = [first, &best].map(|f| text(f).to_lowercase());
             let own = votes.iter().filter(|v| keys.contains(&v.0)).map(|v| v.1);
-            let own: f64 = own.sum();
-            let all: f64 = votes.iter().map(|v| v.1).sum();
-            if own < f64::from(certainty) * all {
+            if own.sum::<f64>() < f64::from(certainty) * cast {
+                return None;
+            }
+        }
+        if certainty > 0. {
+            let keys = [&first, &best].map(|f| text(f).to_lowercase());
+            let again = words.iter().filter(|t| asked(t)).map(|t| {
+                let q = format!("{}{}", &q[..t.lo], &q[t.hi..]);
+                let mut all = self.spans(&Question::new(&q, &self.senses), &sentences, &prior);
+                all.retain(|f| heads[f.sentence].is_none() || f.lo > 0);
+                settle(&mut all, named);
+                let votes = count(&all);
+                let own = votes.iter().filter(|v| keys.contains(&v.0)).map(|v| v.1);
+                own.sum::<f64>() / votes.iter().map(|v| v.1).sum::<f64>()
+            });
+            if !steady(&again.collect::<Vec<_>>()) {
                 return None;
             }
         }
@@ -713,5 +787,28 @@ impl Reader {
             evidence: vec![pool[best.sentence].0],
             operator: "span",
         })
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn an_answer_must_hold_when_the_question_is_asked_again() {
+        assert!(steady(&[0.9, 0.1, 0.8]));
+        assert!(!steady(&[0.5, 0.02, 0.03]));
+        assert!(steady(&[0.01]) && steady(&[]));
+        let words = text::tokenize("Où ai-je rangé la caméra de Lina ?");
+        let kept: Vec<_> = words.iter().filter(|t| asked(t)).collect();
+        assert!(kept.iter().all(|t| t.lower != "où"));
+        assert!(kept.iter().any(|t| t.lower == "caméra"));
+    }
+    #[test]
+    fn the_words_of_a_question_are_no_answer_to_it() {
+        let q = text::tokenize("Where am I planning to stay for my trip to Hawaii?");
+        let echoes = |s: &str| echo(&text::tokenize(s), &q);
+        assert!(echoes("Hawaii") && echoes("the trip"));
+        assert!(!echoes("Oahu") && !echoes("Oahu, Hawaii"));
+        // A word without content is not judged here.
+        assert!(!echoes("the"));
     }
 }

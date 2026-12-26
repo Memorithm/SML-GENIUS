@@ -284,10 +284,15 @@ fn a_lasting_memory_does_not_guess_among_equal_readings() {
     let [plain, lasting] = both(&engine, &facts, "Who designed the oak table?");
     assert!(plain.is_some());
     assert_eq!(lasting, None);
-    // A statement that covers the whole question still answers.
+    // Nor when the statement covers the whole question: asked again, no
+    // reading holds.
     let [plain, lasting] = both(&engine, &facts, "Who washed the red car?");
     assert!(plain.is_some());
-    assert_eq!(lasting, plain);
+    assert_eq!(lasting, None);
+    // A note with few readings keeps its answer.
+    let [plain, lasting] = both(&engine, &["Lina washed"], "Who washed the car?");
+    assert!(plain.is_some());
+    assert_eq!(lasting.as_deref(), Some("Lina washed"));
 }
 
 #[test]
