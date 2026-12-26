@@ -9,6 +9,10 @@ amend the prereg. Where the prereg leaves a detail open, the choice made here is
 under "Plan interpretations" below. ChatGPT protocol review can reject any of them
 before the prereg is merged and any seed is derived.
 
+The [preregistration](CTX2_INFER_PREREG.md) is a frozen record. Its step 2 list
+includes the proposed Python driver and smoke workflow. Neither ships in this
+revision. The test `prereg_freeze_matches_repository_bytes` verifies the original bytes.
+
 ## Code
 
 - `crates/sml-store/src/ctx2_infer.rs`: the root module. It holds the freeze, the seeds,
@@ -146,8 +150,8 @@ Grok box and on GitHub-hosted CI, and that is not a measurement host.
 ## Not in this PR (next steps, unchanged from the prereg)
 
 - `crates/sml-cli` `ctx2-infer plan` / `ctx2-infer score` subcommands.
-- `research/ctx2-infer/driver.py`, written with the Python standard library only.
-- `.github/workflows/ctx2-infer-smoke.yml`. This is step 3: pinned unpatched llama.cpp,
+- Proposed `driver.py` under `research/ctx2-infer` (not shipped here), written with the Python standard library only.
+- Proposed workflow `ctx2-infer-smoke.yml` (not shipped here). This is step 3: pinned unpatched llama.cpp,
   SHA-checked Q8_0 GGUF, and the 84-call smoke, which carries no metric.
 - The determinism precheck and the test runs. These are step 4, blocked on an admitted
   host. Thor `thor-ccos-arm64-01` is offline and the loop is `NOT_CONNECTED`.

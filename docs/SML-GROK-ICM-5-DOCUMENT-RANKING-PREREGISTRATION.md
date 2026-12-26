@@ -81,7 +81,8 @@ consigné comme NEGATIVE et non oublié.
 
 ## Résultats (PR3, 2026-10-29) — **NEGATIVE**
 Harness et sorties brutes: CCOS-Enterprise #243
-(`docs/campaigns/2026-10-29-sml-icm5-results.md`, `crates/ccos-enterprise-sml-retrieval/examples/beir_sml_icm5.rs`).
+([résultats](https://github.com/Memorithm/CCOS-Enterprise/blob/36b20924793fcf13c6ee2312709634fcd66ef93c/docs/campaigns/2026-10-29-sml-icm5-results.md),
+[banc Rust](https://github.com/Memorithm/CCOS-Enterprise/blob/36b20924793fcf13c6ee2312709634fcd66ef93c/crates/ccos-enterprise-sml-retrieval/examples/beir_sml_icm5.rs)).
 Ranker `SignaturePageRanker` @ `538d17da`, **aucun tuning** (pas de DEV). BM25 = #217
 (per-query identique bit-à-bit aux sorties publiées v3/v4); fused = per-query publiés (#230, v4).
 Bootstrap apparié 10 000, seed 20261029. Run1 = run2 (sha256 stdout identiques). CPU x86_64,
