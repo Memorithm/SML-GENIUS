@@ -99,3 +99,37 @@ Qualification must also compare verified document citations, out-of-scope
 questions, contradictory evidence and unchanged historical outputs on the
 same binary and images. No guarded TEST split is needed. All changes are
 session-scoped. Discard the process and omit the flag for rollback.
+
+## Optional balanced label reference
+
+The parent only sees two delimiter bytes. Within one crossed TRAIN
+quartet all four rows have the same delimiter and answer alphabet, with
+two examples of each class. A sufficiently large constant preference for
+a letter can therefore veto half the claims, regardless of the fact.
+The raw option above remains the control. Compare it with
+
+```sh
+target/release/sml-r3-context-window-probe --binding-centered-uniform
+target/release/sml-r3-context-window-probe --binding-centered-q4 "$CHECKPOINT" "$Q4" "$METRICS" "$MANIFEST"
+target/release/sml-tutor-a5 --a26-read "$IMAGE" "$PIN" "$LESSONS" "$LESSONS_PIN" "$JOURNAL" \
+    --r3-binding-centered "$CHECKPOINT" "$Q4" "$METRICS" "$MANIFEST"
+```
+
+The centered option requires a valid crossed relation. Before DEV it
+freezes the parent log probabilities of both possible first bytes at the
+TRAIN delimiter. The frame uses its learned suffix. The document reader
+uses its declared response delimiter, separately for both polarities and
+languages. Subtract the null log odds from the observed log odds before
+adding the signed field evidence. Require the exact delimiter, ordered
+answer bytes and bit-identical parent probabilities. Missing references
+and drift are errors. Ambiguous or absent evidence still cannot vote.
+The checked reader emits R3_FIELD_CENTERED with the reference count and
+number of verified scores. The earlier options and default stay unchanged.
+
+This is conditional calibration for a balanced, closed relation. A
+two-byte prior with an identical suffix provides exactly zero net
+discrimination after subtraction. The result isolates the field and ANF,
+and cannot establish a semantic gain from lexical weights. Never apply
+this reference to open-ended generation or an unbalanced class prior.
+Compare against raw and uniform controls on the identical development
+questions. Do not select any thresholds from those answers.

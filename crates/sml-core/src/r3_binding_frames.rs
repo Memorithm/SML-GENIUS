@@ -103,6 +103,12 @@ impl Frame {
         let hit = locate(doc, &self.anchor, self.codec)?;
         Some((hit.value, value, hit.radius))
     }
+    /// Bind the answer alphabet to the suffix learned in TRAIN. This
+    /// operation has no access to the prefix, value or question of a DEV row.
+    pub fn center_on_train(&mut self, p: &mut impl MsbPrior, answers: [u8; 2]) -> Result<()> {
+        let tail = self.right.as_bytes()[self.right.len() - 2..].try_into()?;
+        self.model.center_on_delimiter(p, tail, answers)
+    }
     pub fn predict(
         &self,
         p: &mut impl MsbPrior,
@@ -124,6 +130,41 @@ impl Frame {
 mod tests {
     use super::*;
     use crate::r3_context_residual::UniformMsbPrior;
+    #[test]
+    fn centered_frame_handles_a_skewed_parent_but_requires_unique_evidence() {
+        struct Skew;
+        impl MsbPrior for Skew {
+            fn p1(&mut self, _: u8, _: u8, _: usize) -> Result<f64> {
+                Ok(0.999)
+            }
+        }
+        let mut f = Frame::learn(
+            [
+                "Valve on. Is it on? A: ",
+                "Valve on. Is it off? A: ",
+                "Valve off. Is it on? A: ",
+                "Valve off. Is it off? A: ",
+            ],
+            [true, false, false, true],
+            Field::Sentence,
+        )
+        .unwrap();
+        f.center_on_train(&mut Skew, *b"YN").unwrap();
+        for (s, y) in [
+            ("Valve red. Is it red? A: ", Some(true)),
+            ("Valve red. Is it green? A: ", Some(false)),
+            ("Valve red. Valve green. Is it red? A: ", None),
+            ("Pump red. Is it red? A: ", None),
+            ("Valve red. Is it red? Q: ", None),
+        ] {
+            assert_eq!(
+                f.predict(&mut Skew, s, *b"YN")
+                    .unwrap()
+                    .and_then(|v| v.0.decision),
+                y
+            );
+        }
+    }
     #[test]
     fn new_position_new_values_reordered_noise_no_duplicate() {
         let train = [

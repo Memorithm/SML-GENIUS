@@ -192,7 +192,7 @@ pub(super) fn run(prior: &mut impl MsbPrior, width: usize) -> Result<()> {
 
 /// Separate TRAIN intervention. The old one-axis experiment remains intact.
 /// Learn the second axis from TRAIN only, then freeze before either DEV loop.
-pub(super) fn binding(prior: &mut impl MsbPrior) -> Result<()> {
+pub(super) fn binding(prior: &mut impl MsbPrior, centered: bool) -> Result<()> {
     use sml_core::{r3_binding::Field, r3_binding_frames::Frame};
     let learn = roster(0x4652454e54524149, 32, true, false)?;
     let flip = roster(0x4652454e54524149, 32, true, true)?;
@@ -216,7 +216,7 @@ pub(super) fn binding(prior: &mut impl MsbPrior) -> Result<()> {
         let pos = a.yes;
         let neg = a.no;
         let bytes = inputs(a, b);
-        let frame = Frame::learn(
+        let mut frame = Frame::learn(
             [
                 std::str::from_utf8(&bytes[0])?,
                 std::str::from_utf8(&bytes[1])?,
@@ -226,6 +226,9 @@ pub(super) fn binding(prior: &mut impl MsbPrior) -> Result<()> {
             [a.yes, b.yes, a.no, b.no].map(|v| v == pos),
             Field::Sentence,
         )?;
+        if centered {
+            frame.center_on_train(prior, [pos, neg])?;
+        }
         let (
             mut n,
             mut direct,
