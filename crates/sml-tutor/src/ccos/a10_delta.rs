@@ -70,6 +70,7 @@ fn roster_scope(
     pin_expected: Digest,
     language: &str,
     parent_required: bool,
+    research: bool,
 ) -> Result<Vec<Entry>> {
     if !root.is_absolute()
         || fs::canonicalize(root)? != root
@@ -86,7 +87,12 @@ fn roster_scope(
         return Err("delta catalog framing".into());
     }
     let mut ls = text.lines();
-    if ls.next() != Some("SML_A10_DELTA_CATALOG_V1")
+    if ls.next()
+        != Some(if research {
+            "SML_A10_DELTA_RESEARCH_V1"
+        } else {
+            "SML_A10_DELTA_CATALOG_V1"
+        })
         || ls.next() != Some(language)
         || ls.next() != Some("phase\tpath\tsha256")
     {
@@ -103,7 +109,11 @@ fn roster_scope(
         };
         let phase = match *phase {
             "PARENT" if parent_required && !seen_new => Phase::Parent,
-            "NEW" => {
+            "NEW" if !research => {
+                seen_new = true;
+                Phase::New
+            }
+            "RESEARCH" if research => {
                 seen_new = true;
                 Phase::New
             }
@@ -126,7 +136,7 @@ fn roster_scope(
     Ok(entries)
 }
 fn roster(root: &Path, catalog: &Path, pin_expected: Digest, language: &str) -> Result<Vec<Entry>> {
-    roster_scope(root, catalog, pin_expected, language, true)
+    roster_scope(root, catalog, pin_expected, language, true, false)
 }
 
 /// Separate language residual, built only from independently pinned NEW data.
@@ -137,7 +147,22 @@ pub(super) fn residual_bank(
     pin_expected: Digest,
     language: &str,
 ) -> Result<Vec<u8>> {
-    let rows = roster_scope(root, catalog, pin_expected, language, false)?;
+    let rows = roster_scope(root, catalog, pin_expected, language, false, false)?;
+    let mut a = Accumulator::new()?;
+    for row in &rows {
+        a.add(row)?;
+    }
+    a.bank()
+}
+
+/// Explicit research-only data; history overlap not qualified, separate catalog.
+pub(super) fn research_residual_bank(
+    root: &Path,
+    catalog: &Path,
+    pin_expected: Digest,
+    language: &str,
+) -> Result<Vec<u8>> {
+    let rows = roster_scope(root, catalog, pin_expected, language, false, true)?;
     let mut a = Accumulator::new()?;
     for row in &rows {
         a.add(row)?;
@@ -346,7 +371,7 @@ mod tests {
         let good = format!("SML_A10_DELTA_CATALOG_V1\nFR\nphase\tpath\tsha256\nNEW\tone\t{p}\n");
         fs::write(&path, &good).unwrap();
         assert_eq!(
-            roster_scope(&f.0, &path, Digest::of(good.as_bytes()), "FR", false)
+            roster_scope(&f.0, &path, Digest::of(good.as_bytes()), "FR", false, false)
                 .unwrap()
                 .len(),
             1
@@ -354,9 +379,37 @@ mod tests {
         assert!(roster(&f.0, &path, Digest::of(good.as_bytes()), "FR").is_err());
         let bad = good.replace("NEW\t", "PARENT\t");
         fs::write(&path, &bad).unwrap();
-        assert!(roster_scope(&f.0, &path, Digest::of(bad.as_bytes()), "FR", false).is_err());
+        assert!(roster_scope(&f.0, &path, Digest::of(bad.as_bytes()), "FR", false, false).is_err());
     }
 
+    #[test]
+    fn research_catalog_cannot_be_used_as_admitted_new() {
+        let f = Fixture::new();
+        let path = f.0.join("catalog");
+        fs::write(f.0.join("one"), b"x").unwrap();
+        let good = format!(
+            "SML_A10_DELTA_RESEARCH_V1\nFR\nphase\tpath\tsha256\nRESEARCH\tone\t{}\n",
+            "c".repeat(64)
+        );
+        fs::write(&path, &good).unwrap();
+        let pin = Digest::of(good.as_bytes());
+        assert!(roster_scope(&f.0, &path, pin, "FR", false, true).is_ok());
+        assert!(roster_scope(&f.0, &path, pin, "FR", false, false).is_err());
+        assert!(roster(&f.0, &path, pin, "FR").is_err());
+        let admitted = good
+            .replace("SML_A10_DELTA_RESEARCH_V1", "SML_A10_DELTA_CATALOG_V1")
+            .replace("RESEARCH\t", "NEW\t");
+        fs::write(&path, &admitted).unwrap();
+        assert!(roster_scope(
+            &f.0,
+            &path,
+            Digest::of(admitted.as_bytes()),
+            "FR",
+            false,
+            true
+        )
+        .is_err());
+    }
     #[test]
     #[ignore = "full native A10 bank allocation and sparse 128MiB delta fixture; dedicated qualification"]
     fn native_full_size_parent_rebuild_and_continuation_matches_reference_reducer() {
