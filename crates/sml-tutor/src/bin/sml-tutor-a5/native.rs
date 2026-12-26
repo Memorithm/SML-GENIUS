@@ -36,6 +36,7 @@ enum Experiment {
     Votes(Digest, bool),
     Memory(PathBuf),
     Schedule(usize),
+    LanguageResidual(u16),
     Syntax {
         tenant: Digest,
         policy: Option<Policy>,
@@ -496,7 +497,7 @@ fn uncited_revision(x: &Index, q: &str, answer: &str) -> bool {
 struct Native {
     image: Image,
     reader: a9::a10::Reader,
-    residual: Option<(a9::a10::Reader, u16)>,
+    residual: Option<(a9::a10::Reader, u16, Option<usize>)>,
     generator: a11::Generator,
     facets: Option<facets::Profile>,
     replay: Option<g25_trial::Replay>,
@@ -645,7 +646,10 @@ impl Native {
             let prior = self.generator.dialogue(&context, None, q, |part| {
                 Ok(match &self.residual {
                     None => self.reader.run(&context, part, &local),
-                    Some((other, strength)) => self
+                    Some((other, strength, Some(lane))) => self
+                        .reader
+                        .run_single_residual(other, *strength, *lane, &context, part, &local),
+                    Some((other, strength, None)) => self
                         .reader
                         .run_residual(other, *strength, &context, part, &local),
                 }
@@ -910,6 +914,15 @@ fn checked_a26(flag: &str, args: &[OsString], mode: ProfileMode) -> Result<()> {
                 }),
             )
         }
+        [_, _, _, _, _, switch, strength]
+            if mode == ProfileMode::Checked && switch == "--language-residual" =>
+        {
+            let strength: u16 = strength.to_str().ok_or("residual strength")?.parse()?;
+            if strength > 1000 {
+                return Err("residual strength outside 0..1000".into());
+            }
+            (&args[..5], Some(Experiment::LanguageResidual(strength)))
+        }
         [_, _, _, _, _, switch, memory] if mode == ProfileMode::Checked && switch == "--memory" => {
             (&args[..5], Some(Experiment::Memory(memory.into())))
         }
@@ -1001,11 +1014,26 @@ fn episodic_profile_with_language(
     } else {
         arm(name)?
     };
-    let model = if path == "-" && pin == "-" {
+    let mut model = if path == "-" && pin == "-" {
         None
     } else {
         Some(load(path, pin, profile)?)
     };
+    if let Some(Experiment::LanguageResidual(w)) = &experiment {
+        if mode != ProfileMode::Checked || name != "epa" || expert.is_some() {
+            return Err("invalid checked language residual".into());
+        }
+        let model = model.as_mut().ok_or("expected pinned native image")?;
+        if *w != 0 {
+            let lane = model.image.residual_lane().map(|l| l.index());
+            let (path, pin) = model
+                .image
+                .residual_weights()?
+                .ok_or("expected explicit residual-candidate image")?;
+            let reader = a9::a10::Reader::load(&path, &pin)?;
+            model.residual = Some((reader, *w, lane));
+        }
+    }
     let mut extras = Extras::default();
     if let Some(Experiment::Memory(path)) = &experiment {
         extras.memory = Some(path.clone());
@@ -1084,7 +1112,7 @@ pub(crate) fn replay_residual(args: &[OsString]) -> Result<()> {
             .residual_weights()?
             .ok_or("expected explicit residual-candidate image")?;
         let reader = a9::a10::Reader::load(&path, &pin)?;
-        model.residual = Some((reader, w));
+        model.residual = Some((reader, w, model.image.residual_lane().map(|l| l.index())));
     }
     stream(Some(model), None, arm, input, false)
 }

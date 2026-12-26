@@ -58,7 +58,7 @@ struct Admission {
     docs: u64,
     bytes: u64,
 }
-fn receipt(p: &Path, expected: [u8; 32], lang: &str) -> Result<Admission> {
+fn receipt(p: &Path, expected: [u8; 32], lang: &str, research: bool) -> Result<Admission> {
     let mut b = Vec::new();
     canonical_file(p, 4096)?.take(4097).read_to_end(&mut b)?;
     if b.len() > 4096 || sha256(&b) != expected {
@@ -69,9 +69,19 @@ fn receipt(p: &Path, expected: [u8; 32], lang: &str) -> Result<Admission> {
         return Err("receipt framing".into());
     }
     let mut lines = raw.lines();
-    if lines.next() != Some("SML_A10_FRAMED_TRAIN_V1")
+    if lines.next()
+        != Some(if research {
+            "SML_A10_FRAMED_RESEARCH_V1"
+        } else {
+            "SML_A10_FRAMED_TRAIN_V1"
+        })
         || lines.next() != Some(lang)
-        || lines.next() != Some("TRAIN")
+        || lines.next()
+            != Some(if research {
+                "RESEARCH_TRAIN_ONLY"
+            } else {
+                "TRAIN"
+            })
     {
         return Err("receipt language/role".into());
     }
@@ -88,10 +98,20 @@ fn receipt(p: &Path, expected: [u8; 32], lang: &str) -> Result<Admission> {
     let frame = pin(field("frames_sha256")?)?;
     let _ = pin(field("source_catalog_sha256")?)?;
     let _ = pin(field("tutor_order_sha256")?)?;
-    let _ = pin(field("rights_history_evidence_sha256")?)?;
+    let _ = pin(field(if research {
+        "rights_privacy_review_sha256"
+    } else {
+        "rights_history_evidence_sha256"
+    })?)?;
     let parent = pin(field("parent_image_sha256")?)?;
     let docs = field("documents")?.parse::<u64>()?;
     let bytes = field("utf8_bytes")?.parse::<u64>()?;
+    if research
+        && (field("history_status")? != "UNKNOWN_NOT_QUALIFIED"
+            || field("scope")? != "PRIVATE_RESEARCH_NOT_PROMOTED")
+    {
+        return Err("research scope".into());
+    }
     if lines.next().is_some()
         || docs == 0
         || docs > 1_000_000
@@ -205,10 +225,11 @@ fn main() -> Result<()> {
                 .into(),
         );
     };
-    if mode != "--fit-physical" || !matches!(lang.as_str(), "FR" | "EN") {
+    let research = mode == "--fit-physical-research";
+    if !(mode == "--fit-physical" || research) || !matches!(lang.as_str(), "FR" | "EN") {
         return Err("physical TRAIN lane required".into());
     }
-    let admission = receipt(Path::new(receipt_path), pin(receipt_pin)?, lang)?;
+    let admission = receipt(Path::new(receipt_path), pin(receipt_pin)?, lang, research)?;
     let frames = Path::new(frames);
     let out = Path::new(output);
     let dir = out.parent().ok_or("output parent")?;
@@ -219,7 +240,7 @@ fn main() -> Result<()> {
     let mut gpu = dev.prepare_a10_delta(BATCH, EVENT_CAP, GPU_PAYLOAD, true)?;
     let totals = execute(frames, &admission, &mut gpu)?;
     let mut f = BufWriter::new(OpenOptions::new().create_new(true).write(true).open(out)?);
-    f.write_all(b"SML10D01")?;
+    f.write_all(if research { b"SML10R01" } else { b"SML10D01" })?;
     for t in totals {
         f.write_all(&t.to_le_bytes())?;
     }
@@ -227,13 +248,36 @@ fn main() -> Result<()> {
     f.flush()?;
     f.get_ref().sync_all()?;
     let digest = sha_file(out, 40 + 4 * (TRI + N * DIM) as u64)?;
-    println!("SML_A10_GPU_DELTA_OK language={lang} documents={} bytes={} events={events} delta_sha256={} parent_image_sha256={} adapter={:?} model_promoted=false",totals[0],totals[1],hex(&digest),hex(&admission.parent),dev.identity());
+    let marker = if research {
+        "SML_A10_GPU_RESEARCH_DELTA_OK"
+    } else {
+        "SML_A10_GPU_DELTA_OK"
+    };
+    println!("{marker} language={lang} documents={} bytes={} events={events} delta_sha256={} parent_image_sha256={} adapter={:?} model_promoted=false",totals[0],totals[1],hex(&digest),hex(&admission.parent),dev.identity());
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn research_receipt_never_masquerades_as_admitted() {
+        let d = std::env::temp_dir().join(format!("sml-a10-research-{}", std::process::id()));
+        std::fs::create_dir(&d).unwrap();
+        let p = d.join("receipt");
+        let h = "a".repeat(64);
+        let research=format!("SML_A10_FRAMED_RESEARCH_V1\nFR\nRESEARCH_TRAIN_ONLY\nframes_sha256\t{h}\nsource_catalog_sha256\t{h}\ntutor_order_sha256\t{h}\nrights_privacy_review_sha256\t{h}\nparent_image_sha256\t{h}\ndocuments\t1\nutf8_bytes\t64\nhistory_status\tUNKNOWN_NOT_QUALIFIED\nscope\tPRIVATE_RESEARCH_NOT_PROMOTED\n");
+        std::fs::write(&p, &research).unwrap();
+        let id = sha256(research.as_bytes());
+        assert!(receipt(&p, id, "FR", true).is_ok());
+        assert!(receipt(&p, id, "FR", false).is_err());
+        assert!(receipt(&p, id, "EN", true).is_err());
+        let bad = research.replace("UNKNOWN_NOT_QUALIFIED", "VERIFIED");
+        std::fs::write(&p, &bad).unwrap();
+        assert!(receipt(&p, sha256(bad.as_bytes()), "FR", true).is_err());
+        std::fs::remove_file(p).unwrap();
+        std::fs::remove_dir(d).unwrap();
+    }
     struct HashSink(Sha256);
     impl Write for HashSink {
         fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
