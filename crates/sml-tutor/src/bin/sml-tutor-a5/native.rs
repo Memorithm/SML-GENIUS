@@ -8,6 +8,8 @@ mod g25_trial;
 mod memory_snapshot;
 #[path = "nir_route.rs"]
 mod nir_route;
+#[path = "nir_schedule.rs"]
+mod nir_schedule;
 #[path = "r3_fields.rs"]
 mod r3_fields;
 #[path = "r3_language.rs"]
@@ -33,6 +35,7 @@ enum Experiment {
     Binding(Box<r3_fields::Session>),
     Votes(Digest, bool),
     Memory(PathBuf),
+    Schedule(usize),
     Syntax {
         tenant: Digest,
         policy: Option<Policy>,
@@ -48,6 +51,7 @@ struct Extras<'a> {
     analysis: Option<Analysis<'a>>,
     memory: Option<PathBuf>,
     snapshot: Option<memory_snapshot::Query>,
+    schedule: Option<nir_schedule::Schedule<'a>>,
 }
 
 struct ReadMode<'a> {
@@ -831,6 +835,14 @@ pub(crate) fn nir_read(args: &[OsString], probe: bool) -> Result<()> {
     )
 }
 
+fn schedule_workers(workers: &OsString) -> Result<usize> {
+    let workers = workers.to_str().ok_or("workers")?.parse::<usize>()?;
+    if !(1..=nir_schedule::MAX_WORKERS).contains(&workers) {
+        return Err("invalid NIR workers".into());
+    }
+    Ok(workers)
+}
+
 fn checked_a26(flag: &str, args: &[OsString], mode: ProfileMode) -> Result<()> {
     let (args, experiment) = match args {
         [_, _, _, _, _, switch, root, q4, metrics, manifest]
@@ -873,11 +885,19 @@ fn checked_a26(flag: &str, args: &[OsString], mode: ProfileMode) -> Result<()> {
         [_, _, _, _, _, switch, memory] if mode == ProfileMode::Checked && switch == "--memory" => {
             (&args[..5], Some(Experiment::Memory(memory.into())))
         }
+        [_, _, _, _, _, switch, workers]
+            if mode == ProfileMode::Checked && switch == "--nir-schedule" =>
+        {
+            (
+                &args[..5],
+                Some(Experiment::Schedule(schedule_workers(workers)?)),
+            )
+        }
         _ => (args, None),
     };
     let [path, pin, lessons, lessons_pin, input] = args else {
         return Err(format!(
-            "{flag} IMAGE PIN EPISODIC PIN JOURNAL [--memory FILE | --nir-analysis TENANT_PIN lru|work ENTRIES]"
+            "{flag} IMAGE PIN EPISODIC PIN JOURNAL [--memory FILE | --nir-schedule WORKERS | --nir-analysis TENANT_PIN lru|work ENTRIES]"
         )
         .into());
     };
@@ -907,10 +927,14 @@ fn checked_a26(flag: &str, args: &[OsString], mode: ProfileMode) -> Result<()> {
 /// question it abstains from: A23 with `local`, `ccos` or `oracle`, A26 with
 /// `epa`. `- -` in place of the image leaves the abstention as the answer.
 pub(crate) fn episodic(args: &[OsString], checked: bool) -> Result<()> {
-    if let ([_, _, _, _, _, _, switch, memory], true) = (args, checked) {
-        if switch == "--memory" {
-            let memory = Some(Experiment::Memory(memory.into()));
-            return episodic_profile_with_language(&args[..6], ProfileMode::Checked, None, memory);
+    if let ([args @ .., switch, value], true) = (args, checked) {
+        let experiment = match switch.to_str() {
+            Some("--memory") if args.len() == 6 => Some(Experiment::Memory(value.into())),
+            Some("--nir-schedule") => Some(Experiment::Schedule(schedule_workers(value)?)),
+            _ => None,
+        };
+        if experiment.is_some() {
+            return episodic_profile_with_language(args, ProfileMode::Checked, None, experiment);
         }
     }
     episodic_profile(
@@ -984,6 +1008,16 @@ fn episodic_profile_with_language(
         let image = Digest::from_hex(pin.to_str().ok_or("image")?).ok_or("image")?;
         extras.analysis = Some(Analysis::new(
             &engine, image, expected, tenant, policy, entries, profile,
+        )?);
+    }
+    if let Some(Experiment::Schedule(workers)) = experiment {
+        if mode != ProfileMode::Checked || name != "epa" || expert.is_some() {
+            return Err("invalid NIR schedule".into());
+        }
+        // Without the native image, only the lessons identify the reader.
+        let image = Digest::from_hex(pin.to_str().ok_or("image")?).unwrap_or(expected);
+        extras.schedule = Some(nir_schedule::Schedule::new(
+            &engine, image, expected, workers, input,
         )?);
     }
     if let Some(Experiment::Binding(r3)) = experiment {
@@ -1066,20 +1100,26 @@ fn load(path: &OsString, pin: &OsString, profile: Option<facets::Profile>) -> Re
     );
     Ok(model)
 }
-/// One output row of the episodic engine, in the columns of A23. False when
-/// it abstains and the previous reader is there to answer.
-fn first(
+/// One answer of the episodic engine, in the columns of A23 after the time.
+struct Reply {
+    /// It abstains: the previous reader answers when there is one.
+    unknown: bool,
+    columns: String,
+}
+fn valid_query(q: &str) -> bool {
+    valid_line(q) && q.len() <= 8192
+}
+fn reply(
     talk: &Conversation,
     q: &str,
     nli: bool,
-    last: bool,
     mode: ProfileMode,
     nir: Option<&mut nir_route::NirSession<'_>>,
-) -> Result<bool> {
-    if !valid_line(q) || q.len() > 8192 {
+) -> Result<Reply> {
+    if !valid_query(q) {
         return Err("invalid query".into());
     }
-    let start = Instant::now();
+    let mut unknown = false;
     let (text, bytes, refs, operator) = if nli {
         match if let Some(nir) = nir {
             nir.judge(talk, q)?
@@ -1103,8 +1143,10 @@ fn first(
             }
             // An ungrounded episodic attempt is unknown, not a final class.
             // Keep the existing native/CCOS fall-through when available.
-            NliOutcome::Unknown if !last => return Ok(false),
-            NliOutcome::Unknown | NliOutcome::Refused => ("-".into(), 0, String::new(), "abstain"),
+            other => {
+                unknown = matches!(other, NliOutcome::Unknown);
+                ("-".into(), 0, String::new(), "abstain")
+            }
         }
     } else {
         match if mode == ProfileMode::Candidate {
@@ -1122,8 +1164,8 @@ fn first(
                     .collect();
                 (a.text, a.bytes, refs.join(","), a.operator)
             }
-            Outcome::Unknown if !last => return Ok(false),
-            _ => {
+            other => {
+                unknown = matches!(other, Outcome::Unknown);
                 let french = sml_tutor::episodic::text::french(dated(q).1);
                 let none = if french {
                     "Je ne sais pas."
@@ -1134,12 +1176,22 @@ fn first(
             }
         }
     };
-    let ns = start.elapsed().as_nanos();
-    println!(
-        "{ns}\t{}\t{bytes}\t0\t{operator}\t0\t{refs}\t{text}",
-        talk.statements()
-    );
-    Ok(true)
+    Ok(Reply {
+        unknown,
+        columns: format!(
+            "{}\t{bytes}\t0\t{operator}\t0\t{refs}\t{text}",
+            talk.statements()
+        ),
+    })
+}
+/// Prints an answer. False when the engine abstains and the previous reader
+/// is there to answer.
+fn deliver(reply: &Reply, ns: u128, last: bool) -> bool {
+    if reply.unknown && !last {
+        return false;
+    }
+    println!("{ns}\t{}", reply.columns);
+    true
 }
 fn stream(
     model: Option<Native>,
@@ -1184,6 +1236,7 @@ fn stream_profile(
         analysis,
         memory,
         snapshot: query,
+        mut schedule,
     } = extras;
     let mut archive = Archive::default();
     let profile = analysis.as_ref().filter(|a| a.profiling());
@@ -1193,7 +1246,9 @@ fn stream_profile(
         None if memory.is_some() => engine.map(Conversation::lasting),
         None => engine.map(Conversation::new),
     };
-    let mut talk = new_talk();
+    // A scheduled conversation is remembered by its operation only.
+    let mut talk = new_talk().filter(|_| schedule.is_none());
+    let mut rows = Digest::ZERO;
     // With a memory, evidence is read from it and the journal only brings
     // new rows, possibly live from the standard input.
     let mut kept = None;
@@ -1283,6 +1338,9 @@ fn stream_profile(
                 _ => return Err("--memory accepts M, Q, R and N rows only".into()),
             }
         }
+        if schedule.is_some() {
+            rows = nir_schedule::chain(&rows, kind, key, body);
+        }
         if matches!(kind, "M" | "D" | "E" | "T" | "Z" | "H") {
             if let Some(nir) = &mut nir {
                 nir.observe(kind, key, body)?;
@@ -1305,9 +1363,9 @@ fn stream_profile(
             }
             "M" | "D" => {
                 archive.append(kind, key, body, pos - 1 - body.len() as u64)?;
+                let page = archive.pages.last().ok_or("page")?;
+                plain &= page.meta.claim >= 1 << 63;
                 if let Some(t) = &mut talk {
-                    let page = archive.pages.last().ok_or("page")?;
-                    plain &= page.meta.claim >= 1 << 63;
                     t.observe(page.session, body)
                 }
             }
@@ -1351,16 +1409,36 @@ fn stream_profile(
                 } else {
                     false
                 };
+                if let Some(s) = &mut schedule {
+                    let quoted = |q: &str| model.as_ref().is_some_and(|m| m.quoted(q));
+                    s.prepare(|plain, q| {
+                        nir_schedule::consulted(plain, quoted, model.is_none(), q)
+                    });
+                }
                 let done = handled
                     || match &talk {
                         _ if nli && model.as_ref().is_some_and(|m| m.replay.is_some()) => false,
-                        Some(t) if plain && !quoted || model.is_none() => {
-                            first(t, body, nli, model.is_none(), mode, nir.as_mut())?
+                        _ if !(plain && !quoted || model.is_none()) => false,
+                        Some(t) => {
+                            let start = Instant::now();
+                            let reply = reply(t, body, nli, mode, nir.as_mut())?;
+                            deliver(&reply, start.elapsed().as_nanos(), model.is_none())
                         }
-                        _ => false,
+                        None => match &mut schedule {
+                            Some(_) if !valid_query(body) => return Err("invalid query".into()),
+                            Some(s) => {
+                                let (reply, ns) = s.answer(&rows)?;
+                                deliver(&reply, u128::from(ns), model.is_none())
+                            }
+                            None => false,
+                        },
                     };
                 if let Some(model) = model.as_mut().filter(|_| !done) {
-                    let q = if talk.is_some() { dated(body).1 } else { body };
+                    let q = if engine.is_some() {
+                        dated(body).1
+                    } else {
+                        body
+                    };
                     // try_clone shares the file position. Restore the
                     // underlying position (including read-ahead) after
                     // fetching cold pages.
@@ -1383,7 +1461,11 @@ fn stream_profile(
                         p.notes = facets::Notes::default()
                     }
                     archive = Archive::default();
-                    talk = new_talk();
+                    talk = new_talk().filter(|_| schedule.is_none());
+                    rows = Digest::ZERO;
+                    if let Some(s) = &mut schedule {
+                        s.end_conversation();
+                    }
                     generation = 0;
                     if let Some(nir) = &mut nir {
                         nir.reset()?;
@@ -1409,6 +1491,9 @@ fn stream_profile(
     }
     if let Some(nir) = nir {
         nir.finish();
+    }
+    if let Some(s) = schedule {
+        s.finish();
     }
     if let Some(a) = analysis {
         a.finish();
