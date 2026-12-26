@@ -189,3 +189,76 @@ pub(super) fn run(prior: &mut impl MsbPrior, width: usize) -> Result<()> {
     }
     Ok(())
 }
+
+/// Separate TRAIN intervention. The old one-axis experiment remains intact.
+/// Learn the second axis from TRAIN only, then freeze before either DEV loop.
+pub(super) fn binding(prior: &mut impl MsbPrior) -> Result<()> {
+    use sml_core::{r3_binding::Field, r3_binding_frames::Frame};
+    let learn = roster(0x4652454e54524149, 32, true, false)?;
+    let flip = roster(0x4652454e54524149, 32, true, true)?;
+    let test = roster(0x4652454e44455632, 16, false, false)?;
+    let inverted = roster(0x4652454e44455632, 16, false, true)?;
+    let mut seen = BTreeSet::new();
+    for x in learn.iter().chain(&flip).chain(&test).chain(&inverted) {
+        for h in [&x.a, &x.b] {
+            if !seen.insert(sha256(h)) {
+                return Err("duplicate R3 binding input".into());
+            }
+        }
+    }
+    for lang in 0..2 {
+        let i = learn
+            .iter()
+            .position(|v| v.lang == lang)
+            .ok_or("missing TRAIN language")?;
+        let (a, b) = (&learn[i], &flip[i]);
+        let inputs = |x: &Item, y: &Item| [x.a.clone(), y.a.clone(), x.b.clone(), y.b.clone()];
+        let pos = a.yes;
+        let neg = a.no;
+        let bytes = inputs(a, b);
+        let frame = Frame::learn(
+            [
+                std::str::from_utf8(&bytes[0])?,
+                std::str::from_utf8(&bytes[1])?,
+                std::str::from_utf8(&bytes[2])?,
+                std::str::from_utf8(&bytes[3])?,
+            ],
+            [a.yes, b.yes, a.no, b.no].map(|v| v == pos),
+            Field::Sentence,
+        )?;
+        let (
+            mut n,
+            mut direct,
+            mut inverse,
+            mut complete,
+            mut abstained,
+            mut prior_correct,
+            mut correct,
+        ) = (0, 0, 0, 0, 0, 0, 0);
+        for (x, y) in test.iter().zip(&inverted).filter(|(x, _)| x.lang == lang) {
+            let targets = [x.yes, y.yes, x.no, y.no].map(|v| v == pos);
+            let mut ok = [false; 4];
+            for (j, h) in inputs(x, y).iter().enumerate() {
+                if let Some((score, _)) =
+                    frame.predict(prior, std::str::from_utf8(h)?, [pos, neg])?
+                {
+                    prior_correct += usize::from(
+                        score.prior_bits.abs() > 1e-10 && (score.prior_bits > 0.) == targets[j],
+                    );
+                    ok[j] = score.decision == Some(targets[j]);
+                    abstained += usize::from(score.decision.is_none());
+                } else {
+                    abstained += 1;
+                }
+                correct += usize::from(ok[j]);
+            }
+            n += 1;
+            direct += usize::from(ok[0] && ok[2]);
+            inverse += usize::from(ok[1] && ok[3]);
+            complete += usize::from(ok.iter().all(|v| *v));
+        }
+        let lang = if lang == 0 { "fr" } else { "en" };
+        println!("R3_BINDING_DEV lang={lang} train_quartets=1 quartets={n} direct={direct} inverse={inverse} complete={complete} prior_correct={prior_correct} correct={correct} abstained={abstained}");
+    }
+    Ok(())
+}

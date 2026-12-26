@@ -225,12 +225,30 @@ fn contrastive_width(
 
 fn run() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
+    match args.as_slice() {
+        [flag] if flag == "--binding-uniform" => language::binding(&mut UniformMsbPrior)?,
+        [flag, root, q4, metrics, manifest] if flag == "--binding-q4" => {
+            let mut p = FrozenR3Prior::open(Path::new(root), q4, metrics, manifest)?;
+            language::binding(&mut p)?;
+            p.verify_unchanged()?;
+            println!(
+                "R3_BINDING_PARENT_REVERIFIED page_loads={} binding={}",
+                p.page_loads(),
+                p.binding()
+            );
+        }
+        _ => return original(&args),
+    }
+    println!("R3_BINDING_COMPLETE protected_test_opened=false promoted=false");
+    Ok(())
+}
+fn original(args: &[String]) -> Result<()> {
     let train = pairs(0x534d4c52434f4e54, TRAIN_PAIRS);
     let dev = pairs(0x5245534944455631, DEV_PAIRS);
     distinct(&train, &dev)?;
     println!("SML_R3_CONTEXT_SYNTHETIC_TRAIN_CONTROL train_pairs={} heldout_pairs={} epochs={EPOCHS} rate={RATE} train_sha256={} heldout_sha256={} protected_test_opened=false",
         train.len(),dev.len(),roster_digest(&train),roster_digest(&dev));
-    match args.as_slice() {
+    match args {
         [flag] if flag == "--uniform" => {
             println!("CONTEXT_PARENT kind=uniform_synthetic");
             for w in WINDOWS {

@@ -6,6 +6,8 @@ mod facets;
 mod g25_trial;
 #[path = "nir_route.rs"]
 mod nir_route;
+#[path = "r3_fields.rs"]
+mod r3_fields;
 #[path = "r3_language.rs"]
 mod r3_language;
 pub(crate) fn g25(args: &[OsString]) -> Result<()> {
@@ -23,8 +25,8 @@ use sml_runtime::native_exec::derived::Policy;
 use sml_tutor::episodic::nir_analysis::{Analysis, MAX_ENTRIES};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-#[derive(Clone, Copy)]
 enum Experiment {
+    Binding(Box<r3_fields::Session>),
     Votes(Digest, bool),
     Syntax {
         tenant: Digest,
@@ -36,6 +38,7 @@ enum Experiment {
 
 #[derive(Default)]
 struct Extras<'a> {
+    binding: Option<Box<r3_fields::Session>>,
     votes: Option<nir_route::NirSession<'a>>,
     analysis: Option<Analysis<'a>>,
 }
@@ -780,6 +783,12 @@ pub(crate) fn nir_read(args: &[OsString], probe: bool) -> Result<()> {
 
 fn checked_a26(flag: &str, args: &[OsString], mode: ProfileMode) -> Result<()> {
     let (args, experiment) = match args {
+        [_, _, _, _, _, switch, root, q4, metrics, manifest]
+            if mode == ProfileMode::Checked && switch == "--r3-binding" =>
+        {
+            let r3 = r3_fields::Session::open(root, [q4, metrics, manifest])?;
+            (&args[..5], Some(Experiment::Binding(Box::new(r3))))
+        }
         [_, _, _, _, _, switch, tenant, policy, cap]
             if mode == ProfileMode::Checked
                 && (switch == "--nir-analysis" || switch == "--nir-profile") =>
@@ -909,6 +918,12 @@ fn episodic_profile_with_language(
         extras.analysis = Some(Analysis::new(
             &engine, image, expected, tenant, policy, entries, profile,
         )?);
+    }
+    if let Some(Experiment::Binding(r3)) = experiment {
+        if mode != ProfileMode::Checked || name != "epa" || expert.is_some() || model.is_none() {
+            return Err("invalid R3 binding profile".into());
+        }
+        extras.binding = Some(r3);
     }
     stream_profile(model, Some(&engine), arm, input, mode, expert, extras)
 }
@@ -1096,6 +1111,7 @@ fn stream_profile(
     let mut src = BufReader::new(file.try_clone()?);
     let mut archive = Archive::default();
     let Extras {
+        binding: mut r3,
         votes: mut nir,
         analysis,
     } = extras;
@@ -1178,13 +1194,28 @@ fn stream_profile(
                 let nli = kind == "N";
                 // A dated quotation has its own complete lookup in A26.
                 let quoted = model.as_ref().is_some_and(|m| m.quoted(dated(body).1));
-                let done = match &talk {
-                    _ if nli && model.as_ref().is_some_and(|m| m.replay.is_some()) => false,
-                    Some(t) if plain && !quoted || model.is_none() => {
-                        first(t, body, nli, model.is_none(), mode, nir.as_mut())?
-                    }
-                    _ => false,
+                let handled = if let (Some(b), Some(m), false) = (&mut r3, &mut model, nli) {
+                    let at = file.stream_position()?;
+                    let res = b.try_question(
+                        m,
+                        &archive,
+                        &mut file,
+                        body,
+                        plain && clock == (i64::MAX, i64::MAX),
+                    )?;
+                    file.seek(SeekFrom::Start(at))?;
+                    res
+                } else {
+                    false
                 };
+                let done = handled
+                    || match &talk {
+                        _ if nli && model.as_ref().is_some_and(|m| m.replay.is_some()) => false,
+                        Some(t) if plain && !quoted || model.is_none() => {
+                            first(t, body, nli, model.is_none(), mode, nir.as_mut())?
+                        }
+                        _ => false,
+                    };
                 if let Some(model) = model.as_mut().filter(|_| !done) {
                     let q = if talk.is_some() { dated(body).1 } else { body };
                     // try_clone shares the file position. Restore the
@@ -1223,6 +1254,9 @@ fn stream_profile(
     }
     if let Some(replay) = model.as_ref().and_then(|m| m.replay.as_ref()) {
         g25_trial::summary(replay);
+    }
+    if let Some(binding) = r3 {
+        binding.finish()?;
     }
     if let Some(expert) = expert {
         expert.finish()?;

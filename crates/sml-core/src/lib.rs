@@ -174,6 +174,8 @@ pub mod pvp6_sbg_routing;
 pub mod pvp6_sbg_trace;
 pub mod q4_checkpoint;
 pub mod q4_decode_reference;
+pub mod r3_binding;
+pub mod r3_binding_frames;
 pub mod r3_context_contrastive;
 pub mod r3_context_residual;
 pub mod routing_train;
