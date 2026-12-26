@@ -80,3 +80,58 @@ The synthetic contract exercises the real R0 factory and native cohort checker,
 the actual Tutor packet CLI, a withheld TEST directory, invalid pin refusal,
 and actual ordinary reader intent under an exclusive resource lock. It does not
 measure learning success, production inference speed, GPU or model quality.
+
+## Stage 2: real small-packet A10 framing (candidate only)
+
+The earlier bulk A10 transport requires at least 64 MiB TRAIN and 4 MiB DEV,
+and both languages; the stage-1 idle packet has a **combined 32 MiB cap**.
+Those envelopes cannot overlap. Do not silently relax the historical bulk
+training policy. This separate small-packet route emits the same native binary
+frame layout using the shared encoder also used by the existing bulk transport,
+but has a **distinct, unadmitted** receipt schema that the existing bulk seal
+rejects. It never certifies a Tutor lesson, runs a trainer, or opens model
+weights. A proof of useful ongoing learning still requires a reviewed
+small-packet admission contract, a checkpointable physical worker and
+independent model examination.
+
+```sh
+sml-tutord study frames PRIORITY_ROOT NEED_TSV NEED_SHA256 FACTORY_ROOT FACTORY_RECEIPT_SHA256 NATIVE_MANIFEST_SHA256 VERIFIED_PACKET_SHA256 CURRENT_PARENT_SHA256 LANGUAGE_ATTRIBUTION_TSV ATTRIBUTION_SHA256 NEW_PRIVATE_OUTPUT
+```
+
+The packet pin comes from the independently retained previous native packet
+preflight. The parent digest is supplied independently by the host and must
+match the demand. Attribution uses the existing
+`SML_A10_LANGUAGE_ATTRIBUTION_V1` framing, bound to the exact **single native
+manifest** and covering every TRAIN row in manifest order; each language
+and review-evidence pin is independently reviewed. A French-language or
+technical-English need must have at least one corresponding reviewed TRAIN
+document. Bilingual packets are allowed; a one-language packet is allowed.
+No claim of technical-English domain quality follows from its language tag.
+For any other subject the A10 route refuses instead of treating mathematical
+or Rust learning as language statistics.
+
+The native controller re-verifies packet bytes and checks cooperative priority,
+then emits only actual TRAIN documents in canonical native manifest order.
+Each present language is a length-delimited UTF-8 frame stream, with its own
+terminator and byte/count/SHA receipt. DEV digests are verified by the
+controller during packet preflight, but DEV bytes are never framed or handed to
+a trainer. TEST stays unopened. The proposed order is **not** a certified
+Tutor plan and cannot be substituted in the existing bulk training recipe.
+The new directory is private and exclusive; the final catalog is committed
+last. If the controller is interrupted or a reader requests priority,
+an incomplete directory has no final catalog and remains unadmitted;
+retry only in a new private destination. There is no automatic deletion.
+
+The new schema `SML_A10_IDLE_STUDY_CANDIDATE_V1` binds packet, need, manifest,
+parent, approved-route catalogue and review/SEEN/attribution evidence,
+proposed order and frame bytes. `SML_IDLE_STUDY_A10_FRAME_CATALOG_V1` binds the
+whole candidate directory. Neither schema grants TRAIN permission. Keep the
+original bulk 64 MiB/4 MiB and bilingual gate, original seal and physical
+worker unchanged; no live GPU or weight change has occurred.
+
+The synthetic CI fixture also runs the existing standalone native A10 CPU
+statistics reference on authored fixture frames only, checks the exact
+SML10D01 length, document/byte counters and trigram-event conservation, then
+discards its synthetic delta. This proves the frame transport is understood by
+the actual A10 parser; it is not a GPU test, admission, or a run of the private
+model.

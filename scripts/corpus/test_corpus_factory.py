@@ -3,12 +3,13 @@
 import csv, hashlib, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
 ROOT=Path(__file__).parent
-if len(sys.argv) not in (3,5):
-    raise SystemExit('usage: test_corpus_factory.py FACTORY_BIN COHORT_BIN [TUTOR_BIN READER_BIN]')
+if len(sys.argv) not in (3,5,6):
+    raise SystemExit('usage: test_corpus_factory.py FACTORY_BIN COHORT_BIN [TUTOR_BIN READER_BIN [SYNTHETIC_A10_CPU_ORACLE]]')
 BIN=Path(sys.argv[1]).resolve(strict=True)
 CHECK=Path(sys.argv[2]).resolve(strict=True)
-TUTOR=Path(sys.argv[3]).resolve(strict=True) if len(sys.argv)==5 else None
-READER=Path(sys.argv[4]).resolve(strict=True) if len(sys.argv)==5 else None
+TUTOR=Path(sys.argv[3]).resolve(strict=True) if len(sys.argv)>=5 else None
+READER=Path(sys.argv[4]).resolve(strict=True) if len(sys.argv)>=5 else None
+A10_ORACLE=Path(sys.argv[5]).resolve(strict=True) if len(sys.argv)==6 else None
 H=lambda b:hashlib.sha256(b).hexdigest()
 S=lambda p:H(p.read_bytes())
 
@@ -125,6 +126,84 @@ with tempfile.TemporaryDirectory(prefix='corpus-factory-fixture-') as td:
             finally:
                 if proc.poll() is None:proc.kill();proc.communicate()
         print('CORPUS_FACTORY_TUTOR_IDLE_PACKET_E2E_OK')
+        # Actual A10-compatible TRAIN framing through the native idle path.
+        # The output remains a separate UNADMITTED candidate, not a bulk
+        # training order or a receipt usable by the physical worker.
+        packet=baseline.split('packet_sha256=',1)[1].split()[0]
+        parent=H(b'synthetic parent')
+        by_sha={H(originals[row.split('\t')[0]]):row.split('\t')[12].upper() for row in rows}
+        train_lines=[r.split('\t') for r in native.splitlines()[1:] if r.startswith('TRAIN\t')]
+        attr=work/'language-attribution.tsv'
+        attr.write_text('SML_A10_LANGUAGE_ATTRIBUTION_V1\n'+S(out/'native-manifest.tsv')+'\nsha256\tlanguage\treview_evidence_sha256\n'+''.join(c[3]+'\t'+by_sha[c[3]]+'\t'+H(('fixture-review-'+c[3]).encode())+'\n' for c in train_lines))
+        frames=work/'frames'
+        frame_args=[TUTOR,'study','frames',priority,need,S(need),out,S(out/'receipt.tsv'),S(out/'native-manifest.tsv'),packet,parent,attr,S(attr),frames]
+        hidden=work/'hidden-test-for-frames';tests_only.rename(hidden)
+        try:
+            # Busy inference refuses before creating output.
+            with (priority/'inference-intent.lock').open('rb') as intent:
+                fcntl.flock(intent,fcntl.LOCK_SH);assert 'SML_STUDY_DEFERRED' in call(frame_args)
+            assert not frames.exists()
+            wrong=frame_args.copy();wrong[10]='3'*64;assert 'SML_STUDY_REFUSED' in call(wrong,1);assert not frames.exists()
+            wrong=frame_args.copy();wrong[9]='4'*64;assert 'SML_STUDY_REFUSED' in call(wrong,1);assert not frames.exists()
+            result=call(frame_args);assert 'SML_STUDY_A10_FRAMES_PREPARED' in result and 'admitted=false' in result
+            count=0;volume=0
+            for lang in ['FR','EN']:
+                expected=b''.join(len(data).to_bytes(4,'little')+data for c in train_lines if by_sha[c[3]]==lang for data in [(out/'data'/c[1]).read_bytes()])
+                if expected:
+                    expected+=b'\0'*4;assert (frames/(lang+'.frames')).read_bytes()==expected
+                    rec=(frames/(lang+'.candidate.tsv')).read_text();assert rec.startswith('SML_A10_IDLE_STUDY_CANDIDATE_V1\n'+lang+'\nUNADMITTED_IDLE_STUDY\n') and 'frames_sha256\t'+H(expected) in rec
+                    count+=int(next(x.split('\t')[1] for x in rec.splitlines() if x.startswith('documents\t')))
+                    volume+=int(next(x.split('\t')[1] for x in rec.splitlines() if x.startswith('utf8_bytes\t')))
+                else: assert not (frames/(lang+'.frames')).exists()
+            order=(frames/'order.candidate.tsv').read_text().splitlines();assert order[0]=='SML_IDLE_STUDY_A10_ORDER_CANDIDATE_V1' and order[5:]==[c[3] for c in train_lines]
+            assert count==int(receipt['TRAIN_docs']) and volume==sum(int(c[2]) for c in train_lines)
+            assert 'status\tUNADMITTED_IDLE_STUDY' in (frames/'catalog.tsv').read_text()
+            # Exact cold replay, no overwrite and no historical bulk seal.
+            old_files={p.name:S(p) for p in frames.iterdir()};assert 'SML_STUDY_REFUSED' in call(frame_args,1)
+            assert old_files=={p.name:S(p) for p in frames.iterdir()}
+            replay=work/'frames-replay';args2=frame_args.copy();args2[-1]=replay
+            assert call(args2)==result;assert old_files=={p.name:S(p) for p in replay.iterdir()}
+            # A freshly re-pinned attribution must not smuggle a DEV identity.
+            extra=work/'extra-attr.tsv';dev_row=next(r.split('\t') for r in native.splitlines()[1:] if r.startswith('DEV\t'))
+            extra.write_text(attr.read_text()+dev_row[3]+'\tFR\t'+H(b'fixture extra row')+'\n')
+            invalid=frame_args.copy();invalid[11]=extra;invalid[12]=S(extra);invalid[-1]=work/'invalid-attribution'
+            assert 'SML_STUDY_REFUSED' in call(invalid,1) and not invalid[-1].exists()
+            # Synthetic monochrome attribution proves single-language framing.
+            # It is a fixture of the transport, not a linguistic label oracle.
+            single=work/'single-attr.tsv'
+            single.write_text('SML_A10_LANGUAGE_ATTRIBUTION_V1\n'+S(out/'native-manifest.tsv')+'\nsha256\tlanguage\treview_evidence_sha256\n'+''.join(c[3]+'\tFR\t'+H(('fixture-fr-'+c[3]).encode())+'\n' for c in train_lines))
+            solo=frame_args.copy();solo[11]=single;solo[12]=S(single);solo[-1]=work/'one-language'
+            assert 'SML_STUDY_A10_FRAMES_PREPARED' in call(solo)
+            expected=b''.join(len(data).to_bytes(4,'little')+data for c in train_lines for data in [(out/'data'/c[1]).read_bytes()])+b'\0'*4
+            assert (solo[-1]/'FR.frames').read_bytes()==expected and not (solo[-1]/'EN.frames').exists()
+            # The existing independent native CPU statistics parser must
+            # consume the exact FRAME layout; this is a synthetic oracle only.
+            if A10_ORACLE is not None:
+                import struct,array
+                delta=work/'synthetic.delta'
+                with (solo[-1]/'FR.frames').open('rb') as f,delta.open('xb') as d:
+                    q=subprocess.run([A10_ORACLE,'fit'],stdin=f,stdout=d,stderr=subprocess.PIPE,timeout=60)
+                assert q.returncode==0,q.stderr
+                assert delta.stat().st_size==40+(1<<25)*4
+                with delta.open('rb') as d:
+                    assert d.read(8)==b'SML10D01'
+                    stats=struct.unpack('<4Q',d.read(32));assert stats[:2]==(count,volume)
+                    # Reference trigram-event conservation, independent of
+                    # the coefficient/word hashing implementation.
+                    tri=0
+                    for _ in range(256):
+                        chunk=array.array('i');chunk.frombytes(d.read((1<<16)*4))
+                        if sys.byteorder!='little':chunk.byteswap()
+                        assert len(chunk)==1<<16 and min(chunk)>=0
+                        tri+=sum(chunk)
+                    assert tri==volume-2*count
+                delta.unlink()
+                print('SML_A10_SYNTHETIC_NATIVE_CPU_PARSER_OK')
+            only_en=work/'only-en.tsv';only_en.write_text(single.read_text().replace('\tFR\t','\tEN\t'))
+            solo[11]=only_en;solo[12]=S(only_en);solo[-1]=work/'wrong-language'
+            assert 'SML_STUDY_REFUSED' in call(solo,1) and not solo[-1].exists()
+            print('CORPUS_FACTORY_TUTOR_A10_IDLE_FRAMES_E2E_OK')
+        finally:hidden.rename(tests_only)
     # Accepted and dedup provenance, independent rejection reasons. No prohibited source body opened (these paths intentionally missing).
     prov=list(csv.DictReader((out/'provenance.tsv').open(),delimiter='\t'))
     dup=list(csv.DictReader((out/'duplicates.tsv').open(),delimiter='\t'))

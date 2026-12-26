@@ -8,6 +8,7 @@
 
 use core::fmt;
 
+pub mod a10_frames;
 pub mod ablation;
 pub mod anf;
 pub mod anf_budgeted_four_support;

@@ -263,9 +263,7 @@ fn language_attribution(roster: &Roster, raw: &str, expected: &str) -> Result<Ve
 struct Frame {
     file: std::io::BufWriter<File>,
     path: String,
-    bytes: u64,
-    docs: u64,
-    hash: Sha256,
+    encoder: sml_core::a10_frames::FrameEncoder,
 }
 impl Frame {
     fn open(root: &Path, lang: &str, number: usize) -> Result<Self> {
@@ -273,19 +271,11 @@ impl Frame {
         Ok(Self {
             file: std::io::BufWriter::new(create_new(&root.join(&path))?),
             path,
-            bytes: 0,
-            docs: 0,
-            hash: Sha256::default(),
+            encoder: sml_core::a10_frames::FrameEncoder::default(),
         })
     }
     fn append(&mut self, doc: &[u8]) -> Result<()> {
-        let len = u32::try_from(doc.len())?.to_le_bytes();
-        self.file.write_all(&len)?;
-        self.file.write_all(doc)?;
-        self.hash.update(&len);
-        self.hash.update(doc);
-        self.docs += 1;
-        self.bytes += doc.len() as u64;
+        self.encoder.append(&mut self.file, doc)?;
         Ok(())
     }
     fn finish(
@@ -297,12 +287,11 @@ impl Frame {
         evidence: &str,
         parent: &str,
     ) -> Result<String> {
-        self.file.write_all(&[0; 4])?;
-        self.hash.update(&[0; 4]);
+        let stats = self.encoder.finish(&mut self.file)?;
         self.file.flush()?;
         self.file.get_ref().sync_all()?;
-        let sha = hex(&self.hash.finish());
-        let receipt=format!("SML_A10_FRAMED_CANDIDATE_V1\n{lang}\nUNADMITTED\nframes_sha256\t{sha}\nsource_catalog_sha256\t{catalog}\ntutor_order_sha256\t{plan}\nrights_history_evidence_sha256\t{evidence}\nparent_image_sha256\t{parent}\ndocuments\t{}\nutf8_bytes\t{}\n",self.docs,self.bytes);
+        let sha = hex(&stats.sha256);
+        let receipt=format!("SML_A10_FRAMED_CANDIDATE_V1\n{lang}\nUNADMITTED\nframes_sha256\t{sha}\nsource_catalog_sha256\t{catalog}\ntutor_order_sha256\t{plan}\nrights_history_evidence_sha256\t{evidence}\nparent_image_sha256\t{parent}\ndocuments\t{}\nutf8_bytes\t{}\n",stats.documents,stats.utf8_bytes);
         let name = format!("{}.candidate.tsv", self.path);
         write_synced(&root.join(&name), receipt.as_bytes())?;
         Ok(format!(
@@ -310,8 +299,8 @@ impl Frame {
             lang,
             self.path,
             sha,
-            self.docs,
-            self.bytes,
+            stats.documents,
+            stats.utf8_bytes,
             hex(&sha256(receipt.as_bytes()))
         ))
     }
@@ -367,7 +356,7 @@ fn prepare_a10(
         let label = ["FR", "EN"][lang];
         if slots[lang]
             .as_ref()
-            .is_some_and(|s| s.bytes + entry.length > frame_cap)
+            .is_some_and(|s| s.encoder.bytes() + entry.length > frame_cap)
         {
             rows.push_str(&slots[lang].take().ok_or("missing A10 shard")?.finish(
                 i.output,
@@ -828,6 +817,16 @@ mod tests {
             );
         }
         assert!(sealed_a10_receipt(&candidate, &cp, &card, &"0".repeat(64)).is_err());
+        let idle = candidate.replace(
+            "SML_A10_FRAMED_CANDIDATE_V1",
+            "SML_A10_IDLE_STUDY_CANDIDATE_V1",
+        );
+        let ip = hex(&sha256(idle.as_bytes()));
+        let idle_card = card.replace(&cp, &ip);
+        assert!(
+            sealed_a10_receipt(&idle, &ip, &idle_card, &hex(&sha256(idle_card.as_bytes())))
+                .is_err()
+        );
     }
 
     #[test]
