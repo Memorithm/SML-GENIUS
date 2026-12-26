@@ -1415,6 +1415,9 @@ fn stream_profile(
                 } else {
                     false
                 };
+                // In a memory of everything, the previous reader finds some
+                // page for any question: this abstention is the answer.
+                let last = model.is_none() || kept.is_some();
                 let done = handled
                     || match &talk {
                         _ if nli && model.as_ref().is_some_and(|m| m.replay.is_some()) => false,
@@ -1422,7 +1425,7 @@ fn stream_profile(
                         Some(t) => {
                             let start = Instant::now();
                             let reply = reply(t, body, nli, mode, nir.as_mut())?;
-                            deliver(&reply, start.elapsed().as_nanos(), model.is_none())
+                            deliver(&reply, start.elapsed().as_nanos(), last)
                         }
                         None => match &mut schedule {
                             Some(_) if !valid_query(body) => return Err("invalid query".into()),

@@ -7,9 +7,9 @@ use super::{
     plan::{Operation, Plan, Version},
     quantity::{self, Quantity, Unit},
     reader::{Place, Question, Reader, Sentence},
-    roles::Parsed,
+    roles::{Parsed, Role},
     signature::key,
-    syntax::Syntax,
+    syntax::{Node, Syntax},
     text,
 };
 use std::{
@@ -62,6 +62,19 @@ pub struct Limits {
     pub revision: f32,
     /// Weight of the memory score against the reader votes, in log units.
     pub weight: f32,
+    /// A memory of everything always holds a passage that looks right. Share
+    /// of its votes that a free extraction then needs, unless its statement
+    /// supports the whole question. An undated event must also tell the
+    /// requested action of the requested actor. Zero asks for neither.
+    pub certainty: f32,
+}
+impl Limits {
+    pub fn lasting() -> Self {
+        Self {
+            certainty: 0.3,
+            ..Self::default()
+        }
+    }
 }
 impl Default for Limits {
     fn default() -> Self {
@@ -72,6 +85,7 @@ impl Default for Limits {
             span: 0.4,
             revision: 0.55,
             weight: 20.,
+            certainty: 0.,
         }
     }
 }
@@ -1070,7 +1084,10 @@ impl Reasoner<'_> {
                 .filter(|w| !text::stop(&w.lower))
                 .any(|w| r.senses.get(&w.lower).similarity(&m) >= 0.5)
         };
-        !objects.is_empty() && objects.iter().all(|t| t.seen == 0. && !told(t) && !near(t))
+        // In a memory of everything, the requested object is often told too,
+        // but elsewhere.
+        let elsewhere = |t: &Term| t.seen == 0. || self.limits.certainty > 0.;
+        !objects.is_empty() && objects.iter().all(|t| elsewhere(t) && !told(t) && !near(t))
     }
     /// Two events of one question are described by two different statements.
     fn pair(&self, a: &str, b: &str, later: Option<bool>) -> Option<(Anchor, Anchor)> {
@@ -2278,6 +2295,43 @@ impl Reasoner<'_> {
         let terms = self.terms(&p.request, Voice::User);
         terms.into_iter().find(|t| t.surface == verb)
     }
+    /// The day on which something was written dates only an action that the
+    /// text tells: "the breakdown was rated 3" is no breakdown, and "Ana sold
+    /// me the tent" is no sale of mine.
+    fn acted(&self, p: &Plan, id: usize, about: &str, action: &Term) -> bool {
+        let terms = self.terms(about, Voice::User);
+        if self.day(id, &terms, about).is_none_or(|d| d.2) {
+            return true;
+        }
+        let (Some(r), Some(syntax)) = (self.reader, self.syntax) else {
+            return true;
+        };
+        let own = |w: &str| {
+            let w = w.trim_end_matches(['\'', '’']);
+            matches!(w, "i" | "we" | "je" | "j" | "nous" | "on")
+        };
+        let mine = text::tokenize(&p.request).iter().any(|w| own(&w.lower));
+        self.memory.turn(id).any(|i| {
+            let s = &self.memory.statements[i];
+            if s.intention {
+                return false;
+            }
+            let french = text::french(&s.text);
+            let read = Parsed::new(&s.text, french, syntax, &r.senses, &r.kinds);
+            let facts = read.facts();
+            facts.iter().any(|f| {
+                if coming(&read.nodes, f.verb, french) {
+                    return false;
+                }
+                let lemma = text::lemma(&read.nodes[f.verb].word.lower);
+                let says = [lexicon::concept(&lemma), read.lemma[f.verb].as_str()];
+                let same = says.iter().any(|w| self.memory.means(w, action));
+                let agent = f.parts.iter().find(|p| p.0 == Role::Agent);
+                let actor = agent.map(|a| own(&read.nodes[a.1].word.lower));
+                same && !f.negative && (!mine || actor.unwrap_or(true))
+            })
+        })
+    }
     fn when(&self, p: &Plan, about: &str) -> Option<Answer> {
         let anchors = self.anchors(about);
         let a = match self.action(p) {
@@ -2286,6 +2340,7 @@ impl Reasoner<'_> {
                 let told = |a: &Anchor| {
                     let mut turn = self.memory.turn(a.statement);
                     turn.any(|i| self.memory.supports(i, &t))
+                        && (self.limits.certainty == 0. || self.acted(p, a.statement, about, &t))
                 };
                 let some = !anchors.is_empty();
                 // The subject is known, the requested action is not.
@@ -2390,17 +2445,41 @@ impl Reasoner<'_> {
             &pool,
             p.version == Version::Latest,
             weight,
+            self.limits.certainty,
         )
     }
 }
 /// The clause announces an action: "I will sell", "je vendrai".
 fn promise(t: &[text::Token]) -> bool {
-    t.iter().any(|w| {
-        let w = w.lower.as_str();
-        let end = ["rai", "ras", "ra", "rons", "rez", "ront"];
-        matches!(w, "will" | "ll" | "would" | "shall")
-            || w.len() > 4 && end.iter().any(|e| w.ends_with(e))
-    })
+    t.iter().any(|w| modal(&w.lower) || future(&w.lower))
+}
+fn modal(w: &str) -> bool {
+    matches!(w, "will" | "ll" | "would" | "shall")
+}
+/// Endings of the French future, also those of nouns such as "caméra".
+fn future(w: &str) -> bool {
+    let end = ["rai", "ras", "ra", "rons", "rez", "ront"];
+    w.len() > 4 && end.iter().any(|e| w.ends_with(e))
+}
+/// This verb, not another word of its sentence, tells an action to come: "I
+/// will sell", "je vendrai". "I will sell it and buy a bike" shares its "will".
+fn coming(nodes: &[Node], verb: usize, french: bool) -> bool {
+    let mut v = verb;
+    for _ in 0..nodes.len() {
+        let n = &nodes[v];
+        if french && future(&n.word.lower) {
+            return true;
+        }
+        if nodes.iter().any(|m| m.head == v && modal(&m.word.lower)) {
+            return true;
+        }
+        let bare = text::lemma(&n.word.lower) == n.word.lower;
+        if french || !bare || n.label() != "conj" || n.head >= nodes.len() {
+            return false;
+        }
+        v = n.head;
+    }
+    false
 }
 type Find = fn(&[text::Token]) -> Option<(usize, usize)>;
 /// "How often" is answered by an expression of fixed form.
@@ -2557,6 +2636,54 @@ fn strip_article(s: &str) -> String {
 mod tests {
     use super::*;
     use crate::episodic::plan;
+    /// Head and label of each word.
+    fn tree(words: &[(&str, usize, &str)]) -> Vec<Node> {
+        use crate::episodic::syntax::{Word, LABELS};
+        let node = |&(w, head, label): &(&str, usize, &str)| Node {
+            word: Word {
+                lo: 0,
+                hi: 0,
+                lower: w.into(),
+            },
+            tag: 0,
+            head,
+            label: LABELS.iter().position(|l| *l == label).unwrap() as u8,
+        };
+        words.iter().map(node).collect()
+    }
+    #[test]
+    fn only_the_verb_that_tells_the_action_can_put_it_in_the_future() {
+        let camera = [("i", 1, "nsubj"), ("sold", 1, "root"), ("camera", 1, "obj")];
+        assert!(!coming(&tree(&camera), 1, false));
+        let vendu = [
+            ("j", 1, "nsubj"),
+            ("vendu", 1, "root"),
+            ("caméra", 1, "obj"),
+        ];
+        assert!(!coming(&tree(&vendu), 1, true));
+        let vendrai = [
+            ("je", 1, "nsubj"),
+            ("vendrai", 1, "root"),
+            ("tente", 1, "obj"),
+        ];
+        assert!(coming(&tree(&vendrai), 1, true));
+        // "I will sell it and buy a bike" plans both, "I sold it and will buy
+        // a bike" only the second.
+        let both = [
+            ("will", 1, "aux"),
+            ("sell", 1, "root"),
+            ("it", 1, "obj"),
+            ("buy", 1, "conj"),
+        ];
+        assert!(coming(&tree(&both), 1, false) && coming(&tree(&both), 3, false));
+        let second = [
+            ("sold", 0, "root"),
+            ("it", 0, "obj"),
+            ("will", 3, "aux"),
+            ("buy", 0, "conj"),
+        ];
+        assert!(!coming(&tree(&second), 0, false) && coming(&tree(&second), 3, false));
+    }
     /// Answer without citations, `None` for silence and `-` for a refusal.
     fn ask(rows: &[&str], q: &str) -> Option<String> {
         let mut m = Memory::default();

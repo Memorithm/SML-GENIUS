@@ -3,7 +3,7 @@
 //! changed file must never be read as a memory.
 use sml_core::tutor::hash::Digest;
 use sml_tutor::episodic::{
-    engine::{Conversation, Engine, NliOutcome},
+    engine::{Conversation, Engine, NliOutcome, Outcome},
     inference::{Judge, BITS, CLASSES},
     kinds::Kinds,
     reader::Reader,
@@ -256,4 +256,70 @@ fn a_hypothesis_is_compared_with_the_statements_about_it() {
     };
     assert_eq!(seen(Conversation::new(&engine)), [(0, 0), (1, 1), (2, 2)]);
     assert_eq!(seen(Conversation::lasting(&engine)), [(1, 1)]);
+}
+
+/// Answer text without citations, from a journal conversation and from a
+/// lasting memory.
+fn both(engine: &Engine, facts: &[&str], question: &str) -> [Option<String>; 2] {
+    [Conversation::new(engine), Conversation::lasting(engine)].map(|mut talk| {
+        for (i, f) in facts.iter().enumerate() {
+            talk.observe(i as u64, f);
+        }
+        match talk.ask_checked(question) {
+            Outcome::Answer(a) => Some(a.text.split(" [#").next().unwrap().to_owned()),
+            _ => None,
+        }
+    })
+}
+
+#[test]
+fn a_lasting_memory_does_not_guess_among_equal_readings() {
+    let engine = engine();
+    let facts = [
+        "2026-04-02 Marta and Omar carried the heavy oak table to the chapel.",
+        "2026-04-03 Lina and Hugo washed the red car behind the barn.",
+    ];
+    // No vote tells the readings apart, and the statement covers only a part
+    // of the question.
+    let [plain, lasting] = both(&engine, &facts, "Who designed the oak table?");
+    assert!(plain.is_some());
+    assert_eq!(lasting, None);
+    // A statement that covers the whole question still answers.
+    let [plain, lasting] = both(&engine, &facts, "Who washed the red car?");
+    assert!(plain.is_some());
+    assert_eq!(lasting, plain);
+}
+
+#[test]
+fn a_value_told_about_another_object_is_no_answer() {
+    let engine = engine();
+    let facts = [
+        "2026-04-02 The barn cost 500 euros.",
+        "2026-04-03 The canoe is red.",
+    ];
+    let [_, lasting] = both(&engine, &facts, "How much did the canoe cost?");
+    assert_eq!(lasting, None);
+    let [_, lasting] = both(&engine, &facts, "How much did the barn cost?");
+    assert_eq!(lasting.as_deref(), Some("500 €"));
+}
+
+#[test]
+fn the_day_of_a_note_dates_only_what_the_note_tells() {
+    let engine = engine();
+    let ask = |fact: &str, q: &str| both(&engine, &[fact], q);
+    let q = "When did I sell the tent?";
+    for fact in [
+        "2026-04-02 I might sell the tent.",
+        "2026-04-02 Omar sold me the tent.",
+        "2026-04-02 If the car breaks, I will sell the tent.",
+    ] {
+        assert_eq!(ask(fact, q)[1], None, "{fact}");
+    }
+    let dated = "2026-04-02 I sold the tent on March 28, 2026.";
+    assert_eq!(ask(dated, q)[1].as_deref(), Some("2026-03-28"));
+    // This public parser has no votes and finds no action: the undated note
+    // answers in a journal, and the lasting memory abstains. With the real
+    // lessons it answers, see docs/SML-TUTOR-MEMOIRE-DURABLE.md.
+    let told = ask("2026-04-02 I sold the tent.", q);
+    assert_eq!(told, [Some("April 2nd".to_owned()), None]);
 }
