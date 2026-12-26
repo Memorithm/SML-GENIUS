@@ -78,7 +78,7 @@ Le seuil a été choisi sur la moitié des 500 historiques LongMemEval-S, tirée
 
 Le gain a un prix : 3 bonnes réponses perdues, aucune gagnée. Sur la moitié de mise au point : 84 justes deviennent 81, et 108 inventées deviennent 76. « Juste » accepte ici l'égalité normalisée, un recouvrement des mots d'au moins 0,8 ou le même nombre avec la même unité, règle plus stricte que l'« équivalent » du [lecteur épisodique](SML-TUTOR-EPISODIC.md). LongMemEval-S avait déjà servi à construire le lecteur : seule cette correction ne l'avait pas vu.
 
-Après cette lecture, une règle a été ajoutée pour les projets incertains (« nous pourrions déplacer… ») : le lot B passe à 86 sur 96. Ce chiffre n'est donc plus une mesure neuve. Les 10 erreurs restantes sont d'un seul type : « qui est le propriétaire ? » reçoit le nom de la personne qui a prêté le manuel.
+Après cette lecture, une règle a été ajoutée pour les projets incertains (« nous pourrions déplacer… ») : le lot B passe à 86 sur 96. Ce chiffre n'est donc plus une mesure neuve. Une relecture a ensuite montré que « caméra » ou « opéra » passaient pour un verbe au futur : seul le verbe de l'action compte désormais, et toutes les mesures, relancées, donnent les mêmes chiffres. Les 10 erreurs restantes sont d'un seul type : « qui est le propriétaire ? » reçoit le nom de la personne qui a prêté le manuel.
 
 ## Mesures sur les images A26 et épisodique réelles
 
