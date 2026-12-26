@@ -139,7 +139,13 @@ pub struct Conversation<'a> {
     /// First observations as given, for a direct comparison.
     premise: String,
     whole: bool,
+    /// Lasting memory: a hypothesis is compared with the statements about it,
+    /// never with everything that was said since the memory began.
+    lasting: bool,
 }
+/// In a lasting memory, a statement joins the best one in a premise when it
+/// supports at least this fraction of what the best one supports.
+const RELATED: f32 = 0.5;
 /// `@YYYY-MM-DD question` gives the day on which the question is asked.
 pub fn dated(q: &str) -> (Option<i32>, &str) {
     let split = q.strip_prefix('@').and_then(|r| r.split_once(' '));
@@ -159,6 +165,16 @@ impl<'a> Conversation<'a> {
             memory: Memory::new(Some(&engine.reader.kinds)),
             premise: String::new(),
             whole: true,
+            lasting: false,
+        }
+    }
+    /// A memory that outlives its questions. A journal conversation holds one
+    /// subject, this one holds everything.
+    pub fn lasting(engine: &'a Engine) -> Self {
+        Self {
+            whole: false,
+            lasting: true,
+            ..Self::new(engine)
         }
     }
     pub fn analyzed(analysis: &'a super::nir_analysis::Analysis<'a>) -> Self {
@@ -358,7 +374,12 @@ impl<'a> Conversation<'a> {
         let terms = self.memory.terms(hypothesis, Voice::User);
         let mut best = Vec::new();
         let mut bytes = 0usize;
-        for hit in self.memory.search(&terms, Voice::User).iter().take(4) {
+        let hits = self.memory.search(&terms, Voice::User);
+        let least = match hits.first() {
+            Some(best) if self.lasting => best.own * RELATED,
+            _ => 0.,
+        };
+        for hit in hits.iter().take(4).filter(|h| h.own >= least) {
             let statement = &self.memory.statements[hit.statement].text;
             let separator = usize::from(!best.is_empty());
             let Some(size) = bytes

@@ -36,6 +36,8 @@ target/release/sml-tutor-a5 --a26-read "$A26" "$PIN_A26" epa 2 1024 "$JOURNAL"  
 bash scripts/episodic/check.sh target/release/sml-tutor-a5 "$A26" "$LECONS" "$NOUVEAU_DOSSIER"
 ```
 
+Dans un journal, `Q` et `N` vident la mémoire après la réponse. Pour la conserver après une question et après un redémarrage, voir [la mémoire durable](SML-TUTOR-MEMOIRE-DURABLE.md).
+
 `local`, `ccos` et `oracle` utilisent A23 comme repli. Revenir en arrière consiste à reprendre l'ancienne commande : rien n'est converti ni réécrit. L'image de leçons (33 791 918 octets, SHA-256 `c91f3909b95c6e10a6dbd98d1bcbd52361726eb9865129367ab07f314999159d`) reste privée. Un SHA inattendu ou un fichier tronqué arrête le programme avant la première réponse.
 
 `check.sh` rejoue d'abord le contrôle A26 (chemin désactivé, réponses identiques à l'octet), puis neuf lots synthétiques avec le lecteur actif, coupé et seul, un redémarrage et trois images refusées. `crates/sml-tutor/tests/episodic_cli.rs` exécute le même programme en intégration continue avec une image publique dont tous les votes sont nuls : jonction de deux sessions, correction, refus et SHA erroné. Tous les lots du premier contrôle ont été étudiés après leur première lecture : ils protègent contre les régressions et ne mesurent plus la généralisation.
