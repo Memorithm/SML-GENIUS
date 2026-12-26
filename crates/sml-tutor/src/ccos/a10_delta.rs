@@ -15,6 +15,7 @@ const DELTA_BYTES: usize = 40 + SIZE * 4;
 pub(super) const BANK_BYTES: usize = 40 + SIZE;
 pub(super) const BANK_MAGIC: &[u8] = b"SML10V01";
 const DELTA_MAGIC: &[u8] = b"SML10D01";
+const RESEARCH_DELTA_MAGIC: &[u8] = b"SML10R01";
 const MAX_DELTAS: usize = 512;
 const MAX_CATALOG: usize = 1024 * 1024;
 
@@ -58,6 +59,15 @@ fn resolved(root: &Path, relative: &str) -> Result<PathBuf> {
 enum Phase {
     Parent,
     New,
+    Research,
+}
+impl Phase {
+    fn magic(self) -> &'static [u8] {
+        match self {
+            Self::Parent | Self::New => DELTA_MAGIC,
+            Self::Research => RESEARCH_DELTA_MAGIC,
+        }
+    }
 }
 struct Entry {
     phase: Phase,
@@ -115,7 +125,7 @@ fn roster_scope(
             }
             "RESEARCH" if research => {
                 seen_new = true;
-                Phase::New
+                Phase::Research
             }
             _ => return Err("delta phase order".into()),
         };
@@ -187,7 +197,7 @@ impl Accumulator {
     fn add(&mut self, entry: &Entry) -> Result<()> {
         let data = read(&entry.path, DELTA_BYTES)?;
         if data.len() != DELTA_BYTES
-            || &data[..8] != DELTA_MAGIC
+            || &data[..8] != entry.phase.magic()
             || Digest::of(&data) != entry.digest
         {
             return Err("delta size, type or digest mismatch".into());
@@ -384,6 +394,9 @@ mod tests {
 
     #[test]
     fn research_catalog_cannot_be_used_as_admitted_new() {
+        assert_eq!(Phase::Research.magic(), b"SML10R01");
+        assert_ne!(Phase::Research.magic(), Phase::New.magic());
+        assert_eq!(Phase::Parent.magic(), Phase::New.magic());
         let f = Fixture::new();
         let path = f.0.join("catalog");
         fs::write(f.0.join("one"), b"x").unwrap();

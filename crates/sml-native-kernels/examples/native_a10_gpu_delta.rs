@@ -240,7 +240,7 @@ fn main() -> Result<()> {
     let mut gpu = dev.prepare_a10_delta(BATCH, EVENT_CAP, GPU_PAYLOAD, true)?;
     let totals = execute(frames, &admission, &mut gpu)?;
     let mut f = BufWriter::new(OpenOptions::new().create_new(true).write(true).open(out)?);
-    f.write_all(b"SML10D01")?;
+    f.write_all(if research { b"SML10R01" } else { b"SML10D01" })?;
     for t in totals {
         f.write_all(&t.to_le_bytes())?;
     }
