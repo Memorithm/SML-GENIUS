@@ -1,7 +1,10 @@
 //! Host-owned opt-in small-packet preflight; no trainer or network dispatch.
 use sml_tutor::{
     hash::Digest,
-    study_frames::{prepare_frames, StudyFrameRequest, StudyFrameResult},
+    study_frames::{
+        prepare_batch, prepare_frames, StudyBatchRequest, StudyBatchResult, StudyFrameRequest,
+        StudyFrameResult,
+    },
     study_packet::{verify_packet, PacketResult},
     study_priority::StudyArbiter,
 };
@@ -35,6 +38,15 @@ pub(super) fn execute(args: &[String]) -> Result<(), String> {
                 StudyFrameResult::Prepared{packet,order,catalog,documents,bytes}=>println!("SML_STUDY_A10_FRAMES_PREPARED packet_sha256={} order_sha256={} catalog_sha256={} train_docs={documents} bytes={bytes} admitted=false training_started=false test_unopened=true",packet.to_hex(),order.to_hex(),catalog.to_hex()),
             }Ok(())
         },
-        _=>Err("usage: sml-tutord study init ROOT | sml-tutord study packet ROOT NEED NEED_SHA FACTORY_ROOT FACTORY_RECEIPT_SHA NATIVE_MANIFEST_SHA | sml-tutord study frames ROOT NEED NEED_SHA FACTORY_ROOT FACTORY_RECEIPT_SHA NATIVE_MANIFEST_SHA PACKET_SHA CURRENT_PARENT_SHA ATTRIBUTION ATTRIBUTION_SHA NEW_OUTPUT".into()),
+        [op,root,packets,roster,roster_pin,parent_pin,output] if op=="batch"=>{
+            let arbiter=StudyArbiter::open(Path::new(root)).map_err(|e|e.to_string())?;
+            let Some(lease)=arbiter.try_study().map_err(|e|e.to_string())? else{println!("SML_STUDY_DEFERRED inference_or_study_active=true");return Ok(())};
+            let req=StudyBatchRequest{root:Path::new(packets),roster:Path::new(roster),roster_pin:digest(roster_pin)?,current_parent:digest(parent_pin)?,output:Path::new(output)};
+            match prepare_batch(req,&lease).map_err(|e|e.to_string())?{
+                StudyBatchResult::Deferred=>println!("SML_STUDY_DEFERRED inference_pending=true"),
+                StudyBatchResult::Prepared{catalog,packets,documents,bytes,lanes}=>println!("SML_STUDY_A10_BATCH_PREPARED catalog_sha256={} packets={packets} train_docs={documents} bytes={bytes} lanes={lanes} admitted=false family_overlap_verified=false training_started=false",catalog.to_hex()),
+            }Ok(())
+        },
+        _=>Err("usage: sml-tutord study init ROOT | sml-tutord study packet ROOT NEED NEED_SHA FACTORY_ROOT FACTORY_RECEIPT_SHA NATIVE_MANIFEST_SHA | sml-tutord study frames ROOT NEED NEED_SHA FACTORY_ROOT FACTORY_RECEIPT_SHA NATIVE_MANIFEST_SHA PACKET_SHA CURRENT_PARENT_SHA ATTRIBUTION ATTRIBUTION_SHA NEW_OUTPUT | sml-tutord study batch ROOT PACKET_ROOT ROSTER ROSTER_SHA CURRENT_PARENT_SHA NEW_OUTPUT".into()),
     }
 }
