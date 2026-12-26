@@ -233,7 +233,7 @@ fn normal_tutor_witness_learns_a_new_task_from_a_certified_compose_checkpoint() 
             .unwrap()
             .model_version
             .as_deref(),
-        Some("sml-tutor-anf-compose-v2-witness-transfer")
+        Some("sml-tutor-anf-compose-v3-witness-transfer-native")
     );
     assert_eq!(reexamine_math(on.store(), &same).unwrap(), (2, 8192));
     fn limits() -> NativeExamLimits {

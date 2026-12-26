@@ -4,6 +4,9 @@ use super::*;
 use sml_core::elastic_ngram_paged_sha::Sha256;
 use std::io::BufRead;
 
+#[path = "memory_snapshot_v2.rs"]
+mod v2;
+
 const MAGIC: &str = "SML-MEMORY-SNAPSHOT-V1";
 const ROW_LIMIT: u64 = 1 << 20;
 const QUERY_LIMIT: u64 = 8192;
@@ -123,6 +126,9 @@ impl Snapshot {
         max: u64,
     ) -> Result<Self> {
         let header = line(source)?.ok_or("missing memory header")?;
+        Self::start_header(header, tenant, expected, max)
+    }
+    fn start_header(header: String, tenant: Digest, expected: Digest, max: u64) -> Result<Self> {
         let fields: Vec<_> = header.trim_end_matches('\n').split('\t').collect();
         if fields.len() != 4
             || fields[0] != MAGIC
@@ -218,6 +224,54 @@ impl Snapshot {
     }
 }
 
+/// The native reader keeps offsets in the original file. V2 metadata and
+/// exact redeliveries do not enter Archive or Conversation.
+pub(super) struct ReadSnapshot(ReaderVariant);
+enum ReaderVariant {
+    V1(Snapshot),
+    V2(v2::Ledger),
+}
+impl ReadSnapshot {
+    pub(super) fn start<R: BufRead>(
+        src: &mut R,
+        tenant: Digest,
+        expected: Digest,
+        max: u64,
+    ) -> Result<Self> {
+        let header = line(src)?.ok_or("missing memory header")?;
+        if header.starts_with(v2::MAGIC) {
+            Ok(Self(ReaderVariant::V2(v2::Ledger::start(
+                &header, tenant, max, expected,
+            )?)))
+        } else {
+            Ok(Self(ReaderVariant::V1(Snapshot::start_header(
+                header, tenant, expected, max,
+            )?)))
+        }
+    }
+    pub(super) fn accept<'a>(&mut self, row: &'a str) -> Result<Option<&'a str>> {
+        match &mut self.0 {
+            ReaderVariant::V1(s) => {
+                s.accept(row)?;
+                Ok(Some(row))
+            }
+            ReaderVariant::V2(s) => s.accept(row),
+        }
+    }
+    pub(super) fn bytes(&self) -> u64 {
+        match &self.0 {
+            ReaderVariant::V1(s) => s.bytes(),
+            ReaderVariant::V2(s) => s.bytes(),
+        }
+    }
+    pub(super) fn finish(self) -> Result<()> {
+        match self.0 {
+            ReaderVariant::V1(s) => s.finish(),
+            ReaderVariant::V2(s) => s.finish().map(|_| ()),
+        }
+    }
+}
+
 pub(super) struct Query {
     pub tenant: Digest,
     pub expected: Digest,
@@ -290,6 +344,11 @@ impl Query {
 #[cfg(unix)]
 pub(crate) fn build(args: &[OsString]) -> Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
+    if let [v2_args @ .., switch] = args {
+        if switch == "--event-ledger-v2" {
+            return v2::build(v2_args);
+        }
+    }
     let [tenant, max, parent, parent_pin, delta, delta_pin, output] = args else {
         return Err("--memory-snapshot-build TENANT_PIN MAX_BYTES PARENT|- PARENT_PIN|- DELTA DELTA_PIN NEW_SNAPSHOT".into());
     };
