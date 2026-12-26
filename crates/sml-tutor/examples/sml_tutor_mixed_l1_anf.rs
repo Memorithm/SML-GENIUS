@@ -85,6 +85,7 @@ fn main() -> Result<()> {
                     actual,
                     Some(
                         "sml-tutor-anf-compose-v2-witness-transfer"
+                            | "sml-tutor-anf-compose-v3-witness-transfer-native"
                             | "sml-tutor-anf-compose-v2-compose"
                             | "sml-tutor-anf-compose-v2-sparse-anf"
                     )
