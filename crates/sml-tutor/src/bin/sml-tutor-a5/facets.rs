@@ -203,6 +203,7 @@ impl Profile {
         file: &mut File,
         q: &str,
         pick: &mut Selection,
+        probe: Option<&Analysis>,
     ) -> Result<Reserved> {
         self.bodies.clear();
         self.scalar = None;
@@ -354,11 +355,17 @@ impl Profile {
             Err(e) => return Err(format!("refused: {e:?}").into()),
         };
         let proposals = evidence.proposals(Digest::of(q.as_bytes()), |text| {
-            image
+            let start = probe.map(|_| Instant::now());
+            let prediction = image
                 .experts
                 .predict(text, q, Some(sml_core::posit::coupled::Mode::Apply))
-                .ok()
-                .map(|x| x.class)
+                .ok();
+            if let Some(((a, t), value)) = probe.zip(start).zip(prediction.as_ref()) {
+                a.record("analogy_posit_anf", t, size_of_val(value), || {
+                    fingerprint((text, q))
+                });
+            }
+            prediction.map(|x| x.class)
         });
         let mut counts = [0; 3];
         for hit in evidence.plan.tracks.iter().flatten() {

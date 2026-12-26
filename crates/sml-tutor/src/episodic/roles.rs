@@ -234,7 +234,14 @@ fn assert_clause(nodes: &mut [Node]) {
 
 impl Parsed {
     pub fn new(s: &str, french: bool, syntax: &Syntax, senses: &Signatures, kinds: &Kinds) -> Self {
-        let mut nodes = syntax.parse(s, french, senses);
+        Self::from_nodes(syntax.parse(s, french, senses), french, syntax, kinds)
+    }
+    pub(super) fn from_nodes(
+        mut nodes: Vec<Node>,
+        french: bool,
+        syntax: &Syntax,
+        kinds: &Kinds,
+    ) -> Self {
         assert_clause(&mut nodes);
         let mut t: Vec<Token> = nodes
             .iter()

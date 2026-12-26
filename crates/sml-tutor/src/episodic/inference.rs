@@ -139,6 +139,19 @@ impl Pair {
         let (pf, hf) = pair_languages(p, h);
         let p = Parsed::new(p, pf, syntax, senses, kinds);
         let h = Parsed::new(h, hf, syntax, senses, kinds);
+        Self::compare(p, h, senses, kinds)
+    }
+    pub(super) fn analyzed(p: &str, h: &str, analysis: &super::nir_analysis::Analysis) -> Self {
+        let (pf, hf) = pair_languages(p, h);
+        let r = &analysis.engine.reader;
+        Self::compare(
+            analysis.parse(p, pf),
+            analysis.parse(h, hf),
+            &r.senses,
+            &r.kinds,
+        )
+    }
+    fn compare(p: Parsed, h: Parsed, senses: &Signatures, kinds: &Kinds) -> Self {
         let (given, claims) = (p.facts(), h.facts());
         let link = (0..h.len())
             .map(|j| {
@@ -411,6 +424,10 @@ impl Judge {
     pub fn votes(&self, pair: &Pair, senses: &Signatures) -> [i32; CLASSES] {
         let mut f = Vec::new();
         pair.features(senses, &mut f);
+        self.direct(f)
+    }
+
+    fn direct(&self, f: Vec<u32>) -> [i32; CLASSES] {
         let mut out = [0; CLASSES];
         for i in f {
             for (c, o) in out.iter_mut().enumerate() {
@@ -470,6 +487,32 @@ impl Judge {
     pub fn judge(&self, pair: &Pair, senses: &Signatures) -> Verdict {
         Self::rule_verdict(pair)
             .unwrap_or_else(|| Self::verdict_from_votes(self.votes(pair, senses)))
+    }
+
+    pub(super) fn measured(
+        &self,
+        pair: &Pair,
+        analysis: &super::nir_analysis::Analysis,
+        p: &str,
+        h: &str,
+    ) -> Verdict {
+        let senses = &analysis.engine.reader.senses;
+        if !analysis.profiling() {
+            return self.judge(pair, senses);
+        }
+        Self::rule_verdict(pair).unwrap_or_else(|| {
+            let mut f = Vec::new();
+            let start = std::time::Instant::now();
+            pair.features(senses, &mut f);
+            analysis.record("nli_features", start, f.len() * size_of::<u32>(), || {
+                super::nir_analysis::hint((p, h))
+            });
+            let identity = super::nir_analysis::hint(&f);
+            let start = std::time::Instant::now();
+            let votes = self.direct(f);
+            analysis.record("direct_votes", start, size_of_val(&votes), || identity);
+            Self::verdict_from_votes(votes)
+        })
     }
 
     /// Only the vote branch is delegated. Existing surface/proof decisions

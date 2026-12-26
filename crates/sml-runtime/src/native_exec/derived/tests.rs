@@ -1106,3 +1106,101 @@ fn links_and_foreign_names_are_refused() {
     std::fs::remove_file(link).unwrap();
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn at_capacity_only_disposable_leaves_can_be_replaced() {
+    let g = Graph::new(
+        vec![
+            node(&[], 8, 5, 11),
+            node(&[0], 8, 1, 12),
+            node(&[], 8, 3, 13),
+        ],
+        base(),
+    );
+    for policy in [Policy::Recency, Policy::WorkPerByte] {
+        let mut c = DerivedCache::new(
+            Limits {
+                max_entries: 2,
+                ..limits(64)
+            },
+            policy,
+        );
+        c.activate(base());
+        c.declare(&g.recipes[..2]).unwrap();
+        let held = g.check(&mut c, 1);
+        assert_eq!(c.declare(&g.recipes[2..]), Err(CacheError::TooManyEntries));
+        assert_eq!(c.counters().displaced, 0);
+        let ticket = c.reserve(&base(), g.ids[1]).unwrap();
+        drop(held);
+        assert_eq!(c.declare(&g.recipes[2..]), Err(CacheError::TooManyEntries));
+        c.abandon(ticket);
+        for i in [2, 1, 2, 1, 2] {
+            c.declare(&g.recipes[i..=i]).unwrap();
+            g.check(&mut c, i);
+            g.check(&mut c, 0);
+            assert_eq!(c.len(), 2);
+            assert_eq!(c.held_bytes(), 16);
+        }
+        assert_eq!(c.counters().displaced, 5);
+    }
+}
+
+#[test]
+fn active_reservation_pins_unpublished_metadata_across_collection() {
+    let g = Graph::new(vec![node(&[], 8, 5, 11), node(&[], 8, 1, 12)], base());
+    let mut c = DerivedCache::new(
+        Limits {
+            max_entries: 1,
+            ..limits(16)
+        },
+        Policy::Recency,
+    );
+    c.activate(base());
+    c.declare(&g.recipes[..1]).unwrap();
+    let ticket = c.reserve(&base(), g.ids[0]).unwrap();
+    assert_eq!(c.collect(), 0);
+    assert_eq!(c.declare(&g.recipes[1..]), Err(CacheError::TooManyEntries));
+    c.abandon(ticket);
+    c.declare(&g.recipes[1..]).unwrap();
+    g.check(&mut c, 1);
+}
+
+#[test]
+fn simultaneous_identical_orders_publish_once() {
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Barrier,
+    };
+    struct Slow(AtomicUsize);
+    impl Backend for Slow {
+        fn execute(&self, order: &WorkOrder) -> Result<Vec<u8>, Fault> {
+            self.execute_metered(order).map(|p| p.0)
+        }
+    }
+    impl Metered for Slow {
+        fn execute_metered(&self, _: &WorkOrder) -> Result<(Vec<u8>, u64), Fault> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(12));
+            Ok((vec![7; 8], 4))
+        }
+    }
+    let backend = Slow(AtomicUsize::new(0));
+    let mut cache = DerivedCache::new(limits(12), Policy::Recency);
+    cache.activate(base());
+    let mut cached = CachedBackend::new(&backend, cache, base().tenant);
+    let plan = single(b"same", Effect::Pure);
+    cached.declare(&plan).unwrap();
+    let barrier = Barrier::new(8);
+    std::thread::scope(|s| {
+        for _ in 0..8 {
+            s.spawn(|| {
+                barrier.wait();
+                let end = serial_reference(&plan, &cached).remove(0).end;
+                assert!(matches!(end,End::Committed {output,..} if output.as_slice()==[7;8]));
+            });
+        }
+    });
+    assert_eq!(backend.0.load(Ordering::SeqCst), 1);
+    assert_eq!(cached.cache().counters().hits, 7);
+    assert_eq!(cached.cache().held_bytes(), 8);
+}

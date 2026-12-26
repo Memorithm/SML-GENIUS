@@ -161,6 +161,11 @@ impl<'a> Conversation<'a> {
             whole: true,
         }
     }
+    pub fn analyzed(analysis: &'a super::nir_analysis::Analysis<'a>) -> Self {
+        let mut talk = Self::new(analysis.engine);
+        talk.memory.analysis = Some(analysis);
+        talk
+    }
     pub fn observe(&mut self, session: u64, text: &str) {
         self.memory.append(session, text);
         self.whole &= self.premise.len() + text.len() < PREMISE;
@@ -308,7 +313,14 @@ impl<'a> Conversation<'a> {
     }
     pub fn judge_outcome(&self, hypothesis: &str) -> NliOutcome {
         self.judge_outcome_via(hypothesis, |p, h| {
-            Ok::<_, std::convert::Infallible>(self.engine.follows(p, h))
+            let verdict = match self.memory.analysis {
+                Some(a) => self
+                    .engine
+                    .judge
+                    .measured(&Pair::analyzed(p, h, a), a, p, h),
+                None => self.engine.follows(p, h),
+            };
+            Ok::<_, std::convert::Infallible>(verdict)
         })
         .unwrap_or_else(|never| match never {})
     }

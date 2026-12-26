@@ -38,6 +38,8 @@ impl Statement {
 
 #[derive(Default)]
 pub struct Memory<'a> {
+    pub(super) analysis: Option<&'a super::nir_analysis::Analysis<'a>>,
+    generation: u64,
     /// Learned link between the words of two languages.
     kinds: Option<&'a Kinds>,
     pub statements: Vec<Statement>,
@@ -212,6 +214,10 @@ impl<'a> Memory<'a> {
     /// A journal turn. The optional `date role` prefix is the A9 replay
     /// convention; it gives a day and an author, never an authorization.
     pub fn append(&mut self, session: u64, raw: &str) {
+        let profile = self.analysis.filter(|a| a.profiling());
+        if profile.is_some() {
+            self.generation = super::nir_analysis::hint((self.generation, session, raw));
+        }
         let day = calendar::header(raw);
         let (mut user, mut body) = (true, raw);
         if day.is_some() {
@@ -235,7 +241,19 @@ impl<'a> Memory<'a> {
         let turn = self.turns.len() as u32;
         for (a, b) in text::sentences(body) {
             let s = &body[a..b];
+            let start = profile.map(|_| std::time::Instant::now());
             let (tokens, own) = self.read(s);
+            if let Some((a, t)) = profile.zip(start) {
+                let bytes = tokens
+                    .iter()
+                    .map(|w| size_of::<Token>() + w.lower.len() + w.lemma.len())
+                    .sum::<usize>()
+                    + own
+                        .iter()
+                        .map(|w| size_of::<String>() + w.len())
+                        .sum::<usize>();
+                a.record("tokens", t, bytes, || super::nir_analysis::hint(s));
+            }
             let mut concepts: Vec<u32> = (tokens.iter().zip(&own))
                 .filter(|t| !text::stop(&t.0.lower))
                 .flat_map(|(t, own)| [lexicon::concept(&t.lemma), own])
@@ -401,6 +419,32 @@ impl<'a> Memory<'a> {
     /// Ranked statements for a request. Session context can only confirm a
     /// statement that already shares a term with the request.
     pub fn search(&self, terms: &[Term], voice: Voice) -> Vec<Hit> {
+        let Some(a) = self.analysis.filter(|a| a.profiling()) else {
+            return self.ranked(terms, voice);
+        };
+        let t = std::time::Instant::now();
+        let hits = self.ranked(terms, voice);
+        a.record("retrieval", t, hits.len() * size_of::<Hit>(), || {
+            let mut k = super::nir_analysis::hint((self.generation, voice == Voice::User));
+            for term in terms {
+                k = super::nir_analysis::hint((
+                    k,
+                    term.concept,
+                    &term.kin,
+                    term.weight.to_bits(),
+                    term.name,
+                    &term.lemma,
+                    &term.surface,
+                    term.seen.to_bits(),
+                    term.total.to_bits(),
+                ));
+            }
+            k
+        });
+        hits
+    }
+
+    fn ranked(&self, terms: &[Term], voice: Voice) -> Vec<Hit> {
         if terms.is_empty() {
             return Vec::new();
         }
