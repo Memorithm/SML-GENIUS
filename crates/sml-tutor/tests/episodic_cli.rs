@@ -617,3 +617,163 @@ fn memory_snapshot_cold_sessions_keep_evidence_and_reject_cross_tenant_or_drift(
         .unwrap();
     assert!(!no.status.success() && no.stdout.is_empty());
 }
+
+#[cfg(unix)]
+#[test]
+fn pinned_snapshot_and_live_memory_share_claude_abstention_and_claim_evidence() {
+    use std::os::unix::fs::PermissionsExt;
+    let (b, lessons) = Bench::new("lasting-policy");
+    let bin = env!("CARGO_BIN_EXE_sml-tutor-a5");
+    let tenant = Digest::of(b"tenant-lasting").to_hex();
+    let private = |name: &str, body: &str| {
+        let p = b.0.join(name);
+        fs::write(&p, body).unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o600)).unwrap();
+        (p, Digest::of(body.as_bytes()).to_hex())
+    };
+    let facts = concat!(
+        "M\t11\t2026-04-02 (Thu) 09:00 user The barn cost 500 euros.\n",
+        "M\t12\t2026-04-03 (Fri) 09:00 user The canoe is red.\n",
+        "M\t13\t2026-04-03 (Fri) 09:01 user The cable does not vibrate.\n",
+        "M\t14\t2026-04-03 (Fri) 09:02 user Marta painted the chapel.\n"
+    );
+    let (delta, dp) = private("delta", facts);
+    let snap = b.0.join("snapshot");
+    let build = Command::new(bin)
+        .args(["--memory-snapshot-build", &tenant, "1048576", "-", "-"])
+        .arg(&delta)
+        .arg(&dp)
+        .arg(&snap)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let sp = String::from_utf8(build.stdout).unwrap().trim().to_owned();
+
+    let cold = |q: &str, policy: Option<&str>| {
+        let (file, _) = private("question", q);
+        let mut command = Command::new(bin);
+        command
+            .args(["--episodic-memory-probe", "-", "-"])
+            .arg(b.0.join("image"))
+            .arg(&lessons)
+            .arg(&snap)
+            .args([&sp, &tenant, "1048576"])
+            .arg(file);
+        if let Some(policy) = policy {
+            command.args(["--memory-policy", policy]);
+        }
+        rows(&command.output().unwrap())
+    };
+    let live = |journal: &str, lasting: bool| {
+        let (file, _) = private("journal", journal);
+        let mut c = Command::new(bin);
+        c.args(["--supervised-read", "-", "-"])
+            .arg(b.0.join("image"))
+            .args([&lessons, "epa"])
+            .arg(file);
+        if lasting {
+            c.arg("--memory").arg(b.0.join("memory"));
+        }
+        rows(&c.output().unwrap())
+    };
+    let wrong = "How much did the canoe cost?";
+    let known = "How much did the barn cost?";
+    let old = live(&format!("{facts}R\t-\t{wrong}\n"), false);
+    assert!(!old[0].2.is_empty());
+    let expected = live(
+        &format!("{facts}R\t-\t{wrong}\nR\t-\t{known}\nN\t-\tThe cable vibrates.\n"),
+        true,
+    );
+    assert_eq!(expected[0].2, "I don't know.");
+    assert!(expected[1].2.contains("500"), "{expected:?}");
+    assert_eq!(expected[2].1, ["13"]);
+    assert_eq!(cold(wrong, None), vec![expected[0].clone()]);
+    assert_eq!(cold(wrong, Some("historical")), old);
+    assert_eq!(cold(wrong, Some("lasting")), vec![expected[0].clone()]);
+    assert_eq!(cold(known, None), vec![expected[1].clone()]);
+    assert_eq!(
+        cold("N\t-\tThe cable vibrates.\n", None),
+        vec![expected[2].clone()]
+    );
+    assert_eq!(
+        cold("T\t20\t30\nN\t-\tThe cable vibrates.\n", None),
+        vec![expected[2].clone()]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn explicit_clocks_exclude_typed_rows_before_using_lasting_text() {
+    use std::os::unix::fs::PermissionsExt;
+    let (b, lessons) = Bench::new("lasting-typed-clock");
+    let bin = env!("CARGO_BIN_EXE_sml-tutor-a5");
+    let tenant = Digest::of(b"tenant-with-typed").to_hex();
+    let private = |name: &str, body: &str| {
+        let p = b.0.join(name);
+        fs::write(&p, body).unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o600)).unwrap();
+        (p, Digest::of(body.as_bytes()).to_hex())
+    };
+    let (d, dp) = private(
+        "delta",
+        concat!(
+            "M\t11\t2026-04-02 (Thu) 09:00 user The barn cost 500 euros.\n",
+            "D\t12,42,10,20,30,40\t2026-04-03 (Fri) 09:00 user The canoe cost 90 euros.\n"
+        ),
+    );
+    let snap = b.0.join("snapshot");
+    let build = Command::new(bin)
+        .args(["--memory-snapshot-build", &tenant, "1048576", "-", "-"])
+        .arg(&d)
+        .arg(&dp)
+        .arg(&snap)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let sp = String::from_utf8(build.stdout).unwrap().trim().to_owned();
+    let query = |q: &str, policy: Option<&str>| {
+        let (file, _) = private("question", q);
+        let mut c = Command::new(bin);
+        c.args(["--episodic-memory-probe", "-", "-"])
+            .arg(b.0.join("image"))
+            .arg(&lessons)
+            .arg(&snap)
+            .args([&sp, &tenant, "1048576"])
+            .arg(file);
+        if let Some(policy) = policy {
+            c.args(["--memory-policy", policy]);
+        }
+        c.output().unwrap()
+    };
+    // Either time axis can exclude the D observation. A half-open endpoint
+    // of 20 is no longer visible, even though its recorded interval is live.
+    for clocks in ["20\t35", "15\t40"] {
+        let known = rows(&query(
+            &format!("T\t{clocks}\nQ\t-\tHow much did the barn cost?\n"),
+            None,
+        ));
+        assert!(known[0].2.contains("500"), "{known:?}");
+        assert_eq!(known[0].1, ["11"]);
+        let unknown = rows(&query(
+            &format!("T\t{clocks}\nQ\t-\tHow much did the canoe cost?\n"),
+            None,
+        ));
+        assert_eq!(unknown[0].2, "I don't know.");
+        assert!(unknown[0].1.is_empty());
+    }
+    // A visible D claim belongs to the typed model route, never to the
+    // text-only engineering probe. The historical control remains explicit.
+    let active = query("T\t15\t35\nQ\t-\tHow much did the canoe cost?\n", None);
+    assert!(!active.status.success() && active.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&active.stderr).contains("requires the native image"));
+    let no_clocks = query("@2026-04-03 How much did the canoe cost?\n", None);
+    assert!(!no_clocks.status.success() && no_clocks.stdout.is_empty());
+}

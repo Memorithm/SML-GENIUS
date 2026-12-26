@@ -13,7 +13,7 @@ sml-tutor-a5 --a26-read "$A26" "$PIN_A26" "$LECONS" "$PIN_LECONS" "$JOURNAL" --m
 sml-tutor-a5 --a26-read "$A26" "$PIN_A26" "$LECONS" "$PIN_LECONS" - --memory "$MEMOIRE"   # en direct, au clavier
 ```
 
-Le fichier est créé au premier usage, lisible par son seul propriétaire. Les lignes gardent le format A23, colonnes séparées par une tabulation :
+Le fichier est créé au premier usage, lisible par son seul propriétaire. Sur Unix, la lecture et tout ajout refusent également un fichier existant accessible à d’autres utilisateurs, un lien symbolique ou un lien physique supplémentaire, avant toute écriture. Les hôtes sans contrôle équivalent des fichiers privés sont refusés. Les lignes gardent le format A23, colonnes séparées par une tabulation :
 
 ```
 M	12	2026-04-02 J’ai commandé le palan le 28/03/2026.
@@ -28,7 +28,7 @@ Q	-	Quand ai-je commandé le palan ?
 
 Pour tout oublier, supprimer le fichier. Il n'existe pas encore de commande pour oublier un seul fait.
 
-Les [instantanés de mémoire](SML-MULTISESSION-MEMORY-R1.md) (#1382) répondent à un autre besoin : une version figée et épinglée par l'hôte, avec rôle et date obligatoires, et une seule question par lancement. `--memory` sert à l'usage courant : ajouts et questions mêlés, au clavier ou par journal. Les deux formats sont distincts et aucun ne lit l'autre.
+Les [instantanés de mémoire](SML-MULTISESSION-MEMORY-R1.md) (#1382) répondent à un autre besoin : une version figée et épinglée par l'hôte, avec rôle et date obligatoires, et une seule question par lancement. `--memory` sert à l'usage courant : ajouts et questions mêlés, au clavier ou par journal. Les deux formats sont distincts et aucun ne lit l'autre. L'instantané hôte utilise désormais par défaut le même lecteur prudent pour la mémoire durable, avec `--memory-policy historical` pour retrouver le comportement historique et comparer les résultats.
 
 ## Ce que le fichier garantit
 

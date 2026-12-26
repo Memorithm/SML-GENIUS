@@ -323,3 +323,33 @@ fn the_day_of_a_note_dates_only_what_the_note_tells() {
     let told = ask("2026-04-02 I sold the tent.", q);
     assert_eq!(told, [Some("April 2nd".to_owned()), None]);
 }
+
+#[cfg(unix)]
+#[test]
+fn existing_memory_must_be_private_and_unaliased_before_any_write() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    let b = Bench::new("memory-identity");
+    assert!(b.read(ORDERED).status.success());
+    let saved = fs::read(b.memory()).unwrap();
+
+    fs::set_permissions(b.memory(), fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(error(&b.read(RECEIVED)).contains("private"));
+    assert_eq!(fs::read(b.memory()).unwrap(), saved);
+    fs::set_permissions(b.memory(), fs::Permissions::from_mode(0o600)).unwrap();
+
+    let alias = b.0.join("alias");
+    fs::hard_link(b.memory(), &alias).unwrap();
+    assert!(error(&b.read(RECEIVED)).contains("unaliased"));
+    assert_eq!(fs::read(&alias).unwrap(), saved);
+    fs::remove_file(&alias).unwrap();
+
+    let kept = b.0.join("kept");
+    fs::rename(b.memory(), &kept).unwrap();
+    symlink(&kept, b.memory()).unwrap();
+    assert!(error(&b.read(RECEIVED)).contains("unaliased"));
+    assert_eq!(fs::read(&kept).unwrap(), saved);
+    fs::remove_file(b.memory()).unwrap();
+    fs::rename(&kept, b.memory()).unwrap();
+    assert!(b.read(RECEIVED).status.success());
+}

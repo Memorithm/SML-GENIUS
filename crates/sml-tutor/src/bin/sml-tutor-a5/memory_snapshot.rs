@@ -223,6 +223,8 @@ pub(super) struct Query {
     pub expected: Digest,
     pub max: u64,
     pub question: String,
+    pub kind: &'static str,
+    pub lasting: bool,
     pub clock: Option<(i64, i64)>,
 }
 impl Query {
@@ -240,7 +242,16 @@ impl Query {
             return Err("memory query budget".into());
         }
         let text = question.strip_suffix('\n').unwrap_or(&question);
-        let (q, clock) = if let Some((line, query)) = text.split_once('\n') {
+        fn explicit_query(row: &str) -> Result<(&'static str, &str)> {
+            if let Some(q) = row.strip_prefix("Q\t-\t") {
+                Ok(("R", q))
+            } else if let Some(q) = row.strip_prefix("N\t-\t") {
+                Ok(("N", q))
+            } else {
+                Err("memory query row".into())
+            }
+        }
+        let (kind, q, clock) = if let Some((line, query)) = text.split_once('\n') {
             let [tag, valid, known]: [&str; 3] = line
                 .split('\t')
                 .collect::<Vec<_>>()
@@ -249,10 +260,17 @@ impl Query {
             if tag != "T" {
                 return Err("memory query clock".into());
             }
-            let q = query.strip_prefix("Q\t-\t").ok_or("memory query row")?;
-            (q, Some((valid.parse::<i64>()?, known.parse::<i64>()?)))
+            let (kind, q) = explicit_query(query)?;
+            (
+                kind,
+                q,
+                Some((valid.parse::<i64>()?, known.parse::<i64>()?)),
+            )
+        } else if text.starts_with("Q\t") || text.starts_with("N\t") {
+            let (kind, q) = explicit_query(text)?;
+            (kind, q, None)
         } else {
-            (text, None)
+            ("R", text, None)
         };
         if q.len() as u64 > QUERY_LIMIT || !valid_line(q) {
             return Err("memory query must be one private question".into());
@@ -262,6 +280,8 @@ impl Query {
             expected: pin(expected)?,
             max: budget(max)?,
             question: q.to_owned(),
+            kind,
+            lasting: true,
             clock,
         })
     }

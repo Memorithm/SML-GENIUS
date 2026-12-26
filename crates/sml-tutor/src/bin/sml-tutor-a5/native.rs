@@ -109,6 +109,18 @@ fn interval(a: &str, b: &str) -> Result<Interval> {
     Ok(Interval { from, until })
 }
 impl Archive {
+    /// A typed record can be proven absent only on both host-supplied time
+    /// axes. A low lexical score does not prove that a claim is irrelevant.
+    fn has_visible_typed(&self, clock: (i64, i64)) -> bool {
+        let contains =
+            |i: Interval, point| i.from <= point && i.until.is_none_or(|end| point < end);
+        self.pages.iter().any(|p| {
+            p.meta.claim < 1 << 63
+                && contains(p.meta.valid, clock.0)
+                && contains(p.meta.recorded, clock.1)
+        })
+    }
+
     fn append(&mut self, tag: &str, fields: &str, text: &str, offset: u64) -> Result<()> {
         if !valid_line(text) || text.contains('=') || text.ends_with('?') {
             return Err("quote message first".into());
@@ -708,6 +720,17 @@ pub(crate) fn a26(args: &[OsString]) -> Result<()> {
 
 /// A cold, host-pinned multi-session snapshot and one private query file.
 pub(crate) fn memory_query(args: &[OsString], probe: bool) -> Result<()> {
+    let (args, lasting) = match args {
+        [rest @ .., switch, policy] if switch == "--memory-policy" => {
+            let lasting = match policy.to_str() {
+                Some("lasting") => true,
+                Some("historical") => false,
+                _ => return Err("invalid snapshot memory policy".into()),
+            };
+            (rest, lasting)
+        }
+        _ => (args, true),
+    };
     let [path, pin, lessons, lessons_pin, history, history_pin, tenant, max, question] = args
     else {
         return Err(
@@ -721,7 +744,12 @@ pub(crate) fn memory_query(args: &[OsString], probe: bool) -> Result<()> {
     {
         return Err("memory reader requires pinned images".into());
     }
-    let query = memory_snapshot::Query::parse(tenant, history_pin, max, question)?;
+    let mut query = memory_snapshot::Query::parse(tenant, history_pin, max, question)?;
+    query.lasting = lasting;
+    eprintln!(
+        "memory_read_policy={}",
+        if lasting { "lasting" } else { "historical" }
+    );
     let expected = Digest::from_hex(lessons_pin.to_str().ok_or("pin")?).ok_or("pin")?;
     let engine = Engine::open(lessons.as_ref(), expected)?;
     let model = if probe {
@@ -1243,7 +1271,11 @@ fn stream_profile(
     let mut generation = 0u64;
     let new_talk = || match &analysis {
         Some(a) => Some(Conversation::analyzed(a)),
-        None if memory.is_some() => engine.map(Conversation::lasting),
+        // Both admitted multi-session paths need the same conservative reader.
+        // This does not change ordinary journals or the NIR scheduler.
+        None if memory.is_some() || query.as_ref().is_some_and(|q| q.lasting) => {
+            engine.map(Conversation::lasting)
+        }
         None => engine.map(Conversation::new),
     };
     let mut talk = new_talk();
@@ -1299,7 +1331,20 @@ fn stream_profile(
                     return Err("dated typed-memory question requires both clocks".into());
                 }
                 clock = q.clock.unwrap_or((i64::MAX, i64::MAX));
-                row = format!("R\t-\t{}\n", q.question);
+                // No typed record is ever smuggled into the plain lasting
+                // conversation. Explicit host clocks can prove that all
+                // such records are invisible. Otherwise keep the native
+                // typed route (including conflict and correction checks).
+                if q.lasting && !plain {
+                    if q.clock.is_some() && !archive.has_visible_typed(clock) {
+                        plain = true;
+                    } else if model.is_none() {
+                        return Err(
+                            "visible or unprojected typed memory requires the native image".into(),
+                        );
+                    }
+                }
+                row = format!("{}\t-\t{}\n", q.kind, q.question);
             } else {
                 break;
             }
@@ -1371,7 +1416,13 @@ fn stream_profile(
                 archive.append(kind, key, body, pos - 1 - body.len() as u64)?;
                 let page = archive.pages.last().ok_or("page")?;
                 plain &= page.meta.claim >= 1 << 63;
-                if let Some(t) = &mut talk {
+                // A host-pinned lasting query uses the plain conversation
+                // only for M observations; D is handled by the typed reader
+                // after both time axes and the complete snapshot are verified.
+                if let Some(t) = talk
+                    .as_mut()
+                    .filter(|_| kind != "D" || !query.as_ref().is_some_and(|q| q.lasting))
+                {
                     t.observe(page.session, body)
                 }
             }
@@ -1417,7 +1468,12 @@ fn stream_profile(
                 };
                 // In a memory of everything, the previous reader finds some
                 // page for any question: this abstention is the answer.
-                let last = model.is_none() || kept.is_some();
+                // Host-pinned snapshots are lasting memory too. An abstention
+                // from the ordinary text reader must not be overridden by a
+                // lexical fallback. Typed CCOS claims and dated quotations
+                // retain the explicit routing conditions below.
+                let last =
+                    model.is_none() || kept.is_some() || query.as_ref().is_some_and(|q| q.lasting);
                 let done = handled
                     || match &talk {
                         _ if nli && model.as_ref().is_some_and(|m| m.replay.is_some()) => false,
