@@ -218,8 +218,8 @@ use super::{
     run_semantic_recurrent, Candidates, HaltingPolicy, Inference, MixtureOfRouters, Mode,
     MorDecision, MorPolicy, PageId, PositLoop, PreviousRoute, Receipt, RouterId, Source,
 };
+use crate::learning::{hash::Digest, STAGES};
 use crate::mor::{ExpertProposal, RouterInput, MOR_SCALE_PPM};
-use crate::tutor::{hash::Digest, posit_nli::progressive::STAGES};
 use std::collections::BTreeMap;
 use std::io::Read;
 
@@ -629,8 +629,8 @@ impl Inference {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::posit::query_mask as query;
     use crate::posit::{Posit256, ROWS};
-    use crate::tutor::g25::query;
     fn features(p: &str, h: &str) -> Features {
         describe(p, h, &Encoding::from_text(p, h).unwrap()).0
     }
@@ -806,14 +806,14 @@ mod tests {
         let both = filtered(&allow).unwrap();
         assert_eq!((both.class, &both.units), (used.class, &used.units));
         assert!(filtered(&allow[1..]).is_err());
-        use crate::tutor::agentic_learning::{case_id, connected::ExamRow, HeldOutCase, Verdict};
+        use crate::learning::{case_id, ExamRow, HeldOutCase, Verdict};
         let row = ExamRow {
             premise: p,
             hypothesis: h,
             case: HeldOutCase {
                 case: case_id(p, h),
                 family: Digest::of(b"independent synthetic family"),
-                language: crate::tutor::domain::Domain::English,
+                language: crate::learning::domain::Domain::English,
                 label: Verdict::Indeterminate,
             },
         };
@@ -823,7 +823,7 @@ mod tests {
             identity: coverage::Identity {
                 case: case_id(p, h),
                 family: Digest::of(b"source family"),
-                language: crate::tutor::domain::Domain::English,
+                language: crate::learning::domain::Domain::English,
             },
         };
         let cover = coverage::select_panel(&model, &b, 64, &[source], &|| false).unwrap();

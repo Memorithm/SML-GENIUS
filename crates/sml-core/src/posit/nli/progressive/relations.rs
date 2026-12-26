@@ -4,10 +4,10 @@ use super::{
     describe, run_semantic_recurrent, winner, Arm, Bank, Digest, Encoding, Features, HaltingPolicy,
     Inference, Mode, MorDecision, PageId, PositLoop, Receipt, Result, Session, Source, Vector,
 };
-use crate::tutor::posit_nli::{
-    abstention::Abstention,
-    relations::{Coach, Policy},
-};
+pub mod abstention;
+pub(crate) mod policy;
+use abstention::Abstention;
+use policy::Policy;
 pub mod justification;
 pub(crate) mod syntax;
 use syntax::{evidence, Evidence};
@@ -140,12 +140,6 @@ fn neutral_margin(
     (prior == 1 && c != 1 && introduced && direct.is_none()).then(|| scores[c] - scores[1])
 }
 impl Inference {
-    pub fn relation_tutor<'a>(&self, bank: &'a Bank) -> Result<Coach<'a>> {
-        if self.candidates.is_none() {
-            return Err("missing anchors");
-        }
-        Coach::new(bank)
-    }
     pub fn predict_relations(
         &self,
         p: &str,
@@ -246,9 +240,9 @@ impl Inference {
 #[cfg(test)]
 mod tests {
     use super::super::{term, Member, Sparse};
+    use super::policy::fixture;
     use super::*;
     use crate::posit::{Posit256, DENSE_BYTES};
-    use crate::tutor::posit_nli::relations::fixture;
     #[test]
     fn only_neutral_restoration_with_new_unsupported_content() {
         assert_eq!(neutral_margin(1, [12, 10, 1], true, None), Some(2));
@@ -321,7 +315,7 @@ mod tests {
         let before = run(Abstention::default());
         assert_eq!((before.reference, before.class), (1, 0));
         assert_eq!(before.raw.original, vec![PageId(0)]);
-        let mut cal = crate::tutor::posit_nli::abstention::Calibration::default();
+        let mut cal = abstention::Calibration::default();
         for language in 0..2 {
             cal.observe(language, 1, &before).unwrap();
             let other = model

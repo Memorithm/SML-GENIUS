@@ -1,7 +1,7 @@
 //! Opt-in native packed execution of both historical ANF and CSL-1 factored
 //! hypotheses. Checkpoint semantics and default exam path remain unchanged.
 use crate::anf_lesson::{evaluate, monomials, AnfTask, MAX_INPUTS};
-use crate::engine::Hypothesis;
+use crate::hypothesis::Hypothesis;
 use sml_compose::net::{Id, Net, Node, MAX_LUT_ARITY};
 use sml_core::anf_native_program::{
     NativeAnfOp, NativeAnfProgram, NativeProgramError, NativeProgramLimits,
@@ -374,9 +374,8 @@ pub(crate) fn exam(
 mod tests {
     use super::*;
 
-    #[test]
-    fn local_lut_lowering_keeps_asymmetric_and_repeated_input_semantics() {
-        let limits = NativeExamLimits {
+    fn limits() -> NativeExamLimits {
+        NativeExamLimits {
             max_compose_nodes: 128,
             max_cases: 64,
             max_extra_bytes: 4096,
@@ -388,7 +387,37 @@ mod tests {
                 max_scratch_words: 4096,
             },
             gate: WideAnfLimits::new(8, 256, 2048, 256, 2048),
+        }
+    }
+    #[test]
+    fn decoded_hypotheses_agree_with_the_scalar_oracle_after_packed_execution() {
+        let task = crate::anf_lesson::random_task(3, 2, 112);
+        let cases: Vec<_> = (0..8).collect();
+        let h = Hypothesis::Anf {
+            inputs: 3,
+            degree: 2,
+            coeffs: task.target.clone(),
         };
+        let mut net = Net::new(3);
+        let root = net.var(0);
+        let circuit = Hypothesis::Circuit { net, root };
+        for item in [h, circuit] {
+            let restored = Hypothesis::decode(&item.encode()).unwrap();
+            let receipt = exam(
+                &restored,
+                &task,
+                &cases,
+                WideAnfPruningPolicy::Adaptive,
+                limits(),
+            )
+            .unwrap();
+            assert_eq!((receipt.correct, receipt.total), item.exam(&task, &cases));
+        }
+    }
+
+    #[test]
+    fn local_lut_lowering_keeps_asymmetric_and_repeated_input_semantics() {
+        let limits = limits();
         let inputs = [
             0xaaaaaaaaaaaaaaaau64,
             0xcccccccccccccccc,

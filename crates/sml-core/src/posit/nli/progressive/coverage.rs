@@ -1,13 +1,13 @@
 //! Label-free planning for the two prospective G25 examinations.
 //! Coverage is a routing diagnostic, never evidence of semantic competence.
 use super::{Arm, Bank, Inference};
-use crate::tutor::{
-    agentic_learning::case_id,
+use crate::learning::{
+    case_id,
     domain::Domain,
-    g25::UNITS,
     hash::{Canonical, Digest},
-    posit_nli::restore,
+    UNITS,
 };
+use crate::posit::nli::restore;
 use std::collections::BTreeSet;
 
 const MAX_ROWS: usize = 100_000;

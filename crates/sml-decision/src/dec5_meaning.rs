@@ -49,7 +49,7 @@ pub fn signs(word: &str) -> u64 {
 /// Learned 64-bit codes of the vocabulary.
 pub struct WordCodes {
     codes: HashMap<String, u64>,
-    /// Fall back on `crate::dec6_lexicon::LEMMA_RULES` for unknown words (DEC-6).
+    /// Fall back on `crate::lemma::LEMMA_RULES` for unknown words (DEC-6).
     lemmatize: bool,
 }
 
@@ -115,7 +115,7 @@ impl WordCodes {
         if !self.lemmatize {
             return None;
         }
-        crate::dec6_lexicon::lemma_candidates(word)
+        crate::lemma::lemma_candidates(word)
             .iter()
             .find_map(|w| self.codes.get(w).copied())
     }

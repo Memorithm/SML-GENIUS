@@ -29,6 +29,7 @@ pub mod dec8_fresh;
 pub mod dec9_grammar;
 pub mod elastic_bank;
 pub mod feature_search;
+mod lemma;
 pub mod mor_bank;
 pub mod semantic;
 pub mod training;

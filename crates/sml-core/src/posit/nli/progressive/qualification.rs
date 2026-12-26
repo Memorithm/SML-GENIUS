@@ -1,13 +1,8 @@
 //! Native candidate coverage, conditional leave-one-out and two-panel
 //! qualification. A bank with 25,000 addresses is not 25,000 qualified experts.
 use super::{Arm, Bank, Inference};
-use crate::tutor::{
-    agentic_learning::{case_id, connected::ExamRow, held_out_pin},
-    domain::Domain,
-    g25::UNITS,
-    hash::Digest,
-    posit_nli::restore,
-};
+use crate::learning::{case_id, domain::Domain, hash::Digest, held_out_pin, ExamRow, UNITS};
+use crate::posit::nli::restore;
 use std::collections::BTreeSet;
 
 const MAX_ROWS: usize = 100_000;

@@ -32,6 +32,34 @@ use std::collections::BTreeSet;
 
 type Model = CoupledSbgLoop<LocalAnfRewriter<256>, 256, 64, 8>;
 type State = SemanticState<256>;
+use super::DENSE_BYTES;
+use crate::learning::hash::Digest;
+pub const BASE_BYTES: usize = 16;
+pub const TRIAL_BYTES: usize = BASE_BYTES + 2 * DENSE_BYTES;
+
+/// A separately pinned 16-byte reference or a full, independently pinned trial.
+/// The loader is deliberately disjoint from the 25,000-slot store.
+pub fn restore(bytes: &[u8], expected: Digest) -> Result<Inference, &'static str> {
+    if !matches!(bytes.len(), BASE_BYTES | TRIAL_BYTES)
+        || expected == Digest::ZERO
+        || Digest::of(bytes) != expected
+    {
+        return Err("unbound experimental checkpoint");
+    }
+    let baseline = bytes[..BASE_BYTES].try_into().map_err(|_| "reference")?;
+    let candidates = if bytes.len() == BASE_BYTES {
+        None
+    } else {
+        let (a, b) = bytes[BASE_BYTES..].split_at(DENSE_BYTES);
+        if a == b {
+            return Err("duplicate candidates");
+        }
+        let decode = |s: &[u8]| Posit256::restore(s, DENSE_BYTES).map_err(|_| "POSIT checkpoint");
+        Some([decode(a)?, decode(b)?])
+    };
+    Inference::new(baseline, candidates)
+}
+
 pub const OFFSETS: [usize; 10] = [120, 136, 152, 154, 170, 186, 202, 218, 226, 234];
 
 /// Ten categorical observations. Training and inference share this exact encoder.
@@ -257,6 +285,10 @@ pub struct Prediction {
     pub scores: [u16; 3],
 }
 impl Inference {
+    pub(crate) fn has_anchors(&self) -> bool {
+        self.candidates.is_some()
+    }
+
     /// The reference is learned on the same TRAIN pairs and has no G25 weights.
     pub fn new(
         reference: [u8; 16],

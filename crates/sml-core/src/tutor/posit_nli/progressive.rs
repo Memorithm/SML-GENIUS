@@ -17,7 +17,7 @@ use crate::{
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 type Result<T> = std::result::Result<T, &'static str>;
-pub const STAGES: [usize; 5] = [64, 512, 4096, 12500, UNITS as usize];
+pub use crate::learning::STAGES;
 const MIN_SUPPORT: usize = 24;
 
 #[derive(Clone, Copy)]
