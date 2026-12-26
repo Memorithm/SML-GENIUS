@@ -61,7 +61,7 @@ Un lot de 124 énoncés laissé de côté pendant ce réglage donne 124 sur 124 
 
 Une mémoire de tout contient toujours un passage qui ressemble à la question. Le lecteur y trouvait une réponse même quand rien ne la disait. Avec `--memory`, quatre règles s'ajoutent. Sans l'option, rien ne change.
 
-- **Passage libre :** le lecteur s'abstient quand sa réponse réunit moins de 30 % de ses propres votes et que la phrase ne couvre pas presque toute la question.
+- **Passage libre :** le lecteur s'abstient quand sa réponse réunit moins de 30 % de ses propres votes (35 % depuis [le nouveau choix des phrases](#mieux-choisir-les-phrases-à-lire)) et que la phrase ne couvre pas presque toute la question.
 - **Autre objet :** une valeur ou une date dite dans une session qui ne parle pas de l'objet demandé n'est pas une réponse.
 - **Jour d'écriture :** la date d'une note ne date qu'une action que la note raconte, par la bonne personne. « Omar m'a vendu la tente » ne dit pas quand j'ai vendu la tente. Un projet ou une condition non plus.
 - **Repli A26 :** il ne répond plus après une abstention, sauf pour retrouver une citation datée. Sur 500 historiques, il avait donné 10 réponses, dont 1 juste.
@@ -101,6 +101,29 @@ La règle a été choisie sur la même moitié de LongMemEval-S, puis figée. Lo
 
 L'autre moitié de LongMemEval-S avait déjà été lue pour les règles précédentes. Le comptage est le même que plus haut, et accepte en plus sur LoCoMo le même jour et le même mois écrits autrement. Le lecteur y reste faible : il invente encore quatre fois plus souvent qu'il ne répond juste.
 
+### Mieux choisir les phrases à lire
+
+Sur 2 010 questions de LongMemEval-S et LoCoMo qui ont une réponse, 882 réponses sont écrites mot pour mot en mémoire, mais le lecteur n'en recevait que 262. Avec `--memory`, le choix des phrases change en trois points.
+
+- **Date :** dans « Qu'ai-je adopté en avril 2022 ? », la date désigne le jour de la note. Elle n'est plus cherchée parmi ses mots. Une date complète est comprise même quand la question ne porte pas de jour.
+- **Réplique :** « À quelle fréquence vas-tu au parc ? », puis « Quelques fois par semaine. » Les trois premières phrases du tour suivant reçoivent 90 % du soutien de la question qui les précède.
+- **Rivales :** la meilleure phrase doit toujours porter 40 % de la question, mais celles qui la concurrencent n'en demandent plus que 20 %. Une réponse fausse isolée perd ainsi ses votes. Le poids de la recherche passe de 20 à 10 et la part des votes exigée de 30 à 35 %.
+
+| Avec `--memory` | Avant | Après |
+|---|---:|---:|
+| LoCoMo, réponses justes sur 1 540 | 98 | 108 |
+| LoCoMo, réponses inventées sur 1 986 | 425 | 363 |
+| LoCoMo, refus corrects sur 446 | 346 | 360 |
+| LongMemEval-S, réponses justes sur 470 | 156 | 155 |
+| LongMemEval-S, réponses inventées sur 500 | 117 | 109 |
+| Total, justes / inventées | 254 / 542 | 263 / 472 |
+
+- **Portée :** ces deux jeux avaient déjà été lus et ont servi au réglage. Ce n'est pas une mesure sur des données neuves.
+- **Signification :** la baisse des inventées est nette (143 évitées, 73 nouvelles, p < 0,001). La hausse des justes ne l'est pas (19 gagnées, 10 perdues, p = 0,14).
+- **Inchangés :** pièges A (105 sur 108) et B (86 sur 96), 88 des 92 questions de contrôle. Sans l'option, 2 786 réponses sont identiques.
+- **Coût :** de 2,12 à 2,21 ms, de 2,17 à 2,87 ms et de 2,21 à 2,37 ms par question en moyenne sur trois conversations, médiane de 5 passages alternés. La mémoire occupée reste de 188 Mo.
+- **Essayé et abandonné :** abaisser aussi le seuil de la meilleure phrase fait échouer 4 pièges de plus. Chercher des mots de sens voisin n'apporte rien. Neuf nouveaux entraînements du lecteur n'ont pas fait mieux que l'actuel réglé plus sévèrement.
+
 ## Mesures sur les images A26 et épisodique réelles
 
 - Équivalence : 672 questions, sur 5 lots coupés en trois programmes successifs, donnent exactement les mêmes réponses et les mêmes preuves qu'un seul programme.
@@ -127,4 +150,4 @@ Quatre cœurs, un passage : ces temps sont indicatifs. Le chargement des images,
 
 `crates/sml-tutor/tests/episodic_memory.rs` exécute le programme en intégration continue avec une image publique dont tous les votes sont nuls.
 
-*English: `--memory FILE` keeps observations across questions and restarts in an append-only, digest-chained text file. The default path is unchanged. In this mode a hypothesis is compared only with statements about it, and the reader abstains when its own votes are split: on unseen histories, 87 invented answers become 55 and 78 right answers become 75.*
+*English: `--memory FILE` keeps observations across questions and restarts in an append-only, digest-chained text file. The default path is unchanged. In this mode a hypothesis is compared only with statements about it, and the reader abstains when its own votes are split: on unseen histories, 87 invented answers become 55 and 78 right answers become 75. Dates, replies and rival statements are now used to choose what is read: on two already seen sets, 542 invented answers become 472 and 254 right answers become 263.*

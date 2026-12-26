@@ -58,6 +58,8 @@ pub struct Limits {
     pub period: f32,
     /// Support required before free extraction.
     pub span: f32,
+    /// Support from which other statements compete with the best one.
+    pub rival: f32,
     /// Share of the best score that a later observation needs to revise it.
     pub revision: f32,
     /// Weight of the memory score against the reader votes, in log units.
@@ -71,7 +73,9 @@ pub struct Limits {
 impl Limits {
     pub fn lasting() -> Self {
         Self {
-            certainty: 0.3,
+            rival: 0.2,
+            weight: 10.,
+            certainty: 0.35,
             ..Self::default()
         }
     }
@@ -83,6 +87,7 @@ impl Default for Limits {
             value: 0.45,
             period: 0.2,
             span: 0.4,
+            rival: 0.4,
             revision: 0.55,
             weight: 20.,
             certainty: 0.,
@@ -693,11 +698,31 @@ impl Reasoner<'_> {
     }
     fn hits(&self, request: &str, voice: Voice) -> (Vec<Term>, Vec<Hit>) {
         let terms = self.terms(request, voice);
-        let mut hits = self.memory.search(&terms, voice);
-        if voice == Voice::User {
-            self.neighbours(&terms, &mut hits);
-        }
+        let hits = self.found(&terms, voice);
         (terms, hits)
+    }
+    fn found(&self, terms: &[Term], voice: Voice) -> Vec<Hit> {
+        let mut hits = self.memory.search(terms, voice);
+        if self.limits.certainty > 0. {
+            self.memory.replies(terms, voice, &mut hits);
+        }
+        if voice == Voice::User {
+            self.neighbours(terms, &mut hits);
+        }
+        hits
+    }
+    /// "What did I adopt in April 2022?": the statement carries its day apart
+    /// from its words, so that the date is no word to look for.
+    fn undated(&self, about: &str, terms: &mut Vec<Term>) -> bool {
+        let t = text::tokenize(about);
+        let said = calendar::mentions(&t, about, self.now.unwrap_or(0));
+        let period = said
+            .iter()
+            .find(|m| m.grain != Grain::Year && !m.present)
+            .map_or(&[][..], |m| &t[m.lo..m.hi]);
+        let before = terms.len();
+        terms.retain(|v| !period.iter().any(|w| w.lower == v.surface));
+        terms.len() < before
     }
     /// "I greased the winch" beside "I greased the crane": two statements of
     /// one form about two objects. When the request names the object of the
@@ -2365,7 +2390,11 @@ impl Reasoner<'_> {
     }
     fn span(&self, p: &Plan, about: &str) -> Option<Answer> {
         let reader = self.reader?;
-        let (terms, mut hits) = self.hits(about, p.voice);
+        let (mut terms, mut hits) = self.hits(about, p.voice);
+        let lasting = self.limits.certainty > 0.;
+        if lasting && p.period.is_some() && self.undated(about, &mut terms) {
+            hits = self.found(&terms, p.voice);
+        }
         if p.voice == Voice::Assistant {
             // The frame selects the conversation, the last clause the sentence.
             let clause = self.terms(&p.request, p.voice);
@@ -2386,9 +2415,12 @@ impl Reasoner<'_> {
         let floor = if p.period.is_some() {
             self.limits.period
         } else {
-            self.limits.span
+            self.limits.rival
         };
         let top = hits.first()?.score;
+        if p.period.is_none() && top < self.limits.span {
+            return None;
+        }
         let mut pool = Vec::new();
         for h in hits.iter().take(400) {
             let time = p.period.is_some() && self.within(p, h.statement, &terms);

@@ -245,7 +245,10 @@ impl<'a> Conversation<'a> {
         {
             return Outcome::Refused;
         }
-        let p = plan::plan(q, now, kinds);
+        let mut p = plan::plan(q, now, kinds);
+        if self.lasting && now.is_none() && p.period.is_none() {
+            p.period = plan::dated(&p.request);
+        }
         let r = Reasoner {
             memory: &self.memory,
             now,

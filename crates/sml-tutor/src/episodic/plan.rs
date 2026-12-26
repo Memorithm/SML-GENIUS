@@ -251,6 +251,18 @@ fn period(t: &[Token], q: &str, now: Option<i32>) -> Option<Mention> {
         .into_iter()
         .find(|m| m.grain != Grain::Year && !m.present)
 }
+/// Period of a question that carries no day of its own: a complete date reads
+/// the same from any day, "last month" and "in March" do not.
+pub fn dated(q: &str) -> Option<Mention> {
+    let t = text::tokenize(q);
+    let other = calendar::mentions(&t, q, 9_000);
+    let mut all = calendar::mentions(&t, q, 20_000);
+    all.retain(|m| {
+        let same = |o: &Mention| (o.day, o.lo, o.hi) == (m.day, m.lo, m.hi);
+        m.grain != Grain::Year && !m.present && other.iter().any(same)
+    });
+    all.into_iter().next()
+}
 /// First quantity unit named after "how many" or its French equivalent.
 fn asked_unit(t: &[Token]) -> Option<(Unit, usize)> {
     let i = t.windows(2).position(|w| {
@@ -1612,6 +1624,17 @@ mod tests {
     use super::*;
     fn op(q: &str) -> Operation {
         plan(q, calendar::valid(2026, 5, 24), None).operation
+    }
+    #[test]
+    fn only_a_complete_date_needs_no_question_day() {
+        let day = |q| dated(q).map(|m| (m.day, m.grain));
+        let april = calendar::valid(2022, 4, 1).map(|d| (d, Grain::Month));
+        assert_eq!(day("What did I adopt in April 2022?"), april);
+        assert_eq!(day("Qu'ai-je adopté en avril 2022 ?"), april);
+        let june = calendar::valid(2023, 6, 26).map(|d| (d, Grain::Day));
+        assert_eq!(day("What did I set up on June 26, 2023?"), june);
+        assert_eq!(day("What did I adopt in April?"), None);
+        assert_eq!(day("What did I adopt last month?"), None);
     }
     #[test]
     fn dated_intervals() {
