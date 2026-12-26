@@ -23,6 +23,10 @@ const FACETS: &[u8] = b"SMGCC002:36b20924793fcf13c6ee2312709634fcd66ef93c";
 const TIME: &[u8] = b"SMGCC003:36b20924793fcf13c6ee2312709634fcd66ef93c";
 const LANGUAGE: &[u8] = b"SMGCC004:language-candidate-v1";
 const RESIDUAL: &[u8] = b"SMGCC005:language-residual-v1";
+const RESIDUAL_SINGLE: &[u8] = b"SMGCC006:language-residual-single-v1";
+const RESIDUAL_RESEARCH: &[u8] = b"SMGCC007:language-residual-research-v1";
+const RESIDUAL_RESEARCH_LINEAGE: &str = "SML_A26_LANGUAGE_RESIDUAL_RESEARCH_V1";
+const RESIDUAL_SINGLE_LINEAGE: &str = "SML_A26_LANGUAGE_RESIDUAL_SINGLE_V1";
 const RESIDUAL_LIMIT: usize = 240 << 20;
 const RESIDUAL_LINEAGE: &str = "SML_A26_LANGUAGE_RESIDUAL_V1";
 const LINEAGE: &str = "SML_A26_LANGUAGE_CANDIDATE_V1";
@@ -324,13 +328,43 @@ pub fn continue_language(i: LanguageUpdate<'_>) -> Result<Digest> {
 
 // A second independent bank pair is kept beside the complete, byte-identical
 // parent image. It is an opt-in ablation candidate, not an exact continuation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ResidualLane {
+    French,
+    English,
+}
+impl ResidualLane {
+    pub fn index(self) -> usize {
+        match self {
+            Self::French => 0,
+            Self::English => 1,
+        }
+    }
+    pub fn tag(self) -> &'static str {
+        match self {
+            Self::French => "FR",
+            Self::English => "EN",
+        }
+    }
+}
 struct ResidualParts<'a> {
     parent: &'a [u8],
     fr: &'a [u8],
     en: &'a [u8],
+    lane: Option<ResidualLane>,
 }
 fn residual_parts(mut raw: &[u8]) -> Result<ResidualParts<'_>> {
-    raw = raw.strip_prefix(RESIDUAL).ok_or("residual schema")?;
+    let research = raw.starts_with(RESIDUAL_RESEARCH);
+    let single = research || raw.starts_with(RESIDUAL_SINGLE);
+    raw = raw
+        .strip_prefix(if research {
+            RESIDUAL_RESEARCH
+        } else if single {
+            RESIDUAL_SINGLE
+        } else {
+            RESIDUAL
+        })
+        .ok_or("residual schema")?;
     let mut frames = Vec::new();
     for _ in 0..4 {
         let header = raw.get(..40).ok_or("residual short frame")?;
@@ -351,7 +385,7 @@ fn residual_parts(mut raw: &[u8]) -> Result<ResidualParts<'_>> {
     if parent.len() > LIMIT || !(parent.starts_with(TIME) || parent.starts_with(LANGUAGE)) {
         return Err("residual parent type".into());
     }
-    parse(parent)?;
+    let parent_sections = parse(parent)?;
     for bank in [*fr, *en] {
         if bank.len() != a10_delta::BANK_BYTES || !bank.starts_with(a10_delta::BANK_MAGIC) {
             return Err("residual bank layout".into());
@@ -362,17 +396,50 @@ fn residual_parts(mut raw: &[u8]) -> Result<ResidualParts<'_>> {
         return Err("residual lineage framing".into());
     }
     let mut rows = text.lines();
-    if rows.next() != Some(RESIDUAL_LINEAGE) {
+    if rows.next()
+        != Some(if research {
+            RESIDUAL_RESEARCH_LINEAGE
+        } else if single {
+            RESIDUAL_SINGLE_LINEAGE
+        } else {
+            RESIDUAL_LINEAGE
+        })
+    {
         return Err("residual lineage schema".into());
     }
-    for key in [
-        "parent_image",
-        "fr_new_catalog",
-        "en_new_catalog",
-        "source_evidence",
-        "fr_bank",
-        "en_bank",
-    ] {
+    let lane = if single {
+        let lane = match rows.next() {
+            Some("lane\tFR") => ResidualLane::French,
+            Some("lane\tEN") => ResidualLane::English,
+            _ => return Err("residual lane".into()),
+        };
+        let banks = [*fr, *en];
+        if banks[1 - lane.index()] != parent_sections[1 - lane.index()] {
+            return Err("preserved opposite language bank drift".into());
+        }
+        Some(lane)
+    } else {
+        None
+    };
+    let keys: &[&str] = if single {
+        &[
+            "parent_image",
+            "new_catalog",
+            "source_evidence",
+            "fr_bank",
+            "en_bank",
+        ]
+    } else {
+        &[
+            "parent_image",
+            "fr_new_catalog",
+            "en_new_catalog",
+            "source_evidence",
+            "fr_bank",
+            "en_bank",
+        ]
+    };
+    for &key in keys {
         let (k, v) = rows
             .next()
             .and_then(|l| l.split_once('\t'))
@@ -388,14 +455,31 @@ fn residual_parts(mut raw: &[u8]) -> Result<ResidualParts<'_>> {
             return Err("residual lineage asset mismatch".into());
         }
     }
+    if research && rows.next() != Some("history_status\tUNKNOWN_NOT_QUALIFIED") {
+        return Err("research history scope".into());
+    }
     if rows.next() != Some("status\tOPT_IN_NOT_PROMOTED") || rows.next().is_some() {
         return Err("residual promotion or scope".into());
     }
-    Ok(ResidualParts { parent, fr, en })
+    Ok(ResidualParts {
+        parent,
+        fr,
+        en,
+        lane,
+    })
 }
 
 fn build_residual(parent: &[u8], fr: &[u8], en: &[u8], lineage: &[u8]) -> Result<Vec<u8>> {
-    let mut out = RESIDUAL.to_vec();
+    build_residual_frame(RESIDUAL, parent, fr, en, lineage)
+}
+fn build_residual_frame(
+    magic: &[u8],
+    parent: &[u8],
+    fr: &[u8],
+    en: &[u8],
+    lineage: &[u8],
+) -> Result<Vec<u8>> {
+    let mut out = magic.to_vec();
     for body in [parent, fr, en, lineage] {
         add(&mut out, body);
     }
@@ -447,6 +531,77 @@ pub fn attach_language_residual(i: LanguageUpdate<'_>) -> Result<Digest> {
     Ok(Digest::of(&raw))
 }
 
+/// Single-language additive training candidate. The other bank and all parent
+/// bytes stay exactly intact. The approved NEW-only catalog is not fabricated.
+pub struct SingleLanguageUpdate<'a> {
+    pub source: &'a Path,
+    pub source_pin: Digest,
+    pub root: &'a Path,
+    pub catalog: &'a Path,
+    pub catalog_pin: Digest,
+    pub source_evidence_pin: Digest,
+    pub lane: ResidualLane,
+    pub output: &'a Path,
+}
+pub fn attach_single_language_residual(i: SingleLanguageUpdate<'_>) -> Result<Digest> {
+    attach_single(i, false)
+}
+pub fn attach_single_language_research(i: SingleLanguageUpdate<'_>) -> Result<Digest> {
+    attach_single(i, true)
+}
+fn attach_single(i: SingleLanguageUpdate<'_>, research: bool) -> Result<Digest> {
+    if [i.source_pin, i.catalog_pin, i.source_evidence_pin].contains(&Digest::ZERO)
+        || fs::symlink_metadata(i.output).is_ok()
+    {
+        return Err("single residual pins or output".into());
+    }
+    let parent = bounded(i.source, LIMIT)?;
+    if Digest::of(&parent) != i.source_pin
+        || !(parent.starts_with(TIME) || parent.starts_with(LANGUAGE))
+    {
+        return Err("expected exact A26 parent image".into());
+    }
+    let s = parse(&parent)?;
+    Memory::restore(s[13], checkpoint(&s), s[14])?;
+    if s[12].len() != TRIAL_BYTES {
+        return Err("expert size".into());
+    }
+    let _ = restore(s[12], Digest::of(s[12]))?;
+    let bank = if research {
+        a10_delta::research_residual_bank(i.root, i.catalog, i.catalog_pin, i.lane.tag())?
+    } else {
+        a10_delta::residual_bank(i.root, i.catalog, i.catalog_pin, i.lane.tag())?
+    };
+    let mut banks = [s[0], s[1]];
+    banks[i.lane.index()] = &bank;
+    let lineage=format!("{RESIDUAL_SINGLE_LINEAGE}\nlane\t{}\nparent_image\t{}\nnew_catalog\t{}\nsource_evidence\t{}\nfr_bank\t{}\nen_bank\t{}\nstatus\tOPT_IN_NOT_PROMOTED\n",i.lane.tag(),i.source_pin.to_hex(),i.catalog_pin.to_hex(),i.source_evidence_pin.to_hex(),Digest::of(banks[0]).to_hex(),Digest::of(banks[1]).to_hex());
+    let lineage = if research {
+        lineage
+            .replace(RESIDUAL_SINGLE_LINEAGE, RESIDUAL_RESEARCH_LINEAGE)
+            .replace(
+                "status\tOPT_IN_NOT_PROMOTED",
+                "history_status\tUNKNOWN_NOT_QUALIFIED\nstatus\tOPT_IN_NOT_PROMOTED",
+            )
+    } else {
+        lineage
+    };
+    let raw = build_residual_frame(
+        if research {
+            RESIDUAL_RESEARCH
+        } else {
+            RESIDUAL_SINGLE
+        },
+        &parent,
+        banks[0],
+        banks[1],
+        lineage.as_bytes(),
+    )?;
+    let mut f = File::create_new(i.output)?;
+    f.write_all(&raw)?;
+    f.sync_all()?;
+    Ok(Digest::of(&raw))
+}
+
 struct Stage(PathBuf);
 impl Stage {
     fn create(pin: Digest) -> Result<Self> {
@@ -482,6 +637,7 @@ struct ResidualLocator {
     en: (u64, Digest),
     pin: String,
     loaded: bool,
+    lane: Option<ResidualLane>,
 }
 impl ResidualLocator {
     fn load(&mut self, file: &mut File, stage: &Path) -> Result<(PathBuf, String)> {
@@ -537,14 +693,18 @@ impl Image {
             .read_to_end(&mut raw)?;
         if raw.len() > RESIDUAL_LIMIT
             || Digest::of(&raw) != pin
-            || (raw.len() > LIMIT && !raw.starts_with(RESIDUAL))
+            || (raw.len() > LIMIT
+                && !(raw.starts_with(RESIDUAL)
+                    || raw.starts_with(RESIDUAL_SINGLE)
+                    || raw.starts_with(RESIDUAL_RESEARCH)))
         {
             return Err("model identity".into());
         }
-        let residual = raw
-            .starts_with(RESIDUAL)
-            .then(|| residual_parts(&raw))
-            .transpose()?;
+        let residual = (raw.starts_with(RESIDUAL)
+            || raw.starts_with(RESIDUAL_SINGLE)
+            || raw.starts_with(RESIDUAL_RESEARCH))
+        .then(|| residual_parts(&raw))
+        .transpose()?;
         let base = residual.as_ref().map_or(raw.as_slice(), |r| r.parent);
         let s = parse(base)?;
         let offset = (s[13].as_ptr() as usize - raw.as_ptr() as usize) as u64;
@@ -570,6 +730,7 @@ impl Image {
             ),
             pin: bank_pin(r.fr, r.en),
             loaded: false,
+            lane: r.lane,
         });
         Ok(Self {
             memory,
@@ -589,6 +750,9 @@ impl Image {
     }
     pub fn weights(&self) -> (&Path, &str) {
         (&self.stage.0, self.language_pin.as_deref().unwrap_or(PIN))
+    }
+    pub fn residual_lane(&self) -> Option<ResidualLane> {
+        self.residual.as_ref().and_then(|r| r.lane)
     }
     pub fn residual_weights(&mut self) -> Result<Option<(PathBuf, String)>> {
         self.residual
@@ -697,6 +861,65 @@ mod tests {
     }
 
     #[test]
+    fn single_residual_keeps_the_other_bank_exact() {
+        let mut fr = vec![0; a10_delta::BANK_BYTES];
+        fr[..8].copy_from_slice(a10_delta::BANK_MAGIC);
+        let mut en = fr.clone();
+        en[40] = 1;
+        let mut new = fr.clone();
+        new[41] = 2;
+        let mut parent = TIME.to_vec();
+        for (n, name) in FILES.iter().enumerate() {
+            add(
+                &mut parent,
+                match n {
+                    0 => &fr,
+                    1 => &en,
+                    _ => name.as_bytes(),
+                },
+            );
+        }
+        add(&mut parent, PROFILE);
+        add(&mut parent, Tutor::profile().unwrap().manifest().as_bytes());
+        add(
+            &mut parent,
+            Chronology::profile().unwrap().manifest().as_bytes(),
+        );
+        let make = |lane: &str, f: &[u8], e: &[u8]| {
+            format!("{RESIDUAL_SINGLE_LINEAGE}\nlane\t{lane}\nparent_image\t{}\nnew_catalog\t{}\nsource_evidence\t{}\nfr_bank\t{}\nen_bank\t{}\nstatus\tOPT_IN_NOT_PROMOTED\n",Digest::of(&parent).to_hex(),Digest::of(b"catalog").to_hex(),Digest::of(b"source").to_hex(),Digest::of(f).to_hex(),Digest::of(e).to_hex())
+        };
+        let r = build_residual_frame(
+            RESIDUAL_SINGLE,
+            &parent,
+            &new,
+            &en,
+            make("FR", &new, &en).as_bytes(),
+        )
+        .unwrap();
+        let p = residual_parts(&r).unwrap();
+        assert_eq!(p.lane, Some(ResidualLane::French));
+        assert_eq!(p.parent, parent);
+        assert_eq!(p.en, en);
+        // A re-pinned change of the opposite language is still refused.
+        assert!(build_residual_frame(
+            RESIDUAL_SINGLE,
+            &parent,
+            &new,
+            &fr,
+            make("FR", &new, &fr).as_bytes()
+        )
+        .is_err());
+        assert!(build_residual_frame(
+            RESIDUAL_SINGLE,
+            &parent,
+            &new,
+            &en,
+            make("EN", &new, &en).as_bytes()
+        )
+        .is_err());
+    }
+
+    #[test]
     fn dormant_residual_is_not_materialized_before_opt_in() {
         let stage = Stage::create(Digest::of(b"residual lazy test")).unwrap();
         let mut fr = vec![0; a10_delta::BANK_BYTES];
@@ -714,6 +937,7 @@ mod tests {
             en: (fr.len() as u64, Digest::of(&en)),
             pin: bank_pin(&fr, &en),
             loaded: false,
+            lane: None,
         };
         assert!(!stage.0.join("residual").exists());
         let (p, pin) = locator.load(&mut file, &stage.0).unwrap();

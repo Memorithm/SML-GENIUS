@@ -15,6 +15,7 @@ const DELTA_BYTES: usize = 40 + SIZE * 4;
 pub(super) const BANK_BYTES: usize = 40 + SIZE;
 pub(super) const BANK_MAGIC: &[u8] = b"SML10V01";
 const DELTA_MAGIC: &[u8] = b"SML10D01";
+const RESEARCH_DELTA_MAGIC: &[u8] = b"SML10R01";
 const MAX_DELTAS: usize = 512;
 const MAX_CATALOG: usize = 1024 * 1024;
 
@@ -58,6 +59,15 @@ fn resolved(root: &Path, relative: &str) -> Result<PathBuf> {
 enum Phase {
     Parent,
     New,
+    Research,
+}
+impl Phase {
+    fn magic(self) -> &'static [u8] {
+        match self {
+            Self::Parent | Self::New => DELTA_MAGIC,
+            Self::Research => RESEARCH_DELTA_MAGIC,
+        }
+    }
 }
 struct Entry {
     phase: Phase,
@@ -70,6 +80,7 @@ fn roster_scope(
     pin_expected: Digest,
     language: &str,
     parent_required: bool,
+    research: bool,
 ) -> Result<Vec<Entry>> {
     if !root.is_absolute()
         || fs::canonicalize(root)? != root
@@ -86,7 +97,12 @@ fn roster_scope(
         return Err("delta catalog framing".into());
     }
     let mut ls = text.lines();
-    if ls.next() != Some("SML_A10_DELTA_CATALOG_V1")
+    if ls.next()
+        != Some(if research {
+            "SML_A10_DELTA_RESEARCH_V1"
+        } else {
+            "SML_A10_DELTA_CATALOG_V1"
+        })
         || ls.next() != Some(language)
         || ls.next() != Some("phase\tpath\tsha256")
     {
@@ -103,9 +119,13 @@ fn roster_scope(
         };
         let phase = match *phase {
             "PARENT" if parent_required && !seen_new => Phase::Parent,
-            "NEW" => {
+            "NEW" if !research => {
                 seen_new = true;
                 Phase::New
+            }
+            "RESEARCH" if research => {
+                seen_new = true;
+                Phase::Research
             }
             _ => return Err("delta phase order".into()),
         };
@@ -126,7 +146,7 @@ fn roster_scope(
     Ok(entries)
 }
 fn roster(root: &Path, catalog: &Path, pin_expected: Digest, language: &str) -> Result<Vec<Entry>> {
-    roster_scope(root, catalog, pin_expected, language, true)
+    roster_scope(root, catalog, pin_expected, language, true, false)
 }
 
 /// Separate language residual, built only from independently pinned NEW data.
@@ -137,7 +157,22 @@ pub(super) fn residual_bank(
     pin_expected: Digest,
     language: &str,
 ) -> Result<Vec<u8>> {
-    let rows = roster_scope(root, catalog, pin_expected, language, false)?;
+    let rows = roster_scope(root, catalog, pin_expected, language, false, false)?;
+    let mut a = Accumulator::new()?;
+    for row in &rows {
+        a.add(row)?;
+    }
+    a.bank()
+}
+
+/// Explicit research-only data; history overlap not qualified, separate catalog.
+pub(super) fn research_residual_bank(
+    root: &Path,
+    catalog: &Path,
+    pin_expected: Digest,
+    language: &str,
+) -> Result<Vec<u8>> {
+    let rows = roster_scope(root, catalog, pin_expected, language, false, true)?;
     let mut a = Accumulator::new()?;
     for row in &rows {
         a.add(row)?;
@@ -162,7 +197,7 @@ impl Accumulator {
     fn add(&mut self, entry: &Entry) -> Result<()> {
         let data = read(&entry.path, DELTA_BYTES)?;
         if data.len() != DELTA_BYTES
-            || &data[..8] != DELTA_MAGIC
+            || &data[..8] != entry.phase.magic()
             || Digest::of(&data) != entry.digest
         {
             return Err("delta size, type or digest mismatch".into());
@@ -346,7 +381,7 @@ mod tests {
         let good = format!("SML_A10_DELTA_CATALOG_V1\nFR\nphase\tpath\tsha256\nNEW\tone\t{p}\n");
         fs::write(&path, &good).unwrap();
         assert_eq!(
-            roster_scope(&f.0, &path, Digest::of(good.as_bytes()), "FR", false)
+            roster_scope(&f.0, &path, Digest::of(good.as_bytes()), "FR", false, false)
                 .unwrap()
                 .len(),
             1
@@ -354,9 +389,40 @@ mod tests {
         assert!(roster(&f.0, &path, Digest::of(good.as_bytes()), "FR").is_err());
         let bad = good.replace("NEW\t", "PARENT\t");
         fs::write(&path, &bad).unwrap();
-        assert!(roster_scope(&f.0, &path, Digest::of(bad.as_bytes()), "FR", false).is_err());
+        assert!(roster_scope(&f.0, &path, Digest::of(bad.as_bytes()), "FR", false, false).is_err());
     }
 
+    #[test]
+    fn research_catalog_cannot_be_used_as_admitted_new() {
+        assert_eq!(Phase::Research.magic(), b"SML10R01");
+        assert_ne!(Phase::Research.magic(), Phase::New.magic());
+        assert_eq!(Phase::Parent.magic(), Phase::New.magic());
+        let f = Fixture::new();
+        let path = f.0.join("catalog");
+        fs::write(f.0.join("one"), b"x").unwrap();
+        let good = format!(
+            "SML_A10_DELTA_RESEARCH_V1\nFR\nphase\tpath\tsha256\nRESEARCH\tone\t{}\n",
+            "c".repeat(64)
+        );
+        fs::write(&path, &good).unwrap();
+        let pin = Digest::of(good.as_bytes());
+        assert!(roster_scope(&f.0, &path, pin, "FR", false, true).is_ok());
+        assert!(roster_scope(&f.0, &path, pin, "FR", false, false).is_err());
+        assert!(roster(&f.0, &path, pin, "FR").is_err());
+        let admitted = good
+            .replace("SML_A10_DELTA_RESEARCH_V1", "SML_A10_DELTA_CATALOG_V1")
+            .replace("RESEARCH\t", "NEW\t");
+        fs::write(&path, &admitted).unwrap();
+        assert!(roster_scope(
+            &f.0,
+            &path,
+            Digest::of(admitted.as_bytes()),
+            "FR",
+            false,
+            true
+        )
+        .is_err());
+    }
     #[test]
     #[ignore = "full native A10 bank allocation and sparse 128MiB delta fixture; dedicated qualification"]
     fn native_full_size_parent_rebuild_and_continuation_matches_reference_reducer() {

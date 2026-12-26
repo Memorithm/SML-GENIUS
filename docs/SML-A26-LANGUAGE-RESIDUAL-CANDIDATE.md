@@ -13,3 +13,49 @@ A suitable prospective evaluation fixes the old A26 identity, same heldout docum
 `legacy_french_candidate_stage.py ROOT RECEIPT_SHA common|fineweb NEW_OUTPUT` preserves exact old receipt/body/manifest pins and document/separator offsets. The common lane can produce bounded DataTrove-compatible JSONL candidates with original creator, source URL, group, receipt and source row identity, retaining a lossless UTF-8 parent-to-piece ledger. A source without exact HTTPS provenance, missing rights metadata or too-short piece remains explicitly withheld; original labels are never minted into reviewed authority. The FineWeb candidate lane has no document-level creator/rights and is retained in quarantine, not silently counted as TRAIN. A pre-existing candidate receipt is not a complete SEEN or near-search proof; run the new native Corpus Factory global graph and independent rights/history/split admission before training. This bridge avoids acquiring the same public source again merely to change its format. Synthetic adapter-to-R0 export verifies exact candidate metadata without minting approval. No real private candidate contents are included.
 
 The preceding A10 integer-delta worker (accepted SML SHA `76958d11bd27c2ad9677ebb9af76772a716cea9c`) was qualified on real integrated Vulkan GPU: 33,554,432 counters and the entire 134,217,768-byte synthetic delta equal the independent CPU oracle. The owner-admitted archived-statistics search did not locate a complete matching roster within its bounded private roots. This is not a global absence claim. It is the reason to prepare a separately versioned additive candidate; physical model training, end-to-end residual influence, real source admission and paired evaluation are still unqualified. The separate numeric native ANF replay changes only the arithmetic execution arm of the existing frozen V1/V2 selector; it does not prove a semantic A26 result.
+
+## Single-language native checked candidate
+
+The new `SMGCC006:language-residual-single-v1` isolation format stores the full
+immutable parent, a new bank for exactly one independently admitted language,
+and the original bytes of the opposite language bank. The lineage contains
+one NEW-only delta catalog and the selected lane; decoding refuses an altered
+opposite bank even when the frame and lineage are independently re-pinned.
+There is no invented empty EN or FR training delta.
+
+```
+sml-ccos-image attach-single-language-residual A26 PIN ROOT FR|EN NEW_CATALOG CATALOG_PIN EVIDENCE_PIN NEW_IMAGE
+sml-tutor-a5 --a26-read NEW_IMAGE PIN EPISODIC PIN JOURNAL --language-residual 250
+```
+
+The checked ordinary reader retains the episodic reader, decisions, EPA and
+historical zero-strength rollback. The optional residual acts only on the
+fallback's lexical/distributional language reranking path. With a single-lane
+residual, choose the language using the unchanged parent banks; an opposite
+language question takes the exact OFF path. Same-language scoring uses the
+new lane, without reclassifying the language against the new bank. The old
+bilingual format and historical baseline reader remain available. This is a
+connection and assembly contract; independently pinned source rights, corpus
+history and split review, physical integer-delta learning, and real paired
+model qualification are still required. No fabricated source admission or
+automatic promotion.
+
+### Private research lane with unresolved historical exposure
+
+When the exact old sufficient statistics are absent, do not claim independent
+NEW-only admission. A separate explicitly owner-approved research lane uses
+`SML_A10_FRAMED_RESEARCH_V1`, `RESEARCH_TRAIN_ONLY`, source catalog/order/pin,
+rights/privacy review evidence, parent pin, exact counts, and
+`history_status=UNKNOWN_NOT_QUALIFIED`, `scope=PRIVATE_RESEARCH_NOT_PROMOTED`.
+The ordinary admitted `--fit-physical` command refuses this receipt;
+`--fit-physical-research` requires it and performs the same physical GPU-only
+worker. The distinct delta catalog `SML_A10_DELTA_RESEARCH_V1` accepts only
+`RESEARCH` rows, never admitted `NEW` or old `PARENT` rows.
+
+`attach-single-language-research` emits `SMGCC007:language-residual-research-v1`
+with explicit unknown-history lineage. It still checks the exact parent and
+preserves the opposite bank, and ordinary checked reads still default to the
+unchanged parent's bank. The additional learned bank is available only through
+explicit `--language-residual` (or old experimental residual entry point).
+This experimental candidate does not qualify as a production training release,
+and does not change rights/history approval for the standard admitted lane.

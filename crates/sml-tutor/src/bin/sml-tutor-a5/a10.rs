@@ -106,14 +106,37 @@ impl Reader {
         if strength == 0 {
             return self.run(x, q, ids);
         }
-        self.run_inner(x, q, ids, Some((other, f64::from(strength) / 1000.)))
+        self.run_inner(x, q, ids, Some((other, f64::from(strength) / 1000., None)))
+    }
+    /// Only the parent-selected language may use a one-language addition.
+    /// A question routed to the preserved opposite bank is byte-for-byte OFF.
+    pub(crate) fn run_single_residual(
+        &self,
+        other: &Reader,
+        strength: u16,
+        lane: usize,
+        x: &Index,
+        q: &str,
+        ids: &[u64],
+    ) -> Output {
+        let local = suffix(q);
+        let selected = usize::from(self.banks[1].cost(local) < self.banks[0].cost(local));
+        if strength == 0 || selected != lane {
+            return self.run(x, q, ids);
+        }
+        self.run_inner(
+            x,
+            q,
+            ids,
+            Some((other, f64::from(strength) / 1000., Some(lane))),
+        )
     }
     fn run_inner(
         &self,
         x: &Index,
         q: &str,
         ids: &[u64],
-        residual: Option<(&Reader, f64)>,
+        residual: Option<(&Reader, f64, Option<usize>)>,
     ) -> Output {
         let local = suffix(q);
         let bank = if self.banks[1].cost(local) < self.banks[0].cost(local) {
@@ -123,12 +146,11 @@ impl Reader {
         };
         let t = focus(q);
         let query = bank.embed(&t.join(" "));
-        let residual = residual.map(|(other, w)| {
-            let b = if other.banks[1].cost(local) < other.banks[0].cost(local) {
-                &other.banks[1]
-            } else {
-                &other.banks[0]
-            };
+        let residual = residual.map(|(other, w, lane)| {
+            let index = lane.unwrap_or_else(|| {
+                usize::from(other.banks[1].cost(local) < other.banks[0].cost(local))
+            });
+            let b = &other.banks[index];
             (b, b.embed(&t.join(" ")), w)
         });
         let mut scores = Vec::new();
@@ -416,6 +438,14 @@ mod tests {
         assert_eq!(full.ids, alternative.ids);
         assert_eq!(full.text, alternative.text);
         assert_ne!(orig.ids, full.ids);
+        // Tied parent language costs choose FR. An EN-only bank must not
+        // influence this question, even when the new bank has larger scores.
+        let opposite = base.run_single_residual(&other, 1000, 1, &x, q, &ids);
+        assert_eq!(orig.ids, opposite.ids);
+        assert_eq!(orig.text, opposite.text);
+        let same = base.run_single_residual(&other, 1000, 0, &x, q, &ids);
+        assert_eq!(same.ids, full.ids);
+        assert_eq!(same.text, full.text);
         Ok(())
     }
 
