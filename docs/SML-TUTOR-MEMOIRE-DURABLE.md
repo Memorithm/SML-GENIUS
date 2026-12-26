@@ -109,20 +109,35 @@ Sur 2 010 questions de LongMemEval-S et LoCoMo qui ont une réponse, 882 répons
 - **Réplique :** « À quelle fréquence vas-tu au parc ? », puis « Quelques fois par semaine. » Les trois premières phrases du tour suivant reçoivent 90 % du soutien de la question qui les précède.
 - **Rivales :** la meilleure phrase doit toujours porter 40 % de la question, mais celles qui la concurrencent n'en demandent plus que 20 %. Une réponse fausse isolée perd ainsi ses votes. Le poids de la recherche passe de 20 à 10 et la part des votes exigée de 30 à 35 %.
 
-| Avec `--memory` | Avant | Après |
-|---|---:|---:|
-| LoCoMo, réponses justes sur 1 540 | 98 | 108 |
-| LoCoMo, réponses inventées sur 1 986 | 425 | 363 |
-| LoCoMo, refus corrects sur 446 | 346 | 360 |
-| LongMemEval-S, réponses justes sur 470 | 156 | 155 |
-| LongMemEval-S, réponses inventées sur 500 | 117 | 109 |
-| Total, justes / inventées | 254 / 542 | 263 / 472 |
+Les résultats sont [plus bas](#comptage-corrigé).
+
+- **Essayé et abandonné :** abaisser aussi le seuil de la meilleure phrase fait échouer 4 pièges de plus. Chercher des mots de sens voisin n'apporte rien. Neuf nouveaux entraînements du lecteur n'ont pas fait mieux que l'actuel réglé plus sévèrement.
+
+### Lire qui parle, quand, et quoi
+
+- **Nom de quatre lettres :** « John: J'ai vendu la grue » perdait son auteur, car « John: » était pris pour une heure comme « 08:15 ». Avec `--memory`, le nom est gardé. Sans l'option, l'ancien comportement reste.
+- **Auteur :** le nom qui ouvre un tour n'est plus proposé comme réponse.
+- **Moment :** quand la note dit « ce mois-ci », « la semaine dernière » ou « l'été prochain », la réponse est « janvier 2023 », « la semaine avant le 9 juin 2023 » ou « été 2024 ». Avant, le lecteur donnait le jour de la note ou se taisait.
+- **Réponse qui convient :** « où », « qui » et « quoi » demandent une chose, une personne ou une action. « Super », « Salut Sam » ou « et moi, je » sont écartés, sauf pour une question sur une qualité.
+
+### Comptage corrigé
+
+Le programme qui note les réponses, hors du dépôt, se trompait sur 41 réponses de 2 486 : « July 5th » pour « 5 July 2023 » ou « 5 » pour « five » comptaient comme inventés, et quelques dates fausses comptaient comme justes. Les tableaux des parties précédentes gardent l'ancien comptage. Celui-ci utilise le nouveau pour les trois versions.
+
+| Avec `--memory` | Avant | Choix des phrases | Avec cette partie |
+|---|---:|---:|---:|
+| LoCoMo, réponses justes sur 1 540 | 113 | 123 | 186 |
+| LoCoMo, réponses inventées sur 1 986 | 410 | 348 | 262 |
+| LoCoMo, refus corrects sur 446 | 346 | 360 | 415 |
+| LongMemEval-S, réponses justes sur 470 | 171 | 169 | 169 |
+| LongMemEval-S, réponses inventées sur 500 | 102 | 95 | 96 |
+| Total, justes / inventées | 284 / 512 | 292 / 443 | 355 / 358 |
 
 - **Portée :** ces deux jeux avaient déjà été lus et ont servi au réglage. Ce n'est pas une mesure sur des données neuves.
-- **Signification :** la baisse des inventées est nette (143 évitées, 73 nouvelles, p < 0,001). La hausse des justes ne l'est pas (19 gagnées, 10 perdues, p = 0,14).
+- **Où est le gain :** presque tout vient de LoCoMo, des dialogues où chaque tour commence par un nom. Sur LongMemEval-S, sans noms, les justes ne bougent pas. La forme « la semaine avant le… » est aussi celle des réponses de référence de LoCoMo.
+- **Signification :** du début à la fin, 86 justes gagnées et 15 perdues, 249 inventées évitées et 95 nouvelles (p < 0,001 pour les deux). Le choix des phrases seul ne fait pas monter les justes de façon nette (19 gagnées, 11 perdues, p = 0,2).
 - **Inchangés :** pièges A (105 sur 108) et B (86 sur 96), 88 des 92 questions de contrôle. Sans l'option, 2 786 réponses sont identiques.
-- **Coût :** de 2,12 à 2,21 ms, de 2,17 à 2,87 ms et de 2,21 à 2,37 ms par question en moyenne sur trois conversations, médiane de 5 passages alternés. La mémoire occupée reste de 188 Mo.
-- **Essayé et abandonné :** abaisser aussi le seuil de la meilleure phrase fait échouer 4 pièges de plus. Chercher des mots de sens voisin n'apporte rien. Neuf nouveaux entraînements du lecteur n'ont pas fait mieux que l'actuel réglé plus sévèrement.
+- **Coût :** de 2,17 à 2,19 ms et de 2,28 à 2,80 ms par question en moyenne sur deux conversations LoCoMo, médiane de 4 passages alternés. Sur un historique LongMemEval-S, de 2,66 à 2,90 ms, 5 passages, machine plus chargée. La mémoire occupée passe de 188 à 189 Mo au plus.
 
 ## Mesures sur les images A26 et épisodique réelles
 
@@ -150,4 +165,4 @@ Quatre cœurs, un passage : ces temps sont indicatifs. Le chargement des images,
 
 `crates/sml-tutor/tests/episodic_memory.rs` exécute le programme en intégration continue avec une image publique dont tous les votes sont nuls.
 
-*English: `--memory FILE` keeps observations across questions and restarts in an append-only, digest-chained text file. The default path is unchanged. In this mode a hypothesis is compared only with statements about it, and the reader abstains when its own votes are split: on unseen histories, 87 invented answers become 55 and 78 right answers become 75. Dates, replies and rival statements are now used to choose what is read: on two already seen sets, 542 invented answers become 472 and 254 right answers become 263.*
+*English: `--memory FILE` keeps observations across questions and restarts in an append-only, digest-chained text file. The default path is unchanged. In this mode a hypothesis is compared only with statements about it, and the reader abstains when its own votes are split: on unseen histories, 87 invented answers become 55 and 78 right answers become 75. Dates, replies and rival statements are now used to choose what is read: and moments are told as precisely as their source: on two already seen sets, 512 invented answers become 358 and 284 right answers become 355.*

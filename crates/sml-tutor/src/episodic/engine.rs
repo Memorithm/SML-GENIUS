@@ -171,11 +171,11 @@ impl<'a> Conversation<'a> {
     /// A memory that outlives its questions. A journal conversation holds one
     /// subject, this one holds everything.
     pub fn lasting(engine: &'a Engine) -> Self {
-        Self {
-            whole: false,
-            lasting: true,
-            ..Self::new(engine)
-        }
+        let mut talk = Self::new(engine);
+        talk.whole = false;
+        talk.lasting = true;
+        talk.memory.named = true;
+        talk
     }
     pub fn analyzed(analysis: &'a super::nir_analysis::Analysis<'a>) -> Self {
         let mut talk = Self::new(analysis.engine);
