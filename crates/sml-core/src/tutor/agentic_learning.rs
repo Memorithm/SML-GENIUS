@@ -41,29 +41,8 @@ impl Revision {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub enum Verdict {
-    Entailment,
-    Indeterminate,
-    Contradiction,
-}
-impl Verdict {
-    fn parse(class: u8) -> Result<Self, &'static str> {
-        match class {
-            0 => Ok(Self::Entailment),
-            1 => Ok(Self::Indeterminate),
-            2 => Ok(Self::Contradiction),
-            _ => Err("invalid NLI class"),
-        }
-    }
-}
-
-/// Digest the actual premise and hypothesis without storing either text.
-pub fn case_id(premise: &str, hypothesis: &str) -> Digest {
-    let mut c = Canonical::new("SML_AGENTIC_NLI_CASE_V1");
-    c.str(premise).str(hypothesis);
-    c.finish()
-}
+use crate::learning::cohort_pin;
+pub use crate::learning::{case_id, held_out_pin, HeldOutCase, Verdict};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NativeObservation {
@@ -345,36 +324,11 @@ pub fn plan(
     })
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct HeldOutCase {
-    pub case: Digest,
-    pub family: Digest,
-    pub language: Domain,
-    pub label: Verdict,
-}
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HeldOutRow {
     pub case: HeldOutCase,
     pub reference: NativeObservation,
     pub candidate: NativeObservation,
-}
-
-fn cohort_pin(n: usize, cases: impl IntoIterator<Item = HeldOutCase>) -> Digest {
-    let mut c = Canonical::new("SML_AGENTIC_NLI_HELD_OUT_V1");
-    c.u64(n as u64);
-    for r in cases {
-        c.digest(&r.case)
-            .digest(&r.family)
-            .str(r.language.name())
-            .u64(r.label as u64);
-    }
-    c.finish()
-}
-
-/// Freeze the independent cases/labels before model comparison. Publication
-/// authority must pin the result separately from the learner.
-pub fn held_out_pin(cases: &[HeldOutCase]) -> Digest {
-    cohort_pin(cases.len(), cases.iter().copied())
 }
 
 #[derive(Debug, Eq, PartialEq)]

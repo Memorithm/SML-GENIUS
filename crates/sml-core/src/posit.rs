@@ -117,3 +117,33 @@ impl Posit256 {
 
 pub mod coupled;
 pub mod nli;
+/// Canonical query: zero, 256 single bits, then lexicographic pairs.
+/// The pair index is inverted by a bounded binary search, not a domain scan.
+pub(crate) fn query_mask(index: u32) -> Option<Vector> {
+    if index >= ROWS {
+        return None;
+    }
+    let mut x = [0; 32];
+    let mut set = |i: u32| x[(i / 8) as usize] |= 1_u8 << (i % 8);
+    if index == 0 {
+        return Some(x);
+    }
+    if index <= 256 {
+        set(index - 1);
+    } else {
+        let rank = index - 257;
+        let prefix = |i: u32| i * (511 - i) / 2;
+        let (mut lo, mut hi) = (0, 255);
+        while hi - lo > 1 {
+            let mid = (lo + hi) / 2;
+            if prefix(mid) <= rank {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        set(lo);
+        set(lo + 1 + rank - prefix(lo));
+    }
+    Some(x)
+}

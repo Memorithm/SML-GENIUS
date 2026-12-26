@@ -68,7 +68,7 @@ d'exposition dans des travaux hors de ce périmètre.
 
 ## Réglage et décision avant examen
 
-[SML-Tutor](../crates/sml-core/src/tutor/posit_nli/abstention.rs) examine
+[SML-Tutor](../crates/sml-core/src/posit/nli/progressive/relations/abstention.rs) examine
 les marges entières 0, 2, 4, 8, 12, 16, 24, 32, 48, 64, 96 et 128.
 Un seuil commun doit corriger au moins une indétermination par langue
 et coûter au plus deux points de rappel dans chaque autre classe de

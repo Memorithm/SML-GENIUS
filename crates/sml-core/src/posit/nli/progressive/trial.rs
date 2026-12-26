@@ -4,7 +4,7 @@ use super::{
     qualification::{eligible, Effect, Report},
     Arm, Bank, Decision, Digest, Inference, Result, DENSE_BYTES,
 };
-use crate::tutor::{g25::UNITS, posit_nli::restore};
+use crate::{learning::UNITS, posit::nli::restore};
 
 const FORMAT: &str = "SML_G25_TRIAL_V1";
 const SIZE: usize = UNITS as usize;

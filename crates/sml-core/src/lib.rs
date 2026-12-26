@@ -135,6 +135,7 @@ pub mod large_anf_delta_kv;
 pub mod large_anf_routed;
 pub mod large_anf_selected_pages;
 pub mod learned_mor_anf_recurrent;
+mod learning;
 pub mod memory;
 pub mod mor;
 pub mod mor_affinity;

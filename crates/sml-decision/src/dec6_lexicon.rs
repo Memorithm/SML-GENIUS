@@ -18,27 +18,7 @@ use std::collections::HashMap;
 use crate::dec4_instr::DIM4;
 use crate::dec5_meaning::{signs, WordCodes};
 
-/// Suffix rules tried in order for a word missing from the lexicon.
-pub const LEMMA_RULES: [(&str, &str); 7] = [
-    ("ies", "y"),
-    ("es", ""),
-    ("s", ""),
-    ("ed", ""),
-    ("ed", "e"),
-    ("ing", ""),
-    ("ing", "e"),
-];
-
-/// Lemma candidates of an inflected word, in rule order.
-pub fn lemma_candidates(word: &str) -> Vec<String> {
-    LEMMA_RULES
-        .iter()
-        .filter_map(|(suf, rep)| {
-            let stem = word.strip_suffix(suf)?;
-            (stem.len() >= 2).then(|| format!("{stem}{rep}"))
-        })
-        .collect()
-}
+pub use crate::lemma::{lemma_candidates, LEMMA_RULES};
 
 fn add(v: &mut [i32; 64], id: &str, weight: i32) {
     let r = signs(&format!("syn:{id}"));

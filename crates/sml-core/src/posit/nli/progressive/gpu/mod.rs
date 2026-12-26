@@ -216,11 +216,11 @@ impl Source for Reply<'_> {
 mod tests {
     use super::*;
     use crate::{
+        learning::hash::Digest,
         posit::{
             nli::progressive::{Member, Sparse},
             Posit256,
         },
-        tutor::hash::Digest,
     };
 
     #[test]

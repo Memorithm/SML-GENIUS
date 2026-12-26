@@ -42,9 +42,8 @@ mod g25_backend;
 
 #[path = "compose_backend.rs"]
 mod compose_backend;
-pub use compose_backend::{
-    compose_learn, prerequisite_library, AnfFamily, AnfLearnerMode, Hypothesis,
-};
+pub use crate::hypothesis::Hypothesis;
+pub use compose_backend::{compose_learn, prerequisite_library, AnfFamily, AnfLearnerMode};
 
 #[path = "linguistic_backend.rs"]
 mod linguistic;

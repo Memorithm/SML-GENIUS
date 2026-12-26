@@ -21,12 +21,7 @@ pub struct TrainRow<'a> {
     pub target: Option<Hypothesis>,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct ExamRow<'a> {
-    pub premise: &'a str,
-    pub hypothesis: &'a str,
-    pub case: HeldOutCase,
-}
+pub use crate::learning::ExamRow;
 
 /// Independently approved exact TRAIN roster, in fit order. No exam labels.
 pub fn training_pin(rows: &[TrainRow<'_>]) -> Digest {

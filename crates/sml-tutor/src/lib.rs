@@ -36,6 +36,7 @@ pub mod gap;
 pub mod graph;
 pub mod hash;
 pub mod host_probe;
+mod hypothesis;
 pub mod journal;
 pub mod lesson;
 pub mod mastery;

@@ -6,10 +6,10 @@ use crate::posit::{
     nli::{Encoding, Inference},
     Posit256, DENSE_BYTES, ROWS,
 };
-use crate::tutor::{g25::query, hash::Digest};
+use crate::tutor::g25::query;
 use std::collections::BTreeMap;
 pub mod a1;
-pub mod abstention;
+pub use crate::posit::nli::progressive::relations::abstention;
 pub mod dense;
 
 #[derive(Default)]
@@ -19,8 +19,7 @@ pub struct Trainer {
     cells: [BTreeMap<(usize, usize), [u64; 3]>; 2],
     totals: [[u64; 3]; 2],
 }
-pub const BASE_BYTES: usize = 16;
-pub const TRIAL_BYTES: usize = BASE_BYTES + 2 * DENSE_BYTES;
+pub use crate::posit::nli::{restore, BASE_BYTES, TRIAL_BYTES};
 
 impl Inference {
     /// Learn a new pair without borrowing a writer or modifying the active
@@ -167,33 +166,11 @@ impl Trainer {
     }
 }
 
-/// A separately pinned 16-byte reference or a full, independently pinned trial.
-/// The loader is deliberately disjoint from the 25,000-slot store.
-pub fn restore(bytes: &[u8], expected: Digest) -> Result<Inference, &'static str> {
-    if !matches!(bytes.len(), BASE_BYTES | TRIAL_BYTES)
-        || expected == Digest::ZERO
-        || Digest::of(bytes) != expected
-    {
-        return Err("unbound experimental checkpoint");
-    }
-    let baseline = bytes[..BASE_BYTES].try_into().map_err(|_| "reference")?;
-    let candidates = if bytes.len() == BASE_BYTES {
-        None
-    } else {
-        let (a, b) = bytes[BASE_BYTES..].split_at(DENSE_BYTES);
-        if a == b {
-            return Err("duplicate candidates");
-        }
-        let decode = |s: &[u8]| Posit256::restore(s, DENSE_BYTES).map_err(|_| "POSIT checkpoint");
-        Some([decode(a)?, decode(b)?])
-    };
-    Inference::new(baseline, candidates)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::posit::coupled::Mode;
+    use crate::tutor::hash::Digest;
     #[test]
     fn reexamination_rejects_a_net_gain_with_a_single_loss() {
         let r = Review::examine(&[0, 1, 2], &[0, 2, 0], &[2, 1, 2]).unwrap();
