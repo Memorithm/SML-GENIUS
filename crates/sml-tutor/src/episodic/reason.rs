@@ -7,7 +7,7 @@ use super::{
     plan::{Operation, Plan, Version},
     quantity::{self, Quantity, Unit},
     reader::{Place, Question, Reader, Sentence},
-    roles::Parsed,
+    roles::{Parsed, Role},
     signature::key,
     syntax::Syntax,
     text,
@@ -62,6 +62,19 @@ pub struct Limits {
     pub revision: f32,
     /// Weight of the memory score against the reader votes, in log units.
     pub weight: f32,
+    /// A memory of everything always holds a passage that looks right. Share
+    /// of its votes that a free extraction then needs, unless its statement
+    /// supports the whole question. An undated event must also tell the
+    /// requested action of the requested actor. Zero asks for neither.
+    pub certainty: f32,
+}
+impl Limits {
+    pub fn lasting() -> Self {
+        Self {
+            certainty: 0.3,
+            ..Self::default()
+        }
+    }
 }
 impl Default for Limits {
     fn default() -> Self {
@@ -72,6 +85,7 @@ impl Default for Limits {
             span: 0.4,
             revision: 0.55,
             weight: 20.,
+            certainty: 0.,
         }
     }
 }
@@ -1070,7 +1084,10 @@ impl Reasoner<'_> {
                 .filter(|w| !text::stop(&w.lower))
                 .any(|w| r.senses.get(&w.lower).similarity(&m) >= 0.5)
         };
-        !objects.is_empty() && objects.iter().all(|t| t.seen == 0. && !told(t) && !near(t))
+        // In a memory of everything, the requested object is often told too,
+        // but elsewhere.
+        let elsewhere = |t: &Term| t.seen == 0. || self.limits.certainty > 0.;
+        !objects.is_empty() && objects.iter().all(|t| elsewhere(t) && !told(t) && !near(t))
     }
     /// Two events of one question are described by two different statements.
     fn pair(&self, a: &str, b: &str, later: Option<bool>) -> Option<(Anchor, Anchor)> {
@@ -2278,6 +2295,39 @@ impl Reasoner<'_> {
         let terms = self.terms(&p.request, Voice::User);
         terms.into_iter().find(|t| t.surface == verb)
     }
+    /// The day on which something was written dates only an action that the
+    /// text tells: "the breakdown was rated 3" is no breakdown, and "Ana sold
+    /// me the tent" is no sale of mine.
+    fn acted(&self, p: &Plan, id: usize, about: &str, action: &Term) -> bool {
+        let terms = self.terms(about, Voice::User);
+        if self.day(id, &terms, about).is_none_or(|d| d.2) {
+            return true;
+        }
+        let (Some(r), Some(syntax)) = (self.reader, self.syntax) else {
+            return true;
+        };
+        let own = |w: &str| {
+            let w = w.trim_end_matches(['\'', '’']);
+            matches!(w, "i" | "we" | "je" | "j" | "nous" | "on")
+        };
+        let mine = text::tokenize(&p.request).iter().any(|w| own(&w.lower));
+        self.memory.turn(id).any(|i| {
+            let s = &self.memory.statements[i];
+            if s.intention || promise(&s.tokens) {
+                return false;
+            }
+            let read = Parsed::new(&s.text, text::french(&s.text), syntax, &r.senses, &r.kinds);
+            let facts = read.facts();
+            facts.iter().any(|f| {
+                let lemma = text::lemma(&read.nodes[f.verb].word.lower);
+                let says = [lexicon::concept(&lemma), read.lemma[f.verb].as_str()];
+                let same = says.iter().any(|w| self.memory.means(w, action));
+                let agent = f.parts.iter().find(|p| p.0 == Role::Agent);
+                let actor = agent.map(|a| own(&read.nodes[a.1].word.lower));
+                same && !f.negative && (!mine || actor.unwrap_or(true))
+            })
+        })
+    }
     fn when(&self, p: &Plan, about: &str) -> Option<Answer> {
         let anchors = self.anchors(about);
         let a = match self.action(p) {
@@ -2286,6 +2336,7 @@ impl Reasoner<'_> {
                 let told = |a: &Anchor| {
                     let mut turn = self.memory.turn(a.statement);
                     turn.any(|i| self.memory.supports(i, &t))
+                        && (self.limits.certainty == 0. || self.acted(p, a.statement, about, &t))
                 };
                 let some = !anchors.is_empty();
                 // The subject is known, the requested action is not.
@@ -2390,6 +2441,7 @@ impl Reasoner<'_> {
             &pool,
             p.version == Version::Latest,
             weight,
+            self.limits.certainty,
         )
     }
 }

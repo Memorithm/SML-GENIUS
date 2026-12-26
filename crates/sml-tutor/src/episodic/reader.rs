@@ -585,6 +585,7 @@ impl Reader {
         pool: &[(usize, f32)],
         latest: bool,
         weight: f32,
+        certainty: f32,
     ) -> Option<Answer> {
         let question = Question::new(q, &self.senses);
         let sentences: Vec<Sentence> = pool
@@ -649,6 +650,7 @@ impl Reader {
             .iter()
             .max_by(|a, b| a.1.total_cmp(&b.1).then(b.2.score.total_cmp(&a.2.score)))?
             .2;
+        let first = best;
         if latest {
             let shape = |f: &Found| {
                 let c = &sentences[f.sentence].cells;
@@ -658,7 +660,6 @@ impl Reader {
                 )
             };
             let day = |f: &Found| m.statements[pool[f.sentence].0].day;
-            let first = best;
             for (k, _) in pool.iter().enumerate() {
                 let Some(f) = all.iter().find(|f| f.sentence == k) else {
                     continue;
@@ -673,6 +674,21 @@ impl Reader {
                 {
                     best = *f;
                 }
+            }
+        }
+        /// Support from which a statement answers even among many readings.
+        const COVERED: f32 = 0.9;
+        if certainty > 0. && pool[best.sentence].1 < COVERED {
+            // A revised measure and the one it replaces are one reading. Two
+            // names are two readings.
+            let measure = text(&first).starts_with(|c: char| c.is_ascii_digit());
+            let first = if measure { &first } else { &best };
+            let keys = [first, &best].map(|f| text(f).to_lowercase());
+            let own = votes.iter().filter(|v| keys.contains(&v.0)).map(|v| v.1);
+            let own: f64 = own.sum();
+            let all: f64 = votes.iter().map(|v| v.1).sum();
+            if own < f64::from(certainty) * all {
+                return None;
             }
         }
         let s = &m.statements[pool[best.sentence].0];

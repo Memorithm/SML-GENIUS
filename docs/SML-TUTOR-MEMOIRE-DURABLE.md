@@ -57,25 +57,48 @@ L'empreinte détecte les accidents. Elle ne protège pas d'une personne qui ré�
 
 Un lot de 124 énoncés laissé de côté pendant ce réglage donne 124 sur 124 avec 8 faits sans rapport.
 
+## S'abstenir plutôt qu'inventer
+
+Une mémoire de tout contient toujours un passage qui ressemble à la question. Le lecteur y trouvait une réponse même quand rien ne la disait. Avec `--memory`, quatre règles s'ajoutent. Sans l'option, rien ne change.
+
+- **Passage libre :** le lecteur s'abstient quand sa réponse réunit moins de 30 % de ses propres votes et que la phrase ne couvre pas presque toute la question.
+- **Autre objet :** une valeur ou une date dite dans une session qui ne parle pas de l'objet demandé n'est pas une réponse.
+- **Jour d'écriture :** la date d'une note ne date qu'une action que la note raconte, par la bonne personne. « Omar m'a vendu la tente » ne dit pas quand j'ai vendu la tente. Un projet ou une condition non plus.
+- **Repli A26 :** il ne répond plus après une abstention, sauf pour retrouver une citation datée. Sur 500 historiques, il avait donné 10 réponses, dont 1 juste.
+
+Le seuil a été choisi sur la moitié des 500 historiques LongMemEval-S, tirée par empreinte, et sur le lot de pièges A. L'autre moitié et le lot B ont été lus une seule fois, code figé.
+
+| Première lecture, jamais vue | Avant | Après |
+|---|---:|---:|
+| LongMemEval-S, réponses justes sur 227 | 78 | 75 |
+| LongMemEval-S, réponses inventées sur 239 | 87 | 55 |
+| LongMemEval-S, refus corrects sur 12 | 8 | 9 |
+| Pièges B, réponses justes sur 48 | 48 | 48 |
+| Pièges B, abstentions correctes sur 96 | 33 | 80 |
+
+Le gain a un prix : 3 bonnes réponses perdues, aucune gagnée. Sur la moitié de mise au point : 84 justes deviennent 81, et 108 inventées deviennent 76. « Juste » accepte ici l'égalité normalisée, un recouvrement des mots d'au moins 0,8 ou le même nombre avec la même unité, règle plus stricte que l'« équivalent » du [lecteur épisodique](SML-TUTOR-EPISODIC.md). LongMemEval-S avait déjà servi à construire le lecteur : seule cette correction ne l'avait pas vu.
+
+Après cette lecture, une règle a été ajoutée pour les projets incertains (« nous pourrions déplacer… ») : le lot B passe à 86 sur 96. Ce chiffre n'est donc plus une mesure neuve. Les 10 erreurs restantes sont d'un seul type : « qui est le propriétaire ? » reçoit le nom de la personne qui a prêté le manuel.
+
 ## Mesures sur les images A26 et épisodique réelles
 
-- Équivalence : 672 questions, sur 5 lots coupés en trois programmes successifs, donnent exactement les mêmes réponses et les mêmes preuves qu'une seule longue conversation `R`.
-- Justesse : 92 questions de contrôle, dont tous les faits d'un lot et d'une langue sont mis ensemble. Toutes sont justes quand chacune a son propre historique, 85 le restent dans la mémoire commune.
+- Équivalence : 672 questions, sur 5 lots coupés en trois programmes successifs, donnent exactement les mêmes réponses et les mêmes preuves qu'un seul programme.
+- Justesse : 92 questions de contrôle, dont tous les faits d'un lot et d'une langue sont mis ensemble. Toutes sont justes quand chacune a son propre historique, 88 le restent dans la mémoire commune, contre 85 avant les règles d'abstention.
 - Taille :
 
 | Faits ajoutés sans rapport | Questions justes | Relire la mémoire | Question, médiane / maximum | Fichier |
 |---:|---:|---:|---:|---:|
-| 0 | 85 / 92 | moins de 0,01 s | 0,9 / 2,5 ms | 0,01 Mo |
-| 1 000 | 85 / 92 | 0,01 s | 1,0 / 2,8 ms | 0,14 Mo |
-| 10 000 | 36 / 40 | 0,14 s | 2,5 / 11,2 ms | 1,35 Mo |
-| 50 000 | 18 / 20 | 0,7 s | 8,4 / 40,4 ms | 6,72 Mo |
+| 0 | 88 / 92 | moins de 0,01 s | 0,9 / 2,5 ms | 0,01 Mo |
+| 1 000 | 88 / 92 | 0,01 s | 1,0 / 2,8 ms | 0,14 Mo |
+| 10 000 | 39 / 40 | 0,14 s | 2,5 / 11,2 ms | 1,35 Mo |
+| 50 000 | 19 / 20 | 0,7 s | 8,4 / 40,4 ms | 6,72 Mo |
 
 Quatre cœurs, un passage : ces temps sont indicatifs. Le chargement des images, environ 2 s, s'ajoute à chaque démarrage. Les deux dernières lignes portent sur moins de lots.
 
 ## Limites
 
-- Ces lots sont synthétiques et déjà vus : ils prouvent que la mémoire tient, pas que le lecteur comprend une formulation neuve. Les scores de [LongMemEval](SML-TUTOR-EPISODIC.md) ne changent pas.
-- Six des sept erreurs sont des réponses inventées là où il fallait s'abstenir, par exemple la date d'un achat donnée pour une vente seulement envisagée. Quand beaucoup de faits parlent du même objet, le lecteur en choisit parfois un voisin.
+- Ces lots sont synthétiques et déjà vus : ils prouvent que la mémoire tient, pas que le lecteur comprend une formulation neuve. Sans l'option, les scores de [LongMemEval](SML-TUTOR-EPISODIC.md) ne changent pas.
+- Le lecteur invente encore : 55 fois sur 239 dans la mesure ci-dessus. Trois des quatre erreurs de contrôle sont désormais des abstentions de trop.
 - Une réponse fausse n'entre jamais en mémoire : seules les lignes `M` y sont écrites.
 - Deux faits contradictoires sans mot de correction restent tous les deux.
 
@@ -83,4 +106,4 @@ Quatre cœurs, un passage : ces temps sont indicatifs. Le chargement des images,
 
 `crates/sml-tutor/tests/episodic_memory.rs` exécute le programme en intégration continue avec une image publique dont tous les votes sont nuls.
 
-*English: `--memory FILE` keeps observations across questions and restarts in an append-only, digest-chained text file. The default path is unchanged. In this mode a hypothesis is compared only with statements about it.*
+*English: `--memory FILE` keeps observations across questions and restarts in an append-only, digest-chained text file. The default path is unchanged. In this mode a hypothesis is compared only with statements about it, and the reader abstains when its own votes are split: on unseen histories, 87 invented answers become 55 and 78 right answers become 75.*

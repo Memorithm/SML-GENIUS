@@ -249,7 +249,10 @@ impl<'a> Conversation<'a> {
         let r = Reasoner {
             memory: &self.memory,
             now,
-            limits: Limits::default(),
+            limits: match self.lasting {
+                true => Limits::lasting(),
+                false => Limits::default(),
+            },
             reader: Some(&self.engine.reader),
             syntax: Some(&self.engine.syntax),
             refused: Cell::new(false),
