@@ -87,3 +87,100 @@ full mandatory local workspace gate was not rerun because isolated scratch
 space was exhausted; draft PR CI and exact-head review remain required. No
 actual A26 answer invocation or continuous audio, direct address, EOT, full
 model or production qualification is represented.
+
+## R10-W — native causal waveform replay (explicit opt-in)
+
+The prepared feature path is unchanged. The new `acoustic_waveform` module
+accepts mono finite f32 samples at 8 kHz or the retained AMI rate of 16 kHz.
+A ring holds at most 1.5 s of already received samples; an incomplete window
+is refused. Snapshot normalization, ratio-two Kaiser-windowed sinc
+resampling, 40 ms frames / 20 ms hop, Hann-windowed direct autocorrelation
+and the 28 prosodic observations implement the historical layout. Centered
+resampling is restricted to that **past-only window**, with zero padding
+at the edges; it does not fetch future stream samples. Different chunk
+partitions yield exactly identical Rust snapshots. Other input rates,
+nonfinite samples, silence, insufficient activity and pitch coverage refuse.
+This is binary32 numerical parity within a tested tolerance, not a claim
+of cross-library bit identity.
+
+Offline native controller replay:
+
+```bash
+sml-tutor-acoustic-dialogue-probe --waveform-pinned JOURNAL SHA CHECKPOINT SHA
+```
+
+The two inputs must be canonical absolute regular files with exact nonzero
+lowercase SHA-256 pins; no output file is written. `SMLWAV01` journal format:
+magic (8 bytes), sample rate (u32 LE), then records:
+- `T` + u64 turn identity + u64 sample-clock origin ms; increasing,
+  nonoverlapping turns reset the ring and cached cue.
+- `C` + u32 sample count + that many mono f32 LE, count 1 through complete
+  1.5 s window; chunks stay in arrival order.
+- `O` + u64 monotonic now ms + four u8 fields: activity
+  (0 unknown, 1 speech, 2 quiet), address (0 unknown, 1 to model,
+  2 elsewhere), confirmed release (0/1), output (0 idle, 1 speaking).
+  The host supplies these as separate evidence. A timestamp before the
+  actual received sample endpoint refuses. Sample timestamps ceil
+  fractional milliseconds.
+
+The last complete **speaking** snapshot is frozen for the subsequent quiet
+observations; samples arriving in silence never move this cue forward.
+Unknown activity clears it, and refusal supplies no acoustic feature.
+The existing controller still requires independent activity, explicit
+addressee, independently confirmed release and pause before proposing
+Answer. Its independent fixed-pause path remains labeled separately;
+neither proposal actuates a response. The replay has explicit operational
+limits (16 MiB journal, 1 MiB checkpoint, at most 4096 observations/turns
+and 100000 chunks); these are resource guards, not signal thresholds.
+
+### Retained real-waveform parity (TRAIN only)
+
+A deterministic predeclared 32-pair subset of one previously pinned AMI
+TRAIN shard: 64 endpoints requested, two refused by the historical
+boundary-window completeness check, 62 evaluated. No historical TEST,
+DEV or external LiveKit data opened for this comparison.
+
+| Result | Measurement |
+|---|---:|
+| Accepted in historical Python and native Rust | 62/62 |
+| Admission mismatches | 0 |
+| Maximum absolute feature difference (all 28 components) | 7.153e-7 |
+| Mean absolute feature difference | 5.300e-8 |
+| Prespecified absolute numerical tolerance | 2e-5 |
+| Rust chunked versus single-ingest snapshot differences | 0 |
+| Score mismatches, same pinned R10 transfer checkpoint | 0/62 |
+| Cue proposal mismatches | 0/62 |
+
+The source archive, retained mapping, original extractor, and actual
+ObservedSpeakerTransfer checkpoint were verified against existing digests.
+No raw samples, identifiers, per-window features or weights are published.
+The checkpoint was read, not refitted or changed.
+
+Cloud CPU timings, per accepted window (p50 / p95):
+- Original Python waveform-to-features, including in-memory WAV preparation:
+  2.518 / 10.303 ms.
+- Rust ingestion and waveform-to-features: 2.305 / 5.011 ms.
+- Independent same-window Rust ingestion, waveform features and actual
+  checkpoint score: 2.103 / 3.834 ms.
+
+These are two separate bounded diagnostic measurements; noise and differing
+timing boundaries prevent treating their ratio as a production speedup.
+No microphone acquisition, ASR, synthesis, network, GPU or physical Thor
+latency is measured. The score parity is not an EOT accuracy result.
+
+17 focused exact-source Rust tests passed (including existing head/controller
+tests). The actual new CLI was executed with a pinned real checkpoint and a
+synthetic controlled waveform journal, yielding one separately attributed
+fixed-pause proposal and no response activation; both incorrect journal and
+checkpoint pins refused. Controlled tests additionally prove a genuine
+waveform-derived cue can reach the cue-supported branch, while missing
+address/release refuses it, incomplete/new-turn history cannot borrow an
+old cue, and future quiet samples do not alter the speaking snapshot.
+Strict targeted Clippy passed. Full workspace CI remains necessary before
+merge; no runtime activation or A26/A27 qualification is asserted.
+
+**FR.** Ce raccord ajoute une fenêtre acoustique native causale et un rejeu
+hors ligne explicitement activé. Les 62 fenêtres TRAIN réelles donnent les
+mêmes scores et décisions de cue que l'extracteur historique. La réponse
+reste une proposition contrôlée par des preuves indépendantes; aucune
+conclusion sur la fin réelle d'un tour, l'adresse ou la conversation A26.

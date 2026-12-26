@@ -25,3 +25,4 @@ pub mod acoustic_head;
 
 // Opt-in causal conversation control; not automatic speech deployment.
 pub mod acoustic_turn;
+pub mod acoustic_waveform;

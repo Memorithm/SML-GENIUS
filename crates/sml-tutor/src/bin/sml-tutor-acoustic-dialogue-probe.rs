@@ -5,6 +5,9 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::time::Instant;
 
+#[path = "sml-tutor-acoustic-dialogue-probe/waveform_replay.rs"]
+mod waveform_replay;
+
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 fn pinned(path: &Path, pin: &str, cap: u64) -> Result<Vec<u8>> {
     let p = Digest::from_hex(pin).ok_or("pin")?;
@@ -222,11 +225,11 @@ fn fit(input: &Path, pin: &str, out: &Path) -> Result<()> {
 }
 pub fn main() -> Result<()> {
     let a = std::env::args().skip(1).collect::<Vec<_>>();
-    let [mode, input, pin, out] = a.as_slice() else {
-        return Err("usage: --fit-pinned INPUT SHA NEW_PRIVATE_CHECKPOINT".into());
-    };
-    if mode != "--fit-pinned" {
-        return Err("research-only mode".into());
+    match a.as_slice() {
+        [mode, input, pin, out] if mode == "--fit-pinned" => fit(Path::new(input), pin, Path::new(out)),
+        [mode, input, pin, cp, cp_pin] if mode == "--waveform-pinned" => {
+            waveform_replay::run(Path::new(input), pin, Path::new(cp), cp_pin)
+        }
+        _ => Err("usage: --fit-pinned INPUT SHA NEW_PRIVATE_CHECKPOINT | --waveform-pinned INPUT SHA CHECKPOINT SHA".into()),
     }
-    fit(Path::new(input), pin, Path::new(out))
 }
