@@ -25,3 +25,36 @@ Separate public [OpenAlex work metadata](https://help.openalex.org/data/works/at
 A blind Common Corpus shard is an inefficient source for this particular objective: 421.7 MB compressed yielded 7.75 MB English language-qualified candidate segments after metadata triage, ~1.84% ratio before rights/privacy/history. Pure linear extrapolation would require ~272 GB raw for 5 GB of such candidates; this is a planning warning, not a measured yield at scale. Prefer direct source-specific bulk endpoints with dated metadata and explicit rights, e.g. [DGT-Acquis](https://joint-research-centre.ec.europa.eu/language-technology-resources/dgt-acquis_en) for aligned FR/EN institutional prose and [PMC Article Datasets](https://pmc.ncbi.nlm.nih.gov/tools/textmining) using only their officially supported automated access channels and commercial-compatible article-specific license metadata (the former FTP bulk files were removed Aug 2026). PMC is a scientific/health technical candidate, not all-purpose English. Keep technical publishers and document revisions separate, preserve attribution, version and third-party exclusions. French needs diverse contemporary sources, not only one DILA publisher or legal vocabulary. DGT-Acquis cannot by itself meet both language quality and independent TEST requirements.
 
 The 89.5 MB real test wrote ~1.16 GB cumulative rare-first spool, ~12.94× staged bytes; a 5 GB candidate job at this density could write ~64.7 GB, 10 GB ~129 GB, absent skew/near growth. This is an estimate, not guaranteed runtime. Scale must use a separately verified suitable workspace with explicit storage budget and actual job receipts, not force the current cloud scratch or occupy Dell. Do not mark 5 GB achieved by counting compressed raw archives, refused or duplicate data, or original plus derived chunks. Production-ready requires a global admitted catalog, rights/privacy and historical coverage, and the trainer's actual read-only catalog preflight followed by a separately approved learning/rerun on a copy.
+
+## Full-stock LEGI candidate profile (not admission)
+
+The separate `french-legi-full-stock-v1` profile uses
+`native_candidate_catalog.py --source legi-full-stock CATALOG SHA` and the
+existing pinned native index/language binaries. The existing 512-document
+daily pilot remains unchanged. This input requires the full-stock
+unreviewed candidate schema, receipt supplied with an independently
+retained SHA-256, sealed private SQLite ledger, matching source version,
+archive and stage lineage, complete checkpoint, exact counters and
+unique article identities. Recompute the exact-body connected components
+over every source ledger row (including quarantined rows), including
+deterministic representative and alias identity. Stream the accepted
+shard roster in order against the independently pinned ledger; every
+body, title, source identity, temporal interval, family and component must
+match. Each shard is limited to 800 records and 4 MiB; bodies 128–262,144 bytes, matching both native binaries. Shorter bodies remain in the private ledger; existing per-document
+and global envelopes are unchanged. Any missing, changed or re-pinned
+inconsistent row is refused before native staging.
+
+The workflow calls the test file directly; the executable test entry point
+now explicitly runs unittest rather than silently importing it.
+The engineering test exercises the actual native candidate preparation
+and cold replay when pinned local Rust binaries are available, plus
+changed metadata, incorrect component and false admission refusals.
+This is a contract test, not a corpus-quality result. The real complete
+LEGI source projection and physical native-preparation and global-dedup
+receipts remain prerequisites; no full-stock performance or learning
+result is claimed. Preserve whole component families, all alias lineage
+and existing rights/PII/SEEN, independent evaluation and parent admission
+gates. Use a private, bounded workspace with sufficient disk and inodes
+(including SQLite temporary storage); never publish body text or private
+receipt digests. Rollback: use the unchanged prior profile and retain
+the source snapshot; no model mutation.

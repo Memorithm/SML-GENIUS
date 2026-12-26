@@ -88,6 +88,99 @@ class Shard:
     documents:int
 
 
+def full_legi_roster(root,m,catalog_pin):
+    """Verify a sealed full-stock candidate projection, not source admission."""
+    need(m['schema']=='sml.legi-full-stock-unreviewed-candidates/v1' and
+         all(m[k] is False for k in ('source_rights_verified','pii_verified','history_verified','split_assigned','admitted','training_started','archive_extracted','content_exported','near_duplicate_checked')) and
+         all(m[k] is True for k in ('contact_screen_performed','exact_body_dedup_performed')),'full LEGI candidate scope')
+    version=m['source_version']
+    need(type(version) is str and LEGI_VERSION.fullmatch(version),'full LEGI version')
+    asof=datetime.strptime(version,'%Y%m%d-%H%M%S').date()
+    need(m['as_of']==asof.isoformat() and m['source_url']=='https://echanges.dila.gouv.fr/OPENDATA/LEGI/Freemium_legi_global_'+version+'.tar.gz' and
+         m['catalogue_url']==LEGI_CATALOGUE and m['catalogue_licence']=='Licence Ouverte v2.0','full LEGI source identity')
+    for key in ('source_archive_sha256','source_receipt_sha256','source_census_sha256','ledger_sha256'):pin(m[key])
+    for key in ('source_run_id','run_id'):need(type(m[key]) is str and re.fullmatch(r'[1-9][0-9]{0,20}',m[key]),'full LEGI run identity')
+    need(m['run_id']!=m['source_run_id'] and re.fullmatch(r'[0-9a-f]{40}',m['control_sha']),'full LEGI control identity')
+    ledger=root/'candidate-ledger.sqlite3'
+    fingerprint=hash_regular(ledger,MAX_META);need(fingerprint[0]==m['ledger_sha256'],'full LEGI ledger pin')
+    need(not any((root/('candidate-ledger.sqlite3'+suffix)).exists() for suffix in ('-wal','-shm','-journal')),'full LEGI unsealed ledger')
+    expected=nonnegative(m['counts']['selected']);expected_bytes=nonnegative(m['counts']['selected_utf8_bytes'])
+    need(0<expected<=MAX_DOCS and 0<expected_bytes<=MAX_BYTES,'full LEGI source envelope')
+    docs=nonnegative(m['candidate_documents']);body_bytes=nonnegative(m['candidate_body_bytes'])
+    need(0<docs<=expected and 0<body_bytes<=expected_bytes,'full LEGI selected envelope')
+    statuses={'ELIGIBLE_UNREVIEWED','EXACT_DUPLICATE_ALIAS','AMBIGUOUS_CURRENT_REVIEW','CONTACT_REVIEW','NATIVE_SIZE_REVIEW','NATIVE_SHORT_REVIEW','PROVENANCE_REVIEW'}
+    with sqlite3.connect(ledger.as_uri()+'?mode=ro&immutable=1',uri=True) as db:
+        db.execute('PRAGMA trusted_schema=OFF');db.execute('PRAGMA query_only=ON')
+        db.execute('PRAGMA cache_size=-16384');db.execute('PRAGMA temp_store=FILE')
+        need(db.execute('PRAGMA quick_check').fetchall()==[('ok',)],'full LEGI ledger integrity')
+        need(dict(db.execute("SELECT name,type FROM sqlite_master WHERE name IN ('staged','stage_progress')"))=={'staged':'table','stage_progress':'table'},'full LEGI ledger tables')
+        progress=db.execute('SELECT archive_sha,members,selected,complete FROM stage_progress').fetchall()
+        need(len(progress)==1 and progress[0][0]==m['source_archive_sha256'] and type(progress[0][1]) is int and progress[0][1]>=expected and progress[0][2:]==(expected,1),'full LEGI stage checkpoint')
+        columns='id,family,component,state,starts,ends,body_sha,body_bytes,number,status,body,source_member_sha,representative'
+        need([v[1] for v in db.execute('PRAGMA table_info(staged)')]==columns.split(','),'full LEGI ledger columns')
+        need(db.execute('SELECT count(*),count(DISTINCT id) FROM staged').fetchone()==(expected,expected),'full LEGI ledger unique identities')
+        counts=Counter();total=0;parents={};components={};previous=None;first=None;first_n=None;representative=None
+        def find(a):
+            p=parents.setdefault(a,a)
+            while p!=parents[p]:p=parents[p]
+            while a!=p:
+                old=a;a=parents[a];parents[old]=p
+            return p
+        for row in db.execute('SELECT id,family,component,state,starts,ends,body_sha,body_bytes,number,status,typeof(body),source_member_sha,representative FROM staged ORDER BY body_sha,id'):
+            ident,family,component,state,start,end,digest,n,number,status,body_type,rawsha,rep=row
+            need(LEGI_ARTICLE.fullmatch(ident) and LEGI_FAMILY.fullmatch(family) and LEGI_FAMILY.fullmatch(component) and
+                 state in ('VIGUEUR','MODIFIE') and legi_date(start)<=asof<legi_date(end) and status in statuses and
+                 type(n) is int and 0<n<=8<<20 and type(number) is str,'full LEGI ledger row')
+            pin(digest);pin(rawsha);total+=n;counts[status]+=1
+            find(family);need(components.setdefault(family,component)==component,'full LEGI family component')
+            if digest!=previous:previous=digest;first=family;first_n=n;representative=None
+            else:
+                need(n==first_n,'full LEGI duplicate length')
+                a,b=find(first),find(family)
+                if a!=b:parents[max(a,b)]=min(a,b)
+            if status in ('ELIGIBLE_UNREVIEWED','EXACT_DUPLICATE_ALIAS'):
+                need(128<=n<=256<<10,'full LEGI native body cap')
+                if representative is None:
+                    need(status=='ELIGIBLE_UNREVIEWED' and rep==ident and body_type=='text','full LEGI representative')
+                    representative=ident
+                else:need(status=='EXACT_DUPLICATE_ALIAS' and rep==representative and body_type=='null','full LEGI alias')
+            else:
+                need(body_type=='null' and rep is None,'full LEGI quarantined row body')
+                if status=='NATIVE_SHORT_REVIEW':need(n<128,'full LEGI short disposition')
+                if status=='NATIVE_SIZE_REVIEW':need(n>256<<10,'full LEGI size disposition')
+        need(sum(counts.values())==expected and total==expected_bytes and dict(counts)==m['dispositions'] and counts['ELIGIBLE_UNREVIEWED']==docs,'full LEGI ledger totals')
+        need(all(find(f)==c for f,c in components.items()),'full LEGI component closure')
+        sizes=Counter(components.values());need(len(sizes)==m['family_components'] and max(sizes.values())==m['largest_component_families'],'full LEGI component census')
+        largest=db.execute("SELECT count(*) FROM staged WHERE status='ELIGIBLE_UNREVIEWED' GROUP BY component ORDER BY count(*) DESC LIMIT 1").fetchone()
+        need(largest is not None and largest[0]==m['largest_candidate_component_documents'],'full LEGI candidate component census')
+        selected=iter(db.execute(f"SELECT {columns} FROM staged WHERE status='ELIGIBLE_UNREVIEWED' ORDER BY id"))
+        result=[];seen_docs=0;seen_bytes=0
+        need(type(m['shards']) is list and 0<len(m['shards'])<=MAX_SHARDS,'full LEGI shard envelope')
+        for k,sh in enumerate(m['shards']):
+            name=f'candidate-{k:05}.jsonl';path=root/name
+            need(sh['name']==name and type(sh['documents']) is int and 0<sh['documents']<=800,'full LEGI shard identity')
+            digest,n=hash_regular(path,4<<20);raw=path.read_bytes()
+            need(digest==pin(sh['sha256'])==H(raw) and n==sh['bytes']==len(raw) and raw.endswith(b'\n'),'full LEGI shard pin')
+            lines=raw.splitlines();need(len(lines)==sh['documents'],'full LEGI shard count')
+            for line in lines:
+                ident,body,_=one_record(line);doc=json.loads(line);row=next(selected,None)
+                need(row is not None,'full LEGI excess rows')
+                i,f,c,state,start,end,body_sha,bn,number,status,text,member,rep=row
+                need(ident=='legi-'+i and len(body)==bn and H(body)==body_sha and body==text.encode('utf-8'),'full LEGI body binding')
+                meta=doc['metadata']
+                expected_meta={'source':'dila-legi','revision':m['source_archive_sha256'],'url':m['source_url'],
+                    'title':f'Article {i} {number} ({state}; {start} to {end}, as of {asof})',
+                    'creator':'Direction de l’information légale et administrative (DILA)','author_group':'dila','source_family':'legi-'+f,
+                    'translation_group':'legi-component-'+c,'language':'fr','domain':'legal-versioned-candidate','license':'Etalab-Open-License',
+                    'valid_from':start,'valid_until_exclusive':end,'as_of':str(asof),'article_state':state,'source_catalog_url':LEGI_CATALOGUE}
+                need(meta==expected_meta and set(doc)=={'id','text','media','metadata'},'full LEGI metadata binding')
+                seen_docs+=1;seen_bytes+=bn
+            result.append(Shard('legi-full-stock',catalog_pin,catalog_pin,path,digest,n,sh['documents']))
+        need(next(selected,None) is None and (seen_docs,seen_bytes)==(docs,body_bytes),'full LEGI candidate coverage')
+    need(hash_regular(ledger,MAX_META)==fingerprint,'full LEGI ledger drift')
+    return result,body_bytes
+
+
 def roster_parts(kind,root,catalog,catalog_pin):
     private(root,True);m=json_pinned(catalog,catalog_pin,4<<20);result=[]
     if kind=='science':
@@ -108,6 +201,8 @@ def roster_parts(kind,root,catalog,catalog_pin):
             p=Path(v['path']);need(p==root/f'window-{i:03}','DGT path scope');private(p,True);rp=v['receipt_sha256'];r=json_pinned(p/'receipt.json',rp)
             for k,sh in enumerate(r['shards']):
                 n=f'dgt-{k:05}.jsonl';need(sh['name']==n,'DGT shard order');result.append(Shard(kind,catalog_pin,rp,p/n,pin(sh['sha256']),nonnegative(sh['bytes']),nonnegative(sh['documents'])))
+    elif kind=='legi-full-stock':
+        return full_legi_roster(root,m,catalog_pin)
     elif kind=='legi-versioned':
         need(m['schema']==LEGI_SCHEMA and all(m[k] is False for k in ('rights_verified','pii_verified','history_verified','admitted','training_started')),'LEGI candidate scope')
         v=m['source_version'];need(type(v) is str and LEGI_VERSION.fullmatch(v) and m['source_url']==LEGI_SOURCE.format(v) and m['catalogue_url']==LEGI_CATALOGUE and m['catalogue_licence']=='Licence Ouverte / Open Licence','LEGI source identity')
@@ -249,6 +344,7 @@ def add_batch_identities(db,part,expected_docs):
 PROFILES={
     'bilingual-base-v1':{'science','dgt'},
     'french-legi-versioned-pilot-v1':{'legi-versioned'},
+    'french-legi-full-stock-v1':{'legi-full-stock'},
     'french-parliament-supplement-v1':{'an-debates','an-written-qa'},
     'bilingual-plus-french-parliament-v1':{'science','dgt','an-debates','an-written-qa'}
 }

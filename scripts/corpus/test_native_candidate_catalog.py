@@ -105,3 +105,66 @@ class NativeCandidateCatalog(unittest.TestCase):
         for sources,profile in [(pair+fr,'bilingual-base-v1'),(fr,'bilingual-base-v1'),
                                 (pair+fr[:1],'bilingual-plus-french-parliament-v1'),(fr*2,'french-parliament-supplement-v1')]:
             with self.assertRaises(ValueError):n.require_profile(sources,profile)
+
+class FullLegi(unittest.TestCase):
+    def fixture(self,root):
+        root.chmod(0o700)
+        ledger=root/'candidate-ledger.sqlite3'
+        archive='a'*64
+        version='20261108-140000';asof='2026-11-08'
+        url='https://echanges.dila.gouv.fr/OPENDATA/LEGI/Freemium_legi_global_'+version+'.tar.gz'
+        f1='LEGITEXT000000000001';f2='LEGITEXT000000000002';f3='LEGITEXT000000000003'
+        ids=[f'LEGIARTI{i:012d}' for i in range(1,6)]
+        suffix=' règle documentée dans cet article et applicable à la version retenue.'*3
+        texts=['texte commun'+suffix,'texte commun'+suffix,'texte distinct'+suffix,'contact exclu'+suffix,'court']
+        specs=[(f1,f1,'ELIGIBLE_UNREVIEWED',ids[0]),(f2,f1,'EXACT_DUPLICATE_ALIAS',ids[0]),(f2,f1,'ELIGIBLE_UNREVIEWED',ids[2]),(f3,f3,'CONTACT_REVIEW',None),(f3,f3,'NATIVE_SHORT_REVIEW',None)]
+        with sqlite3.connect(ledger) as db:
+            db.execute('CREATE TABLE staged(id TEXT PRIMARY KEY,family TEXT NOT NULL,component TEXT NOT NULL,state TEXT NOT NULL,starts TEXT NOT NULL,ends TEXT NOT NULL,body_sha TEXT NOT NULL,body_bytes INTEGER NOT NULL,number TEXT NOT NULL,status TEXT NOT NULL,body TEXT,source_member_sha TEXT NOT NULL,representative TEXT)')
+            db.execute('CREATE TABLE stage_progress(singleton INTEGER PRIMARY KEY,archive_sha TEXT,members INTEGER,selected INTEGER,complete INTEGER)')
+            db.execute('INSERT INTO stage_progress VALUES(1,?,10,5,1)',(archive,))
+            for i,(f,c,status,rep) in enumerate(specs):
+                body=texts[i].encode()
+                db.execute('INSERT INTO staged VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',(ids[i],f,c,'VIGUEUR','2020-01-01','2999-01-01',n.H(body),len(body),str(i+1),status,texts[i] if status=='ELIGIBLE_UNREVIEWED' else None,'b'*64,rep))
+        docs=[]
+        for i in (0,2):
+            f,c,_,_=specs[i]
+            metadata={'source':'dila-legi','revision':archive,'url':url,'title':f'Article {ids[i]} {i+1} (VIGUEUR; 2020-01-01 to 2999-01-01, as of {asof})','creator':'Direction de l’information légale et administrative (DILA)','author_group':'dila','source_family':'legi-'+f,'translation_group':'legi-component-'+c,'language':'fr','domain':'legal-versioned-candidate','license':'Etalab-Open-License','valid_from':'2020-01-01','valid_until_exclusive':'2999-01-01','as_of':asof,'article_state':'VIGUEUR','source_catalog_url':n.LEGI_CATALOGUE}
+            docs.append({'id':'legi-'+ids[i],'text':texts[i],'media':[],'metadata':metadata})
+        raw=b''.join(n.canon(d) for d in docs);(root/'candidate-00000.jsonl').write_bytes(raw)
+        m={'schema':'sml.legi-full-stock-unreviewed-candidates/v1','source_version':version,'source_url':url,'as_of':asof,'catalogue_url':n.LEGI_CATALOGUE,'catalogue_licence':'Licence Ouverte v2.0','source_archive_sha256':archive,'source_receipt_sha256':'c'*64,'source_census_sha256':'d'*64,'ledger_sha256':n.H(ledger.read_bytes()),'source_run_id':'123','run_id':'456','control_sha':'a'*40,'counts':{'selected':5,'selected_utf8_bytes':sum(len(t.encode()) for t in texts)},'dispositions':{'ELIGIBLE_UNREVIEWED':2,'EXACT_DUPLICATE_ALIAS':1,'CONTACT_REVIEW':1,'NATIVE_SHORT_REVIEW':1},'candidate_documents':2,'candidate_body_bytes':sum(len(texts[i].encode()) for i in (0,2)),'family_components':2,'largest_component_families':2,'largest_candidate_component_documents':2,'shards':[{'name':'candidate-00000.jsonl','sha256':n.H(raw),'bytes':len(raw),'documents':2}],'contact_screen_performed':True,'exact_body_dedup_performed':True}
+        for key in ('source_rights_verified','pii_verified','history_verified','split_assigned','admitted','training_started','archive_extracted','content_exported','near_duplicate_checked'):m[key]=False
+        return m,docs
+    def roster(self,root,m):
+        p=root/'receipt.json';p.write_bytes(n.canon(m));return n.roster_parts('legi-full-stock',root,p,n.H(p.read_bytes()))
+    def test_exact_projection_and_group_refusals(self):
+        old=os.umask(0o077)
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                root=Path(d);m,docs=self.fixture(root)
+                result,body=self.roster(root,m)
+                self.assertEqual(len(result),1);self.assertEqual(body,m['candidate_body_bytes'])
+                self.assertEqual(n.exact_source_projection(result[0])[1],body)
+                if 'SML_INDEX_BIN' in os.environ and 'SML_LID_BIN' in os.environ:
+                    index=Path(os.environ['SML_INDEX_BIN']);lid=Path(os.environ['SML_LID_BIN'])
+                    ip=n.hash_regular(index,1<<30,False)[0];lp=n.hash_regular(lid,1<<30,False)[0]
+                    batch=root/'native-batch';receipt,rpin=n.prepare_one(batch,result[0],index,lid,ip,lp)
+                    self.assertEqual(receipt['body_bytes'],body)
+                    self.assertFalse(receipt['admitted']);self.assertFalse(receipt['training_started'])
+                    self.assertEqual(n.prepare_one(batch,result[0],index,lid,ip,lp),(receipt,rpin))
+                n.require_profile([('legi-full-stock',root,'a'*64)],'french-legi-full-stock-v1')
+                with self.assertRaises(ValueError):n.require_profile([('legi-full-stock',root,'a'*64)],'french-legi-versioned-pilot-v1')
+                altered=dict(m,admitted=True)
+                with self.assertRaisesRegex(ValueError,'candidate scope'):self.roster(root,altered)
+                # Re-pin a forged shard, but do not alter its ledger.
+                docs[1]['metadata']['translation_group']='legi-component-LEGITEXT000000000002'
+                raw=b''.join(n.canon(x) for x in docs);(root/'candidate-00000.jsonl').write_bytes(raw)
+                altered=dict(m,shards=[dict(m['shards'][0],sha256=n.H(raw),bytes=len(raw))])
+                with self.assertRaisesRegex(ValueError,'metadata binding'):self.roster(root,altered)
+                # Even a locally re-pinned ledger cannot redefine family closure.
+                with sqlite3.connect(root/'candidate-ledger.sqlite3') as db:
+                    db.execute("UPDATE staged SET component=family WHERE family='LEGITEXT000000000002'")
+                altered['ledger_sha256']=n.H((root/'candidate-ledger.sqlite3').read_bytes())
+                with self.assertRaisesRegex(ValueError,'component closure'):self.roster(root,altered)
+        finally:os.umask(old)
+
+if __name__=='__main__':unittest.main()
