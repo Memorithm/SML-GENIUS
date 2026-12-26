@@ -4,8 +4,9 @@
 //!
 //! The ordinary loop stays in charge: it reads every row, checks that each
 //! answer belongs to exactly the rows it has read, prints in journal order and
-//! runs the previous reader. A conversation that the scheduler refuses or
-//! fails runs in that loop, as without this option, and the receipt counts it.
+//! runs the previous reader. A conversation that is too long to read ahead, or
+//! that the scheduler refuses or fails, runs in that loop row by row, as
+//! without this option, and the receipt counts it.
 use super::{dated, reply, ProfileMode, Reply, Result};
 use sml_core::tutor::hash::{Canonical, Digest};
 use sml_runtime::native_exec::{
@@ -24,9 +25,12 @@ use std::{
 pub(super) const MAX_WORKERS: usize = 64;
 /// Declared outputs and working memory of the operations in flight.
 const HOST: u64 = 64 << 20;
-/// Conversations read ahead for each worker, and their total text.
+/// Conversations read ahead for each worker, and their total text. One
+/// conversation is never held beyond the same number of bytes.
 const AHEAD: usize = 8;
 const AHEAD_BYTES: usize = 4 << 20;
+/// Held for a row besides its text.
+const ROW_BYTES: usize = 128;
 
 /// Identity of the rows of a conversation up to one of them.
 pub(super) fn chain(previous: &Digest, kind: &str, key: &str, body: &str) -> Digest {
@@ -47,6 +51,8 @@ struct Talk {
     steps: Vec<Step>,
     asks: usize,
     bytes: usize,
+    /// Too long to read ahead: its rows are not held.
+    long: bool,
     answers: Option<VecDeque<(Digest, Reply, u64)>>,
 }
 
@@ -80,7 +86,16 @@ impl Talk {
 
     /// Declared, not measured. Beyond it, the conversation is not scheduled.
     fn output_bytes(&self) -> u64 {
-        (self.asks * (4096 + 2 * self.bytes + 128 * self.steps.len())) as u64
+        (self.asks as u64).saturating_mul(4096 + 2 * self.bytes as u64)
+    }
+
+    fn hold(&mut self, step: Step) {
+        self.long |= self.bytes > AHEAD_BYTES || self.output_bytes() > HOST;
+        if self.long {
+            self.steps = Vec::new();
+        } else {
+            self.steps.push(step);
+        }
     }
 }
 
@@ -196,7 +211,7 @@ impl<'a> Schedule<'a> {
                 break;
             };
             rows = chain(&rows, kind, key, body);
-            talk.bytes += body.len();
+            talk.bytes += body.len() + ROW_BYTES;
             match kind {
                 "M" | "D" => {
                     let mut fields = key.split(',');
@@ -204,13 +219,13 @@ impl<'a> Schedule<'a> {
                         break;
                     };
                     plain &= fields.next().is_none();
-                    talk.steps.push(Step::Observe(session, body.to_owned()));
+                    talk.hold(Step::Observe(session, body.to_owned()));
                 }
                 "E" | "T" | "Z" | "H" => plain = false,
                 "Q" | "R" | "N" => {
                     if super::valid_query(body) && ask(plain, body) {
                         talk.asks += 1;
-                        talk.steps.push(Step::Ask {
+                        talk.hold(Step::Ask {
                             rows,
                             nli: kind == "N",
                             q: body.to_owned(),
@@ -224,7 +239,7 @@ impl<'a> Schedule<'a> {
             }
         }
         self.ended = true;
-        (!talk.steps.is_empty()).then_some(talk)
+        (talk.bytes > 0).then_some(talk)
     }
 
     fn plan(&self, ordinal: u64, talk: &Talk) -> Option<(OpId, Plan)> {
@@ -256,12 +271,18 @@ impl<'a> Schedule<'a> {
         Some((id, planner.finish().ok()?))
     }
 
-    /// Reads ahead and computes, once the previous conversations are used up.
-    /// `ask` tells whether the first reader is consulted for a question.
-    pub(super) fn prepare(&mut self, ask: impl Fn(bool, &str) -> bool) {
-        if !self.ready.is_empty() {
-            return;
+    /// Called where a conversation starts. True when its answers are ready;
+    /// otherwise the ordinary loop remembers it and answers. Reads ahead and
+    /// computes once the previous conversations are used up. `ask` tells
+    /// whether the first reader is consulted for a question.
+    pub(super) fn prepare(&mut self, ask: impl Fn(bool, &str) -> bool) -> bool {
+        if self.ready.is_empty() {
+            self.window(ask);
         }
+        self.ready.front().is_some_and(|t| t.answers.is_some())
+    }
+
+    fn window(&mut self, ask: impl Fn(bool, &str) -> bool) {
         let mut bytes = 0;
         let mut talks = Vec::new();
         while talks.len() < self.workers * AHEAD && bytes < AHEAD_BYTES {
@@ -273,7 +294,7 @@ impl<'a> Schedule<'a> {
         let mut plans = Vec::new();
         for (i, talk) in talks.iter().enumerate() {
             self.read += 1;
-            if talk.asks > 0 {
+            if talk.asks > 0 && !talk.long {
                 if let Some((id, plan)) = self.plan(self.read, talk) {
                     order.push((i, id));
                     plans.push(plan);
@@ -306,6 +327,8 @@ impl<'a> Schedule<'a> {
                 talks[i].accept(replies);
             }
         }
+        let direct = talks.iter().filter(|t| t.asks > 0 && t.answers.is_none());
+        self.direct += direct.count() as u64;
         self.ready.extend(talks);
     }
 
@@ -313,11 +336,6 @@ impl<'a> Schedule<'a> {
     pub(super) fn answer(&mut self, rows: &Digest) -> Result<(Reply, u64)> {
         let changed = "the journal changed while it was read";
         let talk = self.ready.front_mut().ok_or(changed)?;
-        if talk.answers.is_none() {
-            self.direct += 1;
-            let replies = talk.run(self.engine)?;
-            talk.accept(replies);
-        }
         let next = talk.answers.as_mut().and_then(VecDeque::pop_front);
         let (expected, reply, ns) = next.ok_or(changed)?;
         if expected != *rows {
