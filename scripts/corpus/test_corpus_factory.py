@@ -163,6 +163,89 @@ with tempfile.TemporaryDirectory(prefix='corpus-factory-fixture-') as td:
             assert old_files=={p.name:S(p) for p in frames.iterdir()}
             replay=work/'frames-replay';args2=frame_args.copy();args2[-1]=replay
             assert call(args2)==result;assert old_files=={p.name:S(p) for p in replay.iterdir()}
+            # Actual native second disjoint factory packet; transport only.
+            packet_root=work/'batch-input';packet_root.mkdir(mode=0o700)
+            shutil.copytree(frames,packet_root/'one')
+            second_root=work/'second-source';second_root.mkdir();(second_root/'s').mkdir()
+            second_rows=[];second_reviews=[];second_labels={}
+            for i in range(12):
+                ident=f'batch2-{i}';body=data(f'batch2-independent-{i}-',80)
+                path='s/'+ident+'.txt';(second_root/path).write_bytes(body)
+                lang='en' if i%2 else 'fr';digest=H(body);second_labels[digest]=lang.upper()
+                row='\t'.join(map(str,[ident,path,len(body),digest,'batch2-source','a'*40,f'https://example.invalid/{ident}',f'Title {ident}','Synthetic author',f'author-{ident}',f'family-{ident}',f'translation-{ident}',lang,'technical','CC-BY-4.0']))
+                second_rows.append(row);second_reviews.append('\t'.join([H(row.encode()),'CC-BY-4.0','CC_BY_ATTRIBUTION_REVIEWED','CLEAR','synthetic-reviewer','fixture-rights-proof']))
+            cand2=work/'second-candidates.tsv';cand2.write_text(cols+'\n'+'\n'.join(second_rows)+'\n')
+            review2=work/'second-reviews.tsv';review2.write_text('row_sha256\tlicense\trights_review\tpersonal_review\treviewer\tevidence\n'+'\n'.join(second_reviews)+'\n')
+            out2=work/'second-committed';assert 'COMMITTED' in call([BIN,second_root,cand2,S(cand2),review2,S(review2),seen,S(seen),out2])
+            p2=out2/'native-manifest.tsv';need2=work/'second-need.tsv';need2.write_text(need.read_text().replace(H(b'synthetic catalogue'),H(b'synthetic catalogue second packet')).replace(H(b'synthetic observed gap'),H(b'synthetic observed gap second packet')))
+            args2=[TUTOR,'study','packet',priority,need2,S(need2),out2,S(out2/'receipt.tsv'),S(p2)]
+            p2res=call(args2);packet2=p2res.split('packet_sha256=',1)[1].split()[0]
+            train2=[r.split('\t') for r in p2.read_text().splitlines()[1:] if r.startswith('TRAIN\t')]
+            attr2=work/'second-attribution.tsv';attr2.write_text('SML_A10_LANGUAGE_ATTRIBUTION_V1\n'+S(p2)+'\nsha256\tlanguage\treview_evidence_sha256\n'+''.join(c[3]+'\t'+second_labels[c[3]]+'\t'+H(('fixture-review-'+c[3]).encode())+'\n' for c in train2))
+            second_frames=packet_root/'two'
+            withheld=work/'second-held';(out2/'evaluator-only-test').rename(withheld)
+            assert 'SML_STUDY_A10_FRAMES_PREPARED' in call([TUTOR,'study','frames',priority,need2,S(need2),out2,S(out2/'receipt.tsv'),S(p2),packet2,parent,attr2,S(attr2),second_frames])
+            roster=work/'batch-roster.tsv'
+            header='SML_IDLE_STUDY_A10_BATCH_INPUT_V1\n'+parent+'\n8388608\npacket_dir\tcatalog_sha256\n'
+            roster.write_text(header+'one\t'+S(packet_root/'one'/'catalog.tsv')+'\ntwo\t'+S(second_frames/'catalog.tsv')+'\n')
+            batch=work/'batch-output';batch_args=[TUTOR,'study','batch',priority,packet_root,roster,S(roster),parent,batch]
+            with (priority/'inference-intent.lock').open('rb') as intent:
+                fcntl.flock(intent,fcntl.LOCK_SH);assert 'SML_STUDY_DEFERRED' in call(batch_args)
+            assert not batch.exists()
+            resultbatch=call(batch_args);assert 'SML_STUDY_A10_BATCH_PREPARED' in resultbatch and 'packets=2' in resultbatch and 'admitted=false' in resultbatch
+            assert 'family_overlap_verified\tfalse' in (batch/'batch.catalog.tsv').read_text()
+            for lang in ['FR','EN']:
+                streams=[(p/(lang+'.frames')).read_bytes() for p in (packet_root/'one',second_frames) if (p/(lang+'.frames')).exists()]
+                if streams:assert (batch/(lang+'.frames')).read_bytes()==b''.join(x[:-4] for x in streams)+b'\0'*4
+                else:assert not (batch/(lang+'.frames')).exists()
+            # Actual independent CPU fitting oracle: aggregating the transport
+            # must sum the exact integer deltas, not quantized weights. Synthetic
+            # transport equivalence only; this is not a throughput or language test.
+            if A10_ORACLE is not None:
+                import struct,array
+                checked_coefficients=0
+                for lang in ['FR','EN']:
+                    inputs=[d/(lang+'.frames') for d in (packet_root/'one',second_frames) if (d/(lang+'.frames')).exists()]
+                    if len(inputs)!=2:continue
+                    paths=[work/f'batch-oracle-{lang}-{i}.delta' for i in range(3)]
+                    for inp,dest in zip(inputs+[batch/(lang+'.frames')],paths):
+                        with inp.open('rb') as f,dest.open('xb') as d:
+                            q=subprocess.run([A10_ORACLE,'fit'],stdin=f,stdout=d,stderr=subprocess.PIPE,timeout=60)
+                        assert q.returncode==0,q.stderr
+                        assert dest.stat().st_size==40+(1<<25)*4
+                    with paths[0].open('rb') as a,paths[1].open('rb') as b,paths[2].open('rb') as c:
+                        assert all(f.read(8)==b'SML10D01' for f in (a,b,c))
+                        ta,tb,tc=[struct.unpack('<4Q',f.read(32)) for f in (a,b,c)]
+                        assert tuple(x+y for x,y in zip(ta,tb))==tc
+                        for _ in range((1<<25)//65536):
+                            chunks=[]
+                            for f in (a,b,c):
+                                v=array.array('i');v.frombytes(f.read(65536*4))
+                                if sys.byteorder!='little':v.byteswap()
+                                assert len(v)==65536;chunks.append(v)
+                            assert all(x+y==z for x,y,z in zip(*chunks))
+                            checked_coefficients+=65536
+                        assert all(not f.read(1) for f in (a,b,c))
+                    for f in paths:f.unlink()
+                assert checked_coefficients>=1<<25
+                print('SML_A10_BATCH_CPU_DELTA_PARITY_OK',checked_coefficients)
+            # Exact cold replay (the output path itself is not part of the receipt).
+            replay_batch=batch_args.copy();replay_batch[-1]=work/'batch-replay';assert call(replay_batch)==resultbatch
+            assert {p.name:S(p) for p in batch.iterdir()}=={p.name:S(p) for p in replay_batch[-1].iterdir()}
+            # Refuse repeated packet/candidate plus changed parent or host budget before output.
+            repeated=work/'repeated-roster.tsv';repeated.write_text(header+('one\t'+S(packet_root/'one'/'catalog.tsv')+'\n')*2)
+            invalid=batch_args.copy();invalid[5]=repeated;invalid[6]=S(repeated);invalid[-1]=work/'batch-repeated'
+            assert 'SML_STUDY_REFUSED' in call(invalid,1) and not invalid[-1].exists()
+            invalid=batch_args.copy();invalid[7]='e'*64;invalid[-1]=work/'batch-parent'
+            assert 'SML_STUDY_REFUSED' in call(invalid,1) and not invalid[-1].exists()
+            too_small=work/'batch-small.tsv';too_small.write_text(roster.read_text().replace('8388608\n','3\n'))
+            invalid=batch_args.copy();invalid[5]=too_small;invalid[6]=S(too_small);invalid[-1]=work/'batch-budget'
+            assert 'SML_STUDY_REFUSED' in call(invalid,1) and not invalid[-1].exists()
+            # Even a same-length frame edit with unchanged catalog cannot commit.
+            edited=next(second_frames.glob('*.frames'));original=edited.read_bytes();edited.write_bytes(original[:4]+bytes([original[4]^1])+original[5:])
+            invalid=batch_args.copy();invalid[-1]=work/'batch-mutated';assert 'SML_STUDY_REFUSED' in call(invalid,1)
+            assert not (invalid[-1]/'batch.catalog.tsv').exists();edited.write_bytes(original)
+            print('CORPUS_FACTORY_TUTOR_A10_BATCH_NATIVE_E2E_OK')
             # A freshly re-pinned attribution must not smuggle a DEV identity.
             extra=work/'extra-attr.tsv';dev_row=next(r.split('\t') for r in native.splitlines()[1:] if r.startswith('DEV\t'))
             extra.write_text(attr.read_text()+dev_row[3]+'\tFR\t'+H(b'fixture extra row')+'\n')

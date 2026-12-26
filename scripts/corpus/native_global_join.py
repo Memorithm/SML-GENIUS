@@ -55,6 +55,9 @@ def read_bound_catalog(catalog,pin,index_pin):
 
 def native_prefix(binary,flags,out,stats,args,spool,part,timeout):
     subprocess.run([str(binary),*flags,str(out),str(stats['body_bytes']),str(spool),str(part),*args],check=True,timeout=timeout)
+    return read_prefix_receipt(out,stats,args)
+
+def read_prefix_receipt(out,stats,args):
     r,pin=n.read_tsv(out/'receipt.tsv')
     h=hashlib.sha256()
     for x in args[1::2]:h.update(x.encode())
@@ -114,13 +117,109 @@ def check_window_receipt(receipt,visits,occ):
            and int(receipt['length_rejected_pair_visits'])==visits-occ
            and receipt['legacy_theoretical_visit_cap_fits']==str(visits<=MAX_VISITS).lower(),'length-window exact work receipt')
 
-def run(catalog,pin,index,index_pin,prefix,prefix_pin,out,spool,part,reserve,timeout,window_profile=False):
+# Durable execution is explicit. Checkpoints bind input and binary identities,
+# exact options, and each validated phase receipt. Interrupted partials are
+# retained (not trusted or deleted), and only a matching invocation can resume.
+PHASES=('merged','capacity','collision-census','near')
+def sync_dir(p):
+    fd=os.open(p,os.O_DIRECTORY|os.O_NOFOLLOW|os.O_RDONLY)
+    try:os.fsync(fd)
+    finally:os.close(fd)
+
+class DurableJoin:
+    def __init__(self,out,contract,resume,resume_pin):
+        import fcntl
+        self.path=out.parent/(out.name+'.staging-v1')
+        self.contract=contract;self.lock=None;self.completed={};self.phase='precheck'
+        try:
+            if resume:
+                n.private(self.path,True)
+            else:
+                self.path.mkdir(mode=0o700,exist_ok=False);sync_dir(out.parent)
+            n.private(self.path,True)
+            lockpath=self.path/'lock'
+            fd=os.open(lockpath,os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW|os.O_CLOEXEC,0o600)
+            self.lock=fd
+            n.private(lockpath);fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            cp=self.path/'checkpoint.json'
+            if resume:
+                v=n.json_pinned(cp,n.pin(resume_pin),1<<20)
+                n.need(v.get('schema')=='sml.native-global-durable-checkpoint/v1' and v.get('contract')==contract and v.get('admitted') is False and v.get('training_started') is False,'durable checkpoint binding')
+                self.completed=v['completed'];n.need(type(self.completed) is dict and list(self.completed)==sorted(self.completed) and set(self.completed)==set(PHASES[:len(self.completed)]),'durable phase order')
+                for k,v in self.completed.items():n.pin(v)
+                n.need(not (self.path/'receipt.json').exists() and not (self.path/'receipt.json').is_symlink(),'terminal receipt requires audit')
+            else:self.publish_checkpoint()
+        except BaseException:
+            self.close()
+            raise
+    def close(self):
+        if self.lock is not None:os.close(self.lock);self.lock=None
+    def publish_checkpoint(self):
+        data=n.canon({'schema':'sml.native-global-durable-checkpoint/v1','contract':self.contract,'completed':self.completed,'admitted':False,'training_started':False})
+        fd,tmp=tempfile.mkstemp(prefix='.checkpoint-',dir=self.path)
+        with os.fdopen(fd,'wb') as f:f.write(data);f.flush();os.fsync(f.fileno())
+        os.replace(tmp,self.path/'checkpoint.json');sync_dir(self.path)
+    def prepare(self,name):
+        self.phase=name
+        if name in self.completed:return False
+        n.need(name in PHASES and set(self.completed)==set(PHASES[:PHASES.index(name)]),'durable phase sequence')
+        prior=self.path/name
+        if prior.exists() or prior.is_symlink():
+            n.private(prior,True)
+            # Retain exact unverified outputs as a separate immutable namespace.
+            dest=Path(tempfile.mkdtemp(prefix='.interrupted-'+name+'-',dir=self.path))
+            os.rename(prior,dest/'retained');sync_dir(dest);sync_dir(self.path)
+        return True
+    def verified(self,name,pin):
+        n.pin(pin)
+        if name in self.completed:n.need(self.completed[name]==pin,'durable receipt drift')
+        else:
+            self.completed[name]=pin;self.publish_checkpoint()
+    def prepare_positive(self):
+        self.phase='positive-recheck';prior=self.path/'positive-recheck'
+        if prior.exists() or prior.is_symlink():
+            n.private(prior,True)
+            dest=Path(tempfile.mkdtemp(prefix='.interrupted-positive-',dir=self.path))
+            os.rename(prior,dest/'retained');sync_dir(dest);sync_dir(self.path)
+    def failure(self,e):
+        # Never put raw arguments/source text or an arbitrary exception message in receipts.
+        p=self.path
+        fd,tmp=tempfile.mkstemp(prefix='failure-',suffix='.json',dir=p)
+        with os.fdopen(fd,'wb') as f:
+            f.write(n.canon({'schema':'sml.native-global-durable-failure/v1','phase':self.phase,'exception':type(e).__name__,'complete_prefix_join':False,'admitted':False,'training_started':False}))
+            f.flush();os.fsync(f.fileno())
+        sync_dir(p)
+
+def read_merged(merged,stats,catalog_pin,segment_count):
+    mr,mp=n.read_tsv(merged/'receipt.tsv')
+    postings=stats['postings']
+    n.need(mr['schema']=='SML_CORPUS_INDEX_MERGE_R1' and int(mr['identity_count'])==stats['documents'] and int(mr['postings'])==postings and mr['admitted']=='false','global merge accounting')
+    h,size=n.hash_regular(merged/'index.bin',6_000_000*97+40)
+    n.need(h==mr['segment_sha256'] and size==40+97*postings,'merged artifact drift')
+    # Bind the hierarchical wrapper's exact receipt as well as native segment receipt.
+    ch,_=n.hash_regular(merged/'catalog-receipt.json',1<<20);c=n.json_pinned(merged/'catalog-receipt.json',ch,1<<20)
+    n.need(c['schema']=='SML_CORPUS_INDEX_HIERARCHICAL_V1' and c['catalog_sha256']==catalog_pin and c['original_segments']==segment_count and c['original_postings']==postings and c['index_sha256']==h and c['merged_postings']==postings and c['split_admitted'] is False and c['training_started'] is False,'merged catalog receipt')
+    links=int(mr['edges']);n.need(0<=links<=postings-stats['documents'] and int(mr['exact_key_edges'])+int(mr['provenance_edges'])==links,'merged edge accounting')
+    eh,esize=n.hash_regular(merged/'edges.bin',40+97*(postings-stats['documents']))
+    n.need(eh==c['edges_sha256']==mr['edges_sha256'] and esize==40+97*links,'merged provenance edges drift')
+    return mr,mp,n.H((mp+ch).encode('ascii'))
+
+def run(catalog,pin,index,index_pin,prefix,prefix_pin,out,spool,part,reserve,timeout,window_profile=False,durable=False,resume=False,resume_pin=None):
     os.umask(0o077);check_binary(index,index_pin);check_binary(prefix,prefix_pin)
     n.need(type(window_profile) is bool and 0<spool<=MAX_SPOOL and 40<=part<=MAX_PART and reserve>=512<<20 and 1<=timeout<=3600,'global resource envelope')
     n.need(out.is_absolute() and out.parent.resolve(strict=True)==out.parent and not out.exists() and not out.is_symlink() and not out.is_relative_to(catalog.parent) and not catalog.is_relative_to(out),'global output path')
     r,bodies,args=read_bound_catalog(catalog,pin,index_pin);stats=r['totals']
     n.need(enough_free(out.parent,8*(97*stats['postings']+40*4096)+stats['metadata_bytes'],reserve),'global index workspace')
-    stage=Path(tempfile.mkdtemp(prefix='.native-global-join-',dir=out.parent));report={'schema':'sml.native-global-preparation/v1','prepared_catalog_sha256':pin,'index_binary_sha256':index_pin,'prefix_binary_sha256':prefix_pin,'source_profile':r['source_profile'],'documents':stats['documents'],'body_bytes':stats['body_bytes'],'postings':stats['postings'],'rights_admitted':False,'history_admitted':False,'split_admitted':False,'training_started':False,'complete_prefix_join':False}
+    n.need(type(durable) is bool and type(resume) is bool and (not resume or durable) and ((resume and type(resume_pin) is str) or (not resume and resume_pin is None)),'durable option shape')
+    contract={'prepared_catalog':str(catalog),'prepared_catalog_sha256':pin,'index_binary_sha256':index_pin,'prefix_binary_sha256':prefix_pin,'source_profile':r['source_profile'],'totals':stats,'output':str(out),'spool_bytes':spool,'partition_bytes':part,'reserve_bytes':reserve,'step_timeout':timeout,'window_profile':window_profile}
+    staging=out.parent/(out.name+'.staging-v1')
+    n.need(not staging.is_relative_to(catalog.parent) and not catalog.is_relative_to(staging) and not index.is_relative_to(staging) and not prefix.is_relative_to(staging),'durable output overlap')
+    journal=DurableJoin(out,contract,resume,resume_pin) if durable else None
+    stage=journal.path if journal else Path(tempfile.mkdtemp(prefix='.native-global-join-',dir=out.parent))
+    def phase(name):return journal.prepare(name) if journal else True
+    def marked(name,sha):
+        if journal:journal.verified(name,sha)
+    report={'schema':'sml.native-global-preparation/v1','prepared_catalog_sha256':pin,'index_binary_sha256':index_pin,'prefix_binary_sha256':prefix_pin,'source_profile':r['source_profile'],'documents':stats['documents'],'body_bytes':stats['body_bytes'],'postings':stats['postings'],'rights_admitted':False,'history_admitted':False,'split_admitted':False,'training_started':False,'complete_prefix_join':False}
     if window_profile:report['pair_enumeration_profile']='length_window_exact'
     def finish(status):
         check_binary(index,index_pin);check_binary(prefix,prefix_pin)
@@ -133,22 +232,26 @@ def run(catalog,pin,index,index_pin,prefix,prefix_pin,out,spool,part,reserve,tim
         return {'receipt_sha256':n.H(data),**report}
     try:
         # Exact identity/provenance join across the entire declared roster, no partition split.
-        subprocess.run([sys.executable,str(Path(__file__).with_name('merge_index_catalog.py')),str(index),str(catalog.parent/'index-catalog.tsv'),r['index_catalog_sha256'],str(stage/'merged'),str(stats['postings'])],check=True,timeout=timeout)
-        mr,mp=n.read_tsv(stage/'merged'/'receipt.tsv')
-        n.need(int(mr['identity_count'])==stats['documents'] and int(mr['postings'])==stats['postings'] and mr['admitted']=='false','global merge accounting')
+        if phase('merged'):
+            subprocess.run([sys.executable,str(Path(__file__).with_name('merge_index_catalog.py')),str(index),str(catalog.parent/'index-catalog.tsv'),r['index_catalog_sha256'],str(stage/'merged'),str(stats['postings'])],check=True,timeout=timeout)
+        mr,mp,mp_combo=read_merged(stage/'merged',stats,r['index_catalog_sha256'],len(r['batches']));marked('merged',mp_combo)
         report['merged_receipt_sha256']=mp
-        cap,cp=native_prefix(prefix,['--capacity-only','--rare-first','--short-quarantine'],stage/'capacity',stats,args,spool,part,timeout)
+        if phase('capacity'):
+            cap,cp=native_prefix(prefix,['--capacity-only','--rare-first','--short-quarantine'],stage/'capacity',stats,args,spool,part,timeout)
+        else:cap,cp=read_prefix_receipt(stage/'capacity',stats,args)
         n.need(cap['schema']=='SML_CORPUS_EXTERNAL_PREFIX_CAPACITY_V1' and cap['complete_prefix_join']=='false','capacity scope')
-        report['capacity_receipt_sha256']=cp
+        marked('capacity',cp);report['capacity_receipt_sha256']=cp
         e,p=int(cap['shingle_entries']),int(cap['prefix_entries']);short=int(cap['ordinary_prepair_spool_bytes'])-32*e-36*p
         n.need(short>=0 and 0<=p<=e and e>0,'prepair capacity shape')
         # Compact census no vector writes, rank and all postings overlap in phase 1.
         census_spool=52*e+36*p;census_peak=max(52*e,12*e+36*p)
         if census_spool>spool or (40*int(cap['rare_max_posting_partition_upper_bytes'])+35)//36>part or not enough_free(stage,census_peak,reserve):
             return finish('blocked_collision_census_budget')
-        census,cs=native_prefix(prefix,['--collision-census','--rare-first','--short-quarantine'],stage/'collision-census',stats,args,spool,part,timeout)
+        if phase('collision-census'):
+            census,cs=native_prefix(prefix,['--collision-census','--rare-first','--short-quarantine'],stage/'collision-census',stats,args,spool,part,timeout)
+        else:census,cs=read_prefix_receipt(stage/'collision-census',stats,args)
         n.need(census['schema']=='SML_CORPUS_EXTERNAL_PREFIX_COLLISION_CENSUS_V1' and census['complete_prefix_join']=='false' and int(census['shingle_entries'])==e and int(census['prefix_entries'])==p and int(census['census_spool_written_bytes'])==census_spool,'collision census binding')
-        report['collision_census_sha256']=cs
+        marked('collision-census',cs);report['collision_census_sha256']=cs
         visits,occ=int(census['prefix_visits']),int(census['pair_occurrences'])
         n.need(0<=occ<=visits and int(census['occurrence_spool_bytes'])==8*occ and census['visit_cap_fits']==str(visits<=MAX_VISITS).lower() and census['occurrence_cap_fits']==str(occ<=MAX_VISITS).lower(),'collision census accounting')
         if not exact_pair_budget(visits,occ,window_profile):return finish('blocked_exact_pair_budget')
@@ -160,20 +263,33 @@ def run(catalog,pin,index,index_pin,prefix,prefix_pin,out,spool,part,reserve,tim
         peak=max(52*e,12*e+36*p,32*e+36*p+short+pair_bytes)
         report.update({'compact_cumulative_upper_bytes':cumulative,'compact_live_upper_bytes':peak,'prefix_visits':visits,'pair_occurrences':occ})
         if cumulative>spool or pair_bytes>MAX_SPOOL or not enough_free(stage,peak,reserve):return finish('blocked_compact_join_budget')
-        nr,np=native_prefix(prefix,['--compact-window-rare-first' if window_profile else '--compact-rare-first','--short-quarantine'],stage/'near',stats,args,spool,part,timeout)
+        if phase('near'):
+            nr,np=native_prefix(prefix,['--compact-window-rare-first' if window_profile else '--compact-rare-first','--short-quarantine'],stage/'near',stats,args,spool,part,timeout)
+        else:nr,np=read_prefix_receipt(stage/'near',stats,args)
         n.need(nr['complete_prefix_join']=='true' and nr['prefix_storage']=='compact_ordinal_recomputed' and int(nr['prefix_visits'])==visits and int(nr['pair_occurrences'])==occ and 0<=int(nr['exact_positive'])<=int(nr['unique_candidates'])<=occ and 0<=int(nr['comparison_work'])<=1_000_000_000 and int(nr['spool_written_bytes'])<=cumulative,'complete compact receipt')
         if window_profile:
             check_window_receipt(nr,visits,occ)
             report.update({'enumerated_pair_visits':occ,'length_rejected_pair_visits':visits-occ})
         report['near_receipt_sha256']=np
         if (stage/'near'/'exact.tsv').stat().st_size>128<<20:return finish('blocked_positive_recheck_capacity')
+        nearhash,_=n.hash_regular(stage/'near'/'exact.tsv',128<<20)
+        n.need(nearhash==nr['exact_sha256'],'retained near artifact drift')
+        marked('near',np)
+        if journal:journal.prepare_positive()
         report['positive_recheck_sha256']=verify_positives(index,stage/'merged',stage/'near',bodies,stats['postings'],stage,reserve,timeout)
         report['complete_prefix_join']=True
         check_binary(index,index_pin);check_binary(prefix,prefix_pin)
         return finish('exact_global_preparation_complete')
-    except BaseException:shutil.rmtree(stage,ignore_errors=True);raise
+    except BaseException as e:
+        if journal:
+            try:journal.failure(e)
+            except OSError:pass # ENOSPC: preserve the last completed checkpoint and original exception.
+        else:shutil.rmtree(stage,ignore_errors=True)
+        raise
+    finally:
+        if journal:journal.close()
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--catalog',nargs=2,required=True);p.add_argument('--index',nargs=2,required=True);p.add_argument('--prefix',nargs=2,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--spool-bytes',type=int,required=True);p.add_argument('--partition-bytes',type=int,required=True);p.add_argument('--reserve-bytes',type=int,required=True);p.add_argument('--step-timeout',type=int,default=600);p.add_argument('--length-window-profile',action='store_true');a=p.parse_args()
-    try:print(json.dumps(run(Path(a.catalog[0]),a.catalog[1],Path(a.index[0]),a.index[1],Path(a.prefix[0]),a.prefix[1],a.out,a.spool_bytes,a.partition_bytes,a.reserve_bytes,a.step_timeout,a.length_window_profile),sort_keys=True))
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--catalog',nargs=2,required=True);p.add_argument('--index',nargs=2,required=True);p.add_argument('--prefix',nargs=2,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--spool-bytes',type=int,required=True);p.add_argument('--partition-bytes',type=int,required=True);p.add_argument('--reserve-bytes',type=int,required=True);p.add_argument('--step-timeout',type=int,default=600);p.add_argument('--length-window-profile',action='store_true');p.add_argument('--durable',action='store_true');p.add_argument('--resume-durable',action='store_true');p.add_argument('--resume-checkpoint-sha256');a=p.parse_args()
+    try:print(json.dumps(run(Path(a.catalog[0]),a.catalog[1],Path(a.index[0]),a.index[1],Path(a.prefix[0]),a.prefix[1],a.out,a.spool_bytes,a.partition_bytes,a.reserve_bytes,a.step_timeout,a.length_window_profile,a.durable,a.resume_durable,a.resume_checkpoint_sha256),sort_keys=True))
     except (ValueError,OSError,KeyError,TypeError,subprocess.SubprocessError) as e:p.exit(2,f'NATIVE_GLOBAL_PREPARATION_REFUSED: {e}\n')
