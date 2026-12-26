@@ -4,6 +4,7 @@ use super::{
     calendar::{self, Grain},
     lexicon,
     memory::{Hit, Memory, Term, Voice},
+    moment,
     plan::{Operation, Plan, Version},
     quantity::{self, Quantity, Unit},
     reader::{Place, Question, Reader, Sentence},
@@ -58,6 +59,8 @@ pub struct Limits {
     pub period: f32,
     /// Support required before free extraction.
     pub span: f32,
+    /// Support from which other statements compete with the best one.
+    pub rival: f32,
     /// Share of the best score that a later observation needs to revise it.
     pub revision: f32,
     /// Weight of the memory score against the reader votes, in log units.
@@ -71,7 +74,9 @@ pub struct Limits {
 impl Limits {
     pub fn lasting() -> Self {
         Self {
-            certainty: 0.3,
+            rival: 0.2,
+            weight: 10.,
+            certainty: 0.35,
             ..Self::default()
         }
     }
@@ -83,6 +88,7 @@ impl Default for Limits {
             value: 0.45,
             period: 0.2,
             span: 0.4,
+            rival: 0.4,
             revision: 0.55,
             weight: 20.,
             certainty: 0.,
@@ -475,7 +481,7 @@ impl Reasoner<'_> {
             return calendar::iso(day);
         }
         let (_, m, d) = calendar::civil(day);
-        format!("{} {}{}", MONTHS[m as usize - 1], d, suffix(d))
+        format!("{} {}{}", moment::MONTHS[m as usize - 1], d, suffix(d))
     }
     /// The statement tells the opposite action: sent is not received.
     fn opposite(&self, terms: &[Term], id: usize) -> bool {
@@ -693,11 +699,31 @@ impl Reasoner<'_> {
     }
     fn hits(&self, request: &str, voice: Voice) -> (Vec<Term>, Vec<Hit>) {
         let terms = self.terms(request, voice);
-        let mut hits = self.memory.search(&terms, voice);
-        if voice == Voice::User {
-            self.neighbours(&terms, &mut hits);
-        }
+        let hits = self.found(&terms, voice);
         (terms, hits)
+    }
+    fn found(&self, terms: &[Term], voice: Voice) -> Vec<Hit> {
+        let mut hits = self.memory.search(terms, voice);
+        if self.limits.certainty > 0. {
+            self.memory.replies(terms, voice, &mut hits);
+        }
+        if voice == Voice::User {
+            self.neighbours(terms, &mut hits);
+        }
+        hits
+    }
+    /// "What did I adopt in April 2022?": the statement carries its day apart
+    /// from its words, so that the date is no word to look for.
+    fn undated(&self, about: &str, terms: &mut Vec<Term>) -> bool {
+        let t = text::tokenize(about);
+        let said = calendar::mentions(&t, about, self.now.unwrap_or(0));
+        let period = said
+            .iter()
+            .find(|m| m.grain != Grain::Year && !m.present)
+            .map_or(&[][..], |m| &t[m.lo..m.hi]);
+        let before = terms.len();
+        terms.retain(|v| !period.iter().any(|w| w.lower == v.surface));
+        terms.len() < before
     }
     /// "I greased the winch" beside "I greased the crane": two statements of
     /// one form about two objects. When the request names the object of the
@@ -2350,22 +2376,129 @@ impl Reasoner<'_> {
                 }
             }
         };
-        if a.grain != Grain::Day {
+        let s = &self.memory.statements[a.statement];
+        let moment = (s.day.filter(|_| self.limits.certainty > 0.))
+            .and_then(|now| moment::told(&s.tokens, &s.text, now, a.day, p.french));
+        if a.grain != Grain::Day && moment.is_none() {
             return None;
         }
         if self.contested(&a, about) {
             return self.refuse();
         }
-        let text = self.date(a.statement, a.day, p.french);
+        let text = moment.unwrap_or_else(|| self.date(a.statement, a.day, p.french));
         Some(Answer {
             text,
             evidence: vec![a.statement],
             operator: "date",
         })
     }
+    /// "Where", "who" and "what" ask for a thing, a person or an action:
+    /// "awesome", "Hey Sam" and "and I" are none.
+    fn fitting(&self, p: &Plan, a: &Answer) -> bool {
+        let (Some(r), Some(syntax), &[id]) = (self.reader, self.syntax, &a.evidence[..]) else {
+            return true;
+        };
+        let s = &self.memory.statements[id].text;
+        let Some(lo) = s.find(&a.text) else {
+            return true;
+        };
+        let nodes = syntax.parse(s, text::french(s), &r.senses);
+        let within = |n: &&Node| n.word.lo >= lo && n.word.hi <= lo + a.text.len();
+        let own: Vec<&Node> = nodes.iter().filter(within).collect();
+        let greets = |n: &&Node| {
+            let hail = matches!(
+                n.word.lower.as_str(),
+                "hey"
+                    | "hi"
+                    | "hello"
+                    | "wow"
+                    | "aww"
+                    | "yeah"
+                    | "oh"
+                    | "thanks"
+                    | "congrats"
+                    | "congratulations"
+                    | "salut"
+                    | "bonjour"
+                    | "merci"
+            );
+            hail || n.tag() == "INTJ"
+        };
+        if own.first().is_some_and(greets) {
+            return false;
+        }
+        // "How did it feel?" and "what colour is it?" ask for a quality.
+        let quality = |t: &text::Token| {
+            matches!(
+                t.lower.as_str(),
+                "how"
+                    | "comment"
+                    | "feel"
+                    | "feeling"
+                    | "ressentir"
+                    | "describe"
+                    | "color"
+                    | "colour"
+                    | "couleur"
+            )
+        };
+        let speaks = |n: &&Node| {
+            let w = n.word.lower.trim_end_matches(['\'', '’']);
+            n.tag().starts_with("PRON")
+                && matches!(w, "i" | "you" | "we" | "je" | "j" | "tu" | "vous" | "nous")
+        };
+        let names =
+            |n: &&Node| matches!(n.tag(), "NOUN" | "PROPN" | "NUM") || n.tag().starts_with("VERB");
+        text::tokenize(&p.request).iter().any(quality)
+            || own.iter().any(names) && !own.iter().any(speaks)
+    }
+    /// Statements for the reader, best first, with their support. When the
+    /// date is no word of the request, any number of statements may precede
+    /// those of the period: the ones written in it are read past the bound.
+    fn pool(&self, p: &Plan, terms: &[Term], hits: &[Hit], undated: bool) -> Vec<(usize, f32)> {
+        const MOST: usize = 400;
+        const POOL: usize = 12;
+        let written = |h: &Hit| {
+            let day = self.memory.statements[h.statement].day;
+            let period = p.period.filter(|_| undated).zip(day);
+            period.is_some_and(|(m, day)| overlaps(&m, day, Grain::Day))
+        };
+        let floor = if p.period.is_some() {
+            self.limits.period
+        } else {
+            self.limits.rival
+        };
+        let top = hits.first().map_or(0., |h| h.score);
+        if p.period.is_none() && top < self.limits.span {
+            return vec![];
+        }
+        let mut pool = Vec::new();
+        let mut timely = 0;
+        let ranked = hits.iter().enumerate();
+        for (_, h) in ranked.filter(|(i, h)| *i < MOST || written(h)) {
+            // The next ones score less than a pool already full of the period.
+            if h.score < floor || timely == POOL {
+                break;
+            }
+            let time = p.period.is_some() && self.within(p, h.statement, terms);
+            let score = h.score + if time { 0.25 } else { 0. };
+            if (time || h.score >= top - 0.3) && self.grounded(terms, h) {
+                pool.push((h.statement, score));
+                timely += usize::from(time);
+            }
+        }
+        pool.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        pool.truncate(POOL);
+        pool
+    }
     fn span(&self, p: &Plan, about: &str) -> Option<Answer> {
         let reader = self.reader?;
-        let (terms, mut hits) = self.hits(about, p.voice);
+        let (mut terms, mut hits) = self.hits(about, p.voice);
+        let lasting = self.limits.certainty > 0.;
+        let undated = lasting && p.period.is_some() && self.undated(about, &mut terms);
+        if undated {
+            hits = self.found(&terms, p.voice);
+        }
         if p.voice == Voice::Assistant {
             // The frame selects the conversation, the last clause the sentence.
             let clause = self.terms(&p.request, p.voice);
@@ -2383,22 +2516,7 @@ impl Reasoner<'_> {
                     .then(a.statement.cmp(&b.statement))
             });
         }
-        let floor = if p.period.is_some() {
-            self.limits.period
-        } else {
-            self.limits.span
-        };
-        let top = hits.first()?.score;
-        let mut pool = Vec::new();
-        for h in hits.iter().take(400) {
-            let time = p.period.is_some() && self.within(p, h.statement, &terms);
-            let score = h.score + if time { 0.25 } else { 0. };
-            if h.score >= floor && (time || h.score >= top - 0.3) && self.grounded(&terms, h) {
-                pool.push((h.statement, score));
-            }
-        }
-        pool.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
-        pool.truncate(12);
+        let mut pool = self.pool(p, &terms, &hits, undated);
         // A thing is where it was put last.
         let place = matches!(
             p.request.split(' ').next(),
@@ -2439,14 +2557,15 @@ impl Reasoner<'_> {
             }
         }
         let weight = self.limits.weight;
-        reader.extract(
+        let found = reader.extract(
             self.memory,
             &p.request,
             &pool,
             p.version == Version::Latest,
             weight,
             self.limits.certainty,
-        )
+        );
+        found.filter(|a| self.limits.certainty == 0. || self.fitting(p, a))
     }
 }
 /// The clause announces an action: "I will sell", "je vendrai".
@@ -2597,20 +2716,6 @@ fn overlaps(m: &calendar::Mention, day: i32, grain: Grain) -> bool {
     };
     (m.day - before - doubt..=m.day + extent + doubt).contains(&day)
 }
-const MONTHS: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
 fn suffix(d: u32) -> &'static str {
     match d {
         1 | 21 | 31 => "st",
@@ -2703,6 +2808,29 @@ mod tests {
     }
     fn is(rows: &[&str], q: &str, a: &str) {
         assert_eq!(ask(rows, q).as_deref(), Some(a), "{q}");
+    }
+    #[test]
+    fn the_period_of_a_question_outweighs_many_older_notes() {
+        let mut m = Memory::default();
+        for i in 0..450 {
+            m.append(i, "2022-03-10 I adopted a small pet.");
+        }
+        m.append(450, "2022-04-12 I adopted a tortoise.");
+        let r = Reasoner {
+            memory: &m,
+            now: None,
+            limits: Limits::lasting(),
+            reader: None,
+            syntax: None,
+            refused: Cell::new(false),
+        };
+        let q = "What did I adopt in April 2022?";
+        let mut p = plan::plan(q, None, None);
+        p.period = plan::dated(q);
+        let mut terms = r.terms(q, Voice::User);
+        assert!(r.undated(q, &mut terms));
+        let hits = r.found(&terms, Voice::User);
+        assert_eq!(r.pool(&p, &terms, &hits, true)[0].0, 450);
     }
     #[test]
     fn a_delay_joins_two_sessions_about_one_object() {

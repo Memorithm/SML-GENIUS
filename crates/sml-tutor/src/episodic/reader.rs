@@ -704,8 +704,10 @@ impl Reader {
                 .any(|w| matches!(w.lower.as_str(), "or" | "ou"))
         {
             let said = |f: &Found| &m.statements[pool[f.sentence].0].tokens[f.lo..=f.hi];
-            votes.retain(|v| !echo(said(&v.2), &words));
-            all.retain(|f| !echo(said(f), &words));
+            // Nor is the name of the author, "Ana: ", part of what is told.
+            let own = |f: &Found| f.lo >= m.statements[pool[f.sentence].0].label;
+            votes.retain(|v| own(&v.2) && !echo(said(&v.2), &words));
+            all.retain(|f| own(f) && !echo(said(f), &words));
         }
         let mut best = votes
             .iter()

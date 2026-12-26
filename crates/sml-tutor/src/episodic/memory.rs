@@ -21,6 +21,8 @@ pub struct Statement {
     pub tokens: Vec<Token>,
     /// Interned content concepts, sorted.
     concepts: Vec<u32>,
+    /// Tokens of the name that opens the turn: two in "Jean Petit: Bonjour".
+    pub label: usize,
     pub question: bool,
     /// Wish, plan or hypothesis. It is not an observed event.
     pub intention: bool,
@@ -53,6 +55,17 @@ pub struct Memory<'a> {
     turns: Vec<(usize, usize)>,
     sessions: BTreeMap<u64, Vec<usize>>,
     users: usize,
+    /// A turn may open with the name of its author.
+    pub named: bool,
+}
+/// Bytes of the name that opens a turn: "Ana: ", "Jean Petit : ".
+fn label(body: &str) -> Option<usize> {
+    let (name, rest) = body.split_once(':')?;
+    let proper = |w: &str| {
+        w.starts_with(char::is_uppercase) && w.chars().all(|c| c.is_alphabetic() || c == '-')
+    };
+    let words = || name.trim_end().split(' ');
+    (words().count() <= 2 && words().all(proper) && rest.starts_with(' ')).then_some(name.len())
 }
 
 /// One requested term with its rarity among the user's statements.
@@ -225,7 +238,9 @@ impl<'a> Memory<'a> {
             for _ in 0..2 {
                 // Weekday and clock are optional.
                 if let Some((a, b)) = rest.split_once(' ') {
-                    if a.starts_with('(') || (a.contains(':') && a.len() == 5) {
+                    // "John: Hello" opens with a name of the same length.
+                    let hour = !self.named || a.starts_with(|c: char| c.is_ascii_digit());
+                    if a.starts_with('(') || (a.contains(':') && a.len() == 5 && hour) {
                         rest = b;
                     }
                 }
@@ -239,6 +254,7 @@ impl<'a> Memory<'a> {
         }
         let first = self.statements.len();
         let turn = self.turns.len() as u32;
+        let opening = label(body).filter(|_| self.named).unwrap_or(0);
         for (a, b) in text::sentences(body) {
             let s = &body[a..b];
             let start = profile.map(|_| std::time::Instant::now());
@@ -261,6 +277,7 @@ impl<'a> Memory<'a> {
                 .collect();
             concepts.sort_unstable();
             concepts.dedup();
+            let label = tokens.iter().take_while(|t| a + t.hi <= opening).count();
             let id = self.statements.len() as u32;
             for &c in &concepts {
                 self.postings[c as usize].push(id);
@@ -276,6 +293,7 @@ impl<'a> Memory<'a> {
                 intention: intention(&tokens),
                 tokens,
                 concepts,
+                label,
                 question: s.ends_with('?'),
             });
         }
@@ -444,6 +462,48 @@ impl<'a> Memory<'a> {
         hits
     }
 
+    /// "How often do you go to the park?", then "A few times a week.": the
+    /// answer shares no word with the request, the question before it does.
+    /// The first statements of the next turn get this share of its support.
+    pub fn replies(&self, terms: &[Term], voice: Voice, hits: &mut Vec<Hit>) {
+        const SHARE: f32 = 0.9;
+        const LENGTH: usize = 3;
+        let mut turns: Vec<u32> = (terms.iter())
+            .flat_map(|t| t.concept.iter().chain(&t.kin))
+            .flat_map(|&c| &self.postings[c as usize])
+            .map(|&i| &self.statements[i as usize])
+            .filter(|s| s.question)
+            .map(|s| s.turn)
+            .collect();
+        turns.sort_unstable();
+        turns.dedup();
+        let mut found: BTreeMap<usize, f32> = BTreeMap::new();
+        for turn in turns.into_iter().map(|t| t as usize) {
+            let (a, b) = self.turns[turn];
+            let Some(&(lo, hi)) = self.turns.get(turn + 1).filter(|t| t.0 < t.1) else {
+                continue;
+            };
+            let next = &self.statements[lo];
+            if next.session != self.statements[a].session || next.user != (voice == Voice::User) {
+                continue;
+            }
+            let score = SHARE * self.covers(a..b, terms);
+            let told = (lo..hi.min(lo + LENGTH)).filter(|&i| !self.statements[i].question);
+            found.extend(told.map(|i| (i, score)));
+        }
+        for h in hits.iter_mut() {
+            if let Some(score) = found.remove(&h.statement) {
+                h.score = h.score.max(score);
+            }
+        }
+        hits.extend(found.into_iter().map(|(statement, score)| Hit {
+            statement,
+            score,
+            own: 0.,
+            turn: 0.,
+        }));
+        rank(hits);
+    }
     fn ranked(&self, terms: &[Term], voice: Voice) -> Vec<Hit> {
         if terms.is_empty() {
             return Vec::new();
@@ -497,18 +557,52 @@ impl<'a> Memory<'a> {
                 turn,
             });
         }
-        out.sort_by(|a, b| {
-            b.score
-                .total_cmp(&a.score)
-                .then(a.statement.cmp(&b.statement))
-        });
+        rank(&mut out);
         out
     }
+}
+fn rank(hits: &mut [Hit]) {
+    hits.sort_by(|a, b| {
+        b.score
+            .total_cmp(&a.score)
+            .then(a.statement.cmp(&b.statement))
+    });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_reply_is_found_by_the_question_before_it() {
+        let mut m = Memory::default();
+        m.append(1, "2026-04-02 Ana: How often do you go to the park?");
+        m.append(1, "2026-04-02 Leo: We go a few times a week.");
+        m.append(2, "2026-04-03 Leo: Dinner was late.");
+        let terms = m.terms("How often does Leo visit the park?", Voice::User);
+        let place = |hits: &[Hit]| hits.iter().position(|h| h.statement == 1);
+        let mut hits = m.search(&terms, Voice::User);
+        let before = hits.iter().find(|h| h.statement == 1).map(|h| h.score);
+        m.replies(&terms, Voice::User, &mut hits);
+        let after = hits.iter().find(|h| h.statement == 1).map(|h| h.score);
+        assert!(after > before && place(&hits) < Some(2));
+        // The next session replies to nothing.
+        assert!(hits.iter().all(|h| h.statement != 2 || h.score < 0.5));
+    }
+    #[test]
+    fn a_turn_keeps_the_name_of_its_author() {
+        let mut m = Memory {
+            named: true,
+            ..Memory::default()
+        };
+        m.append(1, "2026-04-02 John: Good news. I sold the crane.");
+        m.append(1, "2026/04/02 (Thu) 08:15 user Reminder about the crane.");
+        m.append(1, "2026-04-02 Jean Petit : Bonjour.");
+        let told = |i: usize| (m.statements[i].text.as_str(), m.statements[i].label);
+        assert_eq!(told(0), ("John: Good news.", 1));
+        assert_eq!(told(1), ("I sold the crane.", 0));
+        assert_eq!(told(2), ("Reminder about the crane.", 0));
+        assert_eq!(told(3).1, 2);
+    }
     #[test]
     fn provenance_and_voice() {
         let mut m = Memory::default();
