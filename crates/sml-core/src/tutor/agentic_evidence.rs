@@ -106,6 +106,99 @@ mod tests {
     use std::collections::BTreeMap;
 
     #[test]
+    fn exact_document_alias_lookup_cannot_split_its_family_even_with_legacy_pin() {
+        use super::super::hash::Canonical;
+        let claim = "The panel opens.";
+        let text = "The panel opens. The door closes.";
+        let first = Digest::of(b"first alias");
+        let second = Digest::of(b"second alias");
+        let fa = Digest::of(b"first family");
+        let fb = Digest::of(b"second family");
+        let bytes = [1u8; 16]; // Neutral reference only; failure precedes prediction.
+        let checkpoint = Digest::of(&bytes);
+        let d = Deliberator::open(&bytes, checkpoint).unwrap();
+        let scope = Scope {
+            task: Digest::of(b"task"),
+            checkpoint,
+            protocol: Digest::of(b"protocol"),
+        };
+        let docs = BTreeMap::from([(first, text.to_owned()), (second, text.to_owned())]);
+        let snapshot_pin = Snapshot::pin(&docs).unwrap();
+        let snapshot = Snapshot::load(docs, snapshot_pin).unwrap();
+        let mut broker = Broker::new(scope, false, Some(snapshot), 2, text.len() * 2).unwrap();
+        let proposal = |sequence, document| Proposal {
+            scope,
+            sequence,
+            request: Request::Lookup {
+                snapshot: snapshot_pin,
+                document,
+                max_bytes: text.len(),
+            },
+        };
+        let p0 = proposal(0, first);
+        let p1 = proposal(1, second);
+        let a0 = Permit {
+            exact_proposal: p0.id(),
+        };
+        let a1 = Permit {
+            exact_proposal: p1.id(),
+        };
+        let limits = Limits {
+            max_steps: 2,
+            max_document_bytes: text.len() * 2,
+            min_families: 2,
+        };
+        let end0 = "The panel opens.".len();
+        let lookups = [
+            Lookup {
+                proposal: p0,
+                permit: &a0,
+                family: fa,
+                start: 0,
+                end: end0,
+            },
+            Lookup {
+                proposal: p1,
+                permit: &a1,
+                family: fb,
+                start: end0 + 1,
+                end: text.len(),
+            },
+        ];
+        // Exact old v1 encoding, which accepted this inconsistent alias
+        // roster. This pin must not authorize it on the corrected checker.
+        let mut old = Canonical::new("SML_NLI_EVIDENCE_ROSTER_V1");
+        old.str(claim)
+            .u64(2)
+            .u64((text.len() * 2) as u64)
+            .u64(2)
+            .u64(2);
+        let doc = Digest::of(text.as_bytes());
+        old.digest(&first)
+            .digest(&fa)
+            .digest(&doc)
+            .u64(0)
+            .u64(end0 as u64);
+        old.digest(&second)
+            .digest(&fb)
+            .digest(&doc)
+            .u64((end0 + 1) as u64)
+            .u64(text.len() as u64);
+        assert!(matches!(
+            consult_and_screen(
+                &mut broker,
+                &d,
+                scope,
+                old.finish(),
+                claim,
+                &lookups,
+                limits
+            ),
+            Err("invalid, duplicate, or inconsistent evidence provenance")
+        ));
+    }
+
+    #[test]
     fn exact_lookup_receipts_feed_actual_native_evidence_screen() {
         let claim = "The crane lifts the crate.";
         let a = claim;

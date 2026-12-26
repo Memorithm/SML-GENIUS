@@ -777,3 +777,194 @@ fn explicit_clocks_exclude_typed_rows_before_using_lasting_text() {
     let no_clocks = query("@2026-04-03 How much did the canoe cost?\n", None);
     assert!(!no_clocks.status.success() && no_clocks.stdout.is_empty());
 }
+
+/// Actual synthetic MSB prior and real ordinary checked episodic Q/R/N.
+/// This is route/receipt qualification, NOT an independent semantic panel.
+#[test]
+fn r3_support_shadow_reaches_ordinary_rows_and_never_changes_assertions() {
+    use sml_core::{
+        r3_context_residual::FrozenR3Prior,
+        r3_support::{
+            Binding, Case, Decision, Examination, Fit, Language, Limits, Pair, Receipt, LANES,
+        },
+    };
+    let (bench, pin) = Bench::new("r3-support");
+    let (checkpoint, qpin, metrics, manifest) = r3_fixture(&bench);
+    let journal = bench.0.join("journal");
+    let question = "How many days passed between ordering and receiving the gearbox?";
+    let history = [
+        "2026-04-02 I ordered the gearbox on March 28, 2026.",
+        "2026-04-09 I received the gearbox on April 7, 2026.",
+    ];
+    fs::write(&journal, format!(
+        "M\t11\t{}\nM\t12\t{}\nR\t-\t{question}\nR\t-\tHow many days passed between ordering and receiving the turbine?\nQ\t-\t{question}\nM\t13\tThe seal arrived.\nN\t-\tThe seal arrived.\n",
+        history[0], history[1]
+    )).unwrap();
+    let baseline = Command::new(env!("CARGO_BIN_EXE_sml-tutor-a5"))
+        .args(["--supervised-read", "-", "-"])
+        .arg(bench.0.join("image"))
+        .args([&pin, "epa"])
+        .arg(&journal)
+        .output()
+        .unwrap();
+    assert!(
+        baseline.status.success(),
+        "{}",
+        String::from_utf8_lossy(&baseline.stderr)
+    );
+    let before = rows(&baseline);
+    assert_eq!(before.len(), 4);
+    assert!(before[0].2.starts_with("10 days"));
+    assert_eq!(before[1].2, "I don't know.");
+    assert_eq!(before[0], before[2]);
+    let nli = match before[3].2.as_str() {
+        "0" => Decision::Follows,
+        "1" => Decision::Open,
+        "2" => Decision::Contradicts,
+        x => panic!("expected checked NLI class, got {x}"),
+    };
+    let mut parent = FrozenR3Prior::open(&checkpoint, &qpin, &metrics, &manifest).unwrap();
+    let binding = Binding {
+        image: Digest::of(b"SML_R3_SUPPORT_EPISODIC_PROBE_ONLY_V1").to_hex(),
+        lessons: pin.clone(),
+        prior: parent.binding(),
+        train: Digest::of(b"authored contract TRAIN").to_hex(),
+    };
+    let limits = Limits {
+        case_bytes: 4096,
+        features: 8192,
+        pairs: 8,
+    };
+    let yes = [
+        "I ordered the gearbox on March 28, 2026.",
+        "I received the gearbox on April 7, 2026.",
+    ];
+    let no = ["The turbine was ordered on April 9."];
+    let nq = "The seal arrived.";
+    let ny = ["The seal arrived."];
+    let nn = ["A different valve remains open."];
+    let qcase = Case {
+        language: Language::En,
+        decision: Decision::Answer,
+        query: question,
+        answer: "10 days",
+        evidence: &yes,
+    };
+    let ncase = Case {
+        language: Language::En,
+        decision: nli,
+        query: nq,
+        answer: "",
+        evidence: &ny,
+    };
+    let pairs = [
+        Pair {
+            support: qcase,
+            nonsupport: Case {
+                evidence: &no,
+                ..qcase
+            },
+        },
+        Pair {
+            support: ncase,
+            nonsupport: Case {
+                evidence: &nn,
+                ..ncase
+            },
+        },
+    ];
+    let mut on = Fit::new(binding.clone(), limits, true).unwrap();
+    let mut off = Fit::new(binding.clone(), limits, false).unwrap();
+    for pair in pairs {
+        on.observe(pair, Some(&mut parent)).unwrap();
+        off.observe(pair, None).unwrap();
+    }
+    let mut on = on.freeze();
+    let mut off = off.freeze();
+    for pair in pairs {
+        on.observe(pair, Some(&mut parent)).unwrap();
+        off.observe(pair, None).unwrap();
+    }
+    let on = on.finish().unwrap();
+    let off = off.finish().unwrap();
+    let mut on_exam = Examination::default();
+    let mut off_exam = Examination::default();
+    for pair in pairs {
+        on_exam.observe(&on, pair, Some(&mut parent)).unwrap();
+        off_exam.observe(&off, pair, None).unwrap();
+    }
+    let on_bytes = on.encode().unwrap();
+    let off_bytes = off.encode().unwrap();
+    let on_pin = Digest::of(&on_bytes).to_hex();
+    let off_pin = Digest::of(&off_bytes).to_hex();
+    let receipt = Receipt {
+        model: on_pin.clone(),
+        control: off_pin,
+        dev: Digest::of(b"authored contract observations").to_hex(),
+        groups: 2,
+        binding,
+        mask: 0,
+        incremental_families: [0; LANES],
+        on: on_exam,
+        off: off_exam,
+    }
+    .encode()
+    .unwrap();
+    let model_file = bench.0.join("support.r3s");
+    let receipt_file = bench.0.join("support.receipt");
+    fs::write(&model_file, &on_bytes).unwrap();
+    fs::write(&receipt_file, &receipt).unwrap();
+    let receipt_pin = Digest::of(&receipt).to_hex();
+    let command = |flag: &str| {
+        Command::new(env!("CARGO_BIN_EXE_sml-tutor-a5"))
+            .args(["--episodic-r3-probe", "-", "-"])
+            .arg(bench.0.join("image"))
+            .arg(&pin)
+            .arg(&journal)
+            .arg(&checkpoint)
+            .args([&qpin, &metrics, &manifest])
+            .arg(flag)
+            .arg(&model_file)
+            .arg(&on_pin)
+            .arg(&receipt_file)
+            .arg(&receipt_pin)
+            .output()
+            .unwrap()
+    };
+    let shadow = command("--support-shadow");
+    assert!(
+        shadow.status.success(),
+        "{}",
+        String::from_utf8_lossy(&shadow.stderr)
+    );
+    let payloads = |out: &Output| {
+        String::from_utf8(out.stdout.clone())
+            .unwrap()
+            .lines()
+            .map(|r| r.split_once('\t').unwrap().1.to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(payloads(&baseline), payloads(&shadow));
+    let stderr = String::from_utf8_lossy(&shadow.stderr);
+    let receipt = stderr
+        .lines()
+        .find(|line| line.starts_with("R3_SUPPORT_COMPLETE "))
+        .unwrap();
+    assert!(receipt.contains("mode=shadow rows=4"));
+    assert!(receipt.contains("applied_veto=0"));
+    assert!(receipt.contains("probe_only=true"));
+    let calls: u64 = receipt
+        .split_whitespace()
+        .find_map(|p| p.strip_prefix("parent_head_calls="))
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(calls > 0, "R3 prior was not actually called");
+    let active = command("--support");
+    assert!(!active.status.success() && active.stdout.is_empty());
+    let mut tampered = fs::read(&receipt_file).unwrap();
+    tampered[0] ^= 1;
+    fs::write(&receipt_file, tampered).unwrap();
+    let refused = command("--support-shadow");
+    assert!(!refused.status.success() && refused.stdout.is_empty());
+}
