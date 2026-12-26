@@ -1312,11 +1312,11 @@ fn stream_profile(
     let mut plain = true;
     let mut snapshot = query
         .as_ref()
-        .map(|q| memory_snapshot::Snapshot::start(&mut src, q.tenant, q.expected, q.max))
+        .map(|q| memory_snapshot::ReadSnapshot::start(&mut src, q.tenant, q.expected, q.max))
         .transpose()?;
     let mut pos = snapshot
         .as_ref()
-        .map_or(0, memory_snapshot::Snapshot::bytes);
+        .map_or(0, memory_snapshot::ReadSnapshot::bytes);
     let mut clock = (i64::MAX, i64::MAX);
     loop {
         let mut row = String::new();
@@ -1349,10 +1349,17 @@ fn stream_profile(
                 break;
             }
         } else {
-            if let Some(state) = &mut snapshot {
-                state.accept(&row)?;
-            }
             pos += n as u64;
+            if let Some(state) = &mut snapshot {
+                let Some(payload) = state.accept(&row)? else {
+                    continue;
+                };
+                // The payload is a suffix: the raw body offset remains pos
+                // minus its length and LF, even for an enveloped V2 record.
+                if payload.len() != row.len() {
+                    row = payload.to_owned();
+                }
+            }
         }
         let mut parts = row
             .strip_suffix('\n')
