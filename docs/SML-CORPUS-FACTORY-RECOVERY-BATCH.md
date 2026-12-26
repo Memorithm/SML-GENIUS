@@ -5,7 +5,7 @@ Integration boundary: SML-GENIUS main de5abc2a2ac153b2143d8fc0dd05d7bf25a46de8 (
 ## Durable global corpus join
 
 The optional --durable execution keeps a private sibling stage and exclusive
-lock. After validated merge (including exact input catalogue and native
+lock. Every writing subprocess inherits that same open lock descriptor, including the native children of the hierarchical merge wrapper; an orphan worker excludes a resume even if the orchestrator and wrapper were killed. After validated merge (including exact input catalogue and native
 index/edges), capacity, collision census and near receipts, it commits
 an fsynced checkpoint with the catalog pin, binary pins, profile, totals,
 output path and exact budgets. Existing legacy mode is unchanged except for
@@ -27,7 +27,7 @@ explicit matching resume skips completed merge/capacity, rejects changed
 checkpoint pin/budget and altered merged bytes; resumes after near completed
 without recomputing prefix stages; actual SIGKILL before the collision phase
 leaves valid checkpoints, resumes from them and produces the same exact
-positive edge file. This is format/integrity/recovery engineering only;
+positive edge file. A separate bounded engineering control kills the orchestrator while a direct prefix worker is alive, and both orchestrator and merge wrapper while the nested worker is alive. Resume is refused until the last worker exits. This is format/integrity/recovery engineering only;
 the full stock and resource/throughput qualification require real Thor
 inputs and a reviewed, one-shot RemoteOps route.
 

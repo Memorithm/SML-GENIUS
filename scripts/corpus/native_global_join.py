@@ -53,8 +53,8 @@ def read_bound_catalog(catalog,pin,index_pin):
     n.need(r['totals']=={'documents':docs,'body_bytes':body,'metadata_bytes':meta_bytes,'language_matched':matched,'postings':postings} and docs==len(body_map) and 0<docs<=1_000_000 and 0<postings<=6_000_000 and 0<body<=10*GIB,'global roster accounting')
     return r,body_map,args
 
-def native_prefix(binary,flags,out,stats,args,spool,part,timeout):
-    subprocess.run([str(binary),*flags,str(out),str(stats['body_bytes']),str(spool),str(part),*args],check=True,timeout=timeout)
+def native_prefix(binary,flags,out,stats,args,spool,part,timeout,*,lease_fds=()):
+    subprocess.run([str(binary),*flags,str(out),str(stats['body_bytes']),str(spool),str(part),*args],check=True,timeout=timeout,pass_fds=lease_fds)
     return read_prefix_receipt(out,stats,args)
 
 def read_prefix_receipt(out,stats,args):
@@ -67,7 +67,7 @@ def read_prefix_receipt(out,stats,args):
 def enough_free(p,live,reserve):
     return shutil.disk_usage(p).free>=live+reserve
 
-def verify_positives(index,merged,near,body_map,postings,stage,reserve,timeout):
+def verify_positives(index,merged,near,body_map,postings,stage,reserve,timeout,*,lease_fds=()):
     r,rpin=n.read_tsv(near/'receipt.tsv')
     n.need(r['schema']=='SML_CORPUS_EXTERNAL_PREFIX_V1' and r['complete_prefix_join']=='true' and r['prefix_storage']=='compact_ordinal_recomputed' and r['rights_admitted']=='false' and r['training_started']=='false','complete near receipt scope')
     pair_file=near/'exact.tsv';h,s=n.hash_regular(pair_file,128<<20);n.need(h==r['exact_sha256'],'near pair pin')
@@ -92,7 +92,7 @@ def verify_positives(index,merged,near,body_map,postings,stage,reserve,timeout):
         nonlocal chunk,size,number,checked
         if not chunk:return
         blob=HEADER+b''.join(chunk);p=out/f'edges-{number:05}.tsv';p.write_bytes(blob);dest=out/f'check-{number:05}'
-        subprocess.run([str(index),'filter-near-wide',str(idx),ip,str(p),n.H(blob),str(bodies),str(dest),str(postings),str(len(chunk)),str(size)],check=True,timeout=timeout)
+        subprocess.run([str(index),'filter-near-wide',str(idx),ip,str(p),n.H(blob),str(bodies),str(dest),str(postings),str(len(chunk)),str(size)],check=True,timeout=timeout,pass_fds=lease_fds)
         r,rp=n.read_tsv(dest/'receipt.tsv')
         n.need(r['schema']=='SML_CORPUS_NEAR_FILTER_R2' and int(r['examined'])==int(r['verified'])==len(chunk) and r['rejected']=='0' and r['index_sha256']==ip and r['proposals_sha256']==n.H(blob) and r['verified_sha256']==n.H(blob) and (dest/'verified.tsv').read_bytes()==blob and r['split_admitted']=='false' and r['training_started']=='false','independent positive recheck')
         checks.append({'path':dest.name,'receipt_sha256':rp,'verified':len(chunk)})
@@ -216,6 +216,10 @@ def run(catalog,pin,index,index_pin,prefix,prefix_pin,out,spool,part,reserve,tim
     n.need(not staging.is_relative_to(catalog.parent) and not catalog.is_relative_to(staging) and not index.is_relative_to(staging) and not prefix.is_relative_to(staging),'durable output overlap')
     journal=DurableJoin(out,contract,resume,resume_pin) if durable else None
     stage=journal.path if journal else Path(tempfile.mkdtemp(prefix='.native-global-join-',dir=out.parent))
+    # flock follows the open file description. Keep the same descriptor in
+    # every writing worker, including nested merge workers. SIGKILL of the
+    # orchestrator cannot unlock the stage while an inherited worker lives.
+    lease_fds=(journal.lock,) if journal else ()
     def phase(name):return journal.prepare(name) if journal else True
     def marked(name,sha):
         if journal:journal.verified(name,sha)
@@ -233,11 +237,13 @@ def run(catalog,pin,index,index_pin,prefix,prefix_pin,out,spool,part,reserve,tim
     try:
         # Exact identity/provenance join across the entire declared roster, no partition split.
         if phase('merged'):
-            subprocess.run([sys.executable,str(Path(__file__).with_name('merge_index_catalog.py')),str(index),str(catalog.parent/'index-catalog.tsv'),r['index_catalog_sha256'],str(stage/'merged'),str(stats['postings'])],check=True,timeout=timeout)
+            command=[sys.executable,str(Path(__file__).with_name('merge_index_catalog.py')),str(index),str(catalog.parent/'index-catalog.tsv'),r['index_catalog_sha256'],str(stage/'merged'),str(stats['postings'])]
+            if journal:command.extend(['--lease-fd',str(journal.lock)])
+            subprocess.run(command,check=True,timeout=timeout,pass_fds=lease_fds)
         mr,mp,mp_combo=read_merged(stage/'merged',stats,r['index_catalog_sha256'],len(r['batches']));marked('merged',mp_combo)
         report['merged_receipt_sha256']=mp
         if phase('capacity'):
-            cap,cp=native_prefix(prefix,['--capacity-only','--rare-first','--short-quarantine'],stage/'capacity',stats,args,spool,part,timeout)
+            cap,cp=native_prefix(prefix,['--capacity-only','--rare-first','--short-quarantine'],stage/'capacity',stats,args,spool,part,timeout,lease_fds=lease_fds)
         else:cap,cp=read_prefix_receipt(stage/'capacity',stats,args)
         n.need(cap['schema']=='SML_CORPUS_EXTERNAL_PREFIX_CAPACITY_V1' and cap['complete_prefix_join']=='false','capacity scope')
         marked('capacity',cp);report['capacity_receipt_sha256']=cp
@@ -248,7 +254,7 @@ def run(catalog,pin,index,index_pin,prefix,prefix_pin,out,spool,part,reserve,tim
         if census_spool>spool or (40*int(cap['rare_max_posting_partition_upper_bytes'])+35)//36>part or not enough_free(stage,census_peak,reserve):
             return finish('blocked_collision_census_budget')
         if phase('collision-census'):
-            census,cs=native_prefix(prefix,['--collision-census','--rare-first','--short-quarantine'],stage/'collision-census',stats,args,spool,part,timeout)
+            census,cs=native_prefix(prefix,['--collision-census','--rare-first','--short-quarantine'],stage/'collision-census',stats,args,spool,part,timeout,lease_fds=lease_fds)
         else:census,cs=read_prefix_receipt(stage/'collision-census',stats,args)
         n.need(census['schema']=='SML_CORPUS_EXTERNAL_PREFIX_COLLISION_CENSUS_V1' and census['complete_prefix_join']=='false' and int(census['shingle_entries'])==e and int(census['prefix_entries'])==p and int(census['census_spool_written_bytes'])==census_spool,'collision census binding')
         marked('collision-census',cs);report['collision_census_sha256']=cs
@@ -264,7 +270,7 @@ def run(catalog,pin,index,index_pin,prefix,prefix_pin,out,spool,part,reserve,tim
         report.update({'compact_cumulative_upper_bytes':cumulative,'compact_live_upper_bytes':peak,'prefix_visits':visits,'pair_occurrences':occ})
         if cumulative>spool or pair_bytes>MAX_SPOOL or not enough_free(stage,peak,reserve):return finish('blocked_compact_join_budget')
         if phase('near'):
-            nr,np=native_prefix(prefix,['--compact-window-rare-first' if window_profile else '--compact-rare-first','--short-quarantine'],stage/'near',stats,args,spool,part,timeout)
+            nr,np=native_prefix(prefix,['--compact-window-rare-first' if window_profile else '--compact-rare-first','--short-quarantine'],stage/'near',stats,args,spool,part,timeout,lease_fds=lease_fds)
         else:nr,np=read_prefix_receipt(stage/'near',stats,args)
         n.need(nr['complete_prefix_join']=='true' and nr['prefix_storage']=='compact_ordinal_recomputed' and int(nr['prefix_visits'])==visits and int(nr['pair_occurrences'])==occ and 0<=int(nr['exact_positive'])<=int(nr['unique_candidates'])<=occ and 0<=int(nr['comparison_work'])<=1_000_000_000 and int(nr['spool_written_bytes'])<=cumulative,'complete compact receipt')
         if window_profile:
@@ -276,7 +282,7 @@ def run(catalog,pin,index,index_pin,prefix,prefix_pin,out,spool,part,reserve,tim
         n.need(nearhash==nr['exact_sha256'],'retained near artifact drift')
         marked('near',np)
         if journal:journal.prepare_positive()
-        report['positive_recheck_sha256']=verify_positives(index,stage/'merged',stage/'near',bodies,stats['postings'],stage,reserve,timeout)
+        report['positive_recheck_sha256']=verify_positives(index,stage/'merged',stage/'near',bodies,stats['postings'],stage,reserve,timeout,lease_fds=lease_fds)
         report['complete_prefix_join']=True
         check_binary(index,index_pin);check_binary(prefix,prefix_pin)
         return finish('exact_global_preparation_complete')

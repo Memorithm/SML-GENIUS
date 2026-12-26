@@ -1,9 +1,69 @@
 """Actual native synthetic end-to-end catalog -> exact join -> positive recheck."""
-import json,os,signal,sys,tempfile
+import json,os,signal,sys,tempfile,subprocess,time
 from unittest.mock import patch
 from pathlib import Path
 import native_candidate_catalog as n
 import native_global_join as g
+
+def test_inherited_lease(root,prepared,catalog_pin,postings,mode):
+    """Kill orchestrator (and nested merge wrapper) during an active worker."""
+    out=root/('lease-'+mode);stage=root/(out.name+'.staging-v1')
+    ready=root/(out.name+'.ready');release=root/(out.name+'.release');wrapper=root/(out.name+'.wrapper')
+    helper=root/(out.name+'-worker.py')
+    helper.write_text(f'#!{sys.executable}\nimport os,time,pathlib\n'
+        f'ready=pathlib.Path({str(ready)!r}); release=pathlib.Path({str(release)!r})\n'
+        'tmp=ready.with_name(ready.name+".tmp"); tmp.write_text(str(os.getpid())+" "+str(os.getppid())); tmp.rename(ready)\n'
+        'for _ in range(300):\n if release.exists(): raise SystemExit(1)\n time.sleep(.05)\nraise SystemExit(2)\n')
+    helper.chmod(0o700);contract={'test':'inherited writing worker','mode':mode}
+    child=os.fork()
+    if child==0:
+        try:
+            j=g.DurableJoin(out,contract,False,None);fds=(j.lock,)
+            if mode=='prefix':
+                g.native_prefix(helper,[],stage/'capacity',{'body_bytes':1},[],32<<20,1<<20,20,lease_fds=fds)
+            else:
+                command=[sys.executable,str(Path(g.__file__).with_name('merge_index_catalog.py')),str(helper),str(prepared/'index-catalog.tsv'),catalog_pin,str(stage/'merged'),str(postings),'--lease-fd',str(j.lock)]
+                proc=subprocess.Popen(command,pass_fds=fds)
+                tmp=wrapper.with_name(wrapper.name+'.tmp');tmp.write_text(str(proc.pid));tmp.rename(wrapper);proc.wait(timeout=20)
+        finally:os._exit(91)
+    child_waited=False;wrapper_pid=None;wrapper_killed=False
+    try:
+        deadline=time.monotonic()+8
+        while not ready.exists() or (mode=='merge' and not wrapper.exists()):
+            if time.monotonic()>deadline:raise AssertionError('writing worker did not start')
+            time.sleep(.025)
+        worker_pid,ppid=map(int,ready.read_text().split());assert worker_pid>1 and worker_pid!=child
+        if mode=='merge':
+            wrapper_pid=int(wrapper.read_text());assert wrapper_pid==ppid and wrapper_pid>1 and wrapper_pid not in (child,worker_pid)
+        else:assert ppid==child
+        cp=(stage/'checkpoint.json').read_bytes();pin=n.H(cp)
+        os.kill(child,signal.SIGKILL);_,status=os.waitpid(child,0);child_waited=True
+        assert os.WIFSIGNALED(status) and os.WTERMSIG(status)==signal.SIGKILL
+        if wrapper_pid is not None:
+            os.kill(wrapper_pid,signal.SIGKILL);wrapper_killed=True
+        try:
+            held=g.DurableJoin(out,contract,True,pin)
+        except BlockingIOError:pass
+        else:
+            held.close();raise AssertionError('live orphan worker lost the durable lease')
+        assert (stage/'checkpoint.json').read_bytes()==cp
+        release.touch(exist_ok=True)
+        deadline=time.monotonic()+8
+        while True:
+            try:
+                held=g.DurableJoin(out,contract,True,pin);held.close();break
+            except BlockingIOError:
+                if time.monotonic()>deadline:raise AssertionError('worker did not release lease')
+                time.sleep(.025)
+    finally:
+        release.touch(exist_ok=True)
+        if not child_waited:
+            try:os.kill(child,signal.SIGKILL)
+            except ProcessLookupError:pass
+            os.waitpid(child,0)
+        if wrapper_pid is not None and not wrapper_killed:
+            try:os.kill(wrapper_pid,signal.SIGKILL)
+            except ProcessLookupError:pass
 
 def test(index,lid,prefix):
     index,lid,prefix=[Path(p).resolve(strict=True) for p in (index,lid,prefix)]
@@ -97,6 +157,9 @@ def test(index,lid,prefix):
             assert not calls and final2['status']=='exact_global_preparation_complete'
             assert (d2/'near'/'exact.tsv').read_bytes()==(window_out/'near'/'exact.tsv').read_bytes()
             if hasattr(os,'fork'):
+                for mode in ('prefix','merge'):
+                    test_inherited_lease(root,prepared,c['index_catalog_sha256'],totals['postings'],mode)
+                print('NATIVE_GLOBAL_ORPHAN_WORKER_LEASE_OK',flush=True)
                 # Actual process death (no finally, no failure receipt); same source and stage.
                 killed=root/'killed';ks=root/'killed.staging-v1'
                 child=os.fork()
