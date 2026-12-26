@@ -784,9 +784,14 @@ pub(crate) fn nir_read(args: &[OsString], probe: bool) -> Result<()> {
 fn checked_a26(flag: &str, args: &[OsString], mode: ProfileMode) -> Result<()> {
     let (args, experiment) = match args {
         [_, _, _, _, _, switch, root, q4, metrics, manifest]
-            if mode == ProfileMode::Checked && switch == "--r3-binding" =>
+            if mode == ProfileMode::Checked
+                && (switch == "--r3-binding" || switch == "--r3-binding-centered") =>
         {
-            let r3 = r3_fields::Session::open(root, [q4, metrics, manifest])?;
+            let r3 = r3_fields::Session::open(
+                root,
+                [q4, metrics, manifest],
+                switch == "--r3-binding-centered",
+            )?;
             (&args[..5], Some(Experiment::Binding(Box::new(r3))))
         }
         [_, _, _, _, _, switch, tenant, policy, cap]

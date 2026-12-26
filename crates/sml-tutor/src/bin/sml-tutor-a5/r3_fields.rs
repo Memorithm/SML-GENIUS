@@ -56,6 +56,7 @@ fn parse(s: &str) -> Option<Question<'_>> {
 pub(super) struct Session {
     parent: FrozenR3Prior,
     rules: [Relation; 2],
+    centered: bool,
     rows: u64,
     scanned: u64,
     scored: u64,
@@ -72,9 +73,9 @@ struct Answer {
 }
 
 impl Session {
-    pub(super) fn open(root: &OsString, pins: [&OsString; 3]) -> Result<Self> {
+    pub(super) fn open(root: &OsString, pins: [&OsString; 3], centered: bool) -> Result<Self> {
         let [q, m, a] = pins.map(|v| v.to_str().unwrap_or(""));
-        let parent = FrozenR3Prior::open(root.as_ref(), q, m, a)?;
+        let mut parent = FrozenR3Prior::open(root.as_ref(), q, m, a)?;
         // Fixed, authored TRAIN vocabulary. Never derive labels or
         // coefficients from the journal, document set or parent Q4.
         let train = [
@@ -94,9 +95,18 @@ impl Session {
                 targets: [true, false, false, true].map(|b| b ^ negative),
             }))
         };
+        let mut rules = [fit(false)?, fit(true)?];
+        if centered {
+            for rule in &mut rules {
+                for answers in [*b"ON", *b"YN"] {
+                    rule.center_on_delimiter(&mut parent, *b": ", answers)?;
+                }
+            }
+        }
         Ok(Self {
             parent,
-            rules: [fit(false)?, fit(true)?],
+            rules,
+            centered,
             rows: 0,
             scanned: 0,
             scored: 0,
@@ -253,6 +263,9 @@ impl Session {
     }
     pub(super) fn finish(self) -> Result<()> {
         self.parent.verify_unchanged()?;
+        if self.centered {
+            eprintln!("R3_FIELD_CENTERED references=4 checked={}", self.scored);
+        }
         eprintln!("R3_FIELD_COMPLETE rows={} read_bytes={} scored={} anf_monomials={} accepted={} prior_veto={} changed_from_prior={} max_radius={} page_loads={} model_mutated=false",
             self.rows,self.scanned,self.scored,self.gates,self.accepted,self.veto,self.changed,self.max_radius,self.parent.page_loads());
         Ok(())

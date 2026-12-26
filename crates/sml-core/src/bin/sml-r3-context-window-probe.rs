@@ -226,10 +226,14 @@ fn contrastive_width(
 fn run() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.as_slice() {
-        [flag] if flag == "--binding-uniform" => language::binding(&mut UniformMsbPrior)?,
-        [flag, root, q4, metrics, manifest] if flag == "--binding-q4" => {
+        [flag] if flag == "--binding-uniform" || flag == "--binding-centered-uniform" => {
+            language::binding(&mut UniformMsbPrior, flag == "--binding-centered-uniform")?
+        }
+        [flag, root, q4, metrics, manifest]
+            if flag == "--binding-q4" || flag == "--binding-centered-q4" =>
+        {
             let mut p = FrozenR3Prior::open(Path::new(root), q4, metrics, manifest)?;
-            language::binding(&mut p)?;
+            language::binding(&mut p, flag == "--binding-centered-q4")?;
             p.verify_unchanged()?;
             println!(
                 "R3_BINDING_PARENT_REVERIFIED page_loads={} binding={}",

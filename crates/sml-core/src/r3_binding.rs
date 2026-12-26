@@ -117,9 +117,20 @@ pub fn locate<'a>(doc: &'a str, anchor: &str, field: Field) -> Option<Evidence<'
 pub struct Relation {
     gates: AnfPolynomial,
     counts: [u32; 2],
+    // Each closed question is balanced by construction in every TRAIN quartet.
+    // Bind both log probabilities, not just their difference.
+    baselines: Vec<Baseline>,
 }
 #[derive(Debug, Clone, Copy)]
+struct Baseline {
+    tail: [u8; 2],
+    answers: [u8; 2],
+    logp: [f64; 2],
+}
+
+#[derive(Debug, Clone, Copy)]
 pub struct Score {
+    /// Uncorrected lexical log odds, also available in centered mode.
     pub prior_bits: f64,
     pub posterior_bits: f64,
     /// A disagreement with the evidence always abstains.
@@ -186,7 +197,41 @@ impl Relation {
         Ok(Self {
             gates: AnfPolynomial::new(4, false, terms)?,
             counts,
+            baselines: Vec::new(),
         })
+    }
+
+    /// Freeze the label-only log odds for a balanced TRAIN schema before DEV.
+    /// No observed answers, test labels or thresholds enter this operation.
+    /// The two-byte parent sees the same delimiter for every cell of a
+    /// crossed quartet. Its constant preference is the null reference.
+    pub fn center_on_delimiter(
+        &mut self,
+        p: &mut impl MsbPrior,
+        tail: [u8; 2],
+        answers: [u8; 2],
+    ) -> Result<()> {
+        if self.counts[0] != self.counts[1]
+            || self.counts[0] == 0
+            || answers[0] == answers[1]
+            || self.baselines.len() >= 2
+            || self
+                .baselines
+                .iter()
+                .any(|b| b.tail == tail && b.answers == answers)
+        {
+            return Err("invalid or duplicate R3 label reference".into());
+        }
+        let logp = [
+            log_probability(p, tail, answers[0])?,
+            log_probability(p, tail, answers[1])?,
+        ];
+        self.baselines.push(Baseline {
+            tail,
+            answers,
+            logp,
+        });
+        Ok(())
     }
 
     /// Smoothed empirical likelihood ratio at the two answer bytes.
@@ -211,10 +256,26 @@ impl Relation {
         ];
         let mut c = ExecutionCounters::default();
         let y = self.gates.evaluate(&x, &mut c)?;
-        let prior_bits =
-            log_probability(p, tail, answers[0])? - log_probability(p, tail, answers[1])?;
+        let logp = [
+            log_probability(p, tail, answers[0])?,
+            log_probability(p, tail, answers[1])?,
+        ];
+        let prior_bits = logp[0] - logp[1];
+        let correction = if self.baselines.is_empty() {
+            0.0
+        } else {
+            let b = self
+                .baselines
+                .iter()
+                .find(|b| b.tail == tail && b.answers == answers)
+                .ok_or("R3 label reference unavailable")?;
+            if b.logp.map(f64::to_bits) != logp.map(f64::to_bits) {
+                return Err("R3 label reference changed".into());
+            }
+            b.logp[0] - b.logp[1]
+        };
         let odds = (1. + f64::from(self.counts[usize::from(fact == request)])).log2();
-        let posterior_bits = prior_bits + if y { odds } else { -odds };
+        let posterior_bits = (prior_bits - correction) + if y { odds } else { -odds };
         let decision = ((if y { posterior_bits } else { -posterior_bits }) > 1e-10).then_some(y);
         Ok(Score {
             prior_bits,
@@ -290,6 +351,39 @@ mod tests {
         assert!(locate(&("x".repeat(MAX_DOCUMENT) + " résultat 3"), a, Field::Word).is_none());
     }
     #[test]
+    fn centered_schema_refuses_a_mismatched_label_delimiter_or_prior() {
+        let mut m = Relation::fit(&[examples()]).unwrap();
+        m.center_on_delimiter(&mut UniformMsbPrior, *b": ", *b"YN")
+            .unwrap();
+        assert!(m
+            .center_on_delimiter(&mut UniformMsbPrior, *b": ", *b"YN")
+            .is_err());
+        assert!(m
+            .score(&mut UniformMsbPrior, *b"> ", *b"YN", "a", "b")
+            .is_err());
+        assert!(m
+            .score(&mut UniformMsbPrior, *b": ", *b"NY", "a", "b")
+            .is_err());
+        struct Drift(f64);
+        impl MsbPrior for Drift {
+            fn p1(&mut self, _: u8, _: u8, _: usize) -> Result<f64> {
+                Ok(self.0)
+            }
+        }
+        for prob in [0.51, 0.0, 1.0, f64::NAN] {
+            assert!(m.score(&mut Drift(prob), *b": ", *b"YN", "a", "b").is_err());
+        }
+        assert!(m
+            .center_on_delimiter(&mut Drift(1.0), *b": ", *b"ON")
+            .is_err());
+        m.center_on_delimiter(&mut UniformMsbPrior, *b": ", *b"ON")
+            .unwrap();
+        assert!(m
+            .center_on_delimiter(&mut UniformMsbPrior, *b"! ", *b"YN")
+            .is_err());
+    }
+
+    #[test]
     fn prior_can_veto_but_cannot_reverse_a_supported_claim() {
         struct Skeptic;
         impl MsbPrior for Skeptic {
@@ -311,5 +405,17 @@ mod tests {
         let s = m.score(&mut Skeptic, *b"> ", *b"YN", "red", "red").unwrap();
         assert!(s.prior_bits < 0.);
         assert_eq!(s.decision, None);
+        let mut balanced = m;
+        balanced
+            .center_on_delimiter(&mut Skeptic, *b"> ", *b"YN")
+            .unwrap();
+        for (requested, expected) in [("red", true), ("green", false)] {
+            let t = balanced
+                .score(&mut Skeptic, *b"> ", *b"YN", "red", requested)
+                .unwrap();
+            assert_eq!(t.prior_bits.to_bits(), s.prior_bits.to_bits());
+            assert_eq!(t.decision, Some(expected));
+            assert_eq!(t.monomials, 2);
+        }
     }
 }
