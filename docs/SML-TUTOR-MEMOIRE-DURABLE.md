@@ -80,6 +80,27 @@ Le gain a un prix : 3 bonnes réponses perdues, aucune gagnée. Sur la moitié d
 
 Après cette lecture, une règle a été ajoutée pour les projets incertains (« nous pourrions déplacer… ») : le lot B passe à 86 sur 96. Ce chiffre n'est donc plus une mesure neuve. Une relecture a ensuite montré que « caméra » ou « opéra » passaient pour un verbe au futur : seul le verbe de l'action compte désormais, et toutes les mesures, relancées, donnent les mêmes chiffres. Les 10 erreurs restantes sont d'un seul type : « qui est le propriétaire ? » reçoit le nom de la personne qui a prêté le manuel.
 
+### Se reposer la question
+
+Avant de donner un passage libre, le lecteur se repose la question une fois par mot important, sans ce mot. Sa réponse doit garder en moyenne 20 % des votes, sinon il s'abstient. Il écarte aussi une réponse qui ne fait que reprendre les mots de la question.
+
+La règle a été choisie sur la même moitié de LongMemEval-S, puis figée. LoCoMo (1 986 questions sur 10 longs dialogues, dont 446 sans réponse) n'avait jamais servi ici et a été lu une fois. « Avant » désigne le lecteur avec les quatre règles ci-dessus.
+
+| Avec `--memory` | Avant | Après |
+|---|---:|---:|
+| LoCoMo, réponses justes sur 1 540 | 103 | 98 |
+| LoCoMo, réponses inventées sur 1 986 | 532 | 425 |
+| LoCoMo, refus corrects sur 446 | 322 | 346 |
+| LongMemEval-S, moitié de mise au point, justes / inventées | 81 / 76 | 81 / 69 |
+| LongMemEval-S, autre moitié, justes / inventées | 75 / 55 | 75 / 48 |
+
+- **Contre un seuil plus sévère :** exiger 40 % des votes au lieu de 30 % donne 423 inventées sur LoCoMo, mais seulement 93 justes.
+- **Coût :** 2,17 ms par question en moyenne au lieu de 2,01, sur un dialogue LoCoMo de 199 questions, médiane de 5 passages alternés.
+- **Inchangés :** pièges A et B, 92 questions de contrôle.
+- **Essayé et abandonné :** la question à l'envers, à partir de la réponse, ne sépare pas le juste de l'inventé (AUC 0,50). La question reformulée fait moins bien que les votes eux-mêmes. Aucune re-question n'a permis de trouver plus de réponses justes.
+
+L'autre moitié de LongMemEval-S avait déjà été lue pour les règles précédentes. Le comptage est le même que plus haut, et accepte en plus sur LoCoMo le même jour et le même mois écrits autrement. Le lecteur y reste faible : il invente encore quatre fois plus souvent qu'il ne répond juste.
+
 ## Mesures sur les images A26 et épisodique réelles
 
 - Équivalence : 672 questions, sur 5 lots coupés en trois programmes successifs, donnent exactement les mêmes réponses et les mêmes preuves qu'un seul programme.
