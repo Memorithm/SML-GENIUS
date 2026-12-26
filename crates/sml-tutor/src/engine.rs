@@ -610,6 +610,9 @@ impl EngineBackend for AnfBackend {
         match out.detail.as_str() {
             "" => "sml-tutor-anf-gf2-v1",
             "learner: witness-transfer" => "sml-tutor-anf-compose-v2-witness-transfer",
+            "learner: witness-transfer-native" => {
+                "sml-tutor-anf-compose-v3-witness-transfer-native"
+            }
             "learner: compose" => "sml-tutor-anf-compose-v2-compose",
             "learner: sparse-anf" => "sml-tutor-anf-compose-v2-sparse-anf",
             _ => self.model_version(id),
@@ -1603,7 +1606,7 @@ fn attempt_lesson(
             if let Some(h) =
                 compose_backend::witness_from_compose(p.inputs, &examples, &prereq_bytes)
             {
-                used = "witness-transfer";
+                used = "witness-transfer-native";
                 Learned::Hypothesis(h)
             } else {
                 let library = prerequisite_library(p.inputs, &prereq_bytes);
