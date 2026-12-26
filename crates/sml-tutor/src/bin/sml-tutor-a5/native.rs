@@ -14,6 +14,8 @@ mod nir_schedule;
 mod r3_fields;
 #[path = "r3_language.rs"]
 mod r3_language;
+#[path = "r3_support_route.rs"]
+mod r3_support_route;
 #[path = "remembered.rs"]
 mod remembered;
 pub(crate) fn g25(args: &[OsString]) -> Result<()> {
@@ -33,6 +35,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 enum Experiment {
     Binding(Box<r3_fields::Session>),
+    Support(Box<r3_support_route::Session>),
     Votes(Digest, bool),
     Memory(PathBuf),
     Schedule(usize),
@@ -48,6 +51,7 @@ enum Experiment {
 #[derive(Default)]
 struct Extras<'a> {
     binding: Option<Box<r3_fields::Session>>,
+    support: Option<Box<r3_support_route::Session>>,
     votes: Option<nir_route::NirSession<'a>>,
     analysis: Option<Analysis<'a>>,
     memory: Option<PathBuf>,
@@ -55,10 +59,12 @@ struct Extras<'a> {
     schedule: Option<nir_schedule::Schedule<'a>>,
 }
 
-struct ReadMode<'a> {
+struct ReadMode<'a, 's> {
     clock: (i64, i64),
     nli: bool,
     profile: Option<(&'a Analysis<'a>, u64)>,
+    support: Option<&'s mut r3_support_route::Session>,
+    support_allowed: bool,
 }
 
 fn fingerprint(x: impl Hash) -> u64 {
@@ -536,12 +542,14 @@ impl Native {
         file: &mut File,
         arm: Arm,
         q: &str,
-        mode: ReadMode<'_>,
+        mode: ReadMode<'_, '_>,
     ) -> Result<()> {
         let ReadMode {
             clock,
             nli,
             profile,
+            support,
+            support_allowed,
         } = mode;
         if !valid_line(q) || q.len() > 8192 {
             return Err("invalid query".into());
@@ -563,7 +571,7 @@ impl Native {
             }
             reserved = facets.route(&self.image, a, file, q, &mut pick, profile.map(|p| p.0))?;
         }
-        let (selected, bytes) = a.fill(&pick, budget, reserved)?;
+        let (selected, mut bytes) = a.fill(&pick, budget, reserved)?;
         if let Some((probe, generation)) = profile {
             probe.record(
                 "epa_selection",
@@ -576,6 +584,9 @@ impl Native {
         let mut refs = vec![];
         let mut rank = vec![];
         let mut visible = BTreeMap::new();
+        // Allocate only for the explicit support arm. Archive page identity
+        // is distinct from the transient reader citation ID.
+        let mut support_pages = BTreeMap::new();
         let mut continuations = Vec::new();
         let mut ids = selected.clone();
         ids.sort_unstable();
@@ -593,6 +604,11 @@ impl Native {
                 visible.insert(i, id);
             }
             let p = &a.pages[i];
+            if support.is_some() {
+                let complete =
+                    p.turn_start == i && a.pages.get(i + 1).is_none_or(|next| next.turn_start != i);
+                support_pages.insert(id, complete);
+            }
             if time.is_some() && p.turn_start != i {
                 continuations.push(id);
             }
@@ -601,6 +617,7 @@ impl Native {
         }
         rank.sort_unstable();
         let local: Vec<_> = rank.into_iter().map(|(_, i)| i).collect();
+        let mut chronology_used = false;
         let text = if nli {
             if let Some(id) = local.first() {
                 let p = &context.docs[id].text;
@@ -664,8 +681,13 @@ impl Native {
                     .ok_or("missing continuation")?
                     .first = false;
             }
-            time.and_then(|t| a11::a13::chronology(&context, q, budget, t, &prior))
-                .unwrap_or(prior)
+            match time.and_then(|t| a11::a13::chronology(&context, q, budget, t, &prior)) {
+                Some(answer) => {
+                    chronology_used = true;
+                    answer
+                }
+                None => prior,
+            }
         };
         let text = if !nli && uncited_revision(&context, q, &text) {
             if words(q)
@@ -678,6 +700,69 @@ impl Native {
             }
         } else {
             &text
+        };
+        // A lexical residual can only veto an existing checked assertion.
+        // Never reinterpret a typed procedure, timeline, quoted turn,
+        // conflict, G25 replay or partial page as a support candidate.
+        let veto = if let Some(support) = support {
+            if !support_allowed
+                || pick.conflict
+                || chronology_used
+                || mention.is_some()
+                || self.replay.is_some()
+                || self.facets.as_ref().is_some_and(|p| p.scalar.is_some())
+            {
+                support.bypass("typed_or_governed_scope")?;
+                false
+            } else if nli {
+                let class = text.parse::<u8>().ok().and_then(r3_support_route::class);
+                match (class, local.first()) {
+                    (Some(class), Some(id)) if support_pages.get(id) == Some(&true) => {
+                        // POSIT actually sees only its first full premise, not
+                        // the entire ranked context.
+                        support.review(
+                            r3_support_route::language(q),
+                            class,
+                            q,
+                            "",
+                            &[context.docs[id].text.as_str()],
+                        )?
+                    }
+                    _ => {
+                        support.bypass("no_complete_asserted_premise")?;
+                        false
+                    }
+                }
+            } else if let Some((answer, cited)) = r3_support_route::cited_suffix(text) {
+                if cited.iter().all(|id| support_pages.get(id) == Some(&true)) {
+                    let evidence: Vec<_> = cited
+                        .iter()
+                        .map(|id| context.docs[id].text.as_str())
+                        .collect();
+                    support.review(
+                        r3_support_route::language(q),
+                        r3_support_route::Decision::Answer,
+                        q,
+                        answer,
+                        &evidence,
+                    )?
+                } else {
+                    support.bypass("fragmented_cited_evidence")?;
+                    false
+                }
+            } else {
+                support.bypass("uncited_or_existing_abstention")?;
+                false
+            }
+        } else {
+            false
+        };
+        let text = if veto {
+            refs.clear();
+            bytes = 0;
+            r3_support_route::abstain(q, nli)
+        } else {
+            text
         };
         let ns = start.elapsed().as_nanos();
         if let Some(profile) = &self.facets {
@@ -800,6 +885,32 @@ pub(crate) fn candidate(args: &[OsString]) -> Result<()> {
 /// Explicit language-only requests share the checked A26/A27 journal;
 /// all normal Q/R/N requests retain the same checked model path.
 pub(crate) fn r3(args: &[OsString], probe: bool) -> Result<()> {
+    let (args, support) = if args.len() == 14 {
+        let mode = match args[9].to_str() {
+            Some("--support") => r3_support_route::Mode::Active,
+            Some("--support-shadow") => r3_support_route::Mode::Shadow,
+            Some("--support-control") => r3_support_route::Mode::Control,
+            _ => return Err("unknown R3 support switch".into()),
+        };
+        if probe && mode == r3_support_route::Mode::Active {
+            return Err("active R3 support requires the real pinned checked reader".into());
+        }
+        let effective_image = if probe {
+            OsString::from(r3_support_route::probe_image())
+        } else {
+            args[1].clone()
+        };
+        let support_args = args[5..9]
+            .iter()
+            .chain(&args[10..])
+            .cloned()
+            .collect::<Vec<_>>();
+        let session =
+            r3_support_route::Session::open(mode, &support_args, &effective_image, &args[3])?;
+        (&args[..9], Some(Experiment::Support(Box::new(session))))
+    } else {
+        (args, None)
+    };
     let [path, pin, lessons, lessons_pin, input, checkpoint, q4, metrics, manifest] = args else {
         return Err(
             "expected IMAGE PIN EPISODIC PIN JOURNAL CHECKPOINT Q4_PIN METRICS_PIN MANIFEST_PIN"
@@ -815,12 +926,18 @@ pub(crate) fn r3(args: &[OsString], probe: bool) -> Result<()> {
     }
     let get =
         |s: &OsString| -> Result<String> { Ok(s.to_str().ok_or("R3 pin encoding")?.to_owned()) };
-    let expert = r3_language::Expert::open(
-        checkpoint.as_ref(),
-        &get(q4)?,
-        &get(metrics)?,
-        &get(manifest)?,
-    )?;
+    let expert = if support.is_some() {
+        // This profile serves ordinary Q/R/N, not the separate lexical L
+        // protocol. Do not map the same frozen Q4 checkpoint twice.
+        None
+    } else {
+        Some(r3_language::Expert::open(
+            checkpoint.as_ref(),
+            &get(q4)?,
+            &get(metrics)?,
+            &get(manifest)?,
+        )?)
+    };
     episodic_profile_with_language(
         &[
             path.clone(),
@@ -831,8 +948,8 @@ pub(crate) fn r3(args: &[OsString], probe: bool) -> Result<()> {
             input.clone(),
         ],
         ProfileMode::Checked,
-        Some(expert),
-        None,
+        expert,
+        support,
     )
 }
 
@@ -1076,11 +1193,25 @@ fn episodic_profile_with_language(
             &engine, image, expected, workers, input,
         )?);
     }
-    if let Some(Experiment::Binding(r3)) = experiment {
-        if mode != ProfileMode::Checked || name != "epa" || expert.is_some() || model.is_none() {
-            return Err("invalid R3 binding profile".into());
+    match experiment {
+        Some(Experiment::Binding(r3)) => {
+            if mode != ProfileMode::Checked || name != "epa" || expert.is_some() || model.is_none()
+            {
+                return Err("invalid R3 binding profile".into());
+            }
+            extras.binding = Some(r3);
         }
-        extras.binding = Some(r3);
+        Some(Experiment::Support(session)) => {
+            if mode != ProfileMode::Checked
+                || name != "epa"
+                || expert.is_some()
+                || (model.is_none() != session.probe_only())
+            {
+                return Err("invalid R3 support profile".into());
+            }
+            extras.support = Some(session);
+        }
+        _ => {}
     }
     stream_profile(model, Some(&engine), arm, input, mode, expert, extras)
 }
@@ -1172,6 +1303,16 @@ fn reply(
     mode: ProfileMode,
     nir: Option<&mut nir_route::NirSession<'_>>,
 ) -> Result<Reply> {
+    reply_with_support(talk, q, nli, mode, nir, None)
+}
+fn reply_with_support(
+    talk: &Conversation,
+    q: &str,
+    nli: bool,
+    mode: ProfileMode,
+    nir: Option<&mut nir_route::NirSession<'_>>,
+    support: Option<&mut r3_support_route::Session>,
+) -> Result<Reply> {
     if !valid_query(q) {
         return Err("invalid query".into());
     }
@@ -1185,17 +1326,39 @@ fn reply(
             talk.judge_outcome(q)
         } {
             NliOutcome::Answer(judgement) => {
+                let veto = if let Some(session) = support {
+                    let premise = talk.compared_statements(&judgement);
+                    match (r3_support_route::class(judgement.verdict as u8), premise) {
+                        (Some(class), Some(premise)) => session.review(
+                            r3_support_route::language(dated(q).1),
+                            class,
+                            dated(q).1,
+                            "",
+                            &premise,
+                        )?,
+                        _ => {
+                            session.bypass("unresolved_compared_premise")?;
+                            false
+                        }
+                    }
+                } else {
+                    false
+                };
                 let refs: Vec<_> = judgement
                     .evidence
                     .iter()
                     .map(|(i, s)| format!("{i}:{s}:{i}"))
                     .collect();
-                (
-                    (judgement.verdict as u8).to_string(),
-                    judgement.bytes,
-                    refs.join(","),
-                    "infer",
-                )
+                if veto {
+                    ("-".into(), 0, String::new(), "abstain")
+                } else {
+                    (
+                        (judgement.verdict as u8).to_string(),
+                        judgement.bytes,
+                        refs.join(","),
+                        "infer",
+                    )
+                }
             }
             // An ungrounded episodic attempt is unknown, not a final class.
             // Keep the existing native/CCOS fall-through when available.
@@ -1213,12 +1376,49 @@ fn reply(
             talk.ask(q)
         } {
             Outcome::Answer(a) => {
+                let veto = if let Some(session) = support {
+                    match (
+                        r3_support_route::cited_suffix(&a.text),
+                        talk.cited_statements(&a.evidence),
+                    ) {
+                        (Some((answer, ids)), Some(evidence))
+                            if ids
+                                .iter()
+                                .copied()
+                                .eq(a.evidence.iter().map(|(i, _)| *i as u64))
+                                && evidence.iter().map(|p| p.len()).sum::<usize>() == a.bytes =>
+                        {
+                            session.review(
+                                r3_support_route::language(dated(q).1),
+                                r3_support_route::Decision::Answer,
+                                dated(q).1,
+                                answer,
+                                &evidence,
+                            )?
+                        }
+                        _ => {
+                            session.bypass("unresolved_cited_statements")?;
+                            false
+                        }
+                    }
+                } else {
+                    false
+                };
                 let refs: Vec<_> = a
                     .evidence
                     .iter()
                     .map(|(i, s)| format!("{i}:{s}:{i}"))
                     .collect();
-                (a.text, a.bytes, refs.join(","), a.operator)
+                if veto {
+                    (
+                        r3_support_route::abstain(dated(q).1, false).into(),
+                        0,
+                        String::new(),
+                        "abstain",
+                    )
+                } else {
+                    (a.text, a.bytes, refs.join(","), a.operator)
+                }
             }
             other => {
                 unknown = matches!(other, Outcome::Unknown);
@@ -1288,6 +1488,7 @@ fn stream_profile(
 ) -> Result<()> {
     let Extras {
         binding: mut r3,
+        mut support,
         votes: mut nir,
         analysis,
         memory,
@@ -1480,6 +1681,9 @@ fn stream_profile(
                 let nli = kind == "N";
                 // A dated quotation has its own complete lookup in A26.
                 let quoted = model.as_ref().is_some_and(|m| m.quoted(dated(body).1));
+                let support_allowed =
+                    plain && !quoted && clock == (i64::MAX, i64::MAX) && dated(body).0.is_none();
+                let support_before = support.as_ref().map(|s| s.rows());
                 let handled = if let (Some(b), Some(m), false) = (&mut r3, &mut model, nli) {
                     let at = file.stream_position()?;
                     let res = b.try_question(
@@ -1508,7 +1712,18 @@ fn stream_profile(
                         _ if !(plain && !quoted || model.is_none()) => false,
                         Some(t) => {
                             let start = Instant::now();
-                            let reply = reply(t, body, nli, mode, nir.as_mut())?;
+                            let reply = if support_allowed && support.is_some() {
+                                reply_with_support(
+                                    t,
+                                    body,
+                                    nli,
+                                    mode,
+                                    nir.as_mut(),
+                                    support.as_deref_mut(),
+                                )?
+                            } else {
+                                reply(t, body, nli, mode, nir.as_mut())?
+                            };
                             deliver(&reply, start.elapsed().as_nanos(), last)
                         }
                         None => match &mut schedule {
@@ -1539,9 +1754,19 @@ fn stream_profile(
                             clock,
                             nli,
                             profile: profile.map(|p| (p, generation)),
+                            support: support.as_deref_mut(),
+                            support_allowed,
                         },
                     )?;
                     file.seek(SeekFrom::Start(at))?;
+                }
+                if let (Some(s), Some(before)) = (&mut support, support_before) {
+                    if s.rows() == before {
+                        s.bypass("existing_or_governed_abstention")?;
+                    }
+                    if s.rows() != before.checked_add(1).ok_or("support row overflow")? {
+                        return Err("support ordinary row accounting".into());
+                    }
                 }
                 if kind != "R" && kept.is_none() {
                     if let Some(p) = model.as_mut().and_then(|m| m.facets.as_mut()) {
@@ -1572,6 +1797,9 @@ fn stream_profile(
     }
     if let Some(binding) = r3 {
         binding.finish()?;
+    }
+    if let Some(s) = support {
+        s.finish()?;
     }
     if let Some(expert) = expert {
         expert.finish()?;

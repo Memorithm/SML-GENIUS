@@ -193,6 +193,44 @@ impl<'a> Conversation<'a> {
     pub fn statements(&self) -> usize {
         self.memory.statements.len()
     }
+    /// Return the exact, immutable statements that the reader cited. Never
+    /// return extras from a ranked or merely similar context.
+    pub fn cited_statements(&self, evidence: &[(usize, u64)]) -> Option<Vec<&str>> {
+        let mut seen = std::collections::BTreeSet::new();
+        if evidence.is_empty() {
+            return None;
+        }
+        evidence
+            .iter()
+            .map(|&(i, session)| {
+                let item = self.memory.statements.get(i)?;
+                (item.session == session && seen.insert(i)).then_some(item.text.as_str())
+            })
+            .collect()
+    }
+    /// Exact compared premise for the short branch; for the long branch,
+    /// complete compared statements with their original ordering. The caller
+    /// never receives a fragment merely because it fits a lexical window.
+    pub fn compared_statements(&self, judgement: &Judgement) -> Option<Vec<&str>> {
+        let statements = self.cited_statements(&judgement.evidence)?;
+        if self.whole
+            && judgement.evidence.len() == self.statements()
+            && judgement.evidence.iter().enumerate().all(|(i, e)| i == e.0)
+        {
+            for premise in [self.premise.trim_end(), self.premise.trim()] {
+                if premise.len() == judgement.bytes {
+                    return Some(vec![premise]);
+                }
+            }
+            return None;
+        }
+        let bytes = statements
+            .iter()
+            .try_fold(statements.len().saturating_sub(1), |n, s| {
+                n.checked_add(s.len())
+            })?;
+        (bytes == judgement.bytes).then_some(statements)
+    }
     pub fn ask(&self, question: &str) -> Outcome {
         self.answer(question, false, false)
     }
