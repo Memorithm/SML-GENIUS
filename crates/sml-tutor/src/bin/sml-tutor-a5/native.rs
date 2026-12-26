@@ -12,6 +12,8 @@ mod nir_route;
 mod r3_fields;
 #[path = "r3_language.rs"]
 mod r3_language;
+#[path = "remembered.rs"]
+mod remembered;
 pub(crate) fn g25(args: &[OsString]) -> Result<()> {
     g25_trial::run(args)
 }
@@ -30,6 +32,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 enum Experiment {
     Binding(Box<r3_fields::Session>),
     Votes(Digest, bool),
+    Memory(PathBuf),
     Syntax {
         tenant: Digest,
         policy: Option<Policy>,
@@ -43,6 +46,7 @@ struct Extras<'a> {
     binding: Option<Box<r3_fields::Session>>,
     votes: Option<nir_route::NirSession<'a>>,
     analysis: Option<Analysis<'a>>,
+    memory: Option<PathBuf>,
     snapshot: Option<memory_snapshot::Query>,
 }
 
@@ -63,6 +67,7 @@ use sml_tutor::{
 };
 use std::{
     io::{Seek, SeekFrom},
+    path::PathBuf,
     time::Instant,
 };
 
@@ -865,11 +870,14 @@ fn checked_a26(flag: &str, args: &[OsString], mode: ProfileMode) -> Result<()> {
                 }),
             )
         }
+        [_, _, _, _, _, switch, memory] if mode == ProfileMode::Checked && switch == "--memory" => {
+            (&args[..5], Some(Experiment::Memory(memory.into())))
+        }
         _ => (args, None),
     };
     let [path, pin, lessons, lessons_pin, input] = args else {
         return Err(format!(
-            "{flag} IMAGE PIN EPISODIC PIN JOURNAL [--nir-analysis TENANT_PIN lru|work ENTRIES]"
+            "{flag} IMAGE PIN EPISODIC PIN JOURNAL [--memory FILE | --nir-analysis TENANT_PIN lru|work ENTRIES]"
         )
         .into());
     };
@@ -899,6 +907,12 @@ fn checked_a26(flag: &str, args: &[OsString], mode: ProfileMode) -> Result<()> {
 /// question it abstains from: A23 with `local`, `ccos` or `oracle`, A26 with
 /// `epa`. `- -` in place of the image leaves the abstention as the answer.
 pub(crate) fn episodic(args: &[OsString], checked: bool) -> Result<()> {
+    if let ([_, _, _, _, _, _, switch, memory], true) = (args, checked) {
+        if switch == "--memory" {
+            let memory = Some(Experiment::Memory(memory.into()));
+            return episodic_profile_with_language(&args[..6], ProfileMode::Checked, None, memory);
+        }
+    }
     episodic_profile(
         args,
         if checked {
@@ -941,6 +955,9 @@ fn episodic_profile_with_language(
         Some(load(path, pin, profile)?)
     };
     let mut extras = Extras::default();
+    if let Some(Experiment::Memory(path)) = &experiment {
+        extras.memory = Some(path.clone());
+    }
     if let Some(Experiment::Votes(tenant, probe)) = experiment {
         if mode != ProfileMode::Checked || name != "epa" || expert.is_some() {
             return Err("invalid NIR profile".into());
@@ -1145,6 +1162,13 @@ fn stream(
         Extras::default(),
     )
 }
+fn journal(path: &OsString) -> Result<File> {
+    let file = File::open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err("regular journal".into());
+    }
+    Ok(file)
+}
 fn stream_profile(
     mut model: Option<Native>,
     engine: Option<&Engine>,
@@ -1154,29 +1178,50 @@ fn stream_profile(
     mut expert: Option<r3_language::Expert>,
     extras: Extras<'_>,
 ) -> Result<()> {
-    let mut file = if let Some(query) = extras.snapshot.as_ref() {
-        memory_snapshot::open_private(input.as_ref(), query.max)?
-    } else {
-        File::open(input)?
-    };
-    if !file.metadata()?.is_file() {
-        return Err("regular journal".into());
-    }
-    let mut src = BufReader::new(file.try_clone()?);
-    let mut archive = Archive::default();
     let Extras {
         binding: mut r3,
         votes: mut nir,
         analysis,
+        memory,
         snapshot: query,
     } = extras;
+    let mut archive = Archive::default();
     let profile = analysis.as_ref().filter(|a| a.profiling());
     let mut generation = 0u64;
     let new_talk = || match &analysis {
         Some(a) => Some(Conversation::analyzed(a)),
+        None if memory.is_some() => engine.map(Conversation::lasting),
         None => engine.map(Conversation::new),
     };
     let mut talk = new_talk();
+    // With a memory, evidence is read from it and the journal only brings
+    // new rows, possibly live from the standard input.
+    let mut kept = None;
+    let (mut file, mut src): (File, Box<dyn BufRead>) = if let Some(path) = &memory {
+        let start = Instant::now();
+        let store = remembered::Remembered::open(path, |session, text, at| {
+            archive.append("M", &session.to_string(), text, at)?;
+            if let Some(t) = &mut talk {
+                t.observe(session, text);
+            }
+            Ok(())
+        })?;
+        eprintln!("episodic_memory_us={}", start.elapsed().as_micros());
+        let evidence = store.evidence()?;
+        kept = Some(store);
+        if input == "-" {
+            (evidence, Box::new(std::io::stdin().lock()))
+        } else {
+            (evidence, Box::new(BufReader::new(journal(input)?)))
+        }
+    } else {
+        let file = match &query {
+            Some(q) => memory_snapshot::open_private(input.as_ref(), q.max)?,
+            None => journal(input)?,
+        };
+        let src = Box::new(BufReader::new(file.try_clone()?));
+        (file, src)
+    };
     // Typed claims, edges, clocks and reviewed annotations stay with CCOS.
     let mut plain = true;
     let mut snapshot = query
@@ -1217,6 +1262,27 @@ fn stream_profile(
         let (Some(kind), Some(key), Some(body)) = (parts.next(), parts.next(), parts.next()) else {
             return Err("journal columns".into());
         };
+        if let Some(store) = &mut kept {
+            match kind {
+                "M" => {
+                    let session = key.parse()?;
+                    let Some(at) = store.place(session, body) else {
+                        continue;
+                    };
+                    // Validated and within capacity before it is written.
+                    archive.append("M", key, body, at)?;
+                    store.keep(session, body)?;
+                    if let Some(t) = &mut talk {
+                        t.observe(session, body);
+                    }
+                    continue;
+                }
+                "Q" | "R" | "N" => store.sync()?,
+                // These rows number the pages of one journal, or change the
+                // reader until the next question.
+                _ => return Err("--memory accepts M, Q, R and N rows only".into()),
+            }
+        }
         if matches!(kind, "M" | "D" | "E" | "T" | "Z" | "H") {
             if let Some(nir) = &mut nir {
                 nir.observe(kind, key, body)?;
@@ -1312,7 +1378,7 @@ fn stream_profile(
                     )?;
                     file.seek(SeekFrom::Start(at))?;
                 }
-                if kind != "R" {
+                if kind != "R" && kept.is_none() {
                     if let Some(p) = model.as_mut().and_then(|m| m.facets.as_mut()) {
                         p.notes = facets::Notes::default()
                     }
@@ -1328,6 +1394,9 @@ fn stream_profile(
             }
             _ => return Err("unknown row".into()),
         }
+    }
+    if let Some(store) = kept {
+        store.finish()?;
     }
     if let Some(replay) = model.as_ref().and_then(|m| m.replay.as_ref()) {
         g25_trial::summary(replay);

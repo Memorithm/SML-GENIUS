@@ -1,0 +1,259 @@
+//! `--memory FILE` end to end, on the public image whose votes are all zero:
+//! facts must survive a question, a restart and an interrupted write, and a
+//! changed file must never be read as a memory.
+use sml_core::tutor::hash::Digest;
+use sml_tutor::episodic::{
+    engine::{Conversation, Engine, NliOutcome},
+    inference::{Judge, BITS, CLASSES},
+    kinds::Kinds,
+    reader::Reader,
+    signature::Signatures,
+    syntax::{Syntax, Votes, ARC_BITS, ARC_ROW, TAG_BITS, TAG_ROW},
+};
+use std::{
+    fs,
+    io::{BufRead, BufReader, Write},
+    path::PathBuf,
+    process::{Child, Command, Output, Stdio},
+};
+
+fn engine() -> Engine {
+    let votes = || Votes {
+        tag: vec![0; TAG_ROW << TAG_BITS],
+        arc: vec![0; ARC_ROW << ARC_BITS],
+    };
+    Engine {
+        reader: Reader::new(Signatures::new(vec![]), Kinds::default(), vec![0], 1.).unwrap(),
+        syntax: Syntax::new([votes(), votes()], Default::default()).unwrap(),
+        judge: Judge::new(vec![0; CLASSES << BITS]).unwrap(),
+    }
+}
+struct Bench(PathBuf, String);
+impl Drop for Bench {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+impl Bench {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("sml-memory-{name}-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let image = engine().encode();
+        fs::write(dir.join("image"), &image).unwrap();
+        Self(dir, Digest::of(&image).to_hex())
+    }
+    fn memory(&self) -> PathBuf {
+        self.0.join("memory")
+    }
+    fn command(&self, journal: &str) -> Command {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_sml-tutor-a5"));
+        c.args(["--supervised-read", "-", "-"])
+            .arg(self.0.join("image"))
+            .args([self.1.as_str(), "epa", journal]);
+        c
+    }
+    /// Without a memory: the historical command.
+    fn plain(&self, journal: &str) -> Output {
+        let path = self.0.join("journal");
+        fs::write(&path, journal).unwrap();
+        self.command(path.to_str().unwrap()).output().unwrap()
+    }
+    /// One new process with the memory.
+    fn read(&self, journal: &str) -> Output {
+        let path = self.0.join("journal");
+        fs::write(&path, journal).unwrap();
+        self.command(path.to_str().unwrap())
+            .arg("--memory")
+            .arg(self.memory())
+            .output()
+            .unwrap()
+    }
+    fn live(&self) -> Child {
+        self.command("-")
+            .arg("--memory")
+            .arg(self.memory())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap()
+    }
+}
+/// Everything but the elapsed time.
+fn rows(o: &Output) -> Vec<String> {
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let text = String::from_utf8(o.stdout.clone()).unwrap();
+    text.lines()
+        .map(|l| l.split_once('\t').unwrap().1.to_owned())
+        .collect()
+}
+fn error(o: &Output) -> String {
+    assert!(!o.status.success() && o.stdout.is_empty());
+    String::from_utf8_lossy(&o.stderr).into_owned()
+}
+const ORDERED: &str = "M\t11\t2026-04-02 I ordered the gearbox on March 28, 2026.\n";
+const RECEIVED: &str = "M\t13\t2026-04-09 I received the gearbox on April 7, 2026.\n";
+const FIXED: &str =
+    "M\t14\t2026-04-10 Correction: I ordered the gearbox on March 30, 2026 and not on March 28.\n";
+const ASK: &str = "Q\t-\tHow many days passed between ordering and receiving the gearbox?\n";
+
+#[test]
+fn a_question_no_longer_erases_the_memory() {
+    let b = Bench::new("question");
+    let journal = format!("{ORDERED}{RECEIVED}{ASK}{ASK}");
+    // The historical grammar is kept: `Q` ends its conversation.
+    let old = rows(&b.plain(&journal));
+    assert!(old[0].contains("10 days") && old[1].ends_with("I don't know."));
+    let new = rows(&b.read(&journal));
+    assert!(new[0].contains("10 days"));
+    assert_eq!(new[0], new[1]);
+    assert_eq!(new[0], old[0]);
+}
+
+#[test]
+fn several_processes_answer_like_one_long_conversation() {
+    let b = Bench::new("restart");
+    let parts = [
+        format!("{ORDERED}{RECEIVED}{ASK}"),
+        format!("{ASK}{FIXED}"),
+        ASK.to_owned(),
+    ];
+    let got: Vec<_> = parts.iter().flat_map(|p| rows(&b.read(p))).collect();
+    assert!(got[2].contains("8 days") && got[2].contains("14"));
+    let one = parts.concat().replace("Q\t", "R\t");
+    assert_eq!(got, rows(&b.plain(&one)));
+}
+
+#[test]
+fn replaying_a_journal_adds_no_second_fact() {
+    let b = Bench::new("replay");
+    let journal = "\
+M\t1\t2026-04-02 I spent 3 hours on the boiler.
+M\t2\t2026-04-03 I spent 2 hours on the boiler.
+Q\t-\tHow many hours did I spend on the boiler in total?
+";
+    let first = rows(&b.read(journal));
+    assert!(first[0].contains("5 hours"), "{first:?}");
+    let size = fs::metadata(b.memory()).unwrap().len();
+    assert_eq!(rows(&b.read(journal)), first);
+    assert_eq!(fs::metadata(b.memory()).unwrap().len(), size);
+    // The same words in another session are another observation.
+    b.read("M\t3\t2026-04-03 I spent 2 hours on the boiler.\n");
+    assert!(fs::metadata(b.memory()).unwrap().len() > size);
+}
+
+#[test]
+fn a_live_session_answers_at_once_and_survives_a_kill() {
+    let b = Bench::new("live");
+    let mut child = b.live();
+    let mut say = child.stdin.take().unwrap();
+    let mut hear = BufReader::new(child.stdout.take().unwrap()).lines();
+    write!(say, "{ORDERED}{RECEIVED}{ASK}").unwrap();
+    say.flush().unwrap();
+    assert!(hear.next().unwrap().unwrap().contains("10 days"));
+    // A second writer would interleave two chains.
+    assert!(error(&b.read(ASK)).contains("used by another process"));
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(rows(&b.read(ASK))[0].contains("10 days"));
+}
+
+#[test]
+fn an_interrupted_write_is_dropped_and_reported() {
+    let b = Bench::new("interrupted");
+    b.read(&format!("{ORDERED}{RECEIVED}"));
+    let whole = fs::read(b.memory()).unwrap();
+    // Every possible length of the second observation.
+    let line = whole[..whole.len() - 1]
+        .iter()
+        .rposition(|c| *c == b'\n')
+        .unwrap()
+        + 1;
+    for cut in [line + 1, line + 70, whole.len() - 1] {
+        fs::write(b.memory(), &whole[..cut]).unwrap();
+        let o = b.read(&format!("{RECEIVED}{ASK}"));
+        assert!(rows(&o)[0].contains("10 days"));
+        assert!(String::from_utf8_lossy(&o.stderr)
+            .contains(&format!("episodic_memory_interrupted_bytes={}", cut - line)));
+        assert_eq!(fs::read(b.memory()).unwrap(), whole);
+    }
+    // Interrupted while the file was created.
+    fs::write(b.memory(), &whole[..9]).unwrap();
+    assert!(rows(&b.read(&format!("{ORDERED}{RECEIVED}{ASK}")))[0].contains("10 days"));
+    assert_eq!(fs::read(b.memory()).unwrap(), whole);
+}
+
+#[test]
+fn a_changed_memory_is_refused_and_left_as_it_is() {
+    let b = Bench::new("changed");
+    b.read(&format!("{ORDERED}{RECEIVED}{FIXED}"));
+    let whole = String::from_utf8(fs::read(b.memory()).unwrap()).unwrap();
+    let lines: Vec<_> = whole.split_inclusive('\n').collect();
+    let changed = [
+        whole.replacen("March 28", "March 27", 1),
+        whole.replacen("\t11\t", "\t12\t", 1),
+        [lines[0], lines[2], lines[3]].concat(),
+        [lines[0], lines[2], lines[1], lines[3]].concat(),
+    ];
+    for text in changed {
+        assert_ne!(text, whole);
+        fs::write(b.memory(), &text).unwrap();
+        assert!(error(&b.read(ASK)).contains("damaged episodic memory at observation 1"));
+        assert_eq!(fs::read_to_string(b.memory()).unwrap(), text);
+    }
+    // Any other file is never taken for a memory, nor written to.
+    fs::write(b.memory(), "notes of somebody\n").unwrap();
+    assert!(error(&b.read(ORDERED)).contains("not an episodic memory"));
+    assert_eq!(
+        fs::read_to_string(b.memory()).unwrap(),
+        "notes of somebody\n"
+    );
+}
+
+#[test]
+fn a_refused_row_is_not_remembered() {
+    let b = Bench::new("refused");
+    b.read(ORDERED);
+    let before = fs::read(b.memory()).unwrap();
+    for row in [
+        "M\t2\tIs it open?\n",
+        "M\tx\tThe valve is open.\n",
+        "D\t1,7,0,-,0,-\tThe valve is open.\n",
+        "T\t1\t1\n",
+        "E\tsupport\t1,2,1\n",
+    ] {
+        assert!(!b.read(row).status.success(), "{row}");
+        assert_eq!(fs::read(b.memory()).unwrap(), before, "{row}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_new_memory_is_private_to_its_owner() {
+    use std::os::unix::fs::PermissionsExt;
+    let b = Bench::new("private");
+    b.read(ORDERED);
+    let mode = fs::metadata(b.memory()).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+}
+
+#[test]
+fn a_hypothesis_is_compared_with_the_statements_about_it() {
+    let engine = engine();
+    let facts = [
+        "The entrance fee is 12 euros.",
+        "The cable does not vibrate.",
+        "Marta painted the chapel.",
+    ];
+    let seen = |mut talk: Conversation| {
+        for (i, f) in facts.iter().enumerate() {
+            talk.observe(i as u64, f);
+        }
+        match talk.judge_outcome("The cable vibrates.") {
+            NliOutcome::Answer(j) => j.evidence,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(seen(Conversation::new(&engine)), [(0, 0), (1, 1), (2, 2)]);
+    assert_eq!(seen(Conversation::lasting(&engine)), [(1, 1)]);
+}
