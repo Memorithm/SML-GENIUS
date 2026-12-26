@@ -6,9 +6,11 @@ Chemin de recherche du binaire Rust sml-tutor-a5. Base SML-GENIUS b2d5dc9b7c781e
 
 Utiliser Rust 1.89.0 et le fichier src/retrieval.rs de [CCOS-core](https://github.com/Memorithm/CCOS-core/blob/fd17a2697a3b32ae52f948e03b3affeac5bc2715/src/retrieval.rs), dans le respect de sa licence PolyForm Noncommercial 1.0.0. Le script vérifie le blob Git et compile localement le type Scored sans sérialisation, le classement et l’index BM25. Le processus de recherche reçoit les passages en clair sur son entrée standard. Fournir uniquement le binaire local de confiance. Aucun service externe ni modèle dense.
 
+Définir `CCOS_RETRIEVAL_RS` avec le chemin absolu de cette copie autorisée de `retrieval.rs`. Le script en vérifie la révision.
+
     cargo build --release --locked -p sml-tutor --bin sml-tutor-a5
     bin=target/release/sml-tutor-a5
-    bash scripts/a7/build-ccos.sh ../CCOS-core/src/retrieval.rs ./ccos-a7
+    bash scripts/a7/build-ccos.sh "${CCOS_RETRIEVAL_RS:?indiquer le fichier CCOS-core autorisé}" ./ccos-a7
     "$bin" --a7-fit science.tsv donnees/train.bin A7
     "$bin" --a7-score science.tsv A6/banks A7 donnees/dev dev.tsv
     "$bin" --a7-bench science.tsv A6/banks A7 ./ccos-a7

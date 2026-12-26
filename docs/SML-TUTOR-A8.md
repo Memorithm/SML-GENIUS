@@ -6,10 +6,12 @@ SML-GENIUS, chemin expérimental du binaire sml-tutor-a5. Base 5816f96d4a888b758
 
 Utiliser Rust 1.89.0 et le fichier [retrieval.rs de CCOS-core](https://github.com/Memorithm/CCOS-core/blob/fd17a2697a3b32ae52f948e03b3affeac5bc2715/src/retrieval.rs) fourni par un utilisateur autorisé, selon la licence PolyForm Noncommercial 1.0.0. Les scripts contrôlent le blob Git de ce fichier avant compilation. Les données A4 et les banques A6 sont décrites dans [A6](SML-TUTOR-A6-LANGUAGES.md). Fournir des sorties neuves pour fit et score.
 
+Définir `CCOS_RETRIEVAL_RS` avec le chemin absolu de cette copie autorisée de `retrieval.rs`. Le script en vérifie la révision.
+
     cargo build --locked --release -p sml-tutor --bin sml-tutor-a5
     bin=target/release/sml-tutor-a5
-    bash scripts/a8/build-ccos.sh ../CCOS-core/src/retrieval.rs ./ccos-a8
-    bash scripts/a8/check-ccos.sh ../CCOS-core/src/retrieval.rs
+    bash scripts/a8/build-ccos.sh "${CCOS_RETRIEVAL_RS:?indiquer le fichier CCOS-core autorisé}" ./ccos-a8
+    bash scripts/a8/check-ccos.sh "${CCOS_RETRIEVAL_RS:?indiquer le fichier CCOS-core autorisé}"
     "$bin" --a8-fit science.tsv donnees/train.bin A8
     "$bin" --a8-score science.tsv A6/banks A8 donnees/dev dev.tsv
     "$bin" --a8-chat science.tsv A6/banks A8 ./ccos-a8 session-privee

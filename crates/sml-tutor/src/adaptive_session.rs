@@ -48,6 +48,15 @@ pub struct ExamLedger {
     poisoned: bool,
 }
 
+impl Drop for ExamLedger {
+    fn drop(&mut self) {
+        // Closing this handle alone can leave a lock on a duplicated file
+        // description (e.g. while another thread spawns a child). Release it
+        // at the owner's lifetime boundary, after all journal operations.
+        let _ = self.file.unlock();
+    }
+}
+
 fn checksum(previous: Digest, record: &[u8]) -> Digest {
     let mut c = Canonical::new("SML_AL4_EXAM_RECORD_V1");
     c.digest(&previous).bytes(record);
@@ -267,16 +276,37 @@ mod tests {
     fn pin(rows: &[ExamRow<'_>]) -> Digest {
         held_out_pin(&rows.iter().map(|r| r.case).collect::<Vec<_>>())
     }
-    #[test]
-    fn replay_refused_even_after_restart_and_roster_reorder() {
-        let path = std::env::temp_dir().join(format!(
-            "sml-al4-exam-{}-{}",
+    fn journal_path(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "sml-al4-{name}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .as_nanos()
-        ));
+        ))
+    }
+
+    #[test]
+    fn ledger_unlocks_on_drop_even_if_a_duplicate_handle_survives() {
+        let path = journal_path("duplicate");
+        let mut owner = ExamLedger::open(&path).unwrap();
+        let rows = [row("sensor one", "family one")];
+        owner.reserve(&rows, pin(&rows)).unwrap();
+        let duplicate = owner.file.try_clone().unwrap();
+        assert!(ExamLedger::open(&path).is_err());
+        drop(owner);
+        let mut next = ExamLedger::open(&path).unwrap();
+        assert!(next.reserve(&rows, pin(&rows)).is_err());
+        drop(duplicate);
+        assert!(ExamLedger::open(&path).is_err());
+        drop(next);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn replay_refused_even_after_restart_and_roster_reorder() {
+        let path = journal_path("exam");
         let mut journal = ExamLedger::open(&path).unwrap();
         let original = [
             row("sensor one", "family one"),

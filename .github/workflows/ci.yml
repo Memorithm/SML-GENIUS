@@ -172,6 +172,182 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Tests
         run: cargo test --locked --workspace
+      - name: Bounded CLI checks on synthetic fixtures
+        shell: bash
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf -- "$tmp"' EXIT
+
+          # Unprimed comparison and lossless round trip on the same bytes.
+          printf 'alpha beta alpha\nalpha beta alpha\n' > "$tmp/input"
+          cargo run --locked -q -p sml-core --bin sml-bmx-eval -- - "$tmp/input" > "$tmp/eval"
+          awk -F '\t' '/^BMX_EVAL/ {if (substr($4,7) != substr($5,8) || $6 != "prime_bytes=0") exit 1; n++} END {if (n != 4) exit 1}' "$tmp/eval"
+          cargo run --locked -q -p sml-core --bin sml-bool-codec -- encode-mix - "$tmp/input" "$tmp/mix"
+          cargo run --locked -q -p sml-core --bin sml-bool-codec -- decode-mix - "$tmp/mix" "$tmp/decoded"
+          cmp "$tmp/input" "$tmp/decoded"
+
+          # Planning must neither admit a corpus nor start training.
+          cargo run --locked -q -p sml-core --bin sml-corpus-source-plan -- --catalog research/corpus/source_catalog_v1.tsv > "$tmp/catalog"
+          grep -F 'rights_certified=false training_authorized=false training_started=false test=UNOPENED' "$tmp/catalog"
+          cargo run --locked -q -p sml-tutor --example sml_tutor_a27_plan > "$tmp/plan"
+          python3 - "$tmp/plan" <<'PY'
+          import json, sys
+          with open(sys.argv[1]) as f:
+              plan = json.load(f)
+          assert plan["training_authorized"] is False and plan["language"]["admitted_bytes"] == 0
+          assert len(plan["anf"]) == 4
+          PY
+
+          # Determinism, split leakage, and parity checks. Never compare wall times.
+          cargo run --locked -q -p sml-core --bin sml-eac-trace > "$tmp/eac"
+          cargo run --locked -q -p sml-core --bin sml-eac-trace > "$tmp/replay"
+          cmp "$tmp/eac" "$tmp/replay"
+          grep -F 'SML_EAC_TRACE_PASS cycles=25' "$tmp/eac"
+          cargo run --locked -q -p sml-core --bin sml-gb8-task-split-audit > "$tmp/split"
+          grep -Fx 'GB8_SYNTHETIC_TEST_LEAKAGE_FAMILIES=3' "$tmp/split"
+          grep -Fx 'GB8_SYNTHETIC_IID_TEST_STATUS=UNQUALIFIED_EXACT_INPUT_OVERLAP' "$tmp/split"
+          cargo run --locked -q -p sml-core --bin sml-gb11-relaxed-anf -- smoke > "$tmp/debug"
+          grep -q '^mode=smoke,' "$tmp/debug"
+          for arm in lut_ste anf_xor anf_cost_m anf_concrete; do
+            grep -q "^T-debug,$arm,1," "$tmp/debug"
+          done
+          cargo run --locked -q -p sml-core --bin sml-geometric-anf-cost -- deterministic > "$tmp/cost"
+          awk -F, 'NR > 1 && ($5 > $4 || $6 < 1) {exit 1} END {if (NR != 37) exit 1}' "$tmp/cost"
+          code=0
+          cargo run --locked -q -p sml-core --bin sml-hyb-alt2-s5h -- --help 2> "$tmp/usage" || code=$?
+          test "$code" -eq 2
+          grep -Fx 'usage: sml-hyb-alt2-s5h TRACE_DIR NEW_OUTPUT_DIR' "$tmp/usage"
+          cargo run --locked -q -p sml-core --bin sml-hyb-head-bench -- synthetic 16 > "$tmp/heads"
+          grep -Fx $'oracle_equal\ttrue' "$tmp/heads"
+          cargo run --locked -q -p sml-core --bin sml-pvp6-recurrent-check > "$tmp/pvp"
+          grep -Fx 'SML_PVP6_RECURRENT_CHECK_PASS cases=8 steps=61' "$tmp/pvp"
+          cargo run --locked -q -p sml-core --bin sml-unified-loop-smoke -- 2 0 0 toggle > "$tmp/loop"
+          cargo run --locked -q -p sml-core --bin sml-wide-delta-kv-smoke -- 1 > "$tmp/kv"
+          grep -F 'SML_WIDE_DELTA_KV_SMOKE_PASS cycles=1 used_gates=1 used_trace_words=1 memory_reads=1' "$tmp/kv"
+          cargo run --locked -q -p sml-qwl07 --example qwl_plane_stream > "$tmp/stream"
+          python3 - "$tmp/loop" "$tmp/stream" <<'PY'
+          import json, sys
+          with open(sys.argv[1]) as f:
+              header, first, second, result = map(json.loads, f)
+          assert header["synthetic"] and first["kind"] == second["kind"] == "cycle"
+          assert result["kind"] == "summary" and result["cycles_committed"] == 2
+          assert all(result[k + "_cycles"] == 2 for k in ("anf", "routing", "expert", "memory"))
+          with open(sys.argv[2]) as f:
+              assert [(r["bits"], r["verified"]) for r in map(json.loads, f)] == [(b, 784) for b in (2, 4, 6, 8)]
+          PY
+
+          # Same bank, opposite contexts, then no discriminating evidence.
+          printf 'en|bank|noun|river bank|1\nen|bank|noun|money bank|2\n' > "$tmp/senses"
+          cargo run --locked -q -p sml-core --example sml_tutor_context_sense -- --learn "$tmp/senses" "$tmp/bank"
+          predict() {
+            cargo run --locked -q -p sml-core --example sml_tutor_context_sense -- --predict "$tmp/bank" en bank noun "$1"
+          }
+          river=$(predict 'river bank nearby')
+          money=$(predict 'money bank nearby')
+          unknown=$(predict 'quiet bank')
+          test "$river" = 1
+          test "$money" = 2
+          test "$unknown" = ABSTAIN
+          cargo run --locked -q -p sml-core --example sml_tutor_rust_r1 > "$tmp/r1"
+          cargo run --locked -q -p sml-core --example sml_tutor_rust_r2 > "$tmp/r2"
+          cargo run --locked -q -p sml-core --example sml_tutor_rust_r3 > "$tmp/r3"
+          for n in 1 2 3; do
+            grep -F "SML_TUTOR_R$n=PASS" "$tmp/r$n"
+          done
+
+          # Compare matched controls on all four built-in splits.
+          cargo run --locked -q -p sml-core --example sbg_rae_dirty_mor > "$tmp/mor"
+          grep -F 'rising_only_missed=1,persistent_missed=0' "$tmp/mor"
+          cargo run --locked -q -p sml-core --example baf_focus_compare > "$tmp/focus"
+          awk -F, '
+            $1 == "inactive" {baseline[$2]=$3; if ($4 == 0 || $5 != 0) exit 1}
+            $1 == "anf_degree2" {if (baseline[$2] != $3 || $4 != 0 || $5 == 0 || $7 != "true") exit 1; n++}
+            END {if (n != 4) exit 1}' "$tmp/focus"
+
+          # Development panels are never promotion evidence.
+          check_panel() {
+            local expected=$1
+            shift
+            cargo run --locked -q "$@" > "$tmp/panel"
+            test "$(grep -Ec '^(A3_)?ROW,' "$tmp/panel")" -eq "$expected"
+            grep '^PROMOTION,BLOCKED,' "$tmp/panel"
+          }
+          check_panel 2048 -p sml-core --example dkv_4_dimension_panel
+          check_panel 8 -p sml-core --example dkv_4_dynamic_mor
+          check_panel 6 -p sml-core --example dkv_4_mor_actionability
+          check_panel 8 -p sml-core --example dkv_4_selective_decision
+          check_panel 2048 -p sml-core --example dkv_4_semantic_impact_panel
+          check_panel 3072 -p sml-store --example dkv_aliasing_comparison_c
+          check_panel 1728 -p sml-store --example dkv_counterpart_comparison
+          check_panel 1728 -p sml-store --example dkv_observed_history_a3
+          check_panel 864 -p sml-store --example dkv_projected_recurrence_a
+          check_panel 1728 -p sml-store --example dkv_projection_contrast_a2
+          check_panel 8 -p sml-decision --example dkv_4_applicability_gate
+          check_panel 128 -p sml-decision --example dkv_4_learned_applicability
+      - name: Episodic lessons through the bilingual reader (synthetic only)
+        shell: bash
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf -- "$tmp"' EXIT
+
+          # Synthetic bilingual curriculum. Signature clustering needs at least 1024
+          # distinct words with eight occurrences each. No corpus or weights leave tmp.
+          python3 - "$tmp" <<'PY'
+          import itertools, string, sys
+          from pathlib import Path
+          root = Path(sys.argv[1])
+          words = ["tok" + "".join(x) for x in itertools.islice(itertools.product(string.ascii_lowercase, repeat=3), 1024)]
+          with (root / "corpus").open("w") as out:
+              for _ in range(8):
+                  for i in range(0, len(words), 4):
+                      a, b, c, d = words[i:i+4]
+                      print("B", a+" "+b, c+" "+d, sep="\t", file=out)
+                  print("B", "birds sing", "oiseaux chantent", sep="\t", file=out)
+          PY
+          printf 'bird n 1 1 @ 1 1 00000001\n' > "$tmp/index"
+          printf '00000001 00 n 01 bird 0 001 @ 00000002 n 0000\n00000002 00 n 01 animal 0 000\n' > "$tmp/data"
+          printf 'en\tbirds\tNOUN\tbird\nfr\toiseaux\tNOUN\toiseau\n' > "$tmp/forms"
+          printf 'birds\tNOUN\t2\tnsubj\nsing\tVERB.Fin\t0\troot\n' > "$tmp/en"
+          printf 'oiseaux\tNOUN\t2\tnsubj\nchantent\tVERB.Fin\t0\troot\n' > "$tmp/fr"
+          printf 'cats\tNOUN\t2\tnsubj\nsleep\tVERB.Fin\t0\troot\n' > "$tmp/en-dev"
+          printf 'chats\tNOUN\t2\tnsubj\ndorment\tVERB.Fin\t0\troot\n' > "$tmp/fr-dev"
+          printf 'Who sings?\tBirds sing.\t0\t5\nWho runs?\tDogs run.\t0\t4\nWho swims?\tFish swim.\t0\t4\nWho flies?\tBees fly.\t0\t4\n' > "$tmp/qa"
+          printf 'Who sleeps?\tCats sleep.\t0\t4\n' > "$tmp/qa-dev"
+          printf '0\tBirds sing.\tBirds sing.\n1\tFish swim.\tBirds sing.\n2\tDogs run.\tDogs do not run.\n0\tBees fly.\tBees fly.\n' > "$tmp/nli"
+          printf '0\tCats sleep.\tCats sleep.\n' > "$tmp/nli-dev"
+          cargo run --locked -q -p sml-tutor --example episodic_signatures -- "$tmp/corpus" "$tmp/sig"
+          cargo run --locked -q -p sml-tutor --example episodic_kinds -- "$tmp/index" "$tmp/data" "$tmp/corpus" "$tmp/kinds"
+          cargo run --locked -q -p sml-tutor --example episodic_syntax -- "$tmp/sig" "$tmp/forms" "$tmp/syntax" 1 "$tmp/en" "$tmp/en-dev" "$tmp/fr" "$tmp/fr-dev"
+          cargo run --locked -q -p sml-tutor --example episodic_reader -- "$tmp/sig" "$tmp/kinds" "$tmp/reader" 1 "$tmp/qa" -- "$tmp/qa-dev" > "$tmp/fit"
+          grep -F 'train=4 usable=4' "$tmp/fit"
+          cargo run --locked -q -p sml-tutor --example episodic_inference -- "$tmp/sig" "$tmp/kinds" "$tmp/syntax" "$tmp/judge" 1 "$tmp/nli" -- "$tmp/nli-dev"
+          cargo run --locked -q -p sml-tutor --example episodic_image -- "$tmp/reader" "$tmp/syntax" "$tmp/judge" "$tmp/lesson.sme" > "$tmp/pin"
+          read -r digest bytes < "$tmp/pin"
+          test "$bytes" -eq "$(wc -c < "$tmp/lesson.sme")"
+          test "$digest" = "$(sha256sum "$tmp/lesson.sme" | cut -d' ' -f1)"
+
+          # Read back through the model CLI, with attribution, abstention and negation.
+          printf 'M\t11\tLynxes sleep.\nQ\t-\tWho sleeps?\nM\t12\tFoxes sleep.\nQ\t-\tWho sleeps?\nM\t13\tLions sleep.\nQ\t-\tWho sleeps?\nM\t14\tOwls fly.\nQ\t-\tWho sleeps?\n' > "$tmp/journal"
+          printf 'M\t17\tWolves sleep.\nN\t0\tWolves sleep.\nM\t18\tPandas sleep.\nN\t0\tPandas do not sleep.\n' >> "$tmp/journal"
+          printf 'M\t21\tIris dort.\nQ\t-\tQui dort ?\nM\t22\tMina dort.\nQ\t-\tQui dort ?\nM\t23\tNora dort.\nQ\t-\tQui court ?\n' >> "$tmp/journal"
+          printf 'M\t24\tMilo joue.\nN\t0\tMilo joue.\nM\t25\tAda court.\nN\t0\tAda ne court pas.\n' >> "$tmp/journal"
+          read_lessons() {
+            cargo run --locked -q -p sml-tutor --bin sml-tutor-a5 -- --episodic-read - - "$1" "$digest" ccos "$tmp/journal"
+          }
+          read_lessons "$tmp/lesson.sme" > "$tmp/answers"
+          cut -f5,7,8 "$tmp/answers" > "$tmp/observed"
+          printf 'span\t0:11:0\tLynxes [#0]\nspan\t0:12:0\tFoxes [#0]\nspan\t0:13:0\tLions [#0]\n' > "$tmp/expected"
+          printf "abstain\t\tI don't know.\ninfer\t0:17:0\t0\ninfer\t0:18:0\t2\n" >> "$tmp/expected"
+          printf 'span\t0:21:0\tIris [#0]\nspan\t0:22:0\tMina [#0]\nabstain\t\tJe ne sais pas.\ninfer\t0:24:0\t0\ninfer\t0:25:0\t2\n' >> "$tmp/expected"
+          diff -u "$tmp/expected" "$tmp/observed"
+          head -c 1024 "$tmp/lesson.sme" > "$tmp/truncated"
+          if read_lessons "$tmp/truncated" > "$tmp/refused" 2> "$tmp/reason"; then exit 1; fi
+          test ! -s "$tmp/refused"
+          grep -F 'episodic image digest' "$tmp/reason"
       - name: Corpus Factory native admission and DataTrove-shaped adapter (synthetic only)
         shell: bash
         run: |
