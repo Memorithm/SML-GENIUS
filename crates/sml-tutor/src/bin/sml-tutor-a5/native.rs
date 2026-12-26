@@ -4,6 +4,8 @@
 mod facets;
 #[path = "g25_trial.rs"]
 mod g25_trial;
+#[path = "memory_snapshot.rs"]
+mod memory_snapshot;
 #[path = "nir_route.rs"]
 mod nir_route;
 #[path = "r3_fields.rs"]
@@ -41,6 +43,7 @@ struct Extras<'a> {
     binding: Option<Box<r3_fields::Session>>,
     votes: Option<nir_route::NirSession<'a>>,
     analysis: Option<Analysis<'a>>,
+    snapshot: Option<memory_snapshot::Query>,
 }
 
 struct ReadMode<'a> {
@@ -694,6 +697,48 @@ pub(crate) fn a26(args: &[OsString]) -> Result<()> {
     checked_a26("--a26-read", args, ProfileMode::Checked)
 }
 
+/// A cold, host-pinned multi-session snapshot and one private query file.
+pub(crate) fn memory_query(args: &[OsString], probe: bool) -> Result<()> {
+    let [path, pin, lessons, lessons_pin, history, history_pin, tenant, max, question] = args
+    else {
+        return Err(
+            "expected IMAGE PIN EPISODIC PIN SNAPSHOT PIN TENANT_PIN MAX_BYTES QUERY_FILE".into(),
+        );
+    };
+    if (probe && (path != "-" || pin != "-"))
+        || (!probe && (path == "-" || pin == "-"))
+        || lessons == "-"
+        || lessons_pin == "-"
+    {
+        return Err("memory reader requires pinned images".into());
+    }
+    let query = memory_snapshot::Query::parse(tenant, history_pin, max, question)?;
+    let expected = Digest::from_hex(lessons_pin.to_str().ok_or("pin")?).ok_or("pin")?;
+    let engine = Engine::open(lessons.as_ref(), expected)?;
+    let model = if probe {
+        None
+    } else {
+        let mut p = facets::Profile::new("epa", 2, BUDGET)?;
+        (p.chronology, p.preserve) = (true, true);
+        Some(load(path, pin, Some(p))?)
+    };
+    stream_profile(
+        model,
+        Some(&engine),
+        Arm::Integrated,
+        history,
+        ProfileMode::Checked,
+        None,
+        Extras {
+            snapshot: Some(query),
+            ..Extras::default()
+        },
+    )
+}
+pub(crate) fn memory_build(args: &[OsString]) -> Result<()> {
+    memory_snapshot::build(args)
+}
+
 /// A27 candidate uses the same pinned checked reader. No new weights or
 /// qualification follow from the alias.
 pub(crate) fn a27(args: &[OsString]) -> Result<()> {
@@ -1109,7 +1154,11 @@ fn stream_profile(
     mut expert: Option<r3_language::Expert>,
     extras: Extras<'_>,
 ) -> Result<()> {
-    let mut file = File::open(input)?;
+    let mut file = if let Some(query) = extras.snapshot.as_ref() {
+        memory_snapshot::open_private(input.as_ref(), query.max)?
+    } else {
+        File::open(input)?
+    };
     if !file.metadata()?.is_file() {
         return Err("regular journal".into());
     }
@@ -1119,6 +1168,7 @@ fn stream_profile(
         binding: mut r3,
         votes: mut nir,
         analysis,
+        snapshot: query,
     } = extras;
     let profile = analysis.as_ref().filter(|a| a.profiling());
     let mut generation = 0u64;
@@ -1129,15 +1179,37 @@ fn stream_profile(
     let mut talk = new_talk();
     // Typed claims, edges, clocks and reviewed annotations stay with CCOS.
     let mut plain = true;
-    let mut pos = 0;
+    let mut snapshot = query
+        .as_ref()
+        .map(|q| memory_snapshot::Snapshot::start(&mut src, q.tenant, q.expected, q.max))
+        .transpose()?;
+    let mut pos = snapshot
+        .as_ref()
+        .map_or(0, memory_snapshot::Snapshot::bytes);
     let mut clock = (i64::MAX, i64::MAX);
     loop {
         let mut row = String::new();
         let n = Read::by_ref(&mut src).take(1 << 20).read_line(&mut row)?;
         if n == 0 {
-            break;
+            if let Some(state) = snapshot.take() {
+                state.finish()?;
+                let q = query.as_ref().ok_or("missing memory query")?;
+                // For typed claims a lexical date is not a trusted bitemporal
+                // clock. Supply both axes explicitly or ask for current state.
+                if !plain && q.question.starts_with('@') && q.clock.is_none() {
+                    return Err("dated typed-memory question requires both clocks".into());
+                }
+                clock = q.clock.unwrap_or((i64::MAX, i64::MAX));
+                row = format!("R\t-\t{}\n", q.question);
+            } else {
+                break;
+            }
+        } else {
+            if let Some(state) = &mut snapshot {
+                state.accept(&row)?;
+            }
+            pos += n as u64;
         }
-        pos += n as u64;
         let mut parts = row
             .strip_suffix('\n')
             .ok_or("incomplete or oversized row")?

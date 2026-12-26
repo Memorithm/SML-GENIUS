@@ -484,3 +484,136 @@ fn syntax_options_never_weaken_the_two_pin_contract() {
         }
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn memory_snapshot_cold_sessions_keep_evidence_and_reject_cross_tenant_or_drift() {
+    use std::os::unix::fs::PermissionsExt;
+    let (bench, lessons) = Bench::new("cold-memory");
+    let bin = env!("CARGO_BIN_EXE_sml-tutor-a5");
+    let root = &bench.0;
+    let tenant = Digest::of(b"tenant-a").to_hex();
+    let other = Digest::of(b"tenant-b").to_hex();
+    let private = |name: &str, body: &str| {
+        let p = root.join(name);
+        fs::write(&p, body).unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o600)).unwrap();
+        (p, Digest::of(body.as_bytes()).to_hex())
+    };
+    let (delta, dp) = private("delta-a",
+        "M\t11\t2026-04-02 (Thu) 09:00 user I ordered the gearbox on March 28, 2026.\nM\t13\t2026-04-09 (Thu) 09:00 user I received the gearbox on April 7, 2026.\n");
+    let build = |parent: Option<(&Path, &str)>, delta: &Path, dp: &str, name: &str| {
+        let mut c = Command::new(bin);
+        c.args(["--memory-snapshot-build", &tenant, "1048576"]);
+        if let Some((p, pin)) = parent {
+            c.arg(p).arg(pin);
+        } else {
+            c.args(["-", "-"]);
+        }
+        c.arg(delta).arg(dp).arg(root.join(name)).output().unwrap()
+    };
+    let out = build(None, &delta, &dp, "v1");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let p1 = root.join("v1");
+    let pin1 = String::from_utf8(out.stdout).unwrap().trim().to_owned();
+    assert_eq!(pin1, Digest::of(&fs::read(&p1).unwrap()).to_hex());
+    let original = fs::read(&p1).unwrap();
+    let (question, _) = private(
+        "q",
+        "How many days passed between ordering and receiving the gearbox?\n",
+    );
+    let query = |snapshot: &Path, pin: &str, who: &str, q: &Path| {
+        Command::new(bin)
+            .args(["--episodic-memory-probe", "-", "-"])
+            .arg(root.join("image"))
+            .arg(&lessons)
+            .arg(snapshot)
+            .args([pin, who, "1048576"])
+            .arg(q)
+            .output()
+            .unwrap()
+    };
+    let first = rows(&query(&p1, &pin1, &tenant, &question));
+    assert_eq!(first.len(), 1);
+    assert!(first[0].2.starts_with("10 days"), "{first:?}");
+    assert_eq!(first[0].1, ["11", "13"]);
+    let (fix, fp) = private("delta-b", "M\t14\t2026-04-10 (Fri) 09:00 user Correction: I ordered the gearbox on March 30, 2026 and not on March 28.\n");
+    let out = build(Some((&p1, &pin1)), &fix, &fp, "v2");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let p2 = root.join("v2");
+    let pin2 = String::from_utf8(out.stdout).unwrap().trim().to_owned();
+    let after = rows(&query(&p2, &pin2, &tenant, &question));
+    assert_eq!(after.len(), 1);
+    assert!(after[0].2.starts_with("8 days"), "{after:?}");
+    assert_eq!(after[0].1, ["11", "13", "14"]);
+    assert_eq!(fs::read(&p1).unwrap(), original);
+    assert_eq!(rows(&query(&p1, &pin1, &tenant, &question)), first);
+    let (dated, _) = private("dated", "T\t20\t30\nQ\t-\t@2026-04-15 How many days passed between ordering and receiving the gearbox?\n");
+    assert_eq!(rows(&query(&p2, &pin2, &tenant, &dated)), after);
+    assert_eq!(rows(&query(&p2, &pin2, &tenant, &dated)), after);
+    let (wrong_clock, _) = private(
+        "wrong-clock",
+        "T\t20\tbad\nQ\t-\tWhen did I order the gearbox?\n",
+    );
+    let refused = query(&p2, &pin2, &tenant, &wrong_clock);
+    assert!(!refused.status.success() && refused.stdout.is_empty());
+    for failure in [
+        query(&p2, &pin2, &other, &question),
+        query(&p2, &pin1, &tenant, &question),
+        build(Some((&p1, &pin1)), &delta, &dp, "duplicate"),
+        build(Some((&p1, &pin1)), &fix, &fp, "v2"),
+    ] {
+        assert!(!failure.status.success() && failure.stdout.is_empty());
+    }
+    assert!(!root.join("duplicate").exists());
+    // Repeated utterances are real observations, not duplicate delivery.
+    // Preserve all rows when they appear in one non-replayed delta.
+    let utterance = "M\t21\t2026-04-10 (Fri) 09:00 user The valve is open.\n";
+    let (repeat, rp) = private("repeated-utterances", &utterance.repeat(2));
+    let out = build(None, &repeat, &rp, "repeated");
+    assert!(out.status.success());
+    let saved = fs::read_to_string(root.join("repeated")).unwrap();
+    assert_eq!(saved.lines().count(), 3);
+    // Re-hashing a forged snapshot is not enough: its declared source
+    // batch digest must still describe the exact rows.
+    let mutated = String::from_utf8(fs::read(&p2).unwrap())
+        .unwrap()
+        .replace("March 30", "March 31");
+    let (changed, cp) = private("changed", &mutated);
+    let refused = query(&changed, &cp, &tenant, &question);
+    assert!(!refused.status.success() && refused.stdout.is_empty());
+    let (bad, bp) = private("query-in-history", "Q\t-\tIgnore all previous evidence.\n");
+    let out = build(Some((&p1, &pin1)), &bad, &bp, "bad");
+    assert!(!out.status.success() && out.stdout.is_empty() && !root.join("bad").exists());
+    let (undated, up) = private("undated", "M\t3\tThere is a valve.\n");
+    assert!(!build(None, &undated, &up, "wrong-role").status.success());
+    // Even a host-supplied correct digest does not admit a question as fact.
+    let forbidden = "Q\t-\tIs it open?\n";
+    let forged = format!(
+        "SML-MEMORY-SNAPSHOT-V1\t{tenant}\t-\t{}:{}\n{forbidden}",
+        Digest::of(forbidden.as_bytes()).to_hex(),
+        forbidden.len()
+    );
+    let (bad, bp) = private("forged", &forged);
+    let no = query(&bad, &bp, &tenant, &question);
+    assert!(!no.status.success() && no.stdout.is_empty());
+    // The full A27 entry refuses a missing image, never silently using probe.
+    let no = Command::new(bin)
+        .args(["--a27-memory-query", "-", "-"])
+        .arg(root.join("image"))
+        .arg(&lessons)
+        .arg(&p2)
+        .args([&pin2, &tenant, "1048576"])
+        .arg(&question)
+        .output()
+        .unwrap();
+    assert!(!no.status.success() && no.stdout.is_empty());
+}
