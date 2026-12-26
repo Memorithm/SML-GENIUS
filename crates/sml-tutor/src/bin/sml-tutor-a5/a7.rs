@@ -120,6 +120,14 @@ pub(crate) fn cli(a: &[OsString]) -> Result<()> {
     if a.first().is_some_and(|s| s == "--episodic-r3-probe") {
         return dialogue::a8::native::r3(&a[1..], true);
     }
+    if a.first().is_some_and(|s| s == "--memory-snapshot-build") {
+        return dialogue::a8::native::memory_build(&a[1..]);
+    }
+    if let Some(mode @ ("--a27-memory-query" | "--episodic-memory-probe")) =
+        a.first().and_then(|s| s.to_str())
+    {
+        return dialogue::a8::native::memory_query(&a[1..], mode == "--episodic-memory-probe");
+    }
     if a.first().is_some_and(|s| s == "--a27-read") {
         return dialogue::a8::native::a27(&a[1..]);
     }

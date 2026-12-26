@@ -28,6 +28,8 @@ Q	-	Quand ai-je commandé le palan ?
 
 Pour tout oublier, supprimer le fichier. Il n'existe pas encore de commande pour oublier un seul fait.
 
+Les [instantanés de mémoire](SML-MULTISESSION-MEMORY-R1.md) (#1382) répondent à un autre besoin : une version figée et épinglée par l'hôte, avec rôle et date obligatoires, et une seule question par lancement. `--memory` sert à l'usage courant : ajouts et questions mêlés, au clavier ou par journal. Les deux formats sont distincts et aucun ne lit l'autre.
+
 ## Ce que le fichier garantit
 
 Le fichier est un texte, en ajout seul. Chaque ligne porte une empreinte SHA-256 qui couvre la précédente.
