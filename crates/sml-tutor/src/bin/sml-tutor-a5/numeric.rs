@@ -143,7 +143,61 @@ fn replay(
     }
     Ok(())
 }
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Document {
+    question: String,
+    passage: String,
+}
+
+fn scoped(args: &[OsString]) -> Result<()> {
+    use sml_tutor::episodic::operations::extended::ir::scoped::Model;
+    let [cmd, lesson, pin, requests, request_pin, budget, tail @ ..] = args else {
+        return Err(USAGE.into());
+    };
+    let trace = match tail {
+        [] if cmd == "--numeric-scope-read" || cmd == "--numeric-scope-profile" => None,
+        [path, digest] if cmd == "--numeric-scope-replay" => Some(pinned(path, digest, 128 << 20)?),
+        _ => return Err(USAGE.into()),
+    };
+    let budget = budget.to_str().ok_or(USAGE)?.parse::<usize>()?;
+    let roles = pinned(lesson, pin, 1 << 20)?;
+    let model =
+        Model::fit(std::str::from_utf8(&roles)?).map_err(|e| format!("role lesson {e:?}"))?;
+    let bytes = pinned(requests, request_pin, 128 << 20)?;
+    let mut expected = trace.map(std::io::Cursor::new);
+    let mut out = std::io::stdout().lock();
+    let mut count = 0usize;
+    for (index, line) in std::str::from_utf8(&bytes)?.lines().enumerate() {
+        let doc: Document = serde_json::from_str(line)?;
+        let decision = model.read(&doc.question, &doc.passage, budget);
+        if cmd == "--numeric-scope-profile" {
+            eprintln!("{}", serde_json::to_string(&decision.timing)?);
+        }
+        let mut row = serde_json::to_vec(&decision)?;
+        row.push(b'\n');
+        if let Some(t) = expected.as_mut() {
+            let mut reference = vec![0; row.len()];
+            t.read_exact(&mut reference)?;
+            if reference != row {
+                return Err(format!("numeric trace mismatch at {index}").into());
+            }
+        } else {
+            out.write_all(&row)?;
+        }
+        count += 1;
+    }
+    if let Some(t) = expected {
+        if t.position() != t.get_ref().len() as u64 {
+            return Err("extra trace content".into());
+        }
+        writeln!(out, "verified={count} promotion=none")?;
+    }
+    Ok(())
+}
+
 const USAGE: &str = concat!(
+    "--numeric-scope-read ROLES PIN DOCS PIN GATES | --numeric-scope-profile ROLES PIN DOCS PIN GATES | --numeric-scope-replay ROLES PIN DOCS PIN GATES TRACE PIN | ",
     "--numeric-fit TRAIN PIN NEW | --numeric-fit-linked TRAIN PIN NEW | ",
     "--numeric-eval OPS PIN EXAM PIN | --numeric-read OPS PIN JOURNAL | ",
     "--numeric-read-pinned OPS PIN JOURNAL PIN | --numeric-read-anf OPS PIN JOURNAL PIN | --numeric-read-ir OPS PIN JOURNAL PIN",
@@ -159,6 +213,14 @@ const USAGE: &str = concat!(
 );
 
 pub(super) fn run(args: &[OsString]) -> Result<()> {
+    if args.first().is_some_and(|s| {
+        s == "--numeric-scope-read"
+            || s == "--numeric-scope-replay"
+            || s == "--numeric-scope-profile"
+    }) {
+        return scoped(args);
+    }
+
     if let [cmd, raw, lang @ ..] = args {
         if cmd == "--numeric-calc" {
             let fr = match lang {
