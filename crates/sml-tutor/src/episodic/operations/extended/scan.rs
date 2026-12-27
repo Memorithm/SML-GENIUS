@@ -4,7 +4,7 @@ use crate::episodic::{
     text::{self, Token},
 };
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct Hit {
     /// Original byte range of the magnitude in the scanned fragment.
     pub range: std::ops::Range<usize>,

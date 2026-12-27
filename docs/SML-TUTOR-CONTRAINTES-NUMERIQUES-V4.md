@@ -117,3 +117,20 @@ done
 ```
 
 Les fichiers de sortie sont créés exclusivement. Pour revenir au comportement initial, fournir directement l'image V3 et son empreinte à `--numeric-plan-read`. Aucun basculement automatique.
+
+## Analyse partagée pendant une prédiction
+
+La [première implémentation de la V4](https://github.com/Memorithm/SML-GENIUS/commit/7f56d2fcc868f9023b4097b95e7e6c2496ecd17d) relisait parfois les mêmes phrases, mots et valeurs quatre fois. Le sélecteur, la banque de programmes, les compétences et les contraintes partagent maintenant une [lecture temporaire](../crates/sml-tutor/src/episodic/operations/extended/reading.rs). Elle expire au retour de `PlanBank::predict` ou de `Selector::predict_extended`. Les interprétations française et anglaise de la virgule ont des emplacements séparés. Une analyse interrompue ne fournit aucune valeur partielle. Les nombres gardent leurs positions dans la phrase, puis le graphe typé reçoit sa propre copie avec les positions dans le passage.
+
+Même sélection des programmes, mêmes contrôles et mêmes interfaces. Sur 6 219 entrées réparties en 14 séries et les 14 images de la comparaison, les 87 066 couples de lectures coïncident après retrait du seul chronométrage. La sortie de diagnostic est identique, y compris les 52 527 traces de programme. Les 14 images reconstruites et les deux fichiers de propositions d’apprentissage sont identiques octet par octet. Ce contrôle porte sur les entrées rejouées.
+
+| Image | Avant, ms CPU | Après, ms CPU | Réduction |
+| --- | ---: | ---: | ---: |
+| V3 sur V1 | 806,1 | 511,3 | 36,6 % |
+| V4 sur V1 | 851,6 | 569,7 | 33,1 % |
+| V3 sur V2 | 1 291,3 | 915,2 | 29,1 % |
+| V4 sur V2 | 1 366,3 | 1 023,9 | 25,1 % |
+
+Médianes de huit lectures de développement par configuration, après les compilations et tests. Chaque passage sur un cœur logique alterne quatre configurations selon un ordre équilibré. Le point de comparaison est le même lecteur sans partage, compilé avec Rust 1.89.0 et le même profil. Le coût inclut le chargement. Les gains sont calculés par rapport à chaque ligne avant modification. Avec le partage, la V4 sur V2 utilise encore 11,9 % de temps CPU en plus que la V3 sur V2. Ces temps ne préjugent pas des performances sur une autre machine.
+
+Pour isoler l’effet, employer les binaires de la version initiale 7f56d2f et de cette optimisation, avec les mêmes images. Le dossier privé de rejeu contient les scripts de comparaison des deux exécutables. Depuis le dépôt, le contrôle public `cargo test --locked -p sml-tutor --lib reading::tests` couvre les deux ordres de langue, les positions UTF-8 et l’isolation des échecs. Pour annuler le partage seul, revenir au binaire de la version initiale 7f56d2f en gardant les fichiers de données et de banque.

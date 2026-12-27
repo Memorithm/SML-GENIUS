@@ -1,7 +1,7 @@
 //! Optional task-specific numeric memory. Only the admission of a skill
 //! is learned. No problem text, value, answer or lookup table is used at
 //! inference. Fingerprints are consulted only for fit and split checks.
-use super::{ground, localized, scan, text, Answer, Digest, Hit, PlanBank, BUDGET, CAP, N};
+use super::{localized, text, Answer, Digest, Hit, PlanBank, Reading, BUDGET, CAP, N};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -99,11 +99,10 @@ impl Memory {
 
     pub(super) fn predict(
         &self,
-        q: &str,
-        p: &str,
+        input: &Reading,
         previous: Option<&Answer>,
     ) -> Option<(Answer, String)> {
-        let (proof, evidence) = solve(q, p)?;
+        let (proof, evidence) = solve_reading(input)?;
         if !self.tasks.get(&proof.task)?.ready() {
             return None;
         }
@@ -273,16 +272,20 @@ impl Proof {
 }
 
 fn solve(q: &str, p: &str) -> Option<(Proof, Vec<usize>)> {
+    solve_reading(&Reading::new(q, p))
+}
+fn solve_reading(input: &Reading) -> Option<(Proof, Vec<usize>)> {
+    let (q, p) = input.sources();
     if !admissible(q, p) {
         return None;
     }
-    let query = text::tokenize(q);
-    let question = words(q);
-    let passage = words(p);
+    let query = input.question_tokens();
+    let question = input.question_words();
+    let passage = input.passage_words();
     if query.len() < 4
-        || super::super::scores::request(&query)
+        || super::super::scores::request(query)
         || has(
-            &question,
+            question,
             &[
                 "convert",
                 "convertir",
@@ -302,7 +305,7 @@ fn solve(q: &str, p: &str) -> Option<(Proof, Vec<usize>)> {
             ],
         )
         || has(
-            &passage,
+            passage,
             &[
                 "approximately",
                 "nearly",
@@ -321,18 +324,12 @@ fn solve(q: &str, p: &str) -> Option<(Proof, Vec<usize>)> {
     {
         return None;
     }
-    let fr = localized(&question);
-    let spans = text::sentences(p);
-    let mut hits = Vec::new();
-    for (i, &(lo, hi)) in spans.iter().enumerate() {
-        scan::scan(&p[lo..hi], Some(i), fr, &mut hits)?
-    }
-    if hits.is_empty() {
-        return None;
-    }
-    scan::scan(q, None, fr, &mut hits)?;
+    let fr = localized(question);
+    let spans = input.spans();
+    let parsed = input.numbers(fr)?;
+    let hits = &parsed.hits;
     if !(2..=12).contains(&hits.len())
-        || !ground::supported(&query, p, &hits, &spans)
+        || !parsed.supported
         || hits.iter().any(|x| x.n <= N::ZERO)
         || spans.iter().map(|(i, j)| j - i).sum::<usize>() > BUDGET
     {
@@ -354,21 +351,21 @@ fn solve(q: &str, p: &str) -> Option<(Proof, Vec<usize>)> {
     if currencies.len() > 1 {
         return None;
     }
-    if let Some(proof) = graph::solve(&question, p, &hits) {
+    if let Some(proof) = graph::solve(question, p, hits) {
         return Some((proof, (0..spans.len()).collect()));
     }
-    if super::super::super::mentions::intent(&query).is_some() {
+    if super::super::super::mentions::intent(query).is_some() {
         return None;
     }
-    if let Some(proof) = parallel::integrated(&question, &passage, &hits) {
+    if let Some(proof) = parallel::integrated(question, passage, hits) {
         return Some((proof, (0..spans.len()).collect()));
     }
-    if let Some(proof) = conversion::solve(&question, &passage, &hits) {
+    if let Some(proof) = conversion::solve(question, passage, hits) {
         return Some((proof, (0..spans.len()).collect()));
     }
     let mut proof = None;
     for solver in [ownership::solve, flows::solve, shares::solve] {
-        if let Some(candidate) = solver(&question, &passage, &hits) {
+        if let Some(candidate) = solver(question, passage, hits) {
             if proof.is_some() {
                 return None;
             }
@@ -424,14 +421,17 @@ mod tests {
         memory
             .tasks
             .insert(Task::Parts, Evidence { seen: 3, exact: 3 });
-        assert_eq!(memory.predict(q, p, None).unwrap().0.text, "12");
+        assert_eq!(
+            memory.predict(&Reading::new(q, p), None).unwrap().0.text,
+            "12"
+        );
         for n in 0..=96 {
             let old = Answer {
                 text: n.to_string(),
                 operator: "balance",
                 evidence: vec![0],
             };
-            assert!(memory.predict(q, p, Some(&old)).is_none());
+            assert!(memory.predict(&Reading::new(q, p), Some(&old)).is_none());
         }
     }
 

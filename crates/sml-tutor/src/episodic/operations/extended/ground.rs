@@ -35,8 +35,8 @@ pub(super) fn supported(
     p: &str,
     hits: &[Hit],
     spans: &[(usize, usize)],
+    t: &[text::Token],
 ) -> bool {
-    let t = text::tokenize(p);
     let has = |words: &[&str]| t.iter().any(|w| words.contains(&w.lower.as_str()));
     if q.is_empty()
         || has(&[

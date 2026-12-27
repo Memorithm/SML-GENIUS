@@ -1,7 +1,8 @@
 //! Optional V4 policy. Every pass consumes text alone. Preserve the exact
 //! parent (including its evidence and program) when nothing new is proved.
+use super::super::ground;
 use super::super::{ir, units::Unit};
-use super::{ground, localized, scan, text, Answer, Digest, Hit, PlanBank, BUDGET, N};
+use super::{localized, text, Answer, Digest, Hit, PlanBank, Reading, BUDGET, N};
 use serde::{Deserialize, Serialize};
 #[path = "constraints/ledger.rs"]
 mod ledger;
@@ -107,7 +108,8 @@ struct Problem<'a> {
     hits: Vec<Hit>,
 }
 impl<'a> Problem<'a> {
-    fn parse(q: &'a str, p: &'a str) -> Option<Self> {
+    fn parse(input: &Reading<'a>) -> Option<Self> {
+        let (q, p) = input.sources();
         if p.len() > BUDGET
             || q.len() > 2048
             || q.trim().is_empty()
@@ -116,14 +118,14 @@ impl<'a> Problem<'a> {
         {
             return None;
         }
-        let mut target = text::tokenize(q);
+        let target = input.question_tokens();
         if target.len() < 4
-            || super::super::scores::request(&target)
-            || super::super::super::mentions::intent(&target).is_some()
+            || super::super::scores::request(target)
+            || super::super::super::mentions::intent(target).is_some()
         {
             return None;
         }
-        let query = words(q);
+        let query = input.question_words().to_owned();
         if has(
             &query,
             &[
@@ -149,7 +151,7 @@ impl<'a> Problem<'a> {
         ) {
             return None;
         }
-        let body = words(p);
+        let body = input.passage_words().to_owned();
         if has(
             &body,
             &[
@@ -159,31 +161,36 @@ impl<'a> Problem<'a> {
         ) {
             return None;
         }
-        let spans = text::sentences(p);
+        let spans = input.spans();
         if !(1..=12).contains(&spans.len()) {
             return None;
         }
-        let mut hits = Vec::new();
         let fr = localized(&query);
-        for (i, &(l, r)) in spans.iter().enumerate() {
-            let old = hits.len();
-            scan::scan(&p[l..r], Some(i), fr, &mut hits)?;
-            for h in &mut hits[old..] {
+        let parsed = input.numbers(fr)?;
+        if !(2..=12).contains(&parsed.hits.len()) || parsed.hits.iter().any(|h| h.n <= N::ZERO) {
+            return None;
+        }
+        // The shared scan keeps sentence-local offsets. Only this owned
+        // copy needs absolute passage positions for typed IR literals.
+        let mut hits = parsed.hits.clone();
+        for h in &mut hits {
+            if let Some(i) = h.sid {
+                let l = spans[i].0;
                 h.range = (l + h.range.start)..(l + h.range.end);
             }
         }
-        if hits.is_empty() {
-            return None;
-        }
-        scan::scan(q, None, fr, &mut hits)?;
         // Ground the container noun even when "full" intervenes.
-        if target.len() >= 4
+        let supported = if target.len() >= 4
             && target[0].lower == "how"
             && target[1].lower == "many"
             && matches!(target[2].lower.as_str(), "full" | "whole" | "complete")
         {
-            target.remove(2);
-        }
+            let mut adjusted = target.to_vec();
+            adjusted.remove(2);
+            ground::supported(&adjusted, p, &hits, spans, input.passage_tokens())
+        } else {
+            parsed.supported
+        };
         // In "two $20 bills" the same currency sign touches both
         // magnitudes. Neither token is an independent cash flow.
         if hits.windows(2).any(|pair| {
@@ -196,9 +203,7 @@ impl<'a> Problem<'a> {
                 src[a.range.end..b.range.start].trim(),
                 "$" | "€" | "£" | "¢"
             )
-        }) || !(2..=12).contains(&hits.len())
-            || hits.iter().any(|h| h.n <= N::ZERO)
-            || !ground::supported(&target, p, &hits, &spans)
+        }) || !supported
         {
             return None;
         }
@@ -207,7 +212,7 @@ impl<'a> Problem<'a> {
             p,
             query,
             body,
-            spans,
+            spans: spans.to_vec(),
             hits,
             fr,
         })
@@ -237,8 +242,7 @@ impl<'a> Problem<'a> {
 impl Policy {
     pub(super) fn predict(
         &self,
-        q: &str,
-        p: &str,
+        input: &Reading,
         old: Option<&Answer>,
     ) -> Option<(Answer, String)> {
         if old.is_some_and(|a| {
@@ -269,7 +273,7 @@ impl Policy {
         }) {
             return None;
         }
-        let problem = Problem::parse(q, p)?;
+        let problem = Problem::parse(input)?;
         let proof = problem.solve(self.mode)?;
         let text = proof.value.render();
         if old.is_some_and(|a| a.text == text) {
@@ -290,7 +294,7 @@ impl Policy {
 mod tests {
     use super::*;
     fn solve(q: &str, p: &str) -> Option<(&'static str, N)> {
-        let r = Problem::parse(q, p)?.solve(Mode::All)?;
+        let r = Problem::parse(&Reading::new(q, p))?.solve(Mode::All)?;
         Some((r.op, r.value))
     }
     #[test]
