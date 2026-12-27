@@ -1,6 +1,9 @@
 //! Native factored/wide arithmetic for the *already selected* numeric lesson
 //! operator. No selector weights, evidence choice or parser semantics change.
-use super::extended::ir::{IrError, NativeIntegerPlan, NumericIrGraph};
+use super::extended::ir::{
+    render_native_wide, IrError, NativeIntegerPlan, NumericIrGraph, Operator,
+};
+use sml_core::anf_integer::{CarryPlan, IntegerProgram, Op, ResultWord};
 use sml_core::{
     anf_native_program::{
         NativeAnfOp, NativeAnfProgram, NativeProgramError, NativeProgramLimits,
@@ -179,6 +182,88 @@ impl From<IrError> for NumericIrExecutionError {
 impl From<NativeProgramError> for NumericIrExecutionError {
     fn from(e: NativeProgramError) -> Self {
         Self::Native(e)
+    }
+}
+
+/// Opt-in wide result without changing the existing R1 `u32` ABI.
+#[derive(Clone, Debug)]
+pub struct WideNumericIrAudit {
+    pub value: String,
+    pub graph_digest: Digest,
+    pub result_digest: Digest,
+    pub dimension: Vec<(String, i8)>,
+    pub receipts: Vec<NativeProgramReceipt>,
+}
+/// Separate, reusable wide arithmetic circuits. No fallback to the old
+/// selector or reference arithmetic. Width is fixed at 512 for this first
+/// slice; later adaptive admission can select a smaller proven circuit.
+pub struct WideNumericAnfExecutor {
+    add: IntegerProgram,
+    sub: IntegerProgram,
+}
+impl WideNumericAnfExecutor {
+    pub fn new() -> Result<Self, NativeProgramError> {
+        let limits = NativeProgramLimits {
+            max_inputs: 1025,
+            max_operations: 16384,
+            max_program_payload_bytes: 8 << 20,
+            max_scratch_words: 32768,
+        };
+        Ok(Self {
+            add: IntegerProgram::new(512, Op::Add, CarryPlan::Ripple, limits)?,
+            sub: IntegerProgram::new(512, Op::Sub, CarryPlan::Ripple, limits)?,
+        })
+    }
+    pub fn execute(
+        &mut self,
+        graph: &NumericIrGraph,
+        q: &str,
+        p: &str,
+    ) -> Result<WideNumericIrAudit, NumericIrExecutionError> {
+        let plan = graph.native_wide_plan(q, p)?;
+        let mut bytes = graph.canonical_bytes(q, p)?;
+        let graph_digest = Digest::of(&bytes);
+        let (x, y) = (plan.left, plan.right);
+        let mut output = [ResultWord::default()];
+        let mut receipts = Vec::with_capacity(2);
+        let value = if plan.operator == Operator::Add {
+            receipts.push(self.add.run(&[(x, y)], &mut output)?);
+            render_native_wide(output[0].words, output[0].carry_or_borrow)
+        } else {
+            receipts.push(self.sub.run(&[(x, y)], &mut output)?);
+            if output[0].carry_or_borrow {
+                // Calculate the reverse magnitude on the actual native circuit,
+                // never by negating/recomputing a truncated host value.
+                receipts.push(self.sub.run(&[(y, x)], &mut output)?);
+                if output[0].carry_or_borrow {
+                    return Err(NumericIrExecutionError::Parity);
+                }
+                let m = render_native_wide(output[0].words, false);
+                if plan.operator == Operator::Sub {
+                    format!("-{m}")
+                } else {
+                    m
+                }
+            } else {
+                render_native_wide(output[0].words, false)
+            }
+        };
+        if value != plan.reference_value {
+            return Err(NumericIrExecutionError::Parity);
+        }
+        bytes.extend_from_slice(b"SML-NUMERIC-IR-WIDE-RESULT-v1");
+        bytes.extend_from_slice(&512u64.to_le_bytes());
+        bytes.extend_from_slice(&(value.len() as u64).to_le_bytes());
+        bytes.extend_from_slice(value.as_bytes());
+        bytes.extend_from_slice(b"native_anf_cpu_ripple");
+        let result_digest = Digest::of(&bytes);
+        Ok(WideNumericIrAudit {
+            value,
+            graph_digest,
+            result_digest,
+            dimension: plan.dimension,
+            receipts,
+        })
     }
 }
 
