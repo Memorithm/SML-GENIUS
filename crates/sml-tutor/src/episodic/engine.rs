@@ -190,6 +190,22 @@ impl<'a> Conversation<'a> {
             self.premise.push('\n');
         }
     }
+    /// Optional scoped intent over the complete observed document. Never
+    /// operate on a truncated premise or on ranked fragments of lasting memory.
+    pub fn ask_purchase_document(
+        &self,
+        roles: &super::operations::extended::ir::scoped::Model,
+        question: &str,
+        gate_budget: usize,
+    ) -> Result<
+        super::operations::extended::ir::scoped::Decision,
+        super::operations::extended::ir::scoped::Refusal,
+    > {
+        if !self.whole {
+            return Err(super::operations::extended::ir::scoped::Refusal::Source);
+        }
+        Ok(roles.read(question, &self.premise, gate_budget))
+    }
     pub fn statements(&self) -> usize {
         self.memory.statements.len()
     }
@@ -610,6 +626,23 @@ mod tests {
                 .unwrap(),
             judge: Judge::new(labels).unwrap(),
         };
+        let model = super::super::operations::extended::ir::scoped::Model::fit(include_str!(
+            "../../../../scripts/episodic/scoped/columns.tsv"
+        ))
+        .unwrap();
+        let mut purchase = Conversation::new(&engine);
+        purchase.observe(1, "id|buyer|year|item|quantity|unit price");
+        purchase.observe(2, "71|Ana|2026|pens|3|6 USD");
+        let question = "How much did Ana spend on pens in 2026?";
+        let receipt = purchase
+            .ask_purchase_document(&model, question, 1000)
+            .unwrap();
+        assert_eq!(receipt.answer.as_deref(), Some("18"));
+        assert!(receipt.checks.native);
+        purchase.observe(3, &"x".repeat(PREMISE));
+        assert!(purchase
+            .ask_purchase_document(&model, question, 1000)
+            .is_err());
         let h = "Xylophor quazmib orvex.";
         let unrelated = "Zabruf flonid trevot. ".repeat(130);
         assert_eq!(engine.follows("", h), Verdict::Follows);

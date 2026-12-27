@@ -9,6 +9,9 @@ use crate::{
     train::TruthTable2,
 };
 
+#[path = "anf_integer/natural.rs"]
+pub mod natural;
+
 pub const MAX_BITS: usize = 512;
 pub type Words = [u64; MAX_BITS / 64];
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

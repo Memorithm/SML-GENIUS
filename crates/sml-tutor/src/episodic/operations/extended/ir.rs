@@ -3,6 +3,8 @@
 use super::{number::N, units::Unit};
 use std::collections::BTreeMap;
 
+#[path = "ir/scoped.rs"]
+pub mod scoped;
 #[path = "ir/wide.rs"]
 mod wide;
 pub use wide::{render_native_wide, WideNativePlan};
