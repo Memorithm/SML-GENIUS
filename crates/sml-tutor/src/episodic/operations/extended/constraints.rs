@@ -12,6 +12,8 @@ mod measure;
 mod rates;
 #[path = "constraints/time.rs"]
 mod time;
+#[path = "constraints/witness.rs"]
+pub(super) mod witness;
 #[path = "constraints/wording.rs"]
 mod wording;
 
@@ -222,7 +224,7 @@ impl<'a> Problem<'a> {
         })
     }
 
-    fn solve(&self, mode: Mode) -> Option<Proof> {
+    fn solve(&self, mode: Mode, fallback: impl FnOnce() -> Option<Proof>) -> Option<Proof> {
         let mut chosen = None;
         for (kind, solver) in [
             (Mode::Time, time::solve as fn(&Problem<'_>) -> Option<Proof>),
@@ -243,9 +245,9 @@ impl<'a> Problem<'a> {
         // A disagreement above is final. A wording pass is only allowed
         // after every original solver abstained.
         if chosen.is_none() && mode == Mode::Wording {
-            return wording::solve(self);
+            chosen = wording::solve(self);
         }
-        chosen
+        chosen.or_else(fallback)
     }
 }
 impl Policy {
@@ -253,37 +255,49 @@ impl Policy {
         &self,
         input: &Reading,
         old: Option<&Answer>,
+        witness: Option<&witness::Policy>,
     ) -> Option<(Answer, String)> {
-        if old.is_some_and(|a| {
-            !matches!(
-                a.operator,
-                "inferred_program"
-                    | "relational_program"
-                    | "balance"
-                    | "sum"
-                    | "share"
-                    | "nested_shares"
-                    | "split_sum"
-                    | "product_chain"
-                    | "product"
-                    | "relative"
-                    | "proportion"
-                    | "relative_total"
-                    | "absolute_gap"
-                    | "gap_products"
-                    | "sum_products"
-                    | "compound_percentage"
-                    | "decrease"
-                    | "increase"
-                    | "duration"
-                    | "mean"
-                    | "product_share"
-            )
-        }) {
+        // The legacy distance/time operator accepts both distances and
+        // speeds as numerators. Only V5 may reinterpret it, and only when
+        // every leg explicitly names a rate and its elapsed time.
+        let legacy_mean = witness.is_some() && old.is_some_and(|a| a.operator == "mean_speed");
+        if !legacy_mean
+            && old.is_some_and(|a| {
+                !matches!(
+                    a.operator,
+                    "inferred_program"
+                        | "relational_program"
+                        | "balance"
+                        | "sum"
+                        | "share"
+                        | "nested_shares"
+                        | "split_sum"
+                        | "product_chain"
+                        | "product"
+                        | "relative"
+                        | "proportion"
+                        | "relative_total"
+                        | "absolute_gap"
+                        | "gap_products"
+                        | "sum_products"
+                        | "compound_percentage"
+                        | "decrease"
+                        | "increase"
+                        | "duration"
+                        | "mean"
+                        | "product_share"
+                )
+            })
+        {
             return None;
         }
         let problem = Problem::parse(input)?;
-        let proof = problem.solve(self.mode)?;
+        let next = || witness?.solve(&problem, input);
+        let proof = if legacy_mean {
+            next().filter(|v| v.op == "time_weighted_speed")?
+        } else {
+            problem.solve(self.mode, next)?
+        };
         let text = proof.value.render();
         if old.is_some_and(|a| a.text == text) {
             return None;
@@ -303,7 +317,7 @@ impl Policy {
 mod tests {
     use super::*;
     fn solve(q: &str, p: &str) -> Option<(&'static str, N)> {
-        let r = Problem::parse(&Reading::new(q, p))?.solve(Mode::All)?;
+        let r = Problem::parse(&Reading::new(q, p))?.solve(Mode::All, || None)?;
         Some((r.op, r.value))
     }
     #[test]

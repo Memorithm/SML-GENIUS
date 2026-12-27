@@ -406,6 +406,8 @@ pub struct PlanBank {
     skills: Option<skills::Memory>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     constraint: Option<constraints::Policy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    witness: Option<constraints::witness::Policy>,
 }
 
 impl PlanBank {
@@ -477,6 +479,7 @@ impl PlanBank {
             },
             skills: None,
             constraint: None,
+            witness: None,
             training: Digest::of(data.as_bytes()).to_hex(),
             rows,
         })
@@ -500,7 +503,7 @@ impl PlanBank {
             return None;
         }
         let mut bank: Self = serde_json::from_slice(bytes).ok()?;
-        if !bank.valid_policy() {
+        if !bank.valid_layers() {
             return None;
         }
         fn valid<T: Ord>(v: &[T], max: usize) -> bool {
@@ -509,7 +512,7 @@ impl PlanBank {
         let valid_version = match (&*bank.version, &bank.ranker, &bank.skills) {
             ("SMLPLAN01", None, None) => true,
             ("SMLPLAN02", Some(r), None) => r.valid(),
-            ("SMLPLAN03" | "SMLPLAN04", ranker, Some(memory)) => {
+            ("SMLPLAN03" | "SMLPLAN04" | "SMLPLAN05", ranker, Some(memory)) => {
                 ranker.as_ref().is_none_or(|r| r.valid()) && memory.valid(&bank)
             }
             _ => false,
@@ -599,7 +602,9 @@ impl PlanBank {
         let input = Reading::new(q, p);
         let prior = self.skill_prediction(sel, &input);
         if let Some(policy) = &self.constraint {
-            if let Some((answer, trace)) = policy.predict(&input, prior.0.as_ref()) {
+            if let Some((answer, trace)) =
+                policy.predict(&input, prior.0.as_ref(), self.witness.as_ref())
+            {
                 return (Some(answer), Some(trace));
             }
         }
@@ -780,8 +785,8 @@ impl PlanBank {
             {
                 return Err("retention content");
             }
-            let (before, _) = self.predict(sel, q, p);
-            let (after, _) = candidate.predict(sel, q, p);
+            let (before, original) = self.predict(sel, q, p);
+            let (after, proposed) = candidate.predict(sel, q, p);
             let refusal = y == "I don't know.";
             if !refusal && N::parse(y, false).is_none_or(|n| n.render() != y) {
                 return Err("retention target");
@@ -792,6 +797,9 @@ impl PlanBank {
             match (correct(&before), correct(&after)) {
                 (true, true) => {
                     report.retained += 1;
+                    if original != proposed {
+                        report.program_changes.push(index);
+                    }
                     if let (Some(a), Some(b)) = (&before, &after) {
                         if a.operator != b.operator {
                             report.operator_changes.push(index);
@@ -892,6 +900,8 @@ pub struct Retention {
     pub losses: Vec<usize>,
     pub evidence_changes: Vec<usize>,
     pub operator_changes: Vec<usize>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub program_changes: Vec<usize>,
 }
 impl Retention {
     pub fn preserved(&self) -> bool {
@@ -899,5 +909,6 @@ impl Retention {
             && self.losses.is_empty()
             && self.evidence_changes.is_empty()
             && self.operator_changes.is_empty()
+            && self.program_changes.is_empty()
     }
 }

@@ -153,6 +153,7 @@ const USAGE: &str = concat!(
     " | --numeric-plan-audit OPS PIN EXAM PIN BANK PIN",
     " | --numeric-skill-fit TRAIN PIN BASE PIN NEW",
     " | --numeric-constraint-bank BASE PIN MODE NEW",
+    " | --numeric-witness-bank BASE PIN MODE NEW",
     " | --numeric-lesson-probes TRAIN PIN BANK PIN",
     " | --numeric-plan-guard OPS PIN EXAM PIN BASE PIN CANDIDATE PIN"
 );
@@ -187,8 +188,16 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
             eprintln!("probes={} promotion=none", probes.len());
             return Ok(());
         }
-        [cmd, base, pin, mode, out] if cmd == "--numeric-constraint-bank" => {
-            let bank = load_bank(base, pin)?.with_constraints(mode.to_str().ok_or(USAGE)?)?;
+        [cmd, base, pin, mode, out]
+            if cmd == "--numeric-constraint-bank" || cmd == "--numeric-witness-bank" =>
+        {
+            let parent = load_bank(base, pin)?;
+            let mode = mode.to_str().ok_or(USAGE)?;
+            let bank = if cmd == "--numeric-witness-bank" {
+                parent.with_witnesses(mode)?
+            } else {
+                parent.with_constraints(mode)?
+            };
             let bytes = bank.encode().ok_or("oversized bank")?;
             let mut file = File::create_new(out)?;
             file.write_all(&bytes)?;
