@@ -263,6 +263,30 @@ impl<'a> Conversation<'a> {
         self.judge_outcome(hypothesis)
     }
     fn answer(&self, question: &str, checked: bool, candidate: bool) -> Outcome {
+        self.answer_observed(question, checked, candidate, None)
+    }
+    /// Execute exactly the checked reader, recording only observed decisions.
+    pub fn ask_checked_traced(
+        &self,
+        question: &str,
+        trace: &mut super::trace::ReasoningTrace,
+    ) -> Outcome {
+        self.answer_observed(question, true, false, Some(trace))
+    }
+    pub fn ask_candidate_traced(
+        &self,
+        question: &str,
+        trace: &mut super::trace::ReasoningTrace,
+    ) -> Outcome {
+        self.answer_observed(question, true, true, Some(trace))
+    }
+    fn answer_observed(
+        &self,
+        question: &str,
+        checked: bool,
+        candidate: bool,
+        mut trace: Option<&mut super::trace::ReasoningTrace>,
+    ) -> Outcome {
         let kinds = Some(&self.engine.reader.kinds);
         let (now, q) = dated(question);
         if candidate
@@ -281,11 +305,24 @@ impl<'a> Conversation<'a> {
                 })
                 || question.as_bytes().get(11) != Some(&b' '))
         {
+            if let Some(t) = trace.as_deref_mut() {
+                t.record("request", "invalid_date", None, &[], None, None);
+            }
             return Outcome::Refused;
         }
         let mut p = plan::plan(q, now, kinds);
         if self.lasting && now.is_none() && p.period.is_none() {
             p.period = plan::dated(&p.request);
+        }
+        if let Some(t) = trace.as_deref_mut() {
+            t.record(
+                "plan",
+                "selected",
+                Some(p.operation.trace_kind()),
+                &[],
+                None,
+                None,
+            );
         }
         let r = Reasoner {
             memory: &self.memory,
@@ -302,24 +339,98 @@ impl<'a> Conversation<'a> {
             match candidate
                 .then(|| super::candidate::preference(&self.memory, q, now))
                 .flatten()
-                .or_else(|| grounding::lifetime(&self.memory, q, now))
-                .or_else(|| super::inventory::resolve(&self.memory, q, now))
-            {
-                Some(None) => return Outcome::Refused,
-                Some(answer) => answer,
-                None => r.run(&p),
+                .map(|a| (a, "preference"))
+                .or_else(|| grounding::lifetime(&self.memory, q, now).map(|a| (a, "lifetime")))
+                .or_else(|| {
+                    super::inventory::resolve(&self.memory, q, now).map(|a| (a, "inventory"))
+                }) {
+                Some((None, route)) => {
+                    if let Some(t) = trace.as_deref_mut() {
+                        t.record("specialized", "refused", Some(route), &[], None, None);
+                    }
+                    return Outcome::Refused;
+                }
+                Some((Some(a), route)) => {
+                    if let Some(t) = trace.as_deref_mut() {
+                        t.record(
+                            "specialized",
+                            "candidate",
+                            Some(route),
+                            &a.evidence,
+                            None,
+                            Some(&a.text),
+                        );
+                    }
+                    Some(a)
+                }
+                None => match trace.as_deref_mut() {
+                    Some(t) => r.run_traced(&p, t),
+                    None => r.run(&p),
+                },
             }
         } else {
-            r.run(&p)
+            match trace.as_deref_mut() {
+                Some(t) => r.run_traced(&p, t),
+                None => r.run(&p),
+            }
         };
-        if checked && !grounding::supported(&self.memory, q, proposed.as_ref()) {
-            return Outcome::Refused;
+        if checked {
+            if !grounding::supported(&self.memory, q, proposed.as_ref()) {
+                if let Some(t) = trace.as_deref_mut() {
+                    t.record("grounding", "refused", None, &[], None, None);
+                }
+                return Outcome::Refused;
+            }
+            if let Some(t) = trace.as_deref_mut() {
+                t.record(
+                    "grounding",
+                    if proposed.is_some() {
+                        "candidate_not_refused"
+                    } else {
+                        "no_candidate_not_refused"
+                    },
+                    None,
+                    &[],
+                    None,
+                    None,
+                );
+            }
         }
-        if candidate && !super::candidate::verify(&self.memory, q, now, &mut proposed) {
-            return Outcome::Refused;
+        if candidate {
+            if !super::candidate::verify(&self.memory, q, now, &mut proposed) {
+                if let Some(t) = trace.as_deref_mut() {
+                    t.record("candidate_verification", "refused", None, &[], None, None);
+                }
+                return Outcome::Refused;
+            }
+            if let Some(t) = trace.as_deref_mut() {
+                t.record(
+                    "candidate_verification",
+                    if proposed.is_some() {
+                        "candidate_not_refused"
+                    } else {
+                        "no_candidate_not_refused"
+                    },
+                    None,
+                    &[],
+                    None,
+                    None,
+                );
+            }
         }
         let Some(a) = proposed else {
-            return if r.refused.get() {
+            let refusal = r.refused.get();
+            if let Some(t) = trace.as_deref_mut() {
+                t.record(
+                    "answer",
+                    if refusal { "refused" } else { "unknown" },
+                    None,
+                    &[],
+                    None,
+                    None,
+                );
+            }
+            return if refusal {
                 Outcome::Refused
             } else {
                 Outcome::Unknown
@@ -335,6 +446,16 @@ impl<'a> Conversation<'a> {
             .iter()
             .map(|&i| self.memory.statements[i].text.len())
             .sum();
+        if let Some(t) = trace {
+            t.record(
+                "answer",
+                "returned",
+                Some(a.operator),
+                &a.evidence,
+                Some(bytes),
+                Some(&a.text),
+            );
+        }
         let cites: String = evidence.iter().map(|e| format!(" [#{}]", e.0)).collect();
         Outcome::Answer(Reply {
             text: a.text + &cites,

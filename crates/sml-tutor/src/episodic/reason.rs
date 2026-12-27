@@ -120,28 +120,133 @@ pub struct Reasoner<'a> {
 
 impl Reasoner<'_> {
     pub fn run(&self, plan: &Plan) -> Option<Answer> {
-        let found = self.search(plan);
-        if found.is_none() && (plan.operation.strict() || self.refuted(plan)) {
-            return self.refuse();
+        self.run_observed(plan, None)
+    }
+    pub fn run_traced(
+        &self,
+        plan: &Plan,
+        trace: &mut super::trace::ReasoningTrace,
+    ) -> Option<Answer> {
+        self.run_observed(plan, Some(trace))
+    }
+    fn run_observed(
+        &self,
+        plan: &Plan,
+        mut trace: Option<&mut super::trace::ReasoningTrace>,
+    ) -> Option<Answer> {
+        let found = self.search_observed(plan, &mut trace);
+        if found.is_none() {
+            // Preserve the original short-circuit: do not call refuted on strict plans.
+            let strict = plan.operation.strict();
+            if strict || self.refuted(plan) {
+                if let Some(t) = trace {
+                    t.record(
+                        "reasoner",
+                        if strict {
+                            "strict_plan_refusal"
+                        } else {
+                            "memory_refuted"
+                        },
+                        Some(plan.operation.trace_kind()),
+                        &[],
+                        None,
+                        None,
+                    );
+                }
+                return self.refuse();
+            }
         }
         found
     }
-    fn search(&self, plan: &Plan) -> Option<Answer> {
-        std::iter::once(&plan.operation)
-            .chain(&plan.fallback)
-            .take_while(|_| !self.refused.get())
-            .find_map(|operation| {
-                let a = self.dispatch(plan, operation)?;
-                let a = self.settle(plan, a)?;
-                let mut ids = a.evidence.clone();
-                ids.sort_unstable();
-                ids.dedup();
-                let bytes: usize = ids
-                    .iter()
-                    .map(|&i| self.memory.statements[i].text.len())
-                    .sum();
-                (bytes <= BUDGET).then_some(Answer { evidence: ids, ..a })
-            })
+    fn search_observed(
+        &self,
+        plan: &Plan,
+        trace: &mut Option<&mut super::trace::ReasoningTrace>,
+    ) -> Option<Answer> {
+        for operation in std::iter::once(&plan.operation).chain(&plan.fallback) {
+            if self.refused.get() {
+                break;
+            }
+            let name = operation.trace_kind();
+            if let Some(t) = trace.as_deref_mut() {
+                t.record("operation", "attempt", Some(name), &[], None, None);
+            }
+            let Some(proposed) = self.dispatch(plan, operation) else {
+                if let Some(t) = trace.as_deref_mut() {
+                    t.record(
+                        "operation",
+                        if self.refused.get() {
+                            "refused"
+                        } else {
+                            "no_candidate"
+                        },
+                        Some(name),
+                        &[],
+                        None,
+                        None,
+                    );
+                }
+                continue;
+            };
+            if let Some(t) = trace.as_deref_mut() {
+                t.record(
+                    "operation",
+                    "candidate",
+                    Some(proposed.operator),
+                    &proposed.evidence,
+                    None,
+                    Some(&proposed.text),
+                );
+            }
+            let Some(a) = self.settle(plan, proposed) else {
+                if let Some(t) = trace.as_deref_mut() {
+                    t.record(
+                        "settle",
+                        if self.refused.get() {
+                            "refused"
+                        } else {
+                            "no_supported_candidate"
+                        },
+                        Some(name),
+                        &[],
+                        None,
+                        None,
+                    );
+                }
+                continue;
+            };
+            let mut ids = a.evidence.clone();
+            ids.sort_unstable();
+            ids.dedup();
+            let bytes: usize = ids
+                .iter()
+                .map(|&i| self.memory.statements[i].text.len())
+                .sum();
+            if bytes <= BUDGET {
+                if let Some(t) = trace.as_deref_mut() {
+                    t.record(
+                        "settle",
+                        "within_budget",
+                        Some(a.operator),
+                        &ids,
+                        Some(bytes),
+                        Some(&a.text),
+                    );
+                }
+                return Some(Answer { evidence: ids, ..a });
+            }
+            if let Some(t) = trace.as_deref_mut() {
+                t.record(
+                    "settle",
+                    "evidence_budget_refusal",
+                    Some(a.operator),
+                    &ids,
+                    Some(bytes),
+                    None,
+                );
+            }
+        }
+        None
     }
     /// An explicit correction of the subject comes after the evidence. A date
     /// is replaced by the corrected one; any other answer is withheld.

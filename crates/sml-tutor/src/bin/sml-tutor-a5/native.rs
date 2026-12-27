@@ -31,6 +31,7 @@ use ccos_enterprise_qpages::{
 use sml_core::tutor::hash::Canonical;
 use sml_runtime::native_exec::derived::Policy;
 use sml_tutor::episodic::nir_analysis::{Analysis, MAX_ENTRIES};
+use sml_tutor::episodic::trace::ReasoningTrace;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 enum Experiment {
@@ -57,6 +58,7 @@ struct Extras<'a> {
     memory: Option<PathBuf>,
     snapshot: Option<memory_snapshot::Query>,
     schedule: Option<nir_schedule::Schedule<'a>>,
+    reasoning_trace: bool,
 }
 
 struct ReadMode<'a, 's> {
@@ -65,6 +67,7 @@ struct ReadMode<'a, 's> {
     profile: Option<(&'a Analysis<'a>, u64)>,
     support: Option<&'s mut r3_support_route::Session>,
     support_allowed: bool,
+    reasoning_trace: Option<&'s mut ReasoningTrace>,
 }
 
 fn fingerprint(x: impl Hash) -> u64 {
@@ -550,6 +553,7 @@ impl Native {
             profile,
             support,
             support_allowed,
+            mut reasoning_trace,
         } = mode;
         if !valid_line(q) || q.len() > 8192 {
             return Err("invalid query".into());
@@ -618,7 +622,42 @@ impl Native {
         rank.sort_unstable();
         let local: Vec<_> = rank.into_iter().map(|(_, i)| i).collect();
         let mut chronology_used = false;
+        if let Some(t) = reasoning_trace.as_deref_mut() {
+            let ids = local.iter().map(|&id| id as usize).collect::<Vec<_>>();
+            t.record(
+                "native_retrieval",
+                if pick.conflict {
+                    "conflict"
+                } else {
+                    "context_selected"
+                },
+                None,
+                &ids,
+                Some(bytes),
+                None,
+            );
+        }
         let text = if nli {
+            if let Some(t) = reasoning_trace.as_deref_mut() {
+                let ids = local
+                    .first()
+                    .map(|&id| vec![id as usize])
+                    .unwrap_or_default();
+                t.record(
+                    "native_route",
+                    if ids.is_empty() {
+                        "no_premise"
+                    } else if self.replay.is_some() {
+                        "g25_replay"
+                    } else {
+                        "posit_anf_nli"
+                    },
+                    None,
+                    &ids,
+                    None,
+                    None,
+                );
+            }
             if let Some(id) = local.first() {
                 let p = &context.docs[id].text;
                 match &mut self.replay {
@@ -643,6 +682,13 @@ impl Native {
                 "-".into()
             }
         } else if let Some((value, steps)) = self.facets.as_ref().and_then(|p| p.scalar.as_ref()) {
+            if let Some(t) = reasoning_trace.as_deref_mut() {
+                let ids = steps
+                    .iter()
+                    .filter_map(|i| visible.get(i).map(|id| *id as usize))
+                    .collect::<Vec<_>>();
+                t.record("native_route", "facet_scalar", None, &ids, None, None);
+            }
             let mut answer = value.to_string();
             for i in steps {
                 let id = visible.get(i).ok_or("uncited step")?;
@@ -650,8 +696,14 @@ impl Native {
             }
             answer
         } else if let Some(lookup) = &mention {
+            if let Some(t) = reasoning_trace.as_deref_mut() {
+                t.record("native_route", "dated_quotation", None, &[], None, None);
+            }
             lookup.answer(&context)
         } else if local.is_empty() {
+            if let Some(t) = reasoning_trace.as_deref_mut() {
+                t.record("native_route", "empty_context", None, &[], None, None);
+            }
             match words(q).next().as_deref() {
                 Some("what" | "when" | "how" | "why" | "where" | "who" | "which") => {
                     "I don't know."
@@ -660,8 +712,11 @@ impl Native {
             }
             .into()
         } else {
+            if let Some(t) = reasoning_trace.as_deref_mut() {
+                t.record("native_route", "dialogue_generator", None, &[], None, None);
+            }
             let prior = self.generator.dialogue(&context, None, q, |part| {
-                Ok(match &self.residual {
+                let selected = match &self.residual {
                     None => self.reader.run(&context, part, &local),
                     Some((other, strength, Some(lane))) => self
                         .reader
@@ -669,8 +724,27 @@ impl Native {
                     Some((other, strength, None)) => self
                         .reader
                         .run_residual(other, *strength, &context, part, &local),
+                };
+                if let Some(t) = reasoning_trace.as_deref_mut() {
+                    let ids = selected
+                        .ids
+                        .iter()
+                        .map(|&id| id as usize)
+                        .collect::<Vec<_>>();
+                    t.record(
+                        "native_reader",
+                        if self.residual.is_some() {
+                            "a10_residual_returned"
+                        } else {
+                            "a10_returned"
+                        },
+                        None,
+                        &ids,
+                        None,
+                        None,
+                    );
                 }
-                .ids)
+                Ok(selected.ids)
             })?;
             // Framing each visible page for the original reader must not
             // promote a continuation into a new speaker or timestamp.
@@ -684,12 +758,25 @@ impl Native {
             match time.and_then(|t| a11::a13::chronology(&context, q, budget, t, &prior)) {
                 Some(answer) => {
                     chronology_used = true;
+                    if let Some(t) = reasoning_trace.as_deref_mut() {
+                        t.record("native_route", "chronology_used", None, &[], None, None);
+                    }
                     answer
                 }
                 None => prior,
             }
         };
         let text = if !nli && uncited_revision(&context, q, &text) {
+            if let Some(t) = reasoning_trace.as_deref_mut() {
+                t.record(
+                    "native_grounding",
+                    "uncited_revision_refused",
+                    None,
+                    &[],
+                    None,
+                    None,
+                );
+            }
             if words(q)
                 .next()
                 .is_some_and(|s| matches!(s.as_str(), "when" | "what" | "which" | "on" | "how"))
@@ -758,12 +845,39 @@ impl Native {
             false
         };
         let text = if veto {
+            if let Some(t) = reasoning_trace.as_deref_mut() {
+                t.record("native_grounding", "r3_veto", None, &[], None, None);
+            }
             refs.clear();
             bytes = 0;
             r3_support_route::abstain(q, nli)
         } else {
             text
         };
+        if let Some(t) = reasoning_trace {
+            let cited = r3_support_route::cited_suffix(text);
+            let ids = if nli && text != "-" && !veto {
+                local
+                    .first()
+                    .map(|&id| vec![id as usize])
+                    .unwrap_or_default()
+            } else {
+                cited
+                    .as_ref()
+                    .map(|(_, ids)| ids.iter().map(|&id| id as usize).collect::<Vec<_>>())
+                    .unwrap_or_default()
+            };
+            // Native NLI without a premise and an uncited lexical output are never labeled as proven.
+            let decision =
+                if veto || text == "-" || text == "Je ne sais pas." || text == "I don't know." {
+                    "abstention"
+                } else if ids.is_empty() {
+                    "uncited_output"
+                } else {
+                    "cited_output"
+                };
+            t.record("native_answer", decision, None, &ids, None, Some(text));
+        }
         let ns = start.elapsed().as_nanos();
         if let Some(profile) = &self.facets {
             if !profile.bodies.is_empty() {
@@ -800,7 +914,7 @@ pub(crate) fn run(args: &[OsString]) -> Result<()> {
 /// The historical six-argument grammar explicitly selects a baseline mask;
 /// preserve it for pinned replay scripts, not as the default reader.
 pub(crate) fn a26(args: &[OsString]) -> Result<()> {
-    if args.len() == 6 {
+    if args.len() == 6 && args.last().is_none_or(|x| x != "--reasoning-trace") {
         eprintln!("a26_profile=baseline_explicit; prefer --a26-baseline-read for replay");
         return replay("--a26-baseline-read", args);
     }
@@ -993,6 +1107,13 @@ fn schedule_workers(workers: &OsString) -> Result<usize> {
 }
 
 fn checked_a26(flag: &str, args: &[OsString], mode: ProfileMode) -> Result<()> {
+    let (args, reasoning_trace) = match args {
+        [rest @ .., switch] if switch == "--reasoning-trace" => (rest, true),
+        _ => (args, false),
+    };
+    if reasoning_trace && !(args.len() == 5 || (args.len() == 7 && args[5] == "--memory")) {
+        return Err("reasoning trace supports the standard reader and --memory FILE only".into());
+    }
     let (args, experiment) = match args {
         [_, _, _, _, _, switch, root, q4, metrics, manifest]
             if mode == ProfileMode::Checked
@@ -1067,7 +1188,7 @@ fn checked_a26(flag: &str, args: &[OsString], mode: ProfileMode) -> Result<()> {
     } else {
         eprintln!("a26_profile=checked_episodic_epa");
     }
-    episodic_profile_with_language(
+    episodic_profile_with_language_trace(
         &[
             path.clone(),
             pin.clone(),
@@ -1079,12 +1200,26 @@ fn checked_a26(flag: &str, args: &[OsString], mode: ProfileMode) -> Result<()> {
         mode,
         None,
         experiment,
+        reasoning_trace,
     )
 }
 /// The episodic engine answers first and the previous reader keeps every
 /// question it abstains from: A23 with `local`, `ccos` or `oracle`, A26 with
 /// `epa`. `- -` in place of the image leaves the abstention as the answer.
 pub(crate) fn episodic(args: &[OsString], checked: bool) -> Result<()> {
+    if checked {
+        if let [rest @ .., switch] = args {
+            if switch == "--reasoning-trace" {
+                return episodic_profile_with_language_trace(
+                    rest,
+                    ProfileMode::Checked,
+                    None,
+                    None,
+                    true,
+                );
+            }
+        }
+    }
     if let ([args @ .., switch, value], true) = (args, checked) {
         let experiment = match switch.to_str() {
             Some("--memory") if args.len() == 6 => Some(Experiment::Memory(value.into())),
@@ -1112,6 +1247,15 @@ fn episodic_profile_with_language(
     mode: ProfileMode,
     expert: Option<r3_language::Expert>,
     experiment: Option<Experiment>,
+) -> Result<()> {
+    episodic_profile_with_language_trace(args, mode, expert, experiment, false)
+}
+fn episodic_profile_with_language_trace(
+    args: &[OsString],
+    mode: ProfileMode,
+    expert: Option<r3_language::Expert>,
+    experiment: Option<Experiment>,
+    reasoning_trace: bool,
 ) -> Result<()> {
     let [path, pin, lessons, lessons_pin, name, input] = args else {
         return Err(
@@ -1151,7 +1295,10 @@ fn episodic_profile_with_language(
             model.residual = Some((reader, *w, lane));
         }
     }
-    let mut extras = Extras::default();
+    let mut extras = Extras {
+        reasoning_trace,
+        ..Extras::default()
+    };
     if let Some(Experiment::Memory(path)) = &experiment {
         extras.memory = Some(path.clone());
     }
@@ -1303,7 +1450,7 @@ fn reply(
     mode: ProfileMode,
     nir: Option<&mut nir_route::NirSession<'_>>,
 ) -> Result<Reply> {
-    reply_with_support(talk, q, nli, mode, nir, None)
+    reply_with_support(talk, q, nli, mode, nir, None, None)
 }
 fn reply_with_support(
     talk: &Conversation,
@@ -1312,6 +1459,7 @@ fn reply_with_support(
     mode: ProfileMode,
     nir: Option<&mut nir_route::NirSession<'_>>,
     support: Option<&mut r3_support_route::Session>,
+    mut reasoning_trace: Option<&mut ReasoningTrace>,
 ) -> Result<Reply> {
     if !valid_query(q) {
         return Err("invalid query".into());
@@ -1326,6 +1474,21 @@ fn reply_with_support(
             talk.judge_outcome(q)
         } {
             NliOutcome::Answer(judgement) => {
+                if let Some(t) = reasoning_trace.as_deref_mut() {
+                    let ids = judgement
+                        .evidence
+                        .iter()
+                        .map(|(i, _)| *i)
+                        .collect::<Vec<_>>();
+                    t.record(
+                        "episodic_judge",
+                        "compared_premise",
+                        Some("nli"),
+                        &ids,
+                        Some(judgement.bytes),
+                        Some(&(judgement.verdict as u8).to_string()),
+                    );
+                }
                 let veto = if let Some(session) = support {
                     let premise = talk.compared_statements(&judgement);
                     match (r3_support_route::class(judgement.verdict as u8), premise) {
@@ -1364,14 +1527,30 @@ fn reply_with_support(
             // Keep the existing native/CCOS fall-through when available.
             other => {
                 unknown = matches!(other, NliOutcome::Unknown);
+                if let Some(t) = reasoning_trace.as_deref_mut() {
+                    t.record(
+                        "episodic_judge",
+                        if unknown { "unknown" } else { "refused" },
+                        Some("nli"),
+                        &[],
+                        None,
+                        None,
+                    );
+                }
                 ("-".into(), 0, String::new(), "abstain")
             }
         }
     } else {
         match if mode == ProfileMode::Candidate {
-            talk.ask_candidate(q)
+            match reasoning_trace.as_deref_mut() {
+                Some(t) => talk.ask_candidate_traced(q, t),
+                None => talk.ask_candidate(q),
+            }
         } else if mode == ProfileMode::Checked {
-            talk.ask_checked(q)
+            match reasoning_trace.as_deref_mut() {
+                Some(t) => talk.ask_checked_traced(q, t),
+                None => talk.ask_checked(q),
+            }
         } else {
             talk.ask(q)
         } {
@@ -1432,6 +1611,26 @@ fn reply_with_support(
             }
         }
     };
+    if let Some(t) = reasoning_trace {
+        let ids = refs
+            .split(',')
+            .filter_map(|x| x.split(':').next()?.parse::<usize>().ok())
+            .collect::<Vec<_>>();
+        t.record(
+            "episodic_delivery",
+            if unknown {
+                "unknown"
+            } else if operator == "abstain" {
+                "refusal"
+            } else {
+                "answer"
+            },
+            Some(operator),
+            &ids,
+            Some(bytes),
+            Some(&text),
+        );
+    }
     Ok(Reply {
         unknown,
         columns: format!(
@@ -1494,7 +1693,9 @@ fn stream_profile(
         memory,
         snapshot: query,
         mut schedule,
+        reasoning_trace,
     } = extras;
+    let mut question_ordinal = 0usize;
     let mut archive = Archive::default();
     let profile = analysis.as_ref().filter(|a| a.profiling());
     let mut generation = 0u64;
@@ -1685,6 +1886,12 @@ fn stream_profile(
                 // checked conversation/archive or alter its clock.
             }
             "Q" | "R" | "N" => {
+                let mut trace = reasoning_trace.then(ReasoningTrace::default);
+                if reasoning_trace {
+                    question_ordinal = question_ordinal
+                        .checked_add(1)
+                        .ok_or("reasoning ordinal overflow")?;
+                }
                 let nli = kind == "N";
                 // A dated quotation has its own complete lookup in A26.
                 let quoted = model.as_ref().is_some_and(|m| m.quoted(dated(body).1));
@@ -1719,14 +1926,19 @@ fn stream_profile(
                         _ if !(plain && !quoted || model.is_none()) => false,
                         Some(t) => {
                             let start = Instant::now();
-                            let reply = if support_allowed && support.is_some() {
+                            let reply = if support_allowed && support.is_some() || reasoning_trace {
                                 reply_with_support(
                                     t,
                                     body,
                                     nli,
                                     mode,
                                     nir.as_mut(),
-                                    support.as_deref_mut(),
+                                    if support_allowed {
+                                        support.as_deref_mut()
+                                    } else {
+                                        None
+                                    },
+                                    trace.as_mut(),
                                 )?
                             } else {
                                 reply(t, body, nli, mode, nir.as_mut())?
@@ -1742,6 +1954,22 @@ fn stream_profile(
                             None => false,
                         },
                     };
+                if let Some(t) = trace.as_mut() {
+                    t.record(
+                        "router",
+                        if done {
+                            "episodic_answer_or_final_refusal"
+                        } else if model.is_some() {
+                            "native_fallback"
+                        } else {
+                            "no_native_reader"
+                        },
+                        None,
+                        &[],
+                        None,
+                        None,
+                    );
+                }
                 if let Some(model) = model.as_mut().filter(|_| !done) {
                     let q = if engine.is_some() {
                         dated(body).1
@@ -1763,6 +1991,7 @@ fn stream_profile(
                             profile: profile.map(|p| (p, generation)),
                             support: support.as_deref_mut(),
                             support_allowed,
+                            reasoning_trace: trace.as_mut(),
                         },
                     )?;
                     file.seek(SeekFrom::Start(at))?;
@@ -1774,6 +2003,13 @@ fn stream_profile(
                     if s.rows() != before.checked_add(1).ok_or("support row overflow")? {
                         return Err("support ordinary row accounting".into());
                     }
+                }
+                if let Some(t) = trace {
+                    // Output only on this explicit diagnostic path, separate from ordinary TSV.
+                    eprintln!(
+                        "reasoning_trace_v1\t{}",
+                        serde_json::json!({"schema":"sml.reasoning_observations/v1","ordinal":question_ordinal,"kind":kind,"question_digest":Digest::of(body.as_bytes()).to_hex(),"trace":t})
+                    );
                 }
                 if kind != "R" && kept.is_none() {
                     if let Some(p) = model.as_mut().and_then(|m| m.facets.as_mut()) {

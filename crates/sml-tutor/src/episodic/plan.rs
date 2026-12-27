@@ -87,6 +87,33 @@ pub enum Operation {
     Span { about: String },
 }
 impl Operation {
+    /// Stable observation label; never serializes the private query payload.
+    pub fn trace_kind(&self) -> &'static str {
+        match self {
+            Self::Interval { .. } => "interval",
+            Self::Since { .. } => "since",
+            Self::Joint { .. } => "joint",
+            Self::Relation { .. } => "relation",
+            Self::Choice { .. } => "choice",
+            Self::Order { .. } => "order",
+            Self::Combine { subtract: true, .. } => "combine_subtract",
+            Self::Combine { .. } => "combine_add",
+            Self::Total { .. } => "total",
+            Self::Each { .. } => "each",
+            Self::Value { .. } => "value",
+            Self::Gap { .. } => "gap",
+            Self::Change { .. } => "change",
+            Self::Risk { .. } => "risk",
+            Self::Share { .. } => "share",
+            Self::Age { .. } => "age",
+            Self::Count { .. } => "count",
+            Self::When { .. } => "when",
+            Self::Mention { .. } => "mention",
+            Self::Weekday { .. } => "weekday",
+            Self::Item { .. } => "item",
+            Self::Span { .. } => "span",
+        }
+    }
     /// A missing operand is a final refusal: no other reader can supply it.
     pub fn strict(&self) -> bool {
         matches!(
