@@ -197,6 +197,7 @@ fn scoped(args: &[OsString]) -> Result<()> {
 }
 
 const USAGE: &str = concat!(
+    "--numeric-scope-guard ROLES PIN CANDIDATE PIN PANEL PIN GATES | ",
     "--numeric-scope-read ROLES PIN DOCS PIN GATES | --numeric-scope-profile ROLES PIN DOCS PIN GATES | --numeric-scope-replay ROLES PIN DOCS PIN GATES TRACE PIN | ",
     "--numeric-fit TRAIN PIN NEW | --numeric-fit-linked TRAIN PIN NEW | ",
     "--numeric-eval OPS PIN EXAM PIN | --numeric-read OPS PIN JOURNAL | ",
@@ -213,6 +214,26 @@ const USAGE: &str = concat!(
 );
 
 pub(super) fn run(args: &[OsString]) -> Result<()> {
+    if let [cmd, old, old_pin, new, new_pin, cases, cases_pin, budget] = args {
+        if cmd == "--numeric-scope-guard" {
+            use sml_tutor::episodic::operations::extended::ir::scoped::Model;
+            let fit = |path, pin| -> Result<Model> {
+                let bytes = pinned(path, pin, 1 << 20)?;
+                Model::fit(std::str::from_utf8(&bytes)?)
+                    .map_err(|e| format!("role lesson {e:?}").into())
+            };
+            let before = fit(old, old_pin)?;
+            let candidate = fit(new, new_pin)?;
+            let panel = pinned(cases, cases_pin, 128 << 20)?;
+            let gates = budget.to_str().ok_or(USAGE)?.parse::<usize>()?;
+            let report = before.review(&candidate, std::str::from_utf8(&panel)?, gates)?;
+            println!("{}", serde_json::to_string(&report)?);
+            if !report.passes {
+                return Err("scope retention failed or insufficient acquisition".into());
+            }
+            return Ok(());
+        }
+    }
     if args.first().is_some_and(|s| {
         s == "--numeric-scope-read"
             || s == "--numeric-scope-replay"

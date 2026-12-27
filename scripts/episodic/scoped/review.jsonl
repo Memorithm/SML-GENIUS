@@ -1,0 +1,3 @@
+{"question":"Combien Léa a-t-elle dépensé pour les livres en 2026 ?","passage":"Référence|Acheteur|Année|Produit|Quantité|Prix unitaire\n73|Léa|2026|stylos|17|11 EUR\n28|Léa|2026|livres|2|11 EUR\n7|Léa|2026|livres|4|8 EUR","target":{"answer":{"value":"54","unit":"EUR","included":[1,2]}}}
+{"question":"How much did Ada spend on books in 2026?","passage":"Line id|Buyer name|Purchase year|Product category|Units purchased|Unit price\n7|Ada|2026|books|3|5 USD\n28|Bob|2026|books|3|5 USD","target":{"answer":{"value":"15","unit":"USD","included":[0]}}}
+{"question":"How much did Ada spend on books in 2026?","passage":"Line id|Buyer name|Purchase year|Product category|Units purchased|Unit price\n7|Ada|2026|books|3|5 USD\n28|Ada|2026|books|2|5 EUR","target":{"refusal":"dimension"}}
