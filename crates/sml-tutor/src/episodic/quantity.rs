@@ -91,7 +91,7 @@ pub struct Quantity {
     pub hi: usize,
 }
 
-fn small(w: &str) -> Option<i64> {
+pub(super) fn small(w: &str) -> Option<i64> {
     Some(match w {
         "zero" | "zéro" => 0,
         "one" | "un" | "une" => 1,
