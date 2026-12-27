@@ -26,6 +26,7 @@ pub mod anf_e5_materialization;
 pub mod anf_e5_spectral_beam;
 pub mod anf_elastic_capacity;
 pub mod anf_epistemic_intuition;
+pub mod anf_integer;
 pub mod anf_intermediate_credit;
 pub mod anf_joint_feature_selection;
 pub mod anf_joint_nonlinear_system_id;
