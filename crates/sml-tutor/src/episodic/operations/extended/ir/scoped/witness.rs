@@ -5,22 +5,51 @@ use super::{
     *,
 };
 
-/// Exact approved field meanings. A learned match alone cannot change these.
+/// Single source of truth for both source verification and exhaustive
+/// review. Learners can vote on a label, never change the contract.
+pub(super) const CONTRACT: &[(&str, Field)] = &[
+    ("id", Field::Id),
+    ("line id", Field::Id),
+    ("reference", Field::Id),
+    ("référence", Field::Id),
+    ("référence ligne", Field::Id),
+    ("acheteur", Field::Owner),
+    ("client", Field::Owner),
+    ("buyer", Field::Owner),
+    ("buyer name", Field::Owner),
+    ("nom acheteur", Field::Owner),
+    ("année", Field::Period),
+    ("période", Field::Period),
+    ("year", Field::Period),
+    ("purchase year", Field::Period),
+    ("année d'achat", Field::Period),
+    ("produit", Field::Item),
+    ("article", Field::Item),
+    ("item", Field::Item),
+    ("product", Field::Item),
+    ("product category", Field::Item),
+    ("type de produit", Field::Item),
+    ("quantité", Field::Count),
+    ("quantity", Field::Count),
+    ("units", Field::Count),
+    ("units purchased", Field::Count),
+    ("quantité achetée", Field::Count),
+    ("unit price", Field::Price),
+    ("price per unit", Field::Price),
+    ("prix unitaire", Field::Price),
+    ("tarif unitaire", Field::Price),
+    ("amount", Field::Amount),
+    ("total", Field::Amount),
+    ("line amount", Field::Amount),
+    ("montant", Field::Amount),
+    ("montant total", Field::Amount),
+];
 fn approved(s: &str) -> Result<Field> {
-    Ok(match s.trim().to_lowercase().as_str() {
-        "id" | "line id" | "reference" | "référence" | "référence ligne" => Field::Id,
-        "acheteur" | "client" | "buyer" | "buyer name" | "nom acheteur" => Field::Owner,
-        "année" | "période" | "year" | "purchase year" | "année d'achat" => Field::Period,
-        "produit" | "article" | "item" | "product" | "product category" | "type de produit" => {
-            Field::Item
-        }
-        "quantité" | "quantity" | "units" | "units purchased" | "quantité achetée" => {
-            Field::Count
-        }
-        "unit price" | "price per unit" | "prix unitaire" | "tarif unitaire" => Field::Price,
-        "amount" | "total" | "line amount" | "montant" | "montant total" => Field::Amount,
-        _ => return Err(Refusal::UnverifiedField),
-    })
+    let name = s.trim().to_lowercase();
+    CONTRACT
+        .iter()
+        .find_map(|&(label, role)| (label == name).then_some(role))
+        .ok_or(Refusal::UnverifiedField)
 }
 fn numeric(t: &str) -> Result<&str> {
     // Bound decimal school arithmetic before any multiplication, including

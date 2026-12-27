@@ -11,8 +11,12 @@ use std::time::Instant;
 mod bind;
 #[path = "scoped/program.rs"]
 mod program;
+#[path = "scoped/retention.rs"]
+mod retention;
 #[path = "scoped/witness.rs"]
 mod witness;
+
+pub use retention::{Headings, Review};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -73,7 +77,7 @@ struct Intent {
     period: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Refusal {
     Source,

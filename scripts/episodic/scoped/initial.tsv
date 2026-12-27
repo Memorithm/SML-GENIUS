@@ -1,0 +1,8 @@
+id	référence
+owner	acheteur
+owner	client
+period	année
+item	produit
+count	quantité
+price	prix unitaire
+amount	montant
