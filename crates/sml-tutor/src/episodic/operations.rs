@@ -26,7 +26,10 @@ use extended::ir::{
     Node as IrNode, NumericIrGraph, Operator as IrOperator, Profile as IrProfile,
     Source as IrSource, Span as IrSpan,
 };
-pub use native_anf::{NumericAnfExecutor, NumericIrAudit, NumericIrExecutionError};
+pub use native_anf::{
+    NumericAnfExecutor, NumericIrAudit, NumericIrExecutionError, WideNumericAnfExecutor,
+    WideNumericIrAudit,
+};
 use sml_core::anf_native_program::{NativeProgramError, NativeProgramReceipt};
 const LINKED: &[u8; 8] = b"SMLOPS02";
 const MAGIC: &[u8; 8] = b"SMLOPS01";

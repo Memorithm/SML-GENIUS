@@ -3,6 +3,10 @@
 use super::{number::N, units::Unit};
 use std::collections::BTreeMap;
 
+#[path = "ir/wide.rs"]
+mod wide;
+pub use wide::{render_native_wide, WideNativePlan};
+
 const MAX_NODES: usize = 256;
 const MAX_TAG: usize = 64;
 const MAX_POWER: i8 = 8;
@@ -71,6 +75,8 @@ pub enum Node {
 pub enum Profile {
     LegacyUnsigned,
     TypedReference,
+    /// Decimal whole-number operands up to 512 bits; exact source binding required.
+    TypedWideUnsigned,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NumericIrGraph {
@@ -177,8 +183,74 @@ fn source_bounds(q: &str, p: &str) -> Result<(), IrError> {
         Ok(())
     }
 }
+fn literal_dimension(lit: &Literal, q: &str, p: &str) -> Result<(Dim, N), IrError> {
+    if let Some(owner) = lit.owner {
+        tag(owner.text(q, p)?)?;
+        if lit.object.is_none() {
+            return Err(IrError::Role);
+        }
+    }
+    let (dim, factor) = match (lit.unit, lit.object) {
+        (Some(us), None) => {
+            // Unit must be attached to this numeric occurrence, not merely
+            // present elsewhere in the source.
+            if us.source != lit.number.source {
+                return Err(IrError::Role);
+            }
+            let doc = if us.source == Source::Passage { p } else { q };
+            let (lo, hi) = if us.start >= lit.number.end {
+                (lit.number.end, us.start)
+            } else if lit.number.start >= us.end {
+                (us.end, lit.number.start)
+            } else {
+                return Err(IrError::Role);
+            };
+            if !doc.get(lo..hi).is_some_and(|s| s.trim().is_empty()) {
+                return Err(IrError::Role);
+            }
+            let unit =
+                Unit::from(&us.text(q, p)?.trim().to_lowercase()).ok_or(IrError::Dimension)?;
+            (Dim::single(Atom::Unit(unit.kind)), unit.factor)
+        }
+        (None, Some(obj)) => (Dim::single(Atom::Count(tag(obj.text(q, p)?)?)), N::ONE),
+        (None, None) => (Dim::default(), N::ONE),
+        _ => return Err(IrError::Shape),
+    };
+    Ok((dim, factor))
+}
+/// Refuse an asserted span cut out of a longer numeric token. This is a
+/// boundary check, not automatic linguistic attribution.
+fn whole_numeric_span<'a>(span: Span, q: &'a str, p: &'a str) -> Result<&'a str, IrError> {
+    let doc = match span.source {
+        Source::Question => q,
+        Source::Passage => p,
+    };
+    let raw = span.text(q, p)?;
+    let before = doc.get(..span.start).ok_or(IrError::Source)?;
+    let after = doc.get(span.end..).ok_or(IrError::Source)?;
+    let mut prev = before.chars().rev();
+    let mut next = after.chars();
+    let left = prev.next();
+    let right = next.next();
+    let joins = |c: Option<char>, d: Option<char>| {
+        c.is_some_and(|c| {
+            c.is_numeric()
+                || matches!(c, '+' | '-' | '−' | '/' | '⁄')
+                || (matches!(c, '.' | ',' | 'e' | 'E' | '\u{00a0}' | '\u{202f}' | ' ')
+                    && d.is_some_and(char::is_numeric))
+        })
+    };
+    if joins(left, prev.next()) || joins(right, next.next()) {
+        return Err(IrError::Source);
+    }
+    Ok(raw)
+}
+
 impl NumericIrGraph {
     fn prepare(&self, q: &str, p: &str) -> Result<Vec<Prepared>, IrError> {
+        if self.profile == Profile::TypedWideUnsigned {
+            return Err(IrError::UnsupportedNative);
+        }
         source_bounds(q, p)?;
         if self.nodes.is_empty() || self.nodes.len() > MAX_NODES || self.root >= self.nodes.len() {
             return Err(IrError::Shape);
@@ -235,41 +307,9 @@ impl NumericIrGraph {
                     {
                         return Err(IrError::Shape);
                     }
-                    let n = N::parse(lit.number.text(q, p)?, self.french).ok_or(IrError::Source)?;
-                    if let Some(owner) = lit.owner {
-                        tag(owner.text(q, p)?)?;
-                        if lit.object.is_none() {
-                            return Err(IrError::Role);
-                        }
-                    }
-                    let (dim, factor) = match (lit.unit, lit.object) {
-                        (Some(us), None) => {
-                            // Unit must be attached to this numeric occurrence, not merely
-                            // present elsewhere in the source.
-                            if us.source != lit.number.source {
-                                return Err(IrError::Role);
-                            }
-                            let doc = if us.source == Source::Passage { p } else { q };
-                            let (lo, hi) = if us.start >= lit.number.end {
-                                (lit.number.end, us.start)
-                            } else if lit.number.start >= us.end {
-                                (us.end, lit.number.start)
-                            } else {
-                                return Err(IrError::Role);
-                            };
-                            if !doc.get(lo..hi).is_some_and(|s| s.trim().is_empty()) {
-                                return Err(IrError::Role);
-                            }
-                            let unit = Unit::from(&us.text(q, p)?.trim().to_lowercase())
-                                .ok_or(IrError::Dimension)?;
-                            (Dim::single(Atom::Unit(unit.kind)), unit.factor)
-                        }
-                        (None, Some(obj)) => {
-                            (Dim::single(Atom::Count(tag(obj.text(q, p)?)?)), N::ONE)
-                        }
-                        (None, None) => (Dim::default(), N::ONE),
-                        _ => return Err(IrError::Shape),
-                    };
+                    let n = N::parse(whole_numeric_span(lit.number, q, p)?, self.french)
+                        .ok_or(IrError::Source)?;
+                    let (dim, factor) = literal_dimension(lit, q, p)?;
                     Prepared {
                         dim,
                         literal: Some((n, factor)),
@@ -404,7 +444,11 @@ impl NumericIrGraph {
     /// Versioned canonical encoding of this ordered graph and exact inputs.
     /// No dependence on JSON field order, platform size, or map iteration.
     pub fn canonical_bytes(&self, q: &str, p: &str) -> Result<Vec<u8>, IrError> {
-        self.prepare(q, p)?;
+        if self.profile == Profile::TypedWideUnsigned {
+            self.native_wide_plan(q, p)?;
+        } else {
+            self.prepare(q, p)?;
+        }
         fn n(v: &mut Vec<u8>, x: usize) {
             v.extend_from_slice(&(x as u64).to_le_bytes());
         }
@@ -430,6 +474,7 @@ impl NumericIrGraph {
         out.push(match self.profile {
             Profile::LegacyUnsigned => 0,
             Profile::TypedReference => 1,
+            Profile::TypedWideUnsigned => 2,
         });
         out.push(u8::from(self.french));
         s(&mut out, q);
