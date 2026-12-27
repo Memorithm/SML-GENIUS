@@ -1,6 +1,6 @@
 //! Candidate positions only. Spans are offsets in the original UTF-8 bytes.
 use super::{
-    super::super::{localized, Reading},
+    super::super::{localized, scan, Reading},
     Refusal, Source, Span,
 };
 use crate::episodic::text::Token;
@@ -85,15 +85,39 @@ pub(super) fn extract(q: &str, p: &str) -> Result<(Target, Vec<Observation>, Vec
         }
     }
     let mut obs = Vec::new();
-    if let Some(numbers) = reading.numbers(localized(&q.to_lowercase())) {
-        for hit in &numbers.hits {
-            let (source, lo, hi, tokens) = match hit.sid {
-                Some(i) => {
-                    let (l, r) = reading.spans()[i];
-                    (Source::Passage, l, r, passage)
-                }
-                None => (Source::Question, 0, q.len(), questions),
-            };
+    // Scan complete clauses independently using the existing lexical
+    // contract. A failed clause poisons the document, never just one hit.
+    // The global graph budget applies after binding, not to the total of
+    // selected, rejected and metadata numbers in a single scanner buffer.
+    let fr = localized(&q.to_lowercase());
+    let mut hits = Vec::new();
+    let mut unparsed = Vec::new();
+    for (sid, (lo, hi)) in reading
+        .spans()
+        .iter()
+        .copied()
+        .enumerate()
+        .map(|(i, bounds)| (Some(i), bounds))
+        .chain([(None, (0, q.len()))])
+    {
+        let (source, raw, tokens) = if sid.is_some() {
+            (Source::Passage, &p[lo..hi], passage)
+        } else {
+            (Source::Question, q, questions)
+        };
+        hits.clear();
+        if scan::scan(raw, sid, fr, &mut hits).is_none() {
+            unparsed.push(Span {
+                source,
+                start: lo,
+                end: hi,
+            });
+            continue;
+        }
+        if obs.len() + hits.len() > super::super::MAX_NODES {
+            return Err(Refusal::Budget);
+        }
+        for hit in &hits {
             let number = Span {
                 source,
                 start: lo + hit.range.start,
@@ -135,7 +159,6 @@ pub(super) fn extract(q: &str, p: &str) -> Result<(Target, Vec<Observation>, Vec
             })
             .map(|t| at(Source::Question, t)),
     );
-    let mut unparsed = Vec::new();
     for (source, tokens) in [(Source::Passage, passage), (Source::Question, questions)] {
         for t in tokens
             .iter()

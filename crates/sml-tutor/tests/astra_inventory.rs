@@ -85,10 +85,7 @@ fn incomplete_or_invalid_sources_never_reach_the_circuit() {
         assert!(d.answer.is_none() && d.refusal.is_some(), "{d:?}");
         assert_eq!(d.proof.gates, 0);
     }
-    let overflow = format!(
-        "Pia had 55 beads. {}",
-        "Pia gave 1 beads to Eva. ".repeat(48)
-    );
+    let overflow = format!("Pia had {} beads.", "3 beads and ".repeat(52));
     let d = m.read(Q, &overflow, MAX, Mode::Learned);
     assert!(!d.unparsed.is_empty());
     assert_eq!(d.refusal, Some(Refusal::Source));
@@ -138,4 +135,27 @@ fn trace_is_deterministic_and_budget_bound() {
     let under = read(d.proof.gates - 1);
     assert_eq!(under.refusal, Some(Refusal::Budget));
     assert!(under.answer.is_none() && under.proof.gates < d.proof.gates);
+}
+
+#[test]
+fn bound_the_selected_graph_and_never_truncate_the_tail() {
+    let m = Model::fit(LABELS).unwrap();
+    let transfer = "Pia gave 1 beads to Eva. ";
+    let transfer_set = |count| {
+        format!(
+            "File number 918. Pia had 200 beads. {}",
+            transfer.repeat(count)
+        )
+    };
+    let full = transfer_set(127);
+    let d = m.read(Q, &full, MAX, Mode::Learned);
+    assert_eq!(d.answer.as_deref(), Some("73"));
+    assert_eq!(d.proof.steps.len(), 127);
+    assert_eq!(d.observations.len(), 129);
+    assert_eq!(d.excluded.len(), 1);
+    let failed = m.read(Q, &(full + "Unknown claim."), MAX, Mode::Learned);
+    assert!(failed.answer.is_none() && failed.proof.gates == 0);
+    let overflow = m.read(Q, &transfer_set(128), MAX, Mode::Learned);
+    assert_eq!(overflow.refusal, Some(Refusal::Budget));
+    assert_eq!(overflow.proof.gates, 0);
 }
