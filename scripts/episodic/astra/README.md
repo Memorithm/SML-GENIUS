@@ -55,3 +55,35 @@ cargo build --locked -p sml-tutor --example astra_scope_probe
 The example accepts nine positional arguments. Use the existing selector file and its SHA-256, plan bank and SHA-256, role labels and SHA-256, input JSONL and SHA-256, then a mode. Each training row has only a string sentence and a Boolean metadata field, with exactly one token containing digits. Include both classes. Requests have only question and passage strings. The training order and eight passes determine a sparse integer averaged perceptron. No numeric answer, imported model or evaluation annotation enters inference. Labels and evaluation documents stay private.
 
 Off keeps the original text. Shape uses clause geometry, words uses lexical features with numerical tokens masked, joint combines both and linked also vetoes removal on question overlap. Only the two ends are probed, with no removal when both are proposed. A positive score does not establish that a sentence is irrelevant. Measure harm on necessary facts and intact documents as well as recoveries on independently perturbed copies. Each output row includes both readings and the image and input identities. Timings on stderr cover preparation and both calls before serialization. No GPU or ANF execution is implied by a plan trace.
+
+## ASTRA B5 · prerequisite selection
+
+Base revision `9ff14e878015b4eb1f1b614b77eb2ef064d0b234`. The opt-in model entry point is `Conversation::ask_needed_inventory`. The batch equivalent is `ir::characterization::necessity::Selector::inventory`. `Selector::select` returns the occurrence mask alone, before any program search, balance check or ANF gate. Numeric tokenization and unit normalization still run. The ordinary reader and existing inventory mode retain their previous defaults.
+
+`necessity.jsonl` contains 25 distinct projections of applicable inventory lessons and 49 additional original scenarios, including different questions on a shared text. Each label is a source, UTF-8 start, exclusive end and Boolean operand-membership target. Observations must match the complete ordered scan, passage then question. Duplicate pairs, misaligned labels, unknown fields and incomplete parses fail. No numeric answer, imported model or evaluation annotation is needed.
+
+The learner fits binary membership, using twelve ordered passes of an averaged integer perceptron with 22 flags, their distinct pairwise products and a bias. For each example a nonpositive signed margin adds the signed active terms to the weights. The inference vector is the sum of all post-step weight vectors. The margin is uncalibrated. A zero score or empty selection stops the active route. The feature bit order is defined in `characterization/necessity.rs`. Local flags describe source, unit, ratio, percent, spelling, neighboring occurrences, boundaries and possible subject. Relations measure endpoint and local lemma alignment, repetition and participant structure. They are hypotheses, including for pronouns or multiple clauses. No raw vocabulary, position, entity ID or magnitude is a model parameter. A value change that changes tokenization is outside the invariance contract.
+
+All four policies extract the same features. Local uses the first ten flags, links the other twelve, joint both groups and their interactions. All scores with the full basis but forces all quantities on and bypasses filtering for the inventory control. The basis has 254 slots, active update counts can differ. The image identity covers schema, policy and the ordered little-endian i64 vector. Also retain the code, training and source digests. Source limits follow inventory. Training allows up to 1 MiB and 8,192 labels.
+
+The mask may resolve only a tie among equally ranked edge roles. It never overrules a unique role or selects the direction of a transfer on its own. A disagreement, missing role or surviving tie fails closed. Inspect the mask, the original edge votes and the independently verified sources separately. The source verifier still sees every clause, including excluded accounts, and can reject a physically inconsistent balance. A rejected or irrelevant fact is not permission to delete the supporting text. Reconstruct the verified answer only from the proof. To roll back, stop requesting the new entry point. No persistent state or bank format changes.
+
+```bash
+set -euo pipefail
+cargo test --locked -p sml-tutor --test astra_necessity
+cargo test --locked -p sml-tutor --test episodic_memory needed_inventory
+cargo build --locked -p sml-tutor --bin sml-tutor-a5
+bin="${CARGO_TARGET_DIR:-target}/debug/sml-tutor-a5"
+d=scripts/episodic/astra
+pin_input() { sha256sum "$1" | cut -d' ' -f1; }
+args=("$d/necessity.jsonl" "$(pin_input "$d/necessity.jsonl")" "$d/documents.jsonl" "$(pin_input "$d/documents.jsonl")")
+trace="$(mktemp)"
+trap 'rm -f "$trace"' EXIT
+"$bin" --numeric-necessity "${args[@]}" joint > "$trace"
+"$bin" --numeric-necessity-replay "${args[@]}" joint "$trace" "$(pin_input "$trace")"
+for mode in all local links joint; do
+  "$bin" --numeric-necessity-inventory "${args[@]}" "$mode" "$d/inventory.jsonl" "$(pin_input "$d/inventory.jsonl")" 4000000
+done
+```
+
+For private paired evaluation only, `--numeric-necessity-shadow` takes the same four input arguments and policy followed by selector, selector pin, bank and bank pin. It chooses the mask before either V5 prediction. Two predictions per question compare the original with a same-byte-length copy that blanks excluded passage magnitudes. No question is edited. Unresolved selection, exclusion in the question or an empty projected passage leaves the text unchanged. Offsets survive, token and sentence boundaries need not. Neither prediction is a semantic certificate or a service response. Internal timings on stderr are fitting nanoseconds, then per query selection plus projection, original evaluation, second evaluation, and total through JSON serialization excluding writes. Keep private receipts out of commits.

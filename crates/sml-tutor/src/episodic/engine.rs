@@ -221,6 +221,20 @@ impl<'a> Conversation<'a> {
         }
         Ok(model.read(question, &self.premise, gate_budget, mode))
     }
+    /// Select operand occurrences before the first inventory subgoal. No
+    /// fragment or selection supplied by the caller can replace the premise.
+    pub fn ask_needed_inventory(
+        &self,
+        selector: &characterization::necessity::Selector,
+        model: &characterization::Model,
+        question: &str,
+        gate_budget: usize,
+    ) -> Result<characterization::necessity::Checked, characterization::Refusal> {
+        if !self.whole {
+            return Err(characterization::Refusal::Source);
+        }
+        Ok(selector.inventory(model, question, &self.premise, gate_budget))
+    }
     pub fn statements(&self) -> usize {
         self.memory.statements.len()
     }

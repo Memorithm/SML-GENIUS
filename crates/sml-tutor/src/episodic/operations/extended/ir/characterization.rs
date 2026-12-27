@@ -10,6 +10,8 @@ use std::time::Instant;
 mod execute;
 #[path = "characterization/learn.rs"]
 mod learn;
+#[path = "characterization/necessity.rs"]
+pub mod necessity;
 #[path = "characterization/observe.rs"]
 mod observe;
 #[path = "characterization/witness.rs"]
@@ -127,6 +129,16 @@ pub struct Decision {
 
 impl Model {
     pub fn read(&self, q: &str, p: &str, gate_budget: usize, mode: Mode) -> Decision {
+        self.read_inner(q, p, gate_budget, mode, None)
+    }
+    fn read_inner(
+        &self,
+        q: &str,
+        p: &str,
+        gate_budget: usize,
+        mode: Mode,
+        mask: Option<&necessity::Selection>,
+    ) -> Decision {
         let start = Instant::now();
         let mut d = Decision {
             schema: "sml.astra.inventory.v1",
@@ -156,14 +168,20 @@ impl Model {
             refusal: None,
             timing: Timing::default(),
         };
-        match self.attempt(q, p, &mut d) {
+        match self.attempt(q, p, &mut d, mask) {
             Ok(number) => d.answer = Some(number),
             Err(reason) => d.refusal = Some(reason),
         }
         d.timing.total_ns = start.elapsed().as_nanos();
         d
     }
-    fn attempt(&self, q: &str, p: &str, d: &mut Decision) -> Result<String, Refusal> {
+    fn attempt(
+        &self,
+        q: &str,
+        p: &str,
+        d: &mut Decision,
+        mask: Option<&necessity::Selection>,
+    ) -> Result<String, Refusal> {
         let start = Instant::now();
         let observed = observe::extract(q, p);
         d.timing.observe_ns = start.elapsed().as_nanos();
@@ -175,7 +193,20 @@ impl Model {
             return Err(Refusal::Source);
         }
         let start = Instant::now();
-        let proposals = self.propose(q, p, d);
+        if let Some(s) = mask {
+            if let Some(reason) = s.refusal {
+                return Err(reason);
+            }
+            if s.proposals.len() != d.observations.len()
+                || s.proposals
+                    .iter()
+                    .zip(&d.observations)
+                    .any(|(x, o)| x.number != o.number || x.required.is_none())
+            {
+                return Err(Refusal::Source);
+            }
+        }
+        let proposals = self.propose(q, p, d, mask);
         d.timing.propose_ns = start.elapsed().as_nanos();
         let (roles, form) = proposals?;
         d.attempted = Some(form);

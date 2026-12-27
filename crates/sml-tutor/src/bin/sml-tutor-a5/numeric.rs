@@ -245,7 +245,10 @@ fn decisions(
     Ok(())
 }
 
+#[path = "necessity.rs"]
+mod necessity;
 const USAGE: &str = concat!(
+    "--numeric-necessity[-replay|-inventory|-shadow] LABELS PIN DOCS PIN all|local|links|joint [TRACE PIN | ROLES PIN GATES | OPS PIN BANK PIN] | ",
     "--numeric-characterize[-profile|-brief|-replay] TRAIN PIN DOCS PIN GATES off|lexical|structure|fixed|learned [TRACE PIN] | ",
     "--numeric-scope-guard ROLES PIN CANDIDATE PIN PANEL PIN GATES | ",
     "--numeric-scope-read ROLES PIN DOCS PIN GATES | --numeric-scope-profile ROLES PIN DOCS PIN GATES | --numeric-scope-replay ROLES PIN DOCS PIN GATES TRACE PIN | ",
@@ -264,6 +267,12 @@ const USAGE: &str = concat!(
 );
 
 pub(super) fn run(args: &[OsString]) -> Result<()> {
+    if args
+        .first()
+        .is_some_and(|s| s.to_string_lossy().starts_with("--numeric-necessity"))
+    {
+        return necessity::run(args);
+    }
     if args
         .first()
         .is_some_and(|s| s.to_string_lossy().starts_with("--numeric-characterize"))
