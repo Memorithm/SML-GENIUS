@@ -42,3 +42,7 @@ test = true
 [[example]]
 name = "sml_tutor_r7g_replay"
 test = true
+
+[[example]]
+name = "astra_scope_probe"
+test = true

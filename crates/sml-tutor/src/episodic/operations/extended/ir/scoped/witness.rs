@@ -72,6 +72,33 @@ fn money(s: &str) -> Result<(&str, &str)> {
     }
     Ok((numeric(a)?, b))
 }
+
+/// Both inputs are normalized by money(). Without a count, check only
+/// whether an unsigned whole-unit purchase is possible. Never derive a count.
+fn compatible_amount(total: &str, price: &str) -> bool {
+    if price == "0" || total == "0" {
+        return total == "0";
+    }
+    // Decimal remainder only. Before bringing down a digit the remainder
+    // is below price, so one extra digit and at most nine subtractions suffice.
+    let mut divisor = vec![0];
+    divisor.extend(price.bytes().map(|d| d - b'0'));
+    let mut remainder = vec![0u8; divisor.len()];
+    for digit in total.bytes() {
+        remainder.rotate_left(1);
+        remainder[price.len()] = digit - b'0';
+        while remainder >= divisor {
+            let mut borrow = 0;
+            for (r, &p) in remainder.iter_mut().zip(&divisor).rev() {
+                let sub = p + borrow;
+                borrow = u8::from(*r < sub);
+                *r = *r + 10 * borrow - sub;
+            }
+        }
+    }
+    remainder.iter().all(|&d| d == 0)
+}
+
 pub(super) fn arithmetic(a: &str, b: &str, product: bool) -> String {
     let digits = |s: &str| {
         s.bytes()
@@ -181,11 +208,15 @@ pub(super) fn check_sources(q: &str, p: &str, i: &Intent, d: &Decision) -> Resul
             (Some(n), Some((u, _))) => Some(arithmetic(n, u, true)),
             _ => None,
         };
-        if let (Some((total, c)), Some((_, k))) = (amount, price) {
+        if let (Some((total, c)), Some((rate, k))) = (amount, price) {
             if k != c {
                 return Err(Refusal::Dimension);
             }
-            if computed.as_deref().is_none_or(|v| v != total) {
+            let consistent = match computed.as_deref() {
+                Some(value) => value == total,
+                None => compatible_amount(total, rate),
+            };
+            if !consistent {
                 return Err(Refusal::Conflict);
             }
         }

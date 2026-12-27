@@ -5,6 +5,7 @@ use super::{
     calendar, grounding,
     inference::{Judge, Pair, Verdict},
     memory::{Memory, Voice},
+    operations::extended::ir::characterization,
     plan,
     reader::Reader,
     reason::{Limits, Reasoner},
@@ -205,6 +206,20 @@ impl<'a> Conversation<'a> {
             return Err(super::operations::extended::ir::scoped::Refusal::Source);
         }
         Ok(roles.read(question, &self.premise, gate_budget))
+    }
+    /// Opt-in characterization over the complete document. No access to
+    /// retrieved fragments, hidden deployment state or persistent writes.
+    pub fn ask_inventory(
+        &self,
+        model: &characterization::Model,
+        question: &str,
+        gate_budget: usize,
+        mode: characterization::Mode,
+    ) -> Result<characterization::Decision, characterization::Refusal> {
+        if !self.whole {
+            return Err(characterization::Refusal::Source);
+        }
+        Ok(model.read(question, &self.premise, gate_budget, mode))
     }
     pub fn statements(&self) -> usize {
         self.memory.statements.len()

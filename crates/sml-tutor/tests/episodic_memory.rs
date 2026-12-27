@@ -28,6 +28,41 @@ fn engine() -> Engine {
         judge: Judge::new(vec![0; CLASSES << BITS]).unwrap(),
     }
 }
+#[test]
+fn inventory_requires_a_complete_premise_and_an_explicit_policy() {
+    use sml_tutor::episodic::operations::extended::ir::characterization::{Mode, Model, Refusal};
+    let m = Model::fit(include_str!(
+        "../../../scripts/episodic/astra/inventory.jsonl"
+    ))
+    .unwrap();
+    let e = engine();
+    let mut talk = Conversation::new(&e);
+    talk.observe(0, "Uma had 35 pins.");
+    talk.observe(1, "Uma gave 4 pins to Ada.");
+    let q = "How many pins does Uma have now?";
+    assert_eq!(
+        talk.ask_inventory(&m, q, 4000, Mode::Off).unwrap().refusal,
+        Some(Refusal::Untrained)
+    );
+    assert_eq!(
+        talk.ask_inventory(&m, q, 4000, Mode::Learned)
+            .unwrap()
+            .answer
+            .as_deref(),
+        Some("31")
+    );
+    talk.observe(2, &"X".repeat(2048));
+    assert_eq!(
+        talk.ask_inventory(&m, q, 4000, Mode::Learned).unwrap_err(),
+        Refusal::Source
+    );
+    assert_eq!(
+        Conversation::lasting(&e)
+            .ask_inventory(&m, q, 4000, Mode::Learned)
+            .unwrap_err(),
+        Refusal::Source
+    );
+}
 struct Bench(PathBuf, String);
 impl Drop for Bench {
     fn drop(&mut self) {

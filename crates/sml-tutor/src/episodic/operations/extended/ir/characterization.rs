@@ -1,0 +1,204 @@
+//! ASTRA research path. No access to answers or persistent bank writes.
+//! Learn the missing edge and then the missing formalism on a quotient of
+//! the graph. The independent contract checker has veto power only.
+use super::{Source, Span};
+use serde::{Deserialize, Serialize};
+use sml_core::tutor::hash::Digest;
+use std::time::Instant;
+
+#[path = "characterization/execute.rs"]
+mod execute;
+#[path = "characterization/learn.rs"]
+mod learn;
+#[path = "characterization/observe.rs"]
+mod observe;
+#[path = "characterization/witness.rs"]
+mod witness;
+pub use execute::Proof;
+pub use learn::Model;
+pub use observe::{Observation, Target};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Edge {
+    Opening,
+    Closing,
+    Inflow,
+    Outflow,
+    Other,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Form {
+    Forward,
+    Inverse,
+    Unsupported,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    Off,
+    Lexical,
+    Structure,
+    Fixed,
+    Learned,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub enum Refusal {
+    Source,
+    Missing,
+    Ambiguous,
+    Unsupported,
+    Conflict,
+    Dimension,
+    Domain,
+    Proof,
+    Budget,
+    Untrained,
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct Fact {
+    pub number: Span,
+    pub item: Span,
+    pub owner: Span,
+    pub edge: Edge,
+    pub index: usize,
+}
+
+#[derive(Debug, Serialize)]
+pub enum Exclusion {
+    Identifier,
+    OtherOwner,
+    OtherItem,
+}
+/// Target in the conservation relation. Certified only after the
+/// question and every source position have been checked.
+#[derive(Debug, Serialize)]
+pub enum Unknown {
+    OpeningCount,
+    ClosingCount,
+}
+
+/// Distances are ordinal. Neither a probability nor a proof.
+#[derive(Debug, Serialize)]
+pub struct Vote<T> {
+    pub ranked: Vec<(T, u16)>,
+    pub chosen: Option<T>,
+}
+#[derive(Default, Debug, Serialize)]
+pub struct Timing {
+    pub observe_ns: u128,
+    pub propose_ns: u128,
+    pub verify_ns: u128,
+    pub prove_ns: u128,
+    pub compile_ns: u128,
+    pub native_ns: u128,
+    pub total_ns: u128,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Decision {
+    pub schema: &'static str,
+    pub mode: Mode,
+    pub checkpoint: String,
+    pub question_sha256: String,
+    pub passage_sha256: String,
+    pub gate_budget: usize,
+    pub assumptions: [&'static str; 4],
+    pub target: Target,
+    pub observations: Vec<Observation>,
+    pub unparsed: Vec<Span>,
+    pub comparisons: usize,
+    pub hypotheses: Vec<Vote<Edge>>,
+    pub forms: Option<Vote<Form>>,
+    pub attempted: Option<Form>,
+    pub verified_unknown: Option<Unknown>,
+    pub excluded: Vec<(usize, Exclusion)>,
+    pub verified_sources: Vec<Fact>,
+    pub proof: Proof,
+    pub answer: Option<String>,
+    pub refusal: Option<Refusal>,
+    #[serde(skip)]
+    pub timing: Timing,
+}
+
+impl Model {
+    pub fn read(&self, q: &str, p: &str, gate_budget: usize, mode: Mode) -> Decision {
+        let start = Instant::now();
+        let mut d = Decision {
+            schema: "sml.astra.inventory.v1",
+            mode,
+            checkpoint: self.checkpoint.clone(),
+            question_sha256: Digest::of(q.as_bytes()).to_hex(),
+            passage_sha256: Digest::of(p.as_bytes()).to_hex(),
+            gate_budget,
+            assumptions: [
+                "one named account per person and item",
+                "nonnegative whole counts",
+                "complete transfers in document order",
+                "one observed endpoint",
+            ],
+            target: Target::default(),
+            observations: vec![],
+            unparsed: vec![],
+            comparisons: 0,
+            hypotheses: vec![],
+            forms: None,
+            attempted: None,
+            verified_unknown: None,
+            excluded: vec![],
+            verified_sources: vec![],
+            proof: Proof::default(),
+            answer: None,
+            refusal: None,
+            timing: Timing::default(),
+        };
+        match self.attempt(q, p, &mut d) {
+            Ok(number) => d.answer = Some(number),
+            Err(reason) => d.refusal = Some(reason),
+        }
+        d.timing.total_ns = start.elapsed().as_nanos();
+        d
+    }
+    fn attempt(&self, q: &str, p: &str, d: &mut Decision) -> Result<String, Refusal> {
+        let start = Instant::now();
+        let observed = observe::extract(q, p);
+        d.timing.observe_ns = start.elapsed().as_nanos();
+        (d.target, d.observations, d.unparsed) = observed?;
+        if d.mode == Mode::Off {
+            return Err(Refusal::Untrained);
+        }
+        if !d.unparsed.is_empty() || d.observations.is_empty() {
+            return Err(Refusal::Source);
+        }
+        let start = Instant::now();
+        let proposals = self.propose(q, p, d);
+        d.timing.propose_ns = start.elapsed().as_nanos();
+        let (roles, form) = proposals?;
+        d.attempted = Some(form);
+        if form == Form::Unsupported {
+            return Err(Refusal::Unsupported);
+        }
+        if d.target.owner.is_none() || d.target.item.is_none() {
+            return Err(Refusal::Missing);
+        }
+        let start = Instant::now();
+        let checked = witness::check(q, p, &d.observations, &roles, form, &d.target);
+        d.timing.verify_ns = start.elapsed().as_nanos();
+        (d.verified_sources, d.excluded) = checked?;
+        d.verified_unknown = Some(match form {
+            Form::Forward => Unknown::ClosingCount,
+            Form::Inverse => Unknown::OpeningCount,
+            Form::Unsupported => return Err(Refusal::Unsupported),
+        });
+        let start = Instant::now();
+        let result = execute::prove(q, p, form, &d.verified_sources, d.gate_budget, &mut d.proof);
+        d.timing.prove_ns = start.elapsed().as_nanos();
+        d.timing.compile_ns = d.proof.compile_ns;
+        d.timing.native_ns = d.proof.native_ns;
+        result
+    }
+}
