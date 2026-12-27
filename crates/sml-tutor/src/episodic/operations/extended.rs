@@ -11,6 +11,9 @@ pub mod ir;
 mod number;
 #[path = "extended/plans.rs"]
 pub mod plans;
+#[path = "extended/reading.rs"]
+mod reading;
+use reading::Reading;
 #[path = "extended/scan.rs"]
 mod scan;
 #[path = "extended/scores.rs"]
@@ -109,6 +112,10 @@ impl Selector {
     /// Extended, bounded scalar evaluation for a decoded V1/V2 selector.
     /// A named calculation uses the passage as its complete expression.
     pub fn predict_extended(&self, q: &str, p: &str) -> Option<Answer> {
+        self.predict_reading(&Reading::new(q, p))
+    }
+    fn predict_reading(&self, input: &Reading) -> Option<Answer> {
+        let (q, p) = input.sources();
         if q.len() > 2048
             || p.len() > 16384
             || q.trim().is_empty()
@@ -117,7 +124,7 @@ impl Selector {
         {
             return None;
         }
-        let spans = text::sentences(p);
+        let spans = input.spans();
         let make = |operator: &'static str, n: N, evidence: Vec<usize>| {
             let bytes = evidence
                 .iter()
@@ -172,32 +179,26 @@ impl Selector {
             let n = elapsed(&question, &p.to_lowercase())?;
             return make("elapsed", n, (0..spans.len()).collect());
         }
-        let mut a = Vec::new();
-        for (i, &(lo, hi)) in spans.iter().enumerate() {
-            scan::scan(&p[lo..hi], Some(i), fr, &mut a)?
-        }
-        let count = a.len();
-        if count == 0 {
-            return None;
-        }
-        scan::scan(q, None, fr, &mut a)?;
+        let parsed = input.numbers(fr)?;
+        let a = &parsed.hits;
+        let count = parsed.passage_count;
         let mut evidence = a.iter().filter_map(|x| x.sid).collect::<Vec<_>>();
         evidence.dedup();
-        let tokens = text::tokenize(q);
-        if !ground::supported(&tokens, p, &a, &spans) {
+        let tokens = input.question_tokens();
+        if !parsed.supported {
             return None;
         }
-        if scores::request(&tokens) {
+        if scores::request(tokens) {
             return make(
                 "bounded_score",
-                scores::solve(&tokens, p, &a, count)?,
+                scores::solve(tokens, p, a, count)?,
                 evidence,
             );
         }
         let plain = a
             .iter()
             .all(|t| !t.ratio && t.n.whole() && !t.spelled && t.n >= N::ZERO);
-        if let Some((op, noun)) = mentions::intent(&tokens) {
+        if let Some((op, noun)) = mentions::intent(tokens) {
             // Preserve the guarded two-argument rules including distractors.
             // Longer grounded lists require distinct source sentences.
             let exact = a.iter().all(|x| x.noun == noun);
@@ -252,7 +253,7 @@ impl Selector {
                 return make("integer", v.n, evidence);
             }
         }
-        if let Some((op, value)) = story::program(q, p, &a) {
+        if let Some((op, value)) = story::program(q, p, a) {
             return make(op, value, evidence);
         }
         // Never reinterpret a refused computation as a successful partial read.

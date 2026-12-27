@@ -2,18 +2,20 @@
 //! is closed, versioned and generated without examples. No gold number,
 //! text, example ID, per-operand value or executable code is stored.
 use super::{
-    ground, localized,
-    number::N,
-    scan::{self, Hit},
-    text, Answer, Digest, ExtendedScore, Selector, BUDGET,
+    localized, number::N, scan::Hit, text, Answer, Digest, ExtendedScore, Reading, Selector, BUDGET,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
+#[path = "constraints.rs"]
+mod constraints;
 #[path = "equations.rs"]
 mod equations;
 #[path = "populations.rs"]
 mod populations;
+#[path = "probes.rs"]
+mod probes;
+pub use probes::LessonProbe;
 #[path = "rates.rs"]
 mod rates;
 #[path = "relations.rs"]
@@ -304,6 +306,10 @@ fn features(q: &[text::Token], hits: &[Hit]) -> Vec<u16> {
     f.into_iter().take(FEATURES).collect()
 }
 fn example(q: &str, p: &str) -> Option<Example> {
+    parsed_example(&Reading::new(q, p))
+}
+fn parsed_example(input: &Reading) -> Option<Example> {
+    let (q, p) = input.sources();
     if q.trim().is_empty()
         || p.trim().is_empty()
         || q.len() > 2048
@@ -312,20 +318,13 @@ fn example(q: &str, p: &str) -> Option<Example> {
     {
         return None;
     }
-    let spans = text::sentences(p);
-    let mut hits = Vec::new();
-    let fr = localized(&q.to_lowercase());
-    for (i, &(lo, hi)) in spans.iter().enumerate() {
-        scan::scan(&p[lo..hi], Some(i), fr, &mut hits)?
-    }
-    if hits.is_empty() {
-        return None;
-    }
-    scan::scan(q, None, fr, &mut hits)?;
-    let query = text::tokenize(q);
+    let spans = input.spans();
+    let parsed = input.numbers(localized(&q.to_lowercase()))?;
+    let hits = &parsed.hits;
+    let query = input.question_tokens();
     if !(2..=MAX_HITS).contains(&hits.len())
         || query.len() < 4
-        || !ground::supported(&query, p, &hits, &spans)
+        || !parsed.supported
         || hits.iter().any(|x| x.n <= N::ZERO)
     {
         return None;
@@ -358,7 +357,7 @@ fn example(q: &str, p: &str) -> Option<Example> {
                 | "chacune"
         )
     };
-    let explicit_rate = query.iter().any(relation) || text::tokenize(p).iter().any(relation);
+    let explicit_rate = query.iter().any(relation) || input.passage_tokens().iter().any(relation);
     if currencies.len() > 1 || (kinds.len() > 1 && !explicit_rate && currencies.is_empty()) {
         return None;
     }
@@ -382,8 +381,8 @@ fn example(q: &str, p: &str) -> Option<Example> {
     }
     Some(Example {
         numbers: hits.iter().map(|x| x.n).collect(),
-        features: features(&query, &hits),
-        hits,
+        features: features(query, hits),
+        hits: hits.clone(),
         evidence,
     })
 }
@@ -405,6 +404,8 @@ pub struct PlanBank {
     ranker: Option<relations::Ranker>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     skills: Option<skills::Memory>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    constraint: Option<constraints::Policy>,
 }
 
 impl PlanBank {
@@ -475,6 +476,7 @@ impl PlanBank {
                 None
             },
             skills: None,
+            constraint: None,
             training: Digest::of(data.as_bytes()).to_hex(),
             rows,
         })
@@ -497,14 +499,17 @@ impl PlanBank {
         if bytes.len() > IMAGE_CAP || Digest::of(bytes) != expected {
             return None;
         }
-        let bank: Self = serde_json::from_slice(bytes).ok()?;
+        let mut bank: Self = serde_json::from_slice(bytes).ok()?;
+        if !bank.valid_policy() {
+            return None;
+        }
         fn valid<T: Ord>(v: &[T], max: usize) -> bool {
             !v.is_empty() && v.len() <= max && v.windows(2).all(|p| p[0] < p[1])
         }
         let valid_version = match (&*bank.version, &bank.ranker, &bank.skills) {
             ("SMLPLAN01", None, None) => true,
             ("SMLPLAN02", Some(r), None) => r.valid(),
-            ("SMLPLAN03", ranker, Some(memory)) => {
+            ("SMLPLAN03" | "SMLPLAN04", ranker, Some(memory)) => {
                 ranker.as_ref().is_none_or(|r| r.valid()) && memory.valid(&bank)
             }
             _ => false,
@@ -591,11 +596,25 @@ impl PlanBank {
     /// Explicit second stage for multi-step word problems only. A refusal
     /// from a closed arithmetic, conversion or controlled count query stands.
     pub fn predict(&self, sel: &Selector, q: &str, p: &str) -> (Option<Answer>, Option<String>) {
-        let previous = self.parent_prediction(sel, q, p);
+        let input = Reading::new(q, p);
+        let prior = self.skill_prediction(sel, &input);
+        if let Some(policy) = &self.constraint {
+            if let Some((answer, trace)) = policy.predict(&input, prior.0.as_ref()) {
+                return (Some(answer), Some(trace));
+            }
+        }
+        prior
+    }
+    fn skill_prediction(
+        &self,
+        sel: &Selector,
+        input: &Reading,
+    ) -> (Option<Answer>, Option<String>) {
+        let previous = self.parent_prediction(sel, input);
         if let Some((answer, program)) = self
             .skills
             .as_ref()
-            .and_then(|m| m.predict(q, p, previous.0.as_ref()))
+            .and_then(|m| m.predict(input, previous.0.as_ref()))
         {
             return (Some(answer), Some(program));
         }
@@ -604,10 +623,10 @@ impl PlanBank {
     fn parent_prediction(
         &self,
         sel: &Selector,
-        q: &str,
-        p: &str,
+        input: &Reading,
     ) -> (Option<Answer>, Option<String>) {
-        let rule = sel.predict_extended(q, p);
+        let (q, p) = input.sources();
+        let rule = sel.predict_reading(input);
         if rule.is_some() && self.ranker.is_none() {
             return (rule, None);
         }
@@ -619,9 +638,9 @@ impl PlanBank {
         {
             return (rule, None);
         }
-        let qwords = text::tokenize(q);
-        if super::scores::request(&qwords)
-            || super::super::mentions::intent(&qwords).is_some()
+        let qwords = input.question_tokens();
+        if super::scores::request(qwords)
+            || super::super::mentions::intent(qwords).is_some()
             || qwords.iter().any(|w| {
                 matches!(
                     w.lower.as_str(),
@@ -631,13 +650,13 @@ impl PlanBank {
         {
             return (rule, None);
         }
-        let Some(x) = example(q, p) else {
+        let Some(x) = parsed_example(input) else {
             return (rule, None);
         };
         if self.ranker.is_some() {
-            let route = match populations::route(&qwords, &x.hits) {
-                Route::Other => match rates::route(&qwords, &x.hits) {
-                    Route::Other => equations::inventory(&qwords, &x.hits),
+            let route = match populations::route(qwords, &x.hits) {
+                Route::Other => match rates::route(qwords, &x.hits) {
+                    Route::Other => equations::inventory(qwords, &x.hits),
                     out => out,
                 },
                 out => out,

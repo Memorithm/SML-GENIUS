@@ -2,6 +2,8 @@
 
 Memorithm, 27 décembre 2026. Base de comparaison [a437684](https://github.com/Memorithm/SML-GENIUS/commit/a437684baaeaf671732eaf638e0848d363f8b1b0). Le lecteur Rust de `crates/sml-tutor` expose `episodic::operations::extended::plans::PlanBank::fit_skills`, `predict` et `retention` par le binaire `sml-tutor-a5`. Aucun changement du mode par défaut. Les banques entraînées restent hors du dépôt.
 
+La [V4 du lecteur](SML-TUTOR-CONTRAINTES-NUMERIQUES-V4.md) ajoute quatre voies facultatives et un outil pour départager les formules compatibles avec une même leçon.
+
 ## Ce qui est conservé
 
 Le lecteur construit une image distincte sur chaque parent. V3 sur V1 protège les acquis de V1. V3 sur V2 permet de poursuivre la recherche sur le classement de formules. Le passage de V1 à V2 est refusé. L'adoption de V3 sur V2 comme remplaçant global de V1 est également refusée.

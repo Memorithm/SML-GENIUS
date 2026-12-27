@@ -4,8 +4,10 @@ use crate::episodic::{
     text::{self, Token},
 };
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct Hit {
+    /// Original byte range of the magnitude in the scanned fragment.
+    pub range: std::ops::Range<usize>,
     pub n: N,
     pub unit: Option<Unit>,
     pub noun: String,
@@ -163,6 +165,7 @@ pub(super) fn scan(s: &str, sid: Option<usize>, fr: bool, out: &mut Vec<Hit>) ->
             i += 1;
             continue;
         };
+        let range = token.lo..t[j - 1].hi;
         let next = |k: usize| t.get(k).map(|w| w.lower.as_str()).unwrap_or("");
         // Do not turn indefinite articles or pronouns into implicit operands.
         if spelled
@@ -244,6 +247,7 @@ pub(super) fn scan(s: &str, sid: Option<usize>, fr: bool, out: &mut Vec<Hit>) ->
                 .join(" ")
         };
         out.push(Hit {
+            range,
             n,
             unit,
             ratio,
