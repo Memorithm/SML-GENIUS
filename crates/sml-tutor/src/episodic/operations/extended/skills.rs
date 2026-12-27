@@ -178,6 +178,9 @@ impl PlanBank {
     /// different label, cannot be used to manufacture additional support.
     /// Existing admitted tasks are sealed. Evaluate before any adoption.
     pub fn fit_skills(&self, data: &str) -> Result<Self, &'static str> {
+        if self.constraint.is_some() {
+            return Err("extend the unmodified skill parent first");
+        }
         let bytes = self.encode().ok_or("parent size")?;
         let mut next = Self::decode(&bytes, Digest::of(&bytes)).ok_or("parent image")?;
         let mut memory = next.skills.take().unwrap_or_else(|| Memory {

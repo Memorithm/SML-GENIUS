@@ -163,3 +163,243 @@ fn exact_destination_on_off_replay_and_create_new() {
     assert!(!guard("new", &pin, "base", &base).status.success());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn constraint_image_is_bound_to_the_exact_v3_parent() {
+    let selector = fit_linked(LESSON).unwrap().0;
+    for base in [
+        PlanBank::fit(TRAIN).unwrap(),
+        PlanBank::fit_relations(TRAIN).unwrap(),
+    ] {
+        let v3 = base.fit_skills(OWNERS).unwrap();
+        assert!(base.with_constraints("all").is_err());
+        let raw = v3.encode().unwrap();
+        let parent = || PlanBank::decode(&raw, Digest::of(&raw)).unwrap();
+        assert!(parent().with_constraints("other").is_err());
+        for mode in ["time", "ledger", "measure", "rates", "all"] {
+            let v4 = parent().with_constraints(mode).unwrap();
+            let bytes = v4.encode().unwrap();
+            let bank = PlanBank::decode(&bytes, Digest::of(&bytes)).unwrap();
+            assert!(bank.fit_skills(CURRICULUM).is_err());
+            for (q, p) in [
+                (QUESTION, PASSAGE),
+                (
+                    "How much change does Mia get?",
+                    "Mia bought 2 books at $5 each. She had one $50 bill.",
+                ),
+                (
+                    "How old is Dev now?",
+                    "Dev is 3 years older than Sol. Sol is 4 years younger than Dev.",
+                ),
+                ("How many books?", "There are either 5 or 8 books."),
+            ] {
+                assert_eq!(bank.predict(&selector, q, p), v3.predict(&selector, q, p));
+            }
+            assert!(bank.with_constraints(mode).is_err());
+            let mut env: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(env["constraint"]["parent"], Digest::of(&raw).to_hex());
+            env["constraint"]["parent"] = serde_json::json!("0".repeat(64));
+            let bad = serde_json::to_vec(&env).unwrap();
+            assert!(PlanBank::decode(&bad, Digest::of(&bad)).is_none());
+        }
+        assert_eq!(v3.encode().unwrap(), raw);
+    }
+}
+
+#[test]
+fn constraint_cli_uses_only_the_pinned_parent_and_journal() {
+    let dir = std::env::temp_dir().join(format!("numeric-constraints-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let write = |name: &str, data: &[u8]| {
+        std::fs::write(dir.join(name), data).unwrap();
+        Digest::of(data).to_hex()
+    };
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_sml-tutor-a5"))
+            .args(args)
+            .current_dir(&dir)
+            .output()
+            .unwrap()
+    };
+    let lesson = write("ops", &fit_linked(LESSON).unwrap().0.encode());
+    let base = write(
+        "base",
+        &PlanBank::fit(TRAIN)
+            .unwrap()
+            .fit_skills(OWNERS)
+            .unwrap()
+            .encode()
+            .unwrap(),
+    );
+    let journal=write("journal",b"M\t1\tIn 4 years, Dev will be twice as old as Sol. Sol is 11 years old.\nQ\t-\tHow old is Dev now?\n");
+    let build =
+        |pin: &str, mode: &str| run(&["--numeric-constraint-bank", "base", pin, mode, "new"]);
+    assert!(!build(&Digest::ZERO.to_hex(), "all").status.success());
+    assert!(!build(&base, "unknown").status.success());
+    assert!(!dir.join("new").exists());
+    assert!(build(&base, "all").status.success());
+    assert!(!build(&base, "time").status.success());
+    let pin = Digest::of(&std::fs::read(dir.join("new")).unwrap()).to_hex();
+    let read = |b: &str, d: &str| {
+        let r = run(&[
+            "--numeric-plan-read",
+            "ops",
+            &lesson,
+            "journal",
+            &journal,
+            b,
+            d,
+        ]);
+        assert!(r.status.success());
+        String::from_utf8(r.stdout)
+            .unwrap()
+            .split_once('\t')
+            .unwrap()
+            .1
+            .to_owned()
+    };
+    let off = read("base", &base);
+    let on = read("new", &pin);
+    assert_eq!(off, read("base", &base));
+    assert_ne!(off, on);
+    assert!(
+        on.contains("age_at_date") && on.ends_with("26 [#0] [#1]\n"),
+        "{on}"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn paired_interventions_preserve_controls_and_identify_each_contribution() {
+    // Change the question, price order or unit while holding other facts
+    // fixed. Expected values are computed independently from the parameters.
+    let mut cases =
+        String::from("How many cats are there?\tThere are either 5 or 8 cats.\tI don't know.\n");
+    for i in 1..=8 {
+        let age = 10 + i;
+        let years = i + 1;
+        for (reference, expected) in [("", 2 * age + years), (" is now", 2 * age - years)] {
+            cases.push_str(&format!("How old is Roy now?\tIn {years} years, Roy will be twice as old as Ivy{reference}. Ivy is {age} years old.\t{expected}\n"));
+        }
+        let supply = format!("The store has {i} liters of juice.");
+        let capacity = "Each bottle holds 350 milliliters.";
+        for body in [
+            format!("{supply} {capacity}"),
+            format!("{capacity} {supply}"),
+        ] {
+            cases.push_str(&format!(
+                "How many full bottles can the store fill?\t{body}\t{}\n",
+                i * 1000 / 350
+            ));
+        }
+        for prices in [
+            "Each pen costs $3. Each book costs $8.",
+            "Each book costs $8. Each pen costs $3.",
+        ] {
+            cases.push_str(&format!("How much did Ivy spend in total?\tIvy bought {age} books and {years} pens. {prices}\t{}\n",8*age+3*years));
+        }
+        let work = format!(
+            "Roy is required to fly {} hours. He has already completed 20 hours and 30 hours.",
+            50 + age * years
+        );
+        cases.push_str(&format!("How many months does Roy need to meet his goal?\t{work} He will fly {age} hours every month.\t{years}\n"));
+        cases.push_str(&format!("To meet his goal in {years} months, how many hours per month must Roy fly?\t{work}\t{age}\n"));
+    }
+    let sel = fit_linked(LESSON).unwrap().0;
+    for base in [
+        PlanBank::fit(TRAIN).unwrap(),
+        PlanBank::fit_relations(TRAIN).unwrap(),
+    ] {
+        let old = base.fit_skills(OWNERS).unwrap();
+        let mut union = std::collections::BTreeSet::new();
+        for mode in ["time", "measure", "ledger", "rates", "all"] {
+            let new = base
+                .fit_skills(OWNERS)
+                .unwrap()
+                .with_constraints(mode)
+                .unwrap();
+            let report = old.retention(&new, &sel, &cases).unwrap();
+            assert!(
+                report.preserved() && !report.gains.is_empty(),
+                "{mode} {report:?}"
+            );
+            if mode == "all" {
+                assert_eq!(
+                    report.rows,
+                    report.retained + report.gains.len(),
+                    "{report:?}"
+                );
+                assert_eq!(report.gains, union.iter().copied().collect::<Vec<_>>());
+                assert!(!new.retention(&old, &sel, &cases).unwrap().preserved());
+            } else {
+                for i in report.gains {
+                    assert!(union.insert(i));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn separate_coincident_programs_only_on_original_lessons() {
+    let lesson = "How many stones are in the basket?\tÉva found 2 black stones and 2 red stones in the basket.\t4";
+    let data = format!("{TRAIN}{lesson}\n");
+    let corrected = format!("{TRAIN}{lesson}\t(n1+n2)\n");
+    let annotated = PlanBank::fit_relations(&corrected).unwrap();
+    assert!(annotated
+        .lesson_probes(&corrected)
+        .unwrap()
+        .iter()
+        .all(|p| p.index != 4));
+    let dir = std::env::temp_dir().join(format!("numeric-probes-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    for base in [
+        PlanBank::fit(&data).unwrap(),
+        PlanBank::fit_relations(&data).unwrap(),
+    ] {
+        let v3 = base.fit_skills(OWNERS).unwrap();
+        let probes = v3.lesson_probes(&data).unwrap();
+        let p = probes.iter().find(|p| p.index == 4).unwrap();
+        assert_eq!(p.source, "passage");
+        let text = lesson.split('\t').nth(1).unwrap();
+        assert_eq!(&text[p.start..p.end], "2");
+        assert_eq!((p.operand, p.original, p.replacement), (1, 2, 3));
+        assert!(p.alternatives[&5].iter().any(|a| a == "(n1+n2)"));
+        assert!(p.alternatives[&6].iter().any(|a| a == "(n1*n2)"));
+        let v4 = v3.with_constraints("all").unwrap();
+        let frozen = v4.encode().unwrap();
+        assert_eq!(v4.lesson_probes(&data).unwrap(), probes);
+        assert!(v4.lesson_probes(TRAIN).is_err());
+        assert_eq!(v4.encode().unwrap(), frozen);
+        std::fs::write(dir.join("bank"), &frozen).unwrap();
+        for src in [&*data, TRAIN] {
+            std::fs::write(dir.join("lessons"), src).unwrap();
+            let output = Command::new(env!("CARGO_BIN_EXE_sml-tutor-a5"))
+                .current_dir(&dir)
+                .args([
+                    "--numeric-lesson-probes",
+                    "lessons",
+                    &Digest::of(src.as_bytes()).to_hex(),
+                    "bank",
+                    &Digest::of(&frozen).to_hex(),
+                ])
+                .output()
+                .unwrap();
+            assert_eq!(output.status.success(), src == data);
+            if src == data {
+                let read = String::from_utf8(output.stdout).unwrap();
+                assert_eq!(
+                    read.lines().collect::<Vec<_>>(),
+                    probes
+                        .iter()
+                        .map(|p| serde_json::to_string(p).unwrap())
+                        .collect::<Vec<_>>()
+                );
+            } else {
+                assert!(output.stdout.is_empty());
+            }
+            assert_eq!(std::fs::read(dir.join("bank")).unwrap(), frozen);
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

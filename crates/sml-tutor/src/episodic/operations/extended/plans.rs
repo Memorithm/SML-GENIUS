@@ -10,10 +10,15 @@ use super::{
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
+#[path = "constraints.rs"]
+mod constraints;
 #[path = "equations.rs"]
 mod equations;
 #[path = "populations.rs"]
 mod populations;
+#[path = "probes.rs"]
+mod probes;
+pub use probes::LessonProbe;
 #[path = "rates.rs"]
 mod rates;
 #[path = "relations.rs"]
@@ -405,6 +410,8 @@ pub struct PlanBank {
     ranker: Option<relations::Ranker>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     skills: Option<skills::Memory>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    constraint: Option<constraints::Policy>,
 }
 
 impl PlanBank {
@@ -475,6 +482,7 @@ impl PlanBank {
                 None
             },
             skills: None,
+            constraint: None,
             training: Digest::of(data.as_bytes()).to_hex(),
             rows,
         })
@@ -497,14 +505,17 @@ impl PlanBank {
         if bytes.len() > IMAGE_CAP || Digest::of(bytes) != expected {
             return None;
         }
-        let bank: Self = serde_json::from_slice(bytes).ok()?;
+        let mut bank: Self = serde_json::from_slice(bytes).ok()?;
+        if !bank.valid_policy() {
+            return None;
+        }
         fn valid<T: Ord>(v: &[T], max: usize) -> bool {
             !v.is_empty() && v.len() <= max && v.windows(2).all(|p| p[0] < p[1])
         }
         let valid_version = match (&*bank.version, &bank.ranker, &bank.skills) {
             ("SMLPLAN01", None, None) => true,
             ("SMLPLAN02", Some(r), None) => r.valid(),
-            ("SMLPLAN03", ranker, Some(memory)) => {
+            ("SMLPLAN03" | "SMLPLAN04", ranker, Some(memory)) => {
                 ranker.as_ref().is_none_or(|r| r.valid()) && memory.valid(&bank)
             }
             _ => false,
@@ -591,6 +602,20 @@ impl PlanBank {
     /// Explicit second stage for multi-step word problems only. A refusal
     /// from a closed arithmetic, conversion or controlled count query stands.
     pub fn predict(&self, sel: &Selector, q: &str, p: &str) -> (Option<Answer>, Option<String>) {
+        let prior = self.skill_prediction(sel, q, p);
+        if let Some(policy) = &self.constraint {
+            if let Some((answer, trace)) = policy.predict(q, p, prior.0.as_ref()) {
+                return (Some(answer), Some(trace));
+            }
+        }
+        prior
+    }
+    fn skill_prediction(
+        &self,
+        sel: &Selector,
+        q: &str,
+        p: &str,
+    ) -> (Option<Answer>, Option<String>) {
         let previous = self.parent_prediction(sel, q, p);
         if let Some((answer, program)) = self
             .skills

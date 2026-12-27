@@ -152,6 +152,8 @@ const USAGE: &str = concat!(
     " | --numeric-plan-read OPS PIN JOURNAL PIN BANK PIN | --numeric-plan-eval OPS PIN EXAM PIN BANK PIN",
     " | --numeric-plan-audit OPS PIN EXAM PIN BANK PIN",
     " | --numeric-skill-fit TRAIN PIN BASE PIN NEW",
+    " | --numeric-constraint-bank BASE PIN MODE NEW",
+    " | --numeric-lesson-probes TRAIN PIN BANK PIN",
     " | --numeric-plan-guard OPS PIN EXAM PIN BASE PIN CANDIDATE PIN"
 );
 
@@ -173,6 +175,31 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
         }
     }
     match args {
+        [cmd, train, pin, base, bank_pin] if cmd == "--numeric-lesson-probes" => {
+            let bank = load_bank(base, bank_pin)?;
+            let input = pinned(train, pin, 128 << 20)?;
+            let probes = bank.lesson_probes(std::str::from_utf8(&input)?)?;
+            let mut out = std::io::stdout().lock();
+            for probe in &probes {
+                serde_json::to_writer(&mut out, probe)?;
+                writeln!(out)?;
+            }
+            eprintln!("probes={} promotion=none", probes.len());
+            return Ok(());
+        }
+        [cmd, base, pin, mode, out] if cmd == "--numeric-constraint-bank" => {
+            let bank = load_bank(base, pin)?.with_constraints(mode.to_str().ok_or(USAGE)?)?;
+            let bytes = bank.encode().ok_or("oversized bank")?;
+            let mut file = File::create_new(out)?;
+            file.write_all(&bytes)?;
+            file.sync_all()?;
+            println!(
+                "bytes={} sha256={} promotion=none",
+                bytes.len(),
+                Digest::of(&bytes).to_hex()
+            );
+            return Ok(());
+        }
         [cmd, src, pin, base, base_pin, out] if cmd == "--numeric-skill-fit" => {
             let parent = load_bank(base, base_pin)?;
             let input = pinned(src, pin, 128 << 20)?;
