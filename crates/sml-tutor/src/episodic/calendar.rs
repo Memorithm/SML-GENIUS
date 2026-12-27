@@ -382,25 +382,32 @@ pub fn mentions(t: &[Token], text: &str, now: i32) -> Vec<Mention> {
         }
     }
     // "a week before Black Friday" moves the mention that follows.
-    for m in &mut out {
+    out.retain_mut(|m| {
         let k = m.lo - usize::from(m.lo > 0 && matches!(w(m.lo - 1), "the" | "le" | "la"));
         let back = match k.checked_sub(1).map(w) {
             Some("before" | "avant") => -1,
             Some("after" | "après") => 1,
-            _ => continue,
+            _ => return true,
         };
-        let Some(u) = k.checked_sub(2) else { continue };
+        let Some(u) = k.checked_sub(2) else {
+            return true;
+        };
         let Some((n, _)) = u.checked_sub(1).and_then(|c| cardinal(t, c)) else {
-            continue;
+            return true;
         };
         let length = match w(u) {
             "day" | "days" | "jour" | "jours" => 1,
             "week" | "weeks" | "semaine" | "semaines" => 7,
-            _ => continue,
+            _ => return true,
         };
-        m.day += back * length * n as i32;
+        let shifted = i128::from(m.day) + i128::from(back * length) * i128::from(n);
+        if !(i128::from(days(1900, 1, 1))..=i128::from(days(2199, 12, 31))).contains(&shifted) {
+            return false;
+        }
+        m.day = shifted as i32;
         m.lo = u - 1;
-    }
+        true
+    });
     // "Friday, May 26" names one day twice.
     let mut k = 1;
     while k < out.len() {
@@ -426,6 +433,12 @@ mod tests {
         let now = valid(2023, 5, 24).unwrap(); // Wednesday
         let t = tokenize(s);
         mentions(&t, s, now).first().map(|m| (iso(m.day), m.grain))
+    }
+    #[test]
+    fn relative_offsets_do_not_wrap_onto_a_plausible_date() {
+        assert!(one("4294967297 weeks before Friday").is_none());
+        assert!(one("999999999999 days after Friday").is_none());
+        assert_eq!(one("2 weeks before Friday").unwrap().0, "2023-05-05");
     }
     #[test]
     fn round_trip() {

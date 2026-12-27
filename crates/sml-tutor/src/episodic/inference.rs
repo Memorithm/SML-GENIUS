@@ -192,6 +192,30 @@ impl Pair {
         };
         let (p, h) = (word(&self.p), word(&self.h));
         let is = |w: Option<&String>, l: &[&str]| w.is_some_and(|w| l.contains(&w.as_str()));
+        // An assertion about one action is silent about a different one.
+        // Restrict this to two affirmative words on each side. Do not
+        // override a lexical link, a directed proof or explicit negation.
+        if let ([actor, action], [subject, predicate]) = (p.as_slice(), h.as_slice()) {
+            let plain = |word: &str| {
+                word.chars().all(char::is_alphabetic)
+                    && !text::stop(word)
+                    && !WEIGHTY.contains(&word)
+            };
+            if actor == subject
+                && action != predicate
+                && plain(action)
+                && plain(predicate)
+                && !matches!(self.proof, Some(Proof::Proved | Proof::Opposed))
+                && self
+                    .h
+                    .nodes
+                    .iter()
+                    .position(|n| n.word.lower == *predicate)
+                    .is_some_and(|j| self.link[j].0 == Tie::None)
+            {
+                return Some(Verdict::Open);
+            }
+        }
         if h.len() < 2 || p.len() <= h.len() || p.len() > SURE {
             return None;
         }
@@ -537,6 +561,32 @@ impl Judge {
 mod language_tests {
     use super::super::syntax::{Forms, Votes, ARC_BITS, ARC_ROW, TAG_BITS, TAG_ROW};
     use super::*;
+
+    #[test]
+    fn a_new_action_is_open_even_with_adversarial_votes() {
+        let senses = Signatures::default();
+        let kinds = Kinds::default();
+        let votes = Votes {
+            tag: vec![0; TAG_ROW << TAG_BITS],
+            arc: vec![0; ARC_ROW << ARC_BITS],
+        };
+        let syntax = Syntax::new([votes.clone(), votes], Default::default()).unwrap();
+        let judge = Judge::new(vec![0; CLASSES << BITS]).unwrap();
+        for (premise, hypothesis) in [
+            ("Eve sings.", "Eve dances."),
+            ("Noémie cuisine.", "Noémie saute."),
+        ] {
+            let pair = Pair::new(premise, hypothesis, &syntax, &senses, &kinds);
+            assert_eq!(
+                judge.judge_with_votes(&pair, &senses, |_| Ok::<_, ()>([0, 0, 90])),
+                Ok(Verdict::Open)
+            );
+        }
+        let denied = Pair::new("Eve does not sing.", "Eve sings.", &syntax, &senses, &kinds);
+        assert_eq!(judge.judge(&denied, &senses), Verdict::Contradicts);
+        let same = Pair::new("Mina plays.", "Mina plays.", &syntax, &senses, &kinds);
+        assert_ne!(same.surface(), Some(Verdict::Open));
+    }
 
     #[test]
     fn mixed_pair_preserves_each_strong_language_tokenization() {

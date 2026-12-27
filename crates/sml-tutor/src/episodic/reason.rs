@@ -1379,9 +1379,10 @@ impl Reasoner<'_> {
         let later = self.lasting(end.statement).into_iter().next();
         let (statement, unit, start, whole) = match found.into_iter().next() {
             Some((id, q)) => {
-                if let Some(o) = later
-                    .filter(|o| self.memory.statements[id].day.is_some() && length(o) < length(&q))
-                {
+                if let Some(o) = later.filter(|o| {
+                    self.memory.statements[id].day.is_some()
+                        && length(o).zip(length(&q)).is_some_and(|(a, b)| a < b)
+                }) {
                     let months = |q: &Quantity| match q.unit {
                         Unit::Month => Some(q.hundredths / 100),
                         Unit::Year => Some(q.hundredths * 12 / 100),
@@ -1742,7 +1743,7 @@ impl Reasoner<'_> {
         // `I just added a new coin` after `I have 37 coins` makes 38.
         if p.version == Version::Latest && value.unit == Unit::Count && noun.len() < 4 {
             added = self.additions(best.statement, noun);
-            value.hundredths += 100 * added.len() as i64;
+            value.hundredths = value.hundredths.checked_add(100 * added.len() as i64)?;
         }
         Some((value, best.statement, added))
     }
@@ -2491,6 +2492,77 @@ impl Reasoner<'_> {
         pool.truncate(POOL);
         pool
     }
+    /// A complete, unambiguous coordinated subject is one span. Query
+    /// the same index and enforce the same voice, period and evidence gates.
+    /// No joining names across sentences or extending an arbitrary top span.
+    fn coordinated(&self, p: &Plan, pool: &[(usize, f32)]) -> Option<Option<Answer>> {
+        let q = text::tokenize(&p.request);
+        let [who, verb] = q.as_slice() else {
+            return None;
+        };
+        let french = match who.lower.as_str() {
+            "qui" => true,
+            "who" => false,
+            _ => return None,
+        };
+        if verb.capital || text::stop(&verb.lower) || p.voice != Voice::User || p.period.is_some() {
+            return None;
+        }
+        let plural = if french {
+            plural_action(&verb.lower)?
+        } else {
+            verb.lemma.clone()
+        };
+        let alternate;
+        let candidates = if french {
+            // Singular and plural French verbs need not share an index key.
+            let (terms, hits) = self.hits(&plural, p.voice);
+            alternate = self.pool(p, &terms, &hits, false);
+            if pool.iter().any(|a| !alternate.iter().any(|b| a.0 == b.0)) {
+                return None;
+            }
+            &alternate[..]
+        } else {
+            pool
+        };
+        let &[(id, _)] = candidates else { return None };
+        let s = &self.memory.statements[id];
+        let [left, join, right, action] = s.tokens.as_slice() else {
+            return None;
+        };
+        let name = |w: &text::Token| {
+            w.capital && !text::stop(&w.lower) && w.lower.chars().all(char::is_alphabetic)
+        };
+        let matches = if french {
+            action.lower == plural
+        } else {
+            text::lemma(&action.lower) == plural
+        };
+        if !matches
+            || !name(left)
+            || !name(right)
+            || s.label != 0
+            || s.question
+            || s.intention
+            || !s.user
+            || !s
+                .tokens
+                .windows(2)
+                .all(|pair| s.text[pair[0].hi..pair[1].lo].trim().is_empty())
+        {
+            return None;
+        }
+        match (french, join.lower.as_str()) {
+            (true, "et") | (false, "and") => Some(Some(Answer {
+                text: s.text[left.lo..right.hi].into(),
+                evidence: vec![id],
+                operator: "span",
+            })),
+            (true, "ou") | (false, "or") => Some(self.refuse()),
+            _ => None,
+        }
+    }
+
     fn span(&self, p: &Plan, about: &str) -> Option<Answer> {
         let reader = self.reader?;
         let (mut terms, mut hits) = self.hits(about, p.voice);
@@ -2517,6 +2589,9 @@ impl Reasoner<'_> {
             });
         }
         let mut pool = self.pool(p, &terms, &hits, undated);
+        if let Some(answer) = self.coordinated(p, &pool) {
+            return answer;
+        }
         // A thing is where it was put last.
         let place = matches!(
             p.request.split(' ').next(),
@@ -2568,6 +2643,28 @@ impl Reasoner<'_> {
         found.filter(|a| self.limits.certainty == 0. || self.fitting(p, a))
     }
 }
+/// Third-person present agreement for short questions. Keep this local:
+/// globally stripping -ent would also change nouns and learned features.
+fn plural_action(verb: &str) -> Option<String> {
+    let irregular = match verb {
+        "va" => "vont",
+        "lit" => "lisent",
+        "écrit" => "écrivent",
+        "court" => "courent",
+        "vient" => "viennent",
+        "voit" => "voient",
+        "rit" => "rient",
+        "prend" => "prennent",
+        "boit" => "boivent",
+        _ if verb.ends_with("dort") => return Some(format!("{}ment", verb.strip_suffix('t')?)),
+        _ if verb.ends_with('e') => return Some(format!("{verb}nt")),
+        _ if verb.ends_with("it") => return Some(format!("{}ssent", verb.strip_suffix('t')?)),
+        _ if verb.ends_with("rt") => return Some(format!("{verb}ent")),
+        _ => return None,
+    };
+    Some(irregular.into())
+}
+
 /// The clause announces an action: "I will sell", "je vendrai".
 fn promise(t: &[text::Token]) -> bool {
     t.iter().any(|w| modal(&w.lower) || future(&w.lower))
@@ -2665,13 +2762,17 @@ fn frequency(t: &[text::Token]) -> Option<(usize, usize)> {
 }
 /// Length of a duration in days.
 fn length(q: &Quantity) -> Option<i32> {
-    Some(match q.unit {
-        Unit::Day => q.hundredths / 100,
-        Unit::Week => q.hundredths * 7 / 100,
-        Unit::Month => q.hundredths * 3044 / 10_000,
-        Unit::Year => q.hundredths * 36_525 / 10_000,
+    let n = i128::from(q.hundredths);
+    let days = match q.unit {
+        Unit::Day => n / 100,
+        Unit::Week => n * 7 / 100,
+        Unit::Month => n * 3044 / 10_000,
+        Unit::Year => n * 36_525 / 10_000,
         _ => return None,
-    } as i32)
+    };
+    // A longer interval cannot fit between two accepted calendar dates.
+    let max = calendar::days(2199, 12, 31) - calendar::days(1900, 1, 1);
+    i32::try_from(days).ok().filter(|v| (0..=max).contains(v))
 }
 fn spoken(q: &Quantity, fr: bool) -> String {
     let m = q.hundredths / 100;

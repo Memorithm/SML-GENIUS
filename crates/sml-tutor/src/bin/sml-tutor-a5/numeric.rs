@@ -47,16 +47,18 @@ fn replay(sel: &Selector, mut stream: impl BufRead, native: bool) -> Result<()> 
         {
             break;
         }
-        if !line.ends_with('\n') {
-            return Err("incomplete or oversized row".into());
-        }
-        let mut cols = line.trim_end().splitn(3, '\t');
+        // Strip the transport delimiter only. trim_end would erase extra
+        // tab-separated fields and silently admit malformed records.
+        let row = line
+            .strip_suffix('\n')
+            .ok_or("incomplete or oversized row")?;
+        let mut cols = row.strip_suffix('\r').unwrap_or(row).splitn(3, '\t');
         let (tag, key, body) = (
             cols.next(),
             cols.next(),
             cols.next().ok_or("numeric journal")?,
         );
-        if body.is_empty() || body.chars().any(char::is_control) {
+        if body.trim().is_empty() || body.chars().any(char::is_control) {
             return Err("invalid content".into());
         }
         match (tag, key) {
@@ -107,9 +109,30 @@ fn replay(sel: &Selector, mut stream: impl BufRead, native: bool) -> Result<()> 
     }
     Ok(())
 }
+const USAGE: &str = concat!(
+    "--numeric-fit TRAIN PIN NEW | --numeric-fit-linked TRAIN PIN NEW | ",
+    "--numeric-eval OPS PIN EXAM PIN | --numeric-read OPS PIN JOURNAL | ",
+    "--numeric-read-pinned OPS PIN JOURNAL PIN | --numeric-read-anf OPS PIN JOURNAL PIN",
+    " (optional final --checked-numbers for read/eval only)"
+);
+
 pub(super) fn run(args: &[OsString]) -> Result<()> {
+    let (args, checked) = match args {
+        [rest @ .., flag] if flag == "--checked-numbers" => (rest, true),
+        _ => (args, false),
+    };
+    let load = |path: &OsString, pin: &OsString| -> Result<Selector> {
+        let sel = model(path, pin)?;
+        Ok(if checked {
+            sel.with_checked_numbers()
+        } else {
+            sel
+        })
+    };
     match args {
-        [cmd, src, pin, out] if cmd == "--numeric-fit" || cmd == "--numeric-fit-linked" => {
+        [cmd, src, pin, out]
+            if !checked && (cmd == "--numeric-fit" || cmd == "--numeric-fit-linked") =>
+        {
             let data = pinned(src, pin, 128 << 20)?;
             let text = std::str::from_utf8(&data)?;
             let (selector, counts) = if cmd == "--numeric-fit-linked" {
@@ -129,7 +152,7 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
             );
         }
         [cmd, weights, pin, data, expected] if cmd == "--numeric-eval" => {
-            let sel = model(weights, pin)?;
+            let sel = load(weights, pin)?;
             let data = pinned(data, expected, 128 << 20)?;
             println!("{:?}", sel.evaluate(std::str::from_utf8(&data)?)?);
         }
@@ -138,12 +161,12 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
             if !journal.metadata()?.is_file() {
                 return Err("regular journal".into());
             }
-            replay(&model(weights, pin)?, BufReader::new(journal), false)?;
+            replay(&load(weights, pin)?, BufReader::new(journal), false)?;
         }
         [cmd, weights, pin, file, journal_pin]
             if cmd == "--numeric-read-pinned" || cmd == "--numeric-read-anf" =>
         {
-            let selector = model(weights, pin)?;
+            let selector = load(weights, pin)?;
             let journal = pinned(file, journal_pin, 128 << 20)?;
             replay(
                 &selector,
@@ -151,14 +174,31 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
                 cmd == "--numeric-read-anf",
             )?;
         }
-        _ => {
-            return Err(concat!(
-                "--numeric-fit TRAIN PIN NEW | --numeric-fit-linked TRAIN PIN NEW | ",
-                "--numeric-eval OPS PIN EXAM PIN | --numeric-read OPS PIN JOURNAL | ",
-                "--numeric-read-pinned OPS PIN JOURNAL PIN | --numeric-read-anf OPS PIN JOURNAL PIN"
-            )
-            .into())
-        }
+        _ => return Err(USAGE.into()),
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_line_delimiters_are_removed() {
+        let data = "count?\t5 books.\t5\nsum?\t5 books. 2 books.\t7\ngap?\t5 books. 2 books.\t3\n";
+        let selector = fit(data).unwrap().0;
+        for bad in [
+            "M\t1\t7 things.\t\nQ\t-\tcount?\n",
+            "M\t1\t7 items.\nQ\t-\t  \n",
+            "M\t1\t7 things.\nQ\t-\tcount?\t\n",
+            "M\t1\t7 items.\nQ\t-\tcount?",
+        ] {
+            assert!(replay(&selector, bad.as_bytes(), false).is_err());
+        }
+        assert!(replay(
+            &selector,
+            b"M\t1\t7 things.\r\nQ\t-\tcount?\r\n".as_slice(),
+            false
+        )
+        .is_ok());
+    }
 }

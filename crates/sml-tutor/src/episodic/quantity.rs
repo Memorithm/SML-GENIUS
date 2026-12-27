@@ -1,6 +1,6 @@
 //! Typed quantities with their unit, their source range and the noun they
 //! count. Exact arithmetic in hundredths. No implicit conversion of currency.
-use super::text::Token;
+use super::text::{self, Token};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Unit {
@@ -124,11 +124,12 @@ fn small(w: &str) -> Option<i64> {
         _ => return None,
     })
 }
-/// Hundredths of a written number, digits with thousands separators included.
 /// A number written in letters. It never names what is requested.
 pub fn word(w: &str) -> bool {
     small(w).is_some_and(|n| n > 0)
 }
+/// One consistent grouping separator, optionally followed by a distinct
+/// decimal separator with one or two digits. Three digits denote grouping.
 pub fn decimal(w: &str) -> Option<i64> {
     if !w.as_bytes().first()?.is_ascii_digit() || w.contains(':') {
         return None;
@@ -141,13 +142,24 @@ pub fn decimal(w: &str) -> Option<i64> {
     let mut whole = String::new();
     let mut cents = 0;
     let parts: Vec<&str> = w.split([',', '.']).collect();
+    let mut separators = w.chars().filter(|c| matches!(c, ',' | '.'));
+    let mut grouping = None;
     for (i, p) in parts.iter().enumerate() {
         if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
             return None;
         }
-        if i == 0 || p.len() == 3 {
+        if i == 0 {
             whole.push_str(p);
-        } else if i + 1 == parts.len() && p.len() <= 2 {
+            continue;
+        }
+        let sep = separators.next()?;
+        if p.len() == 3 {
+            if parts[0].len() > 3 || grouping.is_some_and(|g| g != sep) {
+                return None;
+            }
+            grouping = Some(sep);
+            whole.push_str(p);
+        } else if i + 1 == parts.len() && p.len() <= 2 && grouping != Some(sep) {
             cents = p.parse::<i64>().ok()? * if p.len() == 1 { 10 } else { 1 };
         } else {
             return None;
@@ -179,13 +191,19 @@ fn number(t: &[Token], i: usize, article: bool) -> Option<(i64, usize)> {
             k += 1;
         }
     }
+    scaled(t, i, n, k)
+}
+
+fn scaled(t: &[Token], i: usize, mut n: i64, mut k: usize) -> Option<(i64, usize)> {
+    let w = |k: usize| t.get(k).map_or("", |v| v.lower.as_str());
     match w(k) {
         "hundred" | "cent" | "cents" if small(w(i)).is_some() => (n, k) = (n * 100, k + 1),
-        "thousand" | "mille" => (n, k) = (n * 1000, k + 1),
-        "million" | "millions" => (n, k) = (n * 1_000_000, k + 1),
+        "thousand" | "mille" => (n, k) = (n.checked_mul(1000)?, k + 1),
+        "million" | "millions" => (n, k) = (n.checked_mul(1_000_000)?, k + 1),
         _ => {}
     }
-    Some((n, k))
+    // Leave room for both optional half units without truncation.
+    (n <= i64::MAX - 100).then_some((n, k))
 }
 
 /// Every quantity of a sentence. Durations written in several parts, such as
@@ -214,6 +232,13 @@ pub fn quantities(t: &[Token], s: &str) -> Vec<Quantity> {
             lo,
             hi,
         };
+        let end = text::digit_group_end(t, i, s);
+        if w(i).starts_with(|c: char| c.is_ascii_digit())
+            && text::numeric_fragment(s, t[i].lo, t[end - 1].hi)
+        {
+            i = end;
+            continue;
+        }
         if let Some(c) = clock(t, i, s) {
             let hi = c.1;
             out.push(make(c.0 * 100, Unit::Clock, i, hi));
@@ -226,8 +251,14 @@ pub fn quantities(t: &[Token], s: &str) -> Vec<Quantity> {
             Some('£') => Some(Unit::Pound),
             _ => None,
         };
-        let Some((n, k)) = number(t, i, unit(w(i + 1)).is_some_and(Unit::duration)) else {
-            i += 1;
+        let value = if end > i + 1 {
+            let digits: String = t[i..end].iter().map(|v| v.lower.as_str()).collect();
+            decimal(&digits).and_then(|n| scaled(t, i, n, end))
+        } else {
+            number(t, i, unit(w(i + 1)).is_some_and(Unit::duration))
+        };
+        let Some((n, k)) = value else {
+            i = end;
             continue;
         };
         if let Some(u) = currency {
@@ -287,7 +318,11 @@ pub fn quantities(t: &[Token], s: &str) -> Vec<Quantity> {
                 if let Some((m, z)) =
                     number(t, k, true).filter(|v| unit(w(v.1)) == Some(Unit::Month))
                 {
-                    let mut q = make(n * 12 + m, Unit::Month, i, z + 1);
+                    let Some(months) = n.checked_mul(12).and_then(|y| y.checked_add(m)) else {
+                        i = z + 1;
+                        continue;
+                    };
+                    let mut q = make(months, Unit::Month, i, z + 1);
                     q.compound = true;
                     out.push(q);
                     i = z + 1;
@@ -374,20 +409,22 @@ fn clock(t: &[Token], i: usize, s: &str) -> Option<(i64, usize)> {
     });
     let Some(half) = half else {
         let daily = digits.contains([':', 'h']) && (0..24).contains(&h) && (0..60).contains(&m);
-        return daily.then_some((h * 60 + m, end));
+        return daily.then(|| (h * 60 + m, end));
     };
     ((1..=12).contains(&h) && (0..60).contains(&m)).then(|| ((h % 12 + half) * 60 + m, end))
 }
 
 /// Hundredths without superfluous zeros.
 pub fn plain(n: i64) -> String {
-    let (a, b) = (n / 100, (n % 100).abs());
+    let magnitude = n.unsigned_abs();
+    let (a, b) = (magnitude / 100, magnitude % 100);
+    let sign = if n < 0 { "-" } else { "" };
     if b == 0 {
-        a.to_string()
+        format!("{sign}{a}")
     } else if b % 10 == 0 {
-        format!("{a}.{}", b / 10)
+        format!("{sign}{a}.{}", b / 10)
     } else {
-        format!("{a}.{b:02}")
+        format!("{sign}{a}.{b:02}")
     }
 }
 fn grouped(n: i64) -> String {
@@ -396,6 +433,10 @@ fn grouped(n: i64) -> String {
         .split_once('.')
         .map_or((s.as_str(), None), |(a, b)| (a, Some(b)));
     let mut out = String::new();
+    let a = a.strip_prefix('-').map_or(a, |digits| {
+        out.push('-');
+        digits
+    });
     for (i, c) in a.chars().enumerate() {
         if i > 0 && (a.len() - i) % 3 == 0 {
             out.push(',');
@@ -492,6 +533,35 @@ mod tests {
         let s = "I moved in 2019.";
         assert!(quantities(&tokenize(s), s).is_empty());
     }
+    #[test]
+    fn preserve_grouped_values_and_reject_malformed_or_unsupported_magnitudes() {
+        for raw in ["1 234,56", "1 234,56", "1.234,56", "1,234.56", "1234.56"] {
+            let s = format!("paid {raw} €");
+            let t = tokenize(&s);
+            let quantities = quantities(&t, &s);
+            assert_eq!(quantities.len(), 1);
+            let q = &quantities[0];
+            assert_eq!((q.hundredths, q.unit), (123456, Unit::Euro));
+            assert_eq!(&s[t[q.lo].lo..t[q.hi - 1].hi], raw);
+        }
+        for raw in [
+            "999999999999 million hours",
+            "9223372036854775807 hours",
+            "80000000000 million years and 6 months",
+            "− 12 hours",
+            "-$12",
+            "3/4 hour",
+            "1,234,50 hours",
+            "1.234.56 hours",
+            "1234,567 hours",
+        ] {
+            assert!(quantities(&tokenize(raw), raw).is_empty(), "{raw}");
+        }
+        assert_eq!(plain(-25), "-0.25");
+        assert_eq!(plain(i64::MIN), "-92233720368547758.08");
+        assert_eq!(render(-12300, Unit::Dollar, false), "-123 $");
+    }
+
     #[test]
     fn rendering_is_exact() {
         assert_eq!(render(500, Unit::Day, false), "5 days");

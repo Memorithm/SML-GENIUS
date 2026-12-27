@@ -89,3 +89,43 @@ fn actual_numeric_cli_matches_frozen_v1_v2_and_reports_routing() {
         assert_eq!(fs::read(&weight).unwrap(), bytes);
     }
 }
+
+#[test]
+fn checked_numbers_are_an_explicit_reversible_read_policy() {
+    let path = std::env::temp_dir().join(format!("sml-checked-numbers-{}", std::process::id()));
+    fs::create_dir(&path).unwrap();
+    let temp = Temp(path);
+    let data = "count?\t5 books.\t5\nsum?\t5 books. 2 books.\t7\ngap?\t5 books. 2 books.\t3\n";
+    let bytes = fit_linked(data).unwrap().0.encode();
+    let weight = temp.0.join("weights");
+    fs::write(&weight, &bytes).unwrap();
+    let pin = Digest::of(&bytes).to_hex();
+    let input = temp.0.join("journal");
+    let journal = concat!(
+        "M\t20\tNina has 1 080 bolts. Ben has 7 bolts.\nQ\t-\tHow many bolts in total?\n",
+        "M\t21\tNina has 1/2 box.\nQ\t-\tHow many boxes?\n",
+    );
+    fs::write(&input, journal).unwrap();
+    let digest = Digest::of(journal.as_bytes()).to_hex();
+    let run = |op: &str, checked: bool| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_sml-tutor-a5"));
+        cmd.arg(op).arg(&weight).arg(&pin).arg(&input).arg(&digest);
+        if checked {
+            cmd.arg("--checked-numbers");
+        }
+        cmd.output().unwrap()
+    };
+    let legacy = rows(&run("--numeric-read-pinned", false));
+    let native = run("--numeric-read-anf", true);
+    let checked = rows(&native);
+    assert_eq!(checked, rows(&run("--numeric-read-pinned", true)));
+    assert_ne!(checked, legacy);
+    assert_eq!(checked.len(), 2);
+    assert!(checked[0].ends_with("0:20:0,1:20:1\t1087 [#0] [#1]"));
+    assert!(checked[1].ends_with("abstain\t0\t\tI don't know."));
+    let receipts = String::from_utf8(native.stderr).unwrap();
+    assert!(receipts.contains("session=20 op=sum executed=true"));
+    assert!(receipts.contains("session=21 op=abstain executed=false"));
+    assert_eq!(legacy, rows(&run("--numeric-read-anf", false)));
+    assert_eq!(fs::read(&weight).unwrap(), bytes);
+}
