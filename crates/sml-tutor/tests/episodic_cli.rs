@@ -1030,3 +1030,71 @@ fn numeric_totals_keep_grouping_and_never_flip_sign_or_wrap() {
     );
     assert!(got[1..].iter().all(|r| r.0 == "abstain" && r.1.is_empty()));
 }
+
+#[test]
+fn checked_reasoning_trace_reports_actual_steps_without_changing_answers() {
+    let (bench, pin) = Bench::new("reasoning-trace");
+    let journal = bench.0.join("journal");
+    fs::write(&journal, "M\t11\t2026-04-02 I ordered the gearbox on March 28, 2026.\nM\t13\t2026-04-09 I received the gearbox on April 7, 2026.\nR\t-\tHow many days passed between ordering and receiving the gearbox?\nR\t-\tHow many days passed between ordering and receiving the turbine?\nN\t-\tThe gearbox was received.\n").unwrap();
+    let run = |trace: bool| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_sml-tutor-a5"));
+        cmd.args(["--supervised-read", "-", "-"])
+            .arg(bench.0.join("image"))
+            .args([&pin, "ccos"])
+            .arg(&journal);
+        if trace {
+            cmd.arg("--reasoning-trace");
+        }
+        cmd.output().unwrap()
+    };
+    let baseline = run(false);
+    let observed = run(true);
+    let replay = run(true);
+    assert_eq!(rows(&baseline), rows(&observed));
+    assert_eq!(rows(&observed), rows(&replay));
+    let extract = |o: &Output| {
+        String::from_utf8_lossy(&o.stderr)
+            .lines()
+            .filter_map(|line| line.strip_prefix("reasoning_trace_v1\t"))
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert!(extract(&baseline).is_empty());
+    let t = extract(&observed);
+    assert_eq!(t, extract(&replay));
+    assert_eq!(t.len(), 3);
+    assert!(t
+        .iter()
+        .enumerate()
+        .all(|(i, x)| x["ordinal"].as_u64() == Some(i as u64 + 1)
+            && x["trace"]["omitted_steps"].as_u64() == Some(0)));
+    let first = t[0]["trace"]["steps"].as_array().unwrap();
+    assert!(first
+        .iter()
+        .any(|x| x["stage"] == "plan" && x["decision"] == "selected"));
+    assert!(first
+        .iter()
+        .any(|x| x["stage"] == "operation" && x["decision"] == "attempt"));
+    assert!(t[1]["trace"]["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|x| x["stage"] == "episodic_delivery"
+            && (x["decision"] == "unknown" || x["decision"] == "refusal")));
+    // A gate returning true for no candidate is not a proof of an answer.
+    let missing = t[1]["trace"]["steps"].as_array().unwrap();
+    assert!(missing
+        .iter()
+        .any(|x| x["stage"] == "grounding" && x["decision"] == "no_candidate_not_refused"));
+    assert!(!missing
+        .iter()
+        .any(|x| x["stage"] == "answer" && x["decision"] == "returned"));
+    assert!(first
+        .iter()
+        .any(|x| x["stage"] == "answer" && x["decision"] == "returned"));
+    assert!(t[2]["trace"]["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|x| x["stage"] == "episodic_judge"));
+}
