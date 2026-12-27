@@ -11,6 +11,8 @@ mod number;
 pub mod plans;
 #[path = "extended/scan.rs"]
 mod scan;
+#[path = "extended/scores.rs"]
+mod scores;
 #[path = "extended/story.rs"]
 mod story;
 #[path = "extended/units.rs"]
@@ -182,6 +184,13 @@ impl Selector {
         let tokens = text::tokenize(q);
         if !ground::supported(&tokens, p, &a, &spans) {
             return None;
+        }
+        if scores::request(&tokens) {
+            return make(
+                "bounded_score",
+                scores::solve(&tokens, p, &a, count)?,
+                evidence,
+            );
         }
         let plain = a
             .iter()

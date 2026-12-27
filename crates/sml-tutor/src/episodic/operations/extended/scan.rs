@@ -15,6 +15,7 @@ pub(super) struct Hit {
     pub before: String,
     pub after: String,
     pub spelled: bool,
+    pub multiplier: bool,
 }
 
 fn under_hundred(t: &[Token]) -> Option<(i64, usize)> {
@@ -249,6 +250,8 @@ pub(super) fn scan(s: &str, sid: Option<usize>, fr: bool, out: &mut Vec<Hit>) ->
             percent,
             sid,
             spelled,
+            multiplier: matches!(next(i), "twice" | "double" | "triple")
+                || matches!(next(j), "times" | "fois"),
             noun: t.get(j).map(|x| x.lemma.clone()).unwrap_or_default(),
             before: join(&t[start..i]),
             after: join(&t[j..(j + 6).min(t.len())]),
