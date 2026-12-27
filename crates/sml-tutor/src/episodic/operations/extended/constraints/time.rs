@@ -628,3 +628,145 @@ pub(super) fn solve(x: &Problem) -> Option<Proof> {
         ),
     )
 }
+
+// In an explicit two-person ranking, “of the two” denotes the size of the
+// group. It is not a third age. A numeric gap alone does not give a sign.
+pub(super) fn ranked_gap(x: &Problem) -> Option<Proof> {
+    if x.spans.len() != 3
+        || !phrase(&x.query, &["quel âge", "how old", "what age"])
+        || !phrase(
+            &x.body,
+            &[
+                "différence d âge",
+                "écart d âge",
+                "age difference",
+                "age gap",
+            ],
+        )
+        || has(
+            &x.query,
+            &[
+                "sum",
+                "total",
+                "older",
+                "younger",
+                "difference",
+                "différence",
+                "écart",
+            ],
+        )
+    {
+        return None;
+    }
+    let mut people = People {
+        primary: None,
+        list: Vec::new(),
+    };
+    let mut gap = None;
+    let mut rank = None;
+    let mut anchor = None;
+    let mut eq = Vec::new();
+    for i in 0..3 {
+        let s = sentence(x, Some(i))?;
+        let (l, r) = x.spans[i];
+        let body = words(&x.p[l..r]);
+        if phrase(
+            &body,
+            &[
+                "différence d âge",
+                "écart d âge",
+                "age difference",
+                "age gap",
+            ],
+        ) {
+            let (shift, vs) = values(&s)?;
+            let [(pos, n)] = vs.as_slice() else {
+                return None;
+            };
+            if shift != N::ZERO || !year(w(&s, *pos + 1)) || !n.whole() || *n <= N::ZERO {
+                return None;
+            }
+            let ids = people.bind(&s)?;
+            if ids.len() > 2 || gap.replace((*n, ids)).is_some() {
+                return None;
+            }
+        } else if phrase(
+            &body,
+            &[
+                "plus âgée",
+                "plus âgé",
+                "plus jeune",
+                "the older",
+                "the younger",
+                "the eldest",
+                "the youngest",
+            ],
+        ) {
+            let ids = people.bind(&s)?;
+            let [(_, id)] = ids.as_slice() else {
+                return None;
+            };
+            if !phrase(&body, &["des deux", "of the two"]) || !any(&s, &["est", "is"]) {
+                return None;
+            }
+            let (shift, vs) = values(&s)?;
+            let [(pos, n)] = vs.as_slice() else {
+                return None;
+            };
+            if shift != N::ZERO || *n != N::int(2) || *pos + 1 != s.len() {
+                return None;
+            }
+            let older = any(&s, &["âgé", "âgée", "older", "eldest"]);
+            if older == any(&s, &["jeune", "younger", "youngest"])
+                || rank.replace((*id, older)).is_some()
+            {
+                return None;
+            }
+        } else {
+            let ids = people.bind(&s)?;
+            let [(_, id)] = ids.as_slice() else {
+                return None;
+            };
+            if !any(&s, &["ans", "years"]) || anchor.replace(*id).is_some() {
+                return None;
+            }
+            facts(&mut people, &s, &mut eq)?;
+        }
+    }
+    let (n, refs) = gap?;
+    let (named, is_older) = rank?;
+    if people.list.len() != 2
+        || eq.len() != 1
+        || anchor.is_none()
+        || (refs.len() == 2 && refs[0].1 == refs[1].1)
+        || (refs.len() == 1
+            && (refs[0].1 != named
+                || !is_older
+                || !phrase(&x.body, &["en faveur de", "in favor of"])))
+    {
+        return None;
+    }
+    let older = if is_older { named } else { 1 - named };
+    eq.push(Equation {
+        terms: vec![(older, N::ONE, N::ZERO), (1 - older, N::ONE.neg(), N::ZERO)],
+        total: n,
+    });
+    let ages = unique(2, &eq)?;
+    let q = sentence(x, None)?;
+    let ids = people.bind(&q)?;
+    let [(_, asked)] = ids.as_slice() else {
+        return None;
+    };
+    let (shift, values) = values(&q)?;
+    if !values.is_empty() {
+        return None;
+    }
+    Proof::new(
+        ages.get(*asked)?.add(shift)?,
+        "age_at_date",
+        format!(
+            "age_system(vars=2,equations=2,rank=explicit,shift={})",
+            shift.render()
+        ),
+    )
+}

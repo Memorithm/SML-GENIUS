@@ -383,6 +383,11 @@ fn collect(nodes: &mut Vec<Node>, signs: &[i8], group: i8) -> Option<usize> {
 }
 
 pub(super) fn solve(x: &Problem) -> Option<Proof> {
+    solve_bound(x, None)
+}
+// A syntactic capacity binding must still pass the original byte-level
+// literal checks and typed execution. Never rewrite a quantity or its unit.
+pub(super) fn solve_bound(x: &Problem, item: Option<usize>) -> Option<Proof> {
     let u = x.hits.first()?.unit?;
     if u.kind == "calendar"
         || x.hits
@@ -396,7 +401,16 @@ pub(super) fn solve(x: &Problem) -> Option<Proof> {
         .iter()
         .map(|h| literal(x, h))
         .collect::<Option<Vec<_>>>()?;
-    let cap = capacity(x, &mut lits);
+    let cap = if let Some(i) = item {
+        if i > 1 || lits.len() != 2 || !matches!(u.kind, "volume" | "mass" | "length") {
+            return None;
+        }
+        lits[i].role = Role::PerItemCapacity;
+        lits[1 - i].role = Role::TotalSupply;
+        Some(Operator::FullCapacity)
+    } else {
+        capacity(x, &mut lits)
+    };
     let mut nodes = lits.iter().cloned().map(Node::Quantity).collect::<Vec<_>>();
     let base = |i: usize| x.hits[i].n.mul(x.hits[i].unit?.factor);
     let (root, value, factor, kind, formula) = if let Some(op) = cap {

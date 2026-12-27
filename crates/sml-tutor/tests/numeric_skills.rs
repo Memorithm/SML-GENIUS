@@ -176,7 +176,7 @@ fn constraint_image_is_bound_to_the_exact_v3_parent() {
         let raw = v3.encode().unwrap();
         let parent = || PlanBank::decode(&raw, Digest::of(&raw)).unwrap();
         assert!(parent().with_constraints("other").is_err());
-        for mode in ["time", "ledger", "measure", "rates", "all"] {
+        for mode in ["time", "ledger", "measure", "rates", "all", "wording"] {
             let v4 = parent().with_constraints(mode).unwrap();
             let bytes = v4.encode().unwrap();
             let bank = PlanBank::decode(&bytes, Digest::of(&bytes)).unwrap();

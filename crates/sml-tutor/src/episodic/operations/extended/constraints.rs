@@ -12,6 +12,8 @@ mod measure;
 mod rates;
 #[path = "constraints/time.rs"]
 mod time;
+#[path = "constraints/wording.rs"]
+mod wording;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -21,6 +23,7 @@ enum Mode {
     Ledger,
     Rates,
     All,
+    Wording,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -43,7 +46,8 @@ impl PlanBank {
             "ledger" => Mode::Ledger,
             "rates" => Mode::Rates,
             "all" => Mode::All,
-            _ => return Err("expected time, measure, ledger, rates or all"),
+            "wording" => Mode::Wording,
+            _ => return Err("expected time, measure, ledger, rates, all or wording"),
         };
         let parent = Digest::of(&self.encode().ok_or("oversized parent")?).to_hex();
         self.version = "SMLPLAN04".into();
@@ -226,7 +230,7 @@ impl<'a> Problem<'a> {
             (Mode::Ledger, ledger::solve),
             (Mode::Rates, rates::solve),
         ] {
-            if mode != Mode::All && mode != kind {
+            if !matches!(mode, Mode::All | Mode::Wording) && mode != kind {
                 continue;
             }
             if let Some(found) = solver(self) {
@@ -235,6 +239,11 @@ impl<'a> Problem<'a> {
                 }
                 chosen = Some(found);
             }
+        }
+        // A disagreement above is final. A wording pass is only allowed
+        // after every original solver abstained.
+        if chosen.is_none() && mode == Mode::Wording {
+            return wording::solve(self);
         }
         chosen
     }

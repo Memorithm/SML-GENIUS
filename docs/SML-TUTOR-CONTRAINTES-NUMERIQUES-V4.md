@@ -134,3 +134,33 @@ Même sélection des programmes, mêmes contrôles et mêmes interfaces. Sur 6 2
 Médianes de huit lectures de développement par configuration, après les compilations et tests. Chaque passage sur un cœur logique alterne quatre configurations selon un ordre équilibré. Le point de comparaison est le même lecteur sans partage, compilé avec Rust 1.89.0 et le même profil. Le coût inclut le chargement. Les gains sont calculés par rapport à chaque ligne avant modification. Avec le partage, la V4 sur V2 utilise encore 11,9 % de temps CPU en plus que la V3 sur V2. Ces temps ne préjugent pas des performances sur une autre machine.
 
 Pour isoler l’effet, employer les binaires de la version initiale 7f56d2f et de cette optimisation, avec les mêmes images. Le dossier privé de rejeu contient les scripts de comparaison des deux exécutables. Depuis le dépôt, le contrôle public `cargo test --locked -p sml-tutor --lib reading::tests` couvre les deux ordres de langue, les positions UTF-8 et l’isolation des échecs. Pour annuler le partage seul, revenir au binaire de la version initiale 7f56d2f en gardant les fichiers de données et de banque.
+
+## Reformulations facultatives
+
+Le mode `wording` utilise le même parent V3 que `all`. La comparaison finale inclut les modifications du [graphe numérique R2](https://github.com/Memorithm/SML-GENIUS/commit/cc44a7e57f4866a721da335aedc82489319f149b). Les nouvelles formulations restent sur le chemin CPU. Aucun résultat ANF supplémentaire n’est revendiqué.
+
+Les règles de [liaison des rôles](../crates/sml-tutor/src/episodic/operations/extended/constraints/wording.rs) s'appliquent une fois les quatre voies initiales épuisées. En cas de conflit, la prédiction du parent est conservée. Le texte source reste intact. Le lecteur peut relier un article à son prix quel que soit l'ordre des articles dans la commande, identifier revenus et dépenses dans un groupe nominal ou reconnaître un conditionnement exprimé par un infinitif. Les capacités passent par les positions UTF-8 et le graphe typé. Un écart d'âge entre deux personnes n'a de signe que si le texte indique explicitement laquelle est l'aînée ou la plus jeune. Le cardinal dans « des deux » désigne la taille du groupe.
+
+| Série | V4 sur V1, all → wording | V4 sur V2, all → wording |
+| --- | ---: | ---: |
+| Développement | 235 → 235 | 281 → 281 |
+| Réserve | 144 → 144 | 192 → 192 |
+| 96 situations déclinées en quatre formulations, mise au point | 194 → 384 | 192 → 384 |
+| 8 formulations supplémentaires et 12 variantes numériques par formulation, après gel | 0 → 96 | 0 → 96 |
+
+Sur V2, le mode initial répondait correctement à 96 des 96 questions anglaises directes, à 72 des 96 questions françaises directes et à 24 des 192 reformulations. Aucun problème ne réussissait les quatre lectures. L'option réussit les quatre lectures des 96 problèmes. Cette série a servi à la conception. La série supplémentaire porte sur des questions d'âge, des paniers de trois produits, des revenus hebdomadaires et le conditionnement de masses. Le garde ne certifie pas la conservation sur les 96 questions sans acquis initial. Ces résultats ne s'additionnent pas au développement.
+
+L'image ajoute quatre octets par rapport à `all`. Pendant les compilations, deux lectures de développement par configuration, en ordre inversé, ont donné 1 420 ms CPU en moyenne pour `all` et 1 457 ms pour `wording` sur V2. Une différence aussi petite ne permet pas de conclure sur l'efficacité de cette option. Les profils et conditions diffèrent des mesures isolées de l'analyse partagée.
+
+```bash
+cargo test --locked -p sml-tutor --lib wording::tests
+cargo test --locked -p sml-tutor --test numeric_skills
+```
+
+Dans la boucle de rejeu précédente, ajouter `wording` à la liste des modes après `all` et comparer les deux nouvelles images sur le même journal. Recharger l'image `all` pour désactiver les reformulations. L'image V3 désactive la politique entière.
+
+## Essai de réapprentissage écarté
+
+Sur les 381 propositions V2, les calculs intermédiaires du TRAIN ont permis de rattacher 61 formules à des suites complètes d'opérations entières. Chaque étape consomme deux valeurs liées sans ambiguïté. Les deux expressions sont comparées par produit croisé de polynômes, puis la variante numérique est vérifiée. Le test porte sur l'égalité arithmétique. Le sens linguistique doit encore être validé.
+
+Le réapprentissage de la banque V2 avec ces 61 formules, suivi des mêmes compétences et de la politique `all`, donne 7 gains et 5 pertes sur le développement, puis 13 gains et 7 pertes en réserve. L'opérateur change également sur deux acquis de développement et un de réserve. Le garde refuse cette banque. Le lecteur livré conserve les leçons, poids et images parents d'origine.
