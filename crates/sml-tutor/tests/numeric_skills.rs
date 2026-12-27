@@ -403,3 +403,181 @@ fn separate_coincident_programs_only_on_original_lessons() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn witness_chain_binds_both_ancestors_and_preserves_every_original_image() {
+    let selector = fit_linked(LESSON).unwrap().0;
+    for core in [
+        PlanBank::fit(TRAIN).unwrap(),
+        PlanBank::fit_relations(TRAIN).unwrap(),
+    ] {
+        let v3 = core.fit_skills(OWNERS).unwrap();
+        let v4 = v3.with_constraints("wording").unwrap();
+        let raw = v4.encode().unwrap();
+        let parent = || PlanBank::decode(&raw, Digest::of(&raw)).unwrap();
+        assert!(core.with_witnesses("all").is_err());
+        assert!(parent().with_witnesses("unknown").is_err());
+        for mode in ["average", "portion", "motion", "schedule", "change", "all"] {
+            let v5 = parent().with_witnesses(mode).unwrap();
+            let bytes = v5.encode().unwrap();
+            let bank = PlanBank::decode(&bytes, Digest::of(&bytes)).unwrap();
+            assert!(bank.fit_skills(CURRICULUM).is_err());
+            assert_eq!(
+                bank.predict(&selector, QUESTION, PASSAGE),
+                v4.predict(&selector, QUESTION, PASSAGE)
+            );
+            for (q, p) in [
+                ("How many dogs are there?", "There are either 8 or 12 dogs."),
+                (
+                    "How old is Mara now?",
+                    "In 3 years, Mara will be twice as old as Ian. Ian is 14 years old.",
+                ),
+                (
+                    "How many kilometers in 800 meters?",
+                    "The race is 800 meters.",
+                ),
+                ("Calculate 6 + 8.", "The other scores are 3 and 9."),
+            ] {
+                assert_eq!(bank.predict(&selector, q, p), v4.predict(&selector, q, p));
+            }
+            assert!(bank.with_witnesses(mode).is_err());
+            let env: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(env["witness"]["parent"], Digest::of(&raw).to_hex());
+            for key in ["constraint", "witness"] {
+                for remove in [false, true] {
+                    let mut modified = env.clone();
+                    if remove {
+                        modified.as_object_mut().unwrap().remove(key);
+                    } else {
+                        modified[key]["parent"] = serde_json::json!("0".repeat(64));
+                    }
+                    let bad = serde_json::to_vec(&modified).unwrap();
+                    assert!(PlanBank::decode(&bad, Digest::of(&bad)).is_none());
+                }
+            }
+        }
+        assert_eq!(parent().encode().unwrap(), raw);
+    }
+}
+
+#[test]
+fn witness_cli_is_pinned_reversible_and_journal_only() {
+    let dir = std::env::temp_dir().join(format!("numeric-witnesses-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let write = |name: &str, data: &[u8]| {
+        std::fs::write(dir.join(name), data).unwrap();
+        Digest::of(data).to_hex()
+    };
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_sml-tutor-a5"))
+            .args(args)
+            .current_dir(&dir)
+            .output()
+            .unwrap()
+    };
+    let ops = write("ops", &fit_linked(LESSON).unwrap().0.encode());
+    let base = PlanBank::fit_relations(TRAIN)
+        .unwrap()
+        .fit_skills(OWNERS)
+        .unwrap()
+        .with_constraints("wording")
+        .unwrap();
+    let parent = write("parent", &base.encode().unwrap());
+    let q = "What is the average weight in grams?";
+    let p="3 samples have an average weight of 12 grams. 9 samples have an average weight of 20 grams.";
+    let journal = write("journal", format!("M\t0\t{p}\nQ\t-\t{q}\n").as_bytes());
+    let build =
+        |pin: &str, mode: &str| run(&["--numeric-witness-bank", "parent", pin, mode, "new"]);
+    assert!(!build(&Digest::ZERO.to_hex(), "all").status.success());
+    assert!(!build(&parent, "other").status.success());
+    assert!(!dir.join("new").exists());
+    assert!(build(&parent, "all").status.success());
+    assert!(!build(&parent, "average").status.success());
+    let image = std::fs::read(dir.join("new")).unwrap();
+    let pin = Digest::of(&image).to_hex();
+    let read = |name: &str, d: &str| {
+        let r = run(&[
+            "--numeric-plan-read",
+            "ops",
+            &ops,
+            "journal",
+            &journal,
+            name,
+            d,
+        ]);
+        assert!(r.status.success());
+        let out = String::from_utf8(r.stdout)
+            .unwrap()
+            .split_once('\t')
+            .unwrap()
+            .1
+            .to_owned();
+        (out, r.stderr)
+    };
+    let before = read("parent", &parent);
+    let after = read("new", &pin);
+    assert_eq!(before, read("parent", &parent));
+    assert_ne!(before, after);
+    assert!(
+        after.0.contains("weighted_mean") && after.0.ends_with("18 [#0] [#1]\n"),
+        "{}",
+        after.0
+    );
+    let err = String::from_utf8(after.1).unwrap();
+    let program = err
+        .lines()
+        .find_map(|s| s.split_once(" program="))
+        .unwrap()
+        .1;
+    let trace: serde_json::Value = serde_json::from_str(program).unwrap();
+    assert_eq!(trace["v"], 5);
+    assert!(trace.get("answer").is_none());
+    let data = format!("{QUESTION}\t{PASSAGE}\t19\n{q}\t{p}\t18\n");
+    let bank = PlanBank::decode(&image, Digest::of(&image)).unwrap();
+    let selector = fit_linked(LESSON).unwrap().0;
+    let mut report = base.retention(&bank, &selector, &data).unwrap();
+    assert!(report.preserved());
+    assert_eq!(report.gains, [1]);
+    report.program_changes.push(0);
+    assert!(!report.preserved());
+    assert!(!bank.retention(&base, &selector, &data).unwrap().preserved());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn time_weighting_requires_explicit_speeds_and_consistent_units() {
+    let selector = fit_linked(LESSON).unwrap().0;
+    let v4 = PlanBank::fit(TRAIN)
+        .unwrap()
+        .fit_skills(OWNERS)
+        .unwrap()
+        .with_constraints("wording")
+        .unwrap()
+        .encode()
+        .unwrap();
+    let base = || PlanBank::decode(&v4, Digest::of(&v4)).unwrap();
+    let v5 = base().with_witnesses("motion").unwrap();
+    let q = "What is the average speed in kilometers per hour?";
+    let p="A train runs at 24 kilometers per hour for 15 minutes then at 48 kilometers per hour for 45 minutes.";
+    let original = base().predict(&selector, q, p);
+    assert_eq!(original.0.as_ref().unwrap().operator, "mean_speed");
+    let (active, program) = v5.predict(&selector, q, p);
+    let active = active.unwrap();
+    assert_eq!(active.operator, "time_weighted_speed");
+    assert_eq!(active.text, "42");
+    assert!(program.unwrap().contains("rpn"));
+    assert_eq!(
+        base()
+            .with_witnesses("average")
+            .unwrap()
+            .predict(&selector, q, p),
+        original
+    );
+    for direct in [
+        "A train runs 24 kilometers in 15 minutes then 48 kilometers in 45 minutes.",
+        "A train runs 24 kilometers in 15 minutes then at 48 kilometers per hour for 45 minutes.",
+        "A train runs at 24 kilometers per hour for 15 minutes then at 48 kilometers per hour for 45 months.",
+    ]{
+        assert_eq!(base().predict(&selector,q,direct),v5.predict(&selector,q,direct));
+    }
+}

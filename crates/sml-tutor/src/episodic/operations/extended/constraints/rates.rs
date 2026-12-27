@@ -3,7 +3,7 @@
 use super::ledger::{Context, Kind};
 use super::*;
 
-fn period(s: &str) -> Option<Unit> {
+pub(super) fn period(s: &str) -> Option<Unit> {
     let mut previous = "";
     let mut result = None;
     for w in s.split_whitespace() {
