@@ -24,3 +24,4 @@ pub mod roles;
 pub mod signature;
 pub mod syntax;
 pub mod text;
+pub mod trace;
