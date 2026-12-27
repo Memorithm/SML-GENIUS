@@ -32,6 +32,10 @@ fn model(path: &OsString, pin: &OsString) -> Result<Selector> {
     let bytes = pinned(path, pin, 1 << 20)?;
     Selector::decode(&bytes, Digest::of(&bytes)).ok_or_else(|| "invalid numeric lesson".into())
 }
+fn load_bank(path: &OsString, pin: &OsString) -> Result<PlanBank> {
+    let bytes = pinned(path, pin, IMAGE_CAP)?;
+    PlanBank::decode(&bytes, Digest::of(&bytes)).ok_or_else(|| "invalid bank".into())
+}
 fn replay(
     sel: &Selector,
     mut stream: impl BufRead,
@@ -130,9 +134,11 @@ const USAGE: &str = concat!(
     "--numeric-eval OPS PIN EXAM PIN | --numeric-read OPS PIN JOURNAL | ",
     "--numeric-read-pinned OPS PIN JOURNAL PIN | --numeric-read-anf OPS PIN JOURNAL PIN",
     " (optional final --checked-numbers for read/eval, --extended-numbers for scalar read/eval)",
-    " | --numeric-calc EXPRESSION [fr|en] | --numeric-plan-fit TRAIN PIN NEW",
+    " | --numeric-calc EXPRESSION [fr|en] | --numeric-plan-fit TRAIN PIN NEW | --numeric-relation-fit TRAIN PIN NEW",
     " | --numeric-plan-read OPS PIN JOURNAL PIN BANK PIN | --numeric-plan-eval OPS PIN EXAM PIN BANK PIN",
-    " | --numeric-plan-audit OPS PIN EXAM PIN BANK PIN"
+    " | --numeric-plan-audit OPS PIN EXAM PIN BANK PIN",
+    " | --numeric-skill-fit TRAIN PIN BASE PIN NEW",
+    " | --numeric-plan-guard OPS PIN EXAM PIN BASE PIN CANDIDATE PIN"
 );
 
 pub(super) fn run(args: &[OsString]) -> Result<()> {
@@ -153,9 +159,29 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
         }
     }
     match args {
-        [cmd, src, pin, out] if cmd == "--numeric-plan-fit" => {
+        [cmd, src, pin, base, base_pin, out] if cmd == "--numeric-skill-fit" => {
+            let parent = load_bank(base, base_pin)?;
             let input = pinned(src, pin, 128 << 20)?;
-            let bank = PlanBank::fit(std::str::from_utf8(&input)?)?;
+            let bank = parent.fit_skills(std::str::from_utf8(&input)?)?;
+            let bytes = bank.encode().ok_or("oversized bank")?;
+            let mut file = File::create_new(out)?;
+            file.write_all(&bytes)?;
+            file.sync_all()?;
+            println!(
+                "bytes={} sha256={} promotion=none",
+                bytes.len(),
+                Digest::of(&bytes).to_hex()
+            );
+            return Ok(());
+        }
+        [cmd, src, pin, out] if cmd == "--numeric-plan-fit" || cmd == "--numeric-relation-fit" => {
+            let input = pinned(src, pin, 128 << 20)?;
+            let data = std::str::from_utf8(&input)?;
+            let bank = if cmd == "--numeric-plan-fit" {
+                PlanBank::fit(data)
+            } else {
+                PlanBank::fit_relations(data)
+            }?;
             let bytes = bank.encode().ok_or("oversized bank")?;
             let mut f = File::create_new(out)?;
             f.write_all(&bytes)?;
@@ -168,14 +194,27 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
             );
             return Ok(());
         }
+        [cmd, ops, pin, input, digest, base, old_pin, candidate, new_pin]
+            if cmd == "--numeric-plan-guard" =>
+        {
+            let sel = model(ops, pin)?;
+            let baseline = load_bank(base, old_pin)?;
+            let next = load_bank(candidate, new_pin)?;
+            let data = pinned(input, digest, 128 << 20)?;
+            let report = baseline.retention(&next, &sel, std::str::from_utf8(&data)?)?;
+            println!("{}", serde_json::to_string(&report)?);
+            if !report.preserved() {
+                return Err("numeric retention failed or no baseline acquisition".into());
+            }
+            return Ok(());
+        }
         [cmd, ops, pin, input, digest, path, bank_pin]
             if cmd == "--numeric-plan-read"
                 || cmd == "--numeric-plan-eval"
                 || cmd == "--numeric-plan-audit" =>
         {
             let sel = model(ops, pin)?;
-            let b = pinned(path, bank_pin, IMAGE_CAP)?;
-            let bank = PlanBank::decode(&b, Digest::of(&b)).ok_or("invalid bank")?;
+            let bank = load_bank(path, bank_pin)?;
             let data = pinned(input, digest, 128 << 20)?;
             if cmd == "--numeric-plan-audit" {
                 let score = bank.audit(&sel, std::str::from_utf8(&data)?, |d| {

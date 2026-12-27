@@ -10,6 +10,16 @@ use super::{
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
+#[path = "equations.rs"]
+mod equations;
+#[path = "populations.rs"]
+mod populations;
+#[path = "rates.rs"]
+mod rates;
+#[path = "relations.rs"]
+mod relations;
+#[path = "skills.rs"]
+mod skills;
 const CAP: usize = 8192;
 const FEATURES: usize = 128;
 const MAX_HITS: usize = 6;
@@ -41,6 +51,13 @@ impl Formula {
                     7 => x.mul(N::ONE.sub(y)?),
                     8 => y.mul(N::ONE.add(x)?),
                     9 => y.mul(N::ONE.sub(x)?),
+                    10 => x.add(x)?.add(y),
+                    11 => x.add(x)?.sub(y),
+                    12 => x.div(N::ONE.add(y)?),
+                    13 => x.div(N::ONE.sub(y)?),
+                    14 => x.sub(y)?.div(N::int(2)),
+                    15 => x.add(y)?.div(N::int(2)),
+                    16 => x.mul(y.sub(N::ONE)?),
                     _ => None,
                 }
             }
@@ -61,13 +78,20 @@ impl Formula {
                     6 => format!("({x}*(1+{y}))"),
                     7 => format!("({x}*(1-{y}))"),
                     8 => format!("({y}*(1+{x}))"),
-                    _ => format!("({y}*(1-{x}))"),
+                    9 => format!("({y}*(1-{x}))"),
+                    10 => format!("(2*{x}+{y})"),
+                    11 => format!("(2*{x}-{y})"),
+                    12 => format!("({x}/(1+{y}))"),
+                    13 => format!("({x}/(1-{y}))"),
+                    14 => format!("(({x}-{y})/2)"),
+                    15 => format!("(({x}+{y})/2)"),
+                    _ => format!("({x}*({y}-1))"),
                 }
             }
         }
     }
 }
-fn catalog(n: usize) -> Vec<Formula> {
+fn catalog(n: usize, expand: bool) -> Vec<Formula> {
     let mut out = Vec::new();
     if !(2..=MAX_HITS).contains(&n) {
         return out;
@@ -148,6 +172,9 @@ fn catalog(n: usize) -> Vec<Formula> {
             }
         }
     }
+    if expand {
+        relations::expand(&mut out, &t);
+    }
     // Collapse duplicate arithmetic forms on two fixed probes before
     // training. This is a compression heuristic, not a proof of identity.
     let probes = [[2, 3, 5, 7, 11, 13], [17, 29, 43, 61, 97, 131]].map(|r| r.map(N::int));
@@ -156,9 +183,18 @@ fn catalog(n: usize) -> Vec<Formula> {
     out
 }
 static PROGRAMS: LazyLock<Vec<Vec<Formula>>> =
-    LazyLock::new(|| (0..=MAX_HITS).map(catalog).collect());
+    LazyLock::new(|| (0..=MAX_HITS).map(|n| catalog(n, false)).collect());
+static RELATIONS: LazyLock<Vec<Vec<Formula>>> =
+    LazyLock::new(|| (0..=MAX_HITS).map(|n| catalog(n, true)).collect());
+
+enum Route {
+    Other,
+    Refuse,
+    Solved(&'static str, N, String),
+}
 
 struct Example {
+    hits: Vec<Hit>,
     numbers: Vec<N>,
     features: Vec<u16>,
     evidence: Vec<usize>,
@@ -347,6 +383,7 @@ fn example(q: &str, p: &str) -> Option<Example> {
     Some(Example {
         numbers: hits.iter().map(|x| x.n).collect(),
         features: features(&query, &hits),
+        hits,
         evidence,
     })
 }
@@ -364,28 +401,62 @@ pub struct PlanBank {
     version: String,
     training: String,
     rows: Vec<Support>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ranker: Option<relations::Ranker>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    skills: Option<skills::Memory>,
 }
 
 impl PlanBank {
     /// Weak supervision uses only the supplied training split. Ambiguous
     /// observations split their vote across all consistent formulas.
     pub fn fit(data: &str) -> Result<Self, &'static str> {
+        Self::train(data, false)
+    }
+    /// Fit a new, explicit V2 bank. No change to a V1 image or selector.
+    pub fn fit_relations(data: &str) -> Result<Self, &'static str> {
+        Self::train(data, true)
+    }
+    fn train(data: &str, expand: bool) -> Result<Self, &'static str> {
         let mut rows = Vec::new();
+        let mut lessons = Vec::new();
+        let catalog = if expand { &RELATIONS } else { &PROGRAMS };
         for (i, line) in data.lines().enumerate() {
             if i >= CAP {
                 return Err("training cap");
             }
-            let (q, p, y) = super::super::row(line)?;
-            let Some(x) = example(q, p) else { continue };
+            let (record, correction) = if expand && line.matches('\t').count() == 3 {
+                let (record, program) = line.rsplit_once('\t').ok_or("training record")?;
+                (record, Some(program))
+            } else {
+                (line, None)
+            };
+            let (q, p, y) = super::super::row(record)?;
+            let Some(x) = example(q, p) else {
+                if correction.is_some() {
+                    return Err("unsupported correction");
+                }
+                continue;
+            };
             let n = x.numbers.len();
-            let candidates = PROGRAMS[n]
+            let guard = expand.then(|| relations::Constraints::new(q, p, &x.hits));
+            let candidates = catalog[n]
                 .iter()
                 .enumerate()
+                .filter(|(_, f)| guard.as_ref().is_none_or(|g| g.permits(f)))
                 .filter(|(_, f)| f.eval(&x.numbers) == Some(N::int(y.into())))
+                // Match a canonical catalogue entry, never execute a user program.
+                .filter(|(_, f)| correction.is_none_or(|expr| f.describe() == expr))
                 .map(|(i, _)| i as u16)
                 .take(MAX_PLANS + 1)
                 .collect::<Vec<_>>();
+            if correction.is_some() && (candidates.len() != 1 || !(1..=999_999).contains(&y)) {
+                return Err("invalid or inconsistent correction");
+            }
             if !candidates.is_empty() && candidates.len() <= MAX_PLANS && !x.features.is_empty() {
+                if expand {
+                    lessons.push((q, p));
+                }
                 rows.push(Support {
                     arity: n as u8,
                     features: x.features,
@@ -397,10 +468,23 @@ impl PlanBank {
             return Err("no training support");
         }
         Ok(Self {
-            version: "SMLPLAN01".into(),
+            version: if expand { "SMLPLAN02" } else { "SMLPLAN01" }.into(),
+            ranker: if expand {
+                Some(relations::Ranker::fit(&rows, lessons, data)?)
+            } else {
+                None
+            },
+            skills: None,
             training: Digest::of(data.as_bytes()).to_hex(),
             rows,
         })
+    }
+    fn catalog(&self, n: usize) -> &'static [Formula] {
+        if self.ranker.is_some() {
+            &RELATIONS[n]
+        } else {
+            &PROGRAMS[n]
+        }
     }
     pub fn support(&self) -> usize {
         self.rows.len()
@@ -417,7 +501,15 @@ impl PlanBank {
         fn valid<T: Ord>(v: &[T], max: usize) -> bool {
             !v.is_empty() && v.len() <= max && v.windows(2).all(|p| p[0] < p[1])
         }
-        if bank.version != "SMLPLAN01"
+        let valid_version = match (&*bank.version, &bank.ranker, &bank.skills) {
+            ("SMLPLAN01", None, None) => true,
+            ("SMLPLAN02", Some(r), None) => r.valid(),
+            ("SMLPLAN03", ranker, Some(memory)) => {
+                ranker.as_ref().is_none_or(|r| r.valid()) && memory.valid(&bank)
+            }
+            _ => false,
+        };
+        if !valid_version
             || bank.rows.is_empty()
             || bank.rows.len() > CAP
             || Digest::from_hex(&bank.training)? == Digest::ZERO
@@ -426,14 +518,16 @@ impl PlanBank {
                 !(2..=MAX_HITS).contains(&n)
                     || !valid(&s.features, FEATURES)
                     || !valid(&s.formulas, MAX_PLANS)
-                    || s.formulas.iter().any(|&i| i as usize >= PROGRAMS[n].len())
+                    || s.formulas
+                        .iter()
+                        .any(|&i| i as usize >= bank.catalog(n).len())
             })
         {
             return None;
         }
         Some(bank)
     }
-    fn select(&self, x: &Example) -> Option<(usize, N)> {
+    fn select(&self, x: &Example, q: &str, p: &str) -> Option<(usize, N)> {
         let n = x.numbers.len();
         let mut votes = BTreeMap::<usize, (u128, usize)>::new();
         let mut flags = [0u64; 1024];
@@ -459,17 +553,35 @@ impl PlanBank {
             }
         }
         let mut best = None;
+        let cues = self
+            .ranker
+            .as_ref()
+            .map(|_| relations::Cues::new(q, p, &x.hits));
+        let guard = cues
+            .as_ref()
+            .map(|_| relations::Constraints::new(q, p, &x.hits));
         for (id, (score, count)) in votes {
             if count < 2 || score == 0 {
                 continue;
             }
-            let Some(v) = PROGRAMS[n][id].eval(&x.numbers) else {
+            let f = &self.catalog(n)[id];
+            if guard.as_ref().is_some_and(|g| !g.permits(f)) {
+                continue;
+            }
+            let Some(v) = f.eval(&x.numbers) else {
                 continue;
             };
             // This branch is trained only on nonnegative integral outcomes.
             if v <= N::ZERO || !v.whole() || v > N::int(999_999) {
                 continue;
             }
+            let score = if let (Some(model), Some(cues)) = (&self.ranker, &cues) {
+                let trained = i128::from(model.score(cues, id, f, &x.numbers, v));
+                // Integer log prior from the same supported-program vote as V1.
+                trained + 1024 * i128::from(score.ilog2())
+            } else {
+                score as i128
+            };
             if best.is_none_or(|(s, _, _)| score > s) {
                 best = Some((score, id, v))
             }
@@ -479,44 +591,120 @@ impl PlanBank {
     /// Explicit second stage for multi-step word problems only. A refusal
     /// from a closed arithmetic, conversion or controlled count query stands.
     pub fn predict(&self, sel: &Selector, q: &str, p: &str) -> (Option<Answer>, Option<String>) {
-        if let Some(a) = sel.predict_extended(q, p) {
-            return (Some(a), None);
+        let previous = self.parent_prediction(sel, q, p);
+        if let Some((answer, program)) = self
+            .skills
+            .as_ref()
+            .and_then(|m| m.predict(q, p, previous.0.as_ref()))
+        {
+            return (Some(answer), Some(program));
         }
-        let infer = || {
-            if q.len() > 2048
-                || p.len() > 16384
-                || q.split_whitespace().count() < 4
-                || p.split_whitespace().count() < 7
-            {
-                return None;
-            }
-            let qwords = text::tokenize(q);
-            if super::super::mentions::intent(&qwords).is_some()
-                || qwords.iter().any(|w| {
-                    matches!(
-                        w.lower.as_str(),
-                        "convert" | "convertir" | "convertis" | "calculate" | "solve" | "calcule"
-                    )
-                })
-            {
-                return None;
-            }
-            let x = example(q, p)?;
-            let (i, value) = self.select(&x)?;
-            let program = &PROGRAMS[x.numbers.len()][i];
-            Some((
-                Answer {
-                    text: value.render(),
-                    operator: "inferred_program",
-                    evidence: x.evidence,
-                },
-                program.describe(),
-            ))
+        previous
+    }
+    fn parent_prediction(
+        &self,
+        sel: &Selector,
+        q: &str,
+        p: &str,
+    ) -> (Option<Answer>, Option<String>) {
+        let rule = sel.predict_extended(q, p);
+        if rule.is_some() && self.ranker.is_none() {
+            return (rule, None);
+        }
+
+        if q.len() > 2048
+            || p.len() > 16384
+            || q.split_whitespace().count() < 4
+            || p.split_whitespace().count() < 7
+        {
+            return (rule, None);
+        }
+        let qwords = text::tokenize(q);
+        if super::scores::request(&qwords)
+            || super::super::mentions::intent(&qwords).is_some()
+            || qwords.iter().any(|w| {
+                matches!(
+                    w.lower.as_str(),
+                    "convert" | "convertir" | "convertis" | "calculate" | "solve" | "calcule"
+                )
+            })
+        {
+            return (rule, None);
+        }
+        let Some(x) = example(q, p) else {
+            return (rule, None);
         };
-        match infer() {
-            Some((a, e)) => (Some(a), Some(e)),
-            None => (None, None),
+        if self.ranker.is_some() {
+            let route = match populations::route(&qwords, &x.hits) {
+                Route::Other => match rates::route(&qwords, &x.hits) {
+                    Route::Other => equations::inventory(&qwords, &x.hits),
+                    out => out,
+                },
+                out => out,
+            };
+            match route {
+                Route::Other => (),
+                Route::Refuse => return (None, None),
+                Route::Solved(operator, value, program) => {
+                    return (
+                        Some(Answer {
+                            text: value.render(),
+                            operator,
+                            evidence: x.evidence,
+                        }),
+                        Some(program),
+                    )
+                }
+            }
+            if let Some((operator, value, program)) = equations::solve(q, p, &x.hits) {
+                return (
+                    Some(Answer {
+                        text: value.render(),
+                        operator,
+                        evidence: x.evidence,
+                    }),
+                    Some(program),
+                );
+            }
+            // On longer narratives a generic fold can bind an amount
+            // to the wrong role. Protect dedicated templates and short
+            // statements, and retain the rule if there is no support.
+            if let Some(a) = &rule {
+                if !N::parse(&a.text, false).is_some_and(N::whole)
+                    || p.split_whitespace().count() < 18
+                    || !matches!(
+                        a.operator,
+                        "sum"
+                            | "balance"
+                            | "relative"
+                            | "proportion"
+                            | "share"
+                            | "nested_shares"
+                            | "split_sum"
+                            | "product_chain"
+                            | "product"
+                    )
+                {
+                    return (rule, None);
+                }
+            }
         }
+        let Some((i, value)) = self.select(&x, q, p) else {
+            return (rule, None);
+        };
+        let program = &self.catalog(x.numbers.len())[i];
+        (
+            Some(Answer {
+                text: value.render(),
+                operator: if self.ranker.is_some() {
+                    "relational_program"
+                } else {
+                    "inferred_program"
+                },
+                evidence: x.evidence,
+            }),
+            Some(program.describe()),
+        )
     }
     pub fn evaluate(&self, sel: &Selector, data: &str) -> Result<ExtendedScore, &'static str> {
         self.inspect(sel, data, false, |_| {})
@@ -531,6 +719,79 @@ impl PlanBank {
     ) -> Result<ExtendedScore, &'static str> {
         self.inspect(sel, data, true, observe)
     }
+    fn check_split(&self, sel: &Selector, data: &str) -> Result<(), &'static str> {
+        let pin = Digest::of(data.as_bytes());
+        if sel.training == pin
+            || self.training == pin.to_hex()
+            || self.skills.as_ref().is_some_and(|m| m.overlaps(data))
+            || self.ranker.as_ref().is_some_and(|r| r.same_inputs(data))
+        {
+            return Err("same split");
+        }
+        Ok(())
+    }
+
+    /// Replay two immutable banks on identical questions. Neither side sees
+    /// the label before predicting. A single lost case remains visible even
+    /// if many other cases improved. This does not install either image.
+    pub fn retention(
+        &self,
+        candidate: &Self,
+        sel: &Selector,
+        data: &str,
+    ) -> Result<Retention, &'static str> {
+        self.check_split(sel, data)?;
+        candidate.check_split(sel, data)?;
+        let mut report = Retention::default();
+        for (index, line) in data.lines().enumerate() {
+            if index >= CAP {
+                return Err("evaluation cap");
+            }
+            let mut fields = line.split('\t');
+            let (Some(q), Some(p), Some(y), None) =
+                (fields.next(), fields.next(), fields.next(), fields.next())
+            else {
+                return Err("retention row");
+            };
+            if q.len() > 2048
+                || p.len() > 16384
+                || q.trim().is_empty()
+                || p.trim().is_empty()
+                || q.chars().chain(p.chars()).any(char::is_control)
+            {
+                return Err("retention content");
+            }
+            let (before, _) = self.predict(sel, q, p);
+            let (after, _) = candidate.predict(sel, q, p);
+            let refusal = y == "I don't know.";
+            if !refusal && N::parse(y, false).is_none_or(|n| n.render() != y) {
+                return Err("retention target");
+            }
+            let correct =
+                |a: &Option<Answer>| a.as_ref().map_or(refusal, |r| !refusal && r.text == y);
+            report.rows += 1;
+            match (correct(&before), correct(&after)) {
+                (true, true) => {
+                    report.retained += 1;
+                    if let (Some(a), Some(b)) = (&before, &after) {
+                        if a.operator != b.operator {
+                            report.operator_changes.push(index);
+                        }
+                        if a.evidence != b.evidence {
+                            report.evidence_changes.push(index);
+                        }
+                    }
+                }
+                (false, true) => report.gains.push(index),
+                (true, false) => report.losses.push(index),
+                (false, false) => (),
+            }
+        }
+        if report.rows == 0 {
+            return Err("empty retention panel");
+        }
+        Ok(report)
+    }
     fn inspect(
         &self,
         sel: &Selector,
@@ -538,10 +799,7 @@ impl PlanBank {
         trace: bool,
         mut observe: impl FnMut(Diagnostic),
     ) -> Result<ExtendedScore, &'static str> {
-        let pin = Digest::of(data.as_bytes());
-        if sel.training == pin || self.training == pin.to_hex() {
-            return Err("same split");
-        }
+        self.check_split(sel, data)?;
         let mut score = ExtendedScore::default();
         for (index, line) in data.lines().enumerate() {
             if index >= CAP {
@@ -561,8 +819,14 @@ impl PlanBank {
                 let mut arity = None;
                 if let Some(ref x) = x {
                     arity = Some(x.numbers.len());
-                    hits = PROGRAMS[x.numbers.len()]
+                    let guard = self
+                        .ranker
+                        .as_ref()
+                        .map(|_| relations::Constraints::new(q, p, &x.hits));
+                    hits = self
+                        .catalog(x.numbers.len())
                         .iter()
+                        .filter(|f| guard.as_ref().is_none_or(|g| g.permits(f)))
                         .filter(|f| f.eval(&x.numbers) == Some(N::int(y.into())))
                         .count();
                 }
@@ -597,4 +861,24 @@ pub struct Diagnostic {
     pub matches: usize,
     pub formula: Option<String>,
     pub op: &'static str,
+}
+
+/// Indices in the pinned exam are zero-based. Protect both value and
+/// cited sentences on previously correct rows, including expected refusals.
+#[derive(Serialize, Debug, Default)]
+pub struct Retention {
+    pub rows: usize,
+    pub retained: usize,
+    pub gains: Vec<usize>,
+    pub losses: Vec<usize>,
+    pub evidence_changes: Vec<usize>,
+    pub operator_changes: Vec<usize>,
+}
+impl Retention {
+    pub fn preserved(&self) -> bool {
+        self.retained > 0
+            && self.losses.is_empty()
+            && self.evidence_changes.is_empty()
+            && self.operator_changes.is_empty()
+    }
 }
