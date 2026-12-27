@@ -16,6 +16,8 @@ use std::collections::BTreeSet;
 mod linked_tests;
 #[path = "operations/links.rs"]
 mod links;
+#[path = "operations/mentions.rs"]
+mod mentions;
 #[path = "operations/native_anf.rs"]
 mod native_anf;
 pub use native_anf::NumericAnfExecutor;
@@ -49,6 +51,8 @@ pub struct Problem {
     linked: bool,
     question: Vec<u32>,
     args: Vec<Arg>,
+    selection: mentions::Selection,
+    checked: bool,
 }
 fn word(w: &str) -> u32 {
     w.bytes()
@@ -108,10 +112,16 @@ impl Problem {
         Self::parse(q, passage, false)
     }
     fn parse(q: &str, passage: &str, linked: bool) -> Option<Self> {
+        Self::parse_with_policy(q, passage, linked, false)
+    }
+    fn parse_with_policy(q: &str, passage: &str, linked: bool, checked: bool) -> Option<Self> {
         if q.len() > 2048 || passage.len() > 16384 || q.trim().is_empty() {
             return None;
         }
         let query = text::tokenize(q);
+        if checked && query.is_empty() {
+            return None;
+        }
         let terms = query
             .iter()
             .map(|t| t.lemma.as_str())
@@ -128,14 +138,40 @@ impl Problem {
             }
         }
         let keys = linked.then(|| links::Question::new(&query));
+        let intent = checked.then(|| mentions::intent(&query)).flatten();
+        let mut compatible = Vec::new();
         let mut args = Vec::new();
         for (id, (a, b)) in text::sentences(passage).into_iter().enumerate() {
             let s = &passage[a..b];
-            let t = text::tokenize(s);
+            let t = if checked {
+                mentions::tokens(s)
+            } else {
+                text::tokenize(s)
+            };
             for (i, v) in t.iter().enumerate() {
-                let Some(n) = integer(&v.lower) else { continue };
-                if s[..v.lo].ends_with(['-', '−']) {
+                let counted = intent.is_some_and(|(_, noun)| {
+                    t.get(i + 1)
+                        .is_some_and(|w| w.lemma == noun && s[v.hi..w.lo].trim().is_empty())
+                });
+                let admitted = if checked {
+                    mentions::operand(s, v)
+                } else {
+                    integer(&v.lower).filter(|_| !s[..v.lo].ends_with(['-', '−']))
+                };
+                let Some(n) = admitted else {
+                    // A missing operand cannot make a partial sum a READ.
+                    if counted && v.lower.starts_with(|c: char| c.is_ascii_digit()) {
+                        return None;
+                    }
                     continue;
+                };
+                if counted {
+                    let owner = t[..i]
+                        .iter()
+                        .rev()
+                        .take(12)
+                        .find(|token| token.capital && !text::stop(&token.lower));
+                    compatible.push((args.len(), owner.map(|w| w.lower.clone())));
                 }
                 if args.len() == LIMIT {
                     return None;
@@ -180,6 +216,8 @@ impl Problem {
         Some(Self {
             linked,
             question,
+            checked,
+            selection: mentions::select(intent, &compatible, args.len(), &query),
             args,
         })
     }
@@ -236,16 +274,28 @@ fn indices(features: &[u32], slot: usize) -> impl Iterator<Item = usize> + '_ {
     })
 }
 pub struct Selector {
+    checked: bool,
     training: Digest,
     weights: Vec<i16>,
 }
 impl Selector {
+    /// Opt in after decoding a frozen lesson. This inference-only policy
+    /// is never serialized into the training image or used for fitting.
+    pub fn with_checked_numbers(mut self) -> Self {
+        self.checked = true;
+        self
+    }
     fn linked(&self) -> bool {
         self.weights.len() > WIDTH
     }
     /// Select the feature layout encoded in the frozen lesson.
     pub fn predict(&self, q: &str, passage: &str) -> Option<Answer> {
-        self.answer(&Problem::parse(q, passage, self.linked())?)
+        self.answer(&Problem::parse_with_policy(
+            q,
+            passage,
+            self.linked(),
+            self.checked,
+        )?)
     }
     /// Experimental matched execution arm, using the very same frozen selector
     /// and evidence. `None` receipt means READ or abstention, never a hidden
@@ -256,10 +306,12 @@ impl Selector {
         passage: &str,
         executor: &mut NumericAnfExecutor,
     ) -> Result<(Option<Answer>, Option<NativeProgramReceipt>), NativeProgramError> {
-        let Some(x) = Problem::parse(q, passage, self.linked()) else {
+        let Some(x) = Problem::parse_with_policy(q, passage, self.linked(), self.checked) else {
             return Ok((None, None));
         };
-        let p = self.program(&x, None);
+        let Some(p) = self.prediction(&x) else {
+            return Ok((None, None));
+        };
         let Some(evidence) = x.evidence(p) else {
             return Ok((None, None));
         };
@@ -337,6 +389,13 @@ impl Selector {
             b: a.max(b),
         }
     }
+    fn prediction(&self, x: &Problem) -> Option<Program> {
+        match x.selection {
+            mentions::Selection::Exact(p) => Some(p),
+            mentions::Selection::Unsupported => None,
+            mentions::Selection::Ranked => Some(self.program(x, None)),
+        }
+    }
     fn teach(&mut self, x: &Problem, p: Program) {
         let guessed = self.program(x, None);
         if guessed.op != p.op {
@@ -364,10 +423,10 @@ impl Selector {
     /// linked selector cannot infer missing mention features from a V1 input.
     /// For either lesson layout use predict on the original text.
     pub fn answer(&self, x: &Problem) -> Option<Answer> {
-        if self.linked() != x.linked {
+        if self.linked() != x.linked || self.checked != x.checked {
             return None;
         }
-        x.answer(self.program(x, None))
+        x.answer(self.prediction(x)?)
     }
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(40 + self.weights.len() * 2);
@@ -390,7 +449,11 @@ impl Selector {
             .chunks_exact(2)
             .map(|v| i16::from_le_bytes([v[0], v[1]]))
             .collect();
-        Some(Self { training, weights })
+        Some(Self {
+            training,
+            weights,
+            checked: false,
+        })
     }
 }
 fn row(line: &str) -> Result<(&str, &str, u32), &'static str> {
@@ -425,6 +488,7 @@ fn fit_layout(data: &str, linked: bool) -> Result<(Selector, [usize; 3]), &'stat
         return Err("missing operation");
     }
     let mut model = Selector {
+        checked: false,
         training: Digest::of(data.as_bytes()),
         weights: vec![0; WIDTH + if linked { links::EXTRA } else { 0 }],
     };
@@ -467,12 +531,12 @@ impl Selector {
         for line in data.lines() {
             let (q, p, y) = row(line)?;
             report.rows += 1;
-            let Some(x) = Problem::parse(q, p, self.linked()) else {
+            let Some(x) = Problem::parse_with_policy(q, p, self.linked(), self.checked) else {
                 continue;
             };
-            let prediction = self.program(&x, None);
-            let emitted = x.answer(prediction).is_some();
-            let correct = emitted && x.value(prediction) == y;
+            let prediction = self.prediction(&x);
+            let emitted = prediction.and_then(|p| x.answer(p)).is_some();
+            let correct = emitted && prediction.is_some_and(|p| x.value(p) == y);
             report.emitted += usize::from(emitted);
             report.exact += usize::from(correct);
             for op in [READ, ADD, GAP] {
@@ -491,10 +555,14 @@ impl Selector {
             if let Some(target) = x.unique_target(y) {
                 let op = target.op;
                 report.unique[op] += 1;
-                report.operation[op] += usize::from(prediction.op == op);
-                report.operands_given_operation[op] +=
-                    usize::from(self.program(&x, Some(op)) == target);
-                report.joint[op] += usize::from(prediction == target);
+                report.operation[op] += usize::from(prediction.is_some_and(|p| p.op == op));
+                let forced = match x.selection {
+                    mentions::Selection::Exact(p) if p.op == op => Some(p),
+                    mentions::Selection::Unsupported => None,
+                    _ => Some(self.program(&x, Some(op))),
+                };
+                report.operands_given_operation[op] += usize::from(forced == Some(target));
+                report.joint[op] += usize::from(prediction == Some(target));
             }
         }
         Ok(report)

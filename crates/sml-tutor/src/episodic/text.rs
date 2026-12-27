@@ -54,6 +54,48 @@ pub fn tokenize(s: &str) -> Vec<Token> {
     out
 }
 
+/// Group digits only across a single thousands space. Source offsets
+/// remain in the original UTF-8 sentence, including all separators.
+pub(super) fn digit_group_end(t: &[Token], i: usize, s: &str) -> usize {
+    let digits = |v: &Token| v.lower.bytes().all(|b| b.is_ascii_digit());
+    let mut end = i + 1;
+    if digits(&t[i]) {
+        while let Some(next) = t.get(end) {
+            let head = next.lower.split([',', '.']).next().unwrap_or_default();
+            if head.len() != 3
+                || !head.bytes().all(|b| b.is_ascii_digit())
+                || !matches!(
+                    &s[t[end - 1].hi..next.lo],
+                    " " | "\u{a0}" | "\u{202f}" | "\u{2009}"
+                )
+            {
+                break;
+            }
+            end += 1;
+            if !digits(next) {
+                break;
+            }
+        }
+    }
+    end
+}
+
+/// Reject a magnitude detached from a sign, date, range or fraction.
+/// A hyphen followed by a word (e.g. 5-day) does not start a range.
+pub(super) fn numeric_fragment(s: &str, lo: usize, hi: usize) -> bool {
+    let left = s[..lo]
+        .trim_end()
+        .trim_end_matches(['$', '£', '€'])
+        .trim_end();
+    let right = s[hi..].trim_start();
+    let edge = ['-', '−', '–', '—', '/', '⁄', '∕'];
+    left.ends_with(edge)
+        || s[..lo].ends_with(['.', ','])
+        || right
+            .strip_prefix(edge)
+            .is_some_and(|tail| tail.trim_start().starts_with(|c: char| c.is_ascii_digit()))
+}
+
 /// Sentence ranges. A period after an initial or a usual title does not split.
 pub fn sentences(s: &str) -> Vec<(usize, usize)> {
     let b = s.as_bytes();

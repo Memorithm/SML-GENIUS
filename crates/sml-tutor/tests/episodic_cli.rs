@@ -968,3 +968,65 @@ fn r3_support_shadow_reaches_ordinary_rows_and_never_changes_assertions() {
     let refused = command("--support-shadow");
     assert!(!refused.status.success() && refused.stdout.is_empty());
 }
+
+#[test]
+fn short_subject_questions_keep_both_names_with_one_source() {
+    let (bench, pin) = Bench::new("coordination");
+    let journal = concat!(
+        "M\t41\tAnouk et Idris dansent.\nQ\t-\tQui danse ?\n",
+        "M\t42\tNora and Cecil swim.\nQ\t-\tWho swims?\n",
+        "M\t43\tMaël et Ana lisent.\nQ\t-\tQui lit ?\n",
+        "M\t44\tJo or Robin sings.\nQ\t-\tWho sings?\n",
+        "M\t45\tMarin et Ari finissent.\nQ\t-\tQui finit ?\n",
+        "M\t46\tRuth and Dan skate.\nQ\t-\tWho paints?\n",
+        "M\t47\tKim et Max s’endorment.\nQ\t-\tQui dort ?\n",
+    );
+    let got = rows(&bench.read(&pin, journal));
+    assert_eq!(got.len(), 7);
+    for (i, names) in [
+        (0, "Anouk et Idris"),
+        (1, "Nora and Cecil"),
+        (2, "Maël et Ana"),
+        (4, "Marin et Ari"),
+    ] {
+        assert_eq!(
+            got[i],
+            (
+                "span".into(),
+                vec![(41 + i).to_string()],
+                format!("{names} [#0]")
+            )
+        );
+    }
+    for i in [3, 5, 6] {
+        assert_eq!(got[i].0, "abstain");
+        assert!(got[i].1.is_empty());
+    }
+}
+
+#[test]
+fn numeric_totals_keep_grouping_and_never_flip_sign_or_wrap() {
+    let (bench, pin) = Bench::new("safe-totals");
+    let mut journal = String::new();
+    for n in [
+        "1 234",
+        "− 8",
+        "1/2",
+        "999999999999 million",
+        "9223372036854775807",
+    ] {
+        journal.push_str(&format!(
+            "M\t1\t2026-03-01 I spent {n} hours on the scanner.\nM\t2\t2026-03-04 I spent 2 hours on the scanner.\nQ\t-\tHow many hours did I spend on the scanner in total?\n"));
+    }
+    let got = rows(&bench.read(&pin, &journal));
+    assert_eq!(got.len(), 5);
+    assert_eq!(
+        got[0],
+        (
+            "total".into(),
+            vec!["1".into(), "2".into()],
+            "1236 hours [#0] [#1]".into()
+        )
+    );
+    assert!(got[1..].iter().all(|r| r.0 == "abstain" && r.1.is_empty()));
+}
