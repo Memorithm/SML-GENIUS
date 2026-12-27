@@ -1,8 +1,9 @@
 //! Numeric research arm. A single plain passage then one integer question.
 //! No hidden fallback, no deployment, no rewrite of an episodic lesson.
 use sml_core::tutor::hash::Digest;
+use sml_tutor::episodic::operations::extended::plans::{PlanBank, IMAGE_CAP};
 use sml_tutor::episodic::{
-    operations::{fit, fit_linked, NumericAnfExecutor, Selector},
+    operations::{extended::calculate, fit, fit_linked, NumericAnfExecutor, Selector},
     text,
 };
 use std::{
@@ -31,7 +32,13 @@ fn model(path: &OsString, pin: &OsString) -> Result<Selector> {
     let bytes = pinned(path, pin, 1 << 20)?;
     Selector::decode(&bytes, Digest::of(&bytes)).ok_or_else(|| "invalid numeric lesson".into())
 }
-fn replay(sel: &Selector, mut stream: impl BufRead, native: bool) -> Result<()> {
+fn replay(
+    sel: &Selector,
+    mut stream: impl BufRead,
+    native: bool,
+    extended: bool,
+    bank: Option<&PlanBank>,
+) -> Result<()> {
     let mut executor = if native {
         Some(NumericAnfExecutor::new()?)
     } else {
@@ -71,6 +78,15 @@ fn replay(sel: &Selector, mut stream: impl BufRead, native: bool) -> Result<()> 
                 let spans = text::sentences(&passage);
                 let (a, receipt) = match &mut executor {
                     Some(x) => sel.predict_anf(body, &passage, x)?,
+                    None if bank.is_some() => {
+                        let (predicted, formula) =
+                            bank.ok_or("plan bank")?.predict(sel, body, &passage);
+                        if let Some(program) = formula {
+                            eprintln!("SML_NUMERIC_PLAN session={session} program={program}");
+                        }
+                        (predicted, None)
+                    }
+                    None if extended => (sel.predict_extended(body, &passage), None),
                     None => (sel.predict(body, &passage), None),
                 };
                 let (bytes, op, refs, answer) = match a {
@@ -113,11 +129,80 @@ const USAGE: &str = concat!(
     "--numeric-fit TRAIN PIN NEW | --numeric-fit-linked TRAIN PIN NEW | ",
     "--numeric-eval OPS PIN EXAM PIN | --numeric-read OPS PIN JOURNAL | ",
     "--numeric-read-pinned OPS PIN JOURNAL PIN | --numeric-read-anf OPS PIN JOURNAL PIN",
-    " (optional final --checked-numbers for read/eval only)"
+    " (optional final --checked-numbers for read/eval, --extended-numbers for scalar read/eval)",
+    " | --numeric-calc EXPRESSION [fr|en] | --numeric-plan-fit TRAIN PIN NEW",
+    " | --numeric-plan-read OPS PIN JOURNAL PIN BANK PIN | --numeric-plan-eval OPS PIN EXAM PIN BANK PIN",
+    " | --numeric-plan-audit OPS PIN EXAM PIN BANK PIN"
 );
 
 pub(super) fn run(args: &[OsString]) -> Result<()> {
+    if let [cmd, raw, lang @ ..] = args {
+        if cmd == "--numeric-calc" {
+            let fr = match lang {
+                [] => false,
+                [l] if l == "fr" => true,
+                [l] if l == "en" => false,
+                _ => return Err(USAGE.into()),
+            };
+            println!(
+                "{}",
+                calculate(raw.to_str().ok_or("expression")?, fr)
+                    .ok_or("unsupported or undefined expression")?
+            );
+            return Ok(());
+        }
+    }
+    match args {
+        [cmd, src, pin, out] if cmd == "--numeric-plan-fit" => {
+            let input = pinned(src, pin, 128 << 20)?;
+            let bank = PlanBank::fit(std::str::from_utf8(&input)?)?;
+            let bytes = bank.encode().ok_or("oversized bank")?;
+            let mut f = File::create_new(out)?;
+            f.write_all(&bytes)?;
+            f.sync_all()?;
+            println!(
+                "support={} bytes={} sha256={} promotion=none",
+                bank.support(),
+                bytes.len(),
+                Digest::of(&bytes).to_hex()
+            );
+            return Ok(());
+        }
+        [cmd, ops, pin, input, digest, path, bank_pin]
+            if cmd == "--numeric-plan-read"
+                || cmd == "--numeric-plan-eval"
+                || cmd == "--numeric-plan-audit" =>
+        {
+            let sel = model(ops, pin)?;
+            let b = pinned(path, bank_pin, IMAGE_CAP)?;
+            let bank = PlanBank::decode(&b, Digest::of(&b)).ok_or("invalid bank")?;
+            let data = pinned(input, digest, 128 << 20)?;
+            if cmd == "--numeric-plan-audit" {
+                let score = bank.audit(&sel, std::str::from_utf8(&data)?, |d| {
+                    println!(
+                        "{}",
+                        serde_json::to_string(&d).expect("serializable diagnostic")
+                    )
+                })?;
+                eprintln!("{score:?}");
+            } else if cmd == "--numeric-plan-eval" {
+                println!("{:?}", bank.evaluate(&sel, std::str::from_utf8(&data)?)?);
+            } else {
+                replay(
+                    &sel,
+                    BufReader::new(data.as_slice()),
+                    false,
+                    true,
+                    Some(&bank),
+                )?
+            }
+            return Ok(());
+        }
+        _ => (),
+    }
+    let extended = args.last().is_some_and(|x| x == "--extended-numbers");
     let (args, checked) = match args {
+        [rest @ .., _] if extended => (rest, false),
         [rest @ .., flag] if flag == "--checked-numbers" => (rest, true),
         _ => (args, false),
     };
@@ -131,7 +216,9 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
     };
     match args {
         [cmd, src, pin, out]
-            if !checked && (cmd == "--numeric-fit" || cmd == "--numeric-fit-linked") =>
+            if !extended
+                && !checked
+                && (cmd == "--numeric-fit" || cmd == "--numeric-fit-linked") =>
         {
             let data = pinned(src, pin, 128 << 20)?;
             let text = std::str::from_utf8(&data)?;
@@ -154,17 +241,28 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
         [cmd, weights, pin, data, expected] if cmd == "--numeric-eval" => {
             let sel = load(weights, pin)?;
             let data = pinned(data, expected, 128 << 20)?;
-            println!("{:?}", sel.evaluate(std::str::from_utf8(&data)?)?);
+            let input = std::str::from_utf8(&data)?;
+            if extended {
+                println!("{:?}", sel.evaluate_extended(input)?);
+            } else {
+                println!("{:?}", sel.evaluate(input)?);
+            }
         }
         [cmd, weights, pin, file] if cmd == "--numeric-read" => {
             let journal = File::open(file)?;
             if !journal.metadata()?.is_file() {
                 return Err("regular journal".into());
             }
-            replay(&load(weights, pin)?, BufReader::new(journal), false)?;
+            replay(
+                &load(weights, pin)?,
+                BufReader::new(journal),
+                false,
+                extended,
+                None,
+            )?;
         }
         [cmd, weights, pin, file, journal_pin]
-            if cmd == "--numeric-read-pinned" || cmd == "--numeric-read-anf" =>
+            if cmd == "--numeric-read-pinned" || (!extended && cmd == "--numeric-read-anf") =>
         {
             let selector = load(weights, pin)?;
             let journal = pinned(file, journal_pin, 128 << 20)?;
@@ -172,6 +270,8 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
                 &selector,
                 BufReader::new(journal.as_slice()),
                 cmd == "--numeric-read-anf",
+                extended,
+                None,
             )?;
         }
         _ => return Err(USAGE.into()),
@@ -192,12 +292,14 @@ mod tests {
             "M\t1\t7 things.\nQ\t-\tcount?\t\n",
             "M\t1\t7 items.\nQ\t-\tcount?",
         ] {
-            assert!(replay(&selector, bad.as_bytes(), false).is_err());
+            assert!(replay(&selector, bad.as_bytes(), false, false, None).is_err());
         }
         assert!(replay(
             &selector,
             b"M\t1\t7 things.\r\nQ\t-\tcount?\r\n".as_slice(),
-            false
+            false,
+            false,
+            None
         )
         .is_ok());
     }

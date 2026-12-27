@@ -11,6 +11,8 @@ use super::{
 use sml_core::tutor::hash::Digest;
 use std::collections::BTreeSet;
 
+#[path = "operations/extended.rs"]
+pub mod extended;
 #[cfg(test)]
 #[path = "operations/linked_tests.rs"]
 mod linked_tests;
