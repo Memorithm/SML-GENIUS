@@ -141,6 +141,7 @@ impl Model {
         q: &str,
         p: &str,
         d: &mut Decision,
+        mask: Option<&necessity::Selection>,
     ) -> Result<(Vec<Edge>, Form), Refusal> {
         for o in &d.observations {
             let context = Context::new(q, p, &d.target, o);
@@ -154,7 +155,25 @@ impl Model {
         let roles = d
             .hypotheses
             .iter()
-            .map(|v| v.chosen.ok_or(Refusal::Ambiguous))
+            .enumerate()
+            .map(|(i, v)| {
+                let Some(selection) = mask else {
+                    return v.chosen.ok_or(Refusal::Ambiguous);
+                };
+                // Resolve only equal best distances across the two relevance
+                // classes. A disagreement with a unique role is a veto.
+                let best = v.ranked.first().ok_or(Refusal::Untrained)?.1;
+                let active = selection.proposals[i].required.ok_or(Refusal::Ambiguous)?;
+                let mut consistent = v
+                    .ranked
+                    .iter()
+                    .filter(|(edge, cost)| *cost == best && (*edge != Edge::Other) == active);
+                let role = consistent.next().ok_or(Refusal::Conflict)?.0;
+                if consistent.next().is_some() {
+                    return Err(Refusal::Ambiguous);
+                }
+                Ok(role)
+            })
             .collect::<Result<Vec<_>, _>>()?;
         let features = incidence(&roles);
         let ranking = vote(self.forms.iter().map(|(f, y)| (*y, hamming(features, *f))));

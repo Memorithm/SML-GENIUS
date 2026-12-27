@@ -393,3 +393,35 @@ fn existing_memory_must_be_private_and_unaliased_before_any_write() {
     fs::rename(&kept, b.memory()).unwrap();
     assert!(b.read(RECEIVED).status.success());
 }
+
+#[test]
+fn needed_inventory_consumes_a_complete_premise_only() {
+    use sml_tutor::episodic::operations::extended::ir::characterization::{
+        necessity::{Policy, Selector},
+        Model, Refusal,
+    };
+    let reader = Model::fit(include_str!(
+        "../../../scripts/episodic/astra/inventory.jsonl"
+    ))
+    .unwrap();
+    let f = Selector::fit(
+        include_str!("../../../scripts/episodic/astra/necessity.jsonl"),
+        Policy::Joint,
+    )
+    .unwrap();
+    let e = engine();
+    let mut talk = Conversation::new(&e);
+    talk.observe(0, "Léa avait 35 graines.");
+    talk.observe(1, "Léa donne 4 graines à Guy.");
+    let q = "Combien de graines possède Léa maintenant ?";
+    let d = talk.ask_needed_inventory(&f, &reader, q, 4000).unwrap();
+    assert_eq!(d.inventory.answer.as_deref(), Some("31"));
+    assert_eq!(talk.statements(), 2);
+    talk.observe(2, &"X".repeat(2048));
+    for t in [talk, Conversation::lasting(&e)] {
+        assert_eq!(
+            t.ask_needed_inventory(&f, &reader, q, 4000).unwrap_err(),
+            Refusal::Source
+        );
+    }
+}
