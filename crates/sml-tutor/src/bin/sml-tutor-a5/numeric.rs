@@ -40,9 +40,13 @@ fn replay(
     sel: &Selector,
     mut stream: impl BufRead,
     native: bool,
+    trace_ir: bool,
     extended: bool,
     bank: Option<&PlanBank>,
 ) -> Result<()> {
+    if trace_ir && (!native || extended || bank.is_some()) {
+        return Err("IR route incompatible".into());
+    }
     let mut executor = if native {
         Some(NumericAnfExecutor::new()?)
     } else {
@@ -81,6 +85,16 @@ fn replay(
                 let at = Instant::now();
                 let spans = text::sentences(&passage);
                 let (a, receipt) = match &mut executor {
+                    Some(x) if trace_ir => {
+                        let prediction = sel.predict_anf_ir(body, &passage, x)?;
+                        if let Some(audit) = prediction.audit {
+                            eprintln!("SML_NUMERIC_IR session={session} graph_sha256={} result_sha256={} backend={} semantic_binding=false",
+                                audit.graph_digest.to_hex(),audit.result_digest.to_hex(),audit.backend);
+                        } else {
+                            eprintln!("SML_NUMERIC_IR session={session} backend=abstain semantic_binding=false");
+                        }
+                        (prediction.answer, prediction.native)
+                    }
                     Some(x) => sel.predict_anf(body, &passage, x)?,
                     None if bank.is_some() => {
                         let (predicted, formula) =
@@ -132,7 +146,7 @@ fn replay(
 const USAGE: &str = concat!(
     "--numeric-fit TRAIN PIN NEW | --numeric-fit-linked TRAIN PIN NEW | ",
     "--numeric-eval OPS PIN EXAM PIN | --numeric-read OPS PIN JOURNAL | ",
-    "--numeric-read-pinned OPS PIN JOURNAL PIN | --numeric-read-anf OPS PIN JOURNAL PIN",
+    "--numeric-read-pinned OPS PIN JOURNAL PIN | --numeric-read-anf OPS PIN JOURNAL PIN | --numeric-read-ir OPS PIN JOURNAL PIN",
     " (optional final --checked-numbers for read/eval, --extended-numbers for scalar read/eval)",
     " | --numeric-calc EXPRESSION [fr|en] | --numeric-plan-fit TRAIN PIN NEW | --numeric-relation-fit TRAIN PIN NEW",
     " | --numeric-plan-read OPS PIN JOURNAL PIN BANK PIN | --numeric-plan-eval OPS PIN EXAM PIN BANK PIN",
@@ -231,6 +245,7 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
                     &sel,
                     BufReader::new(data.as_slice()),
                     false,
+                    false,
                     true,
                     Some(&bank),
                 )?
@@ -296,19 +311,22 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
                 &load(weights, pin)?,
                 BufReader::new(journal),
                 false,
+                false,
                 extended,
                 None,
             )?;
         }
         [cmd, weights, pin, file, journal_pin]
-            if cmd == "--numeric-read-pinned" || (!extended && cmd == "--numeric-read-anf") =>
+            if cmd == "--numeric-read-pinned"
+                || (!extended && (cmd == "--numeric-read-anf" || cmd == "--numeric-read-ir")) =>
         {
             let selector = load(weights, pin)?;
             let journal = pinned(file, journal_pin, 128 << 20)?;
             replay(
                 &selector,
                 BufReader::new(journal.as_slice()),
-                cmd == "--numeric-read-anf",
+                cmd == "--numeric-read-anf" || cmd == "--numeric-read-ir",
+                cmd == "--numeric-read-ir",
                 extended,
                 None,
             )?;
@@ -331,11 +349,12 @@ mod tests {
             "M\t1\t7 things.\nQ\t-\tcount?\t\n",
             "M\t1\t7 items.\nQ\t-\tcount?",
         ] {
-            assert!(replay(&selector, bad.as_bytes(), false, false, None).is_err());
+            assert!(replay(&selector, bad.as_bytes(), false, false, false, None).is_err());
         }
         assert!(replay(
             &selector,
             b"M\t1\t7 things.\r\nQ\t-\tcount?\r\n".as_slice(),
+            false,
             false,
             false,
             None

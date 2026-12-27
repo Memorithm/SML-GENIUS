@@ -1,5 +1,6 @@
 //! Native factored/wide arithmetic for the *already selected* numeric lesson
 //! operator. No selector weights, evidence choice or parser semantics change.
+use super::extended::ir::{IrError, NativeIntegerPlan, NumericIrGraph};
 use sml_core::{
     anf_native_program::{
         NativeAnfOp, NativeAnfProgram, NativeProgramError, NativeProgramLimits,
@@ -7,6 +8,7 @@ use sml_core::{
     },
     anf_wide_sparse::{WideAnfGate, WideAnfLimits, WideAnfPruningPolicy},
     train::TruthTable2,
+    tutor::hash::Digest,
 };
 
 const BITS: usize = 20;
@@ -147,6 +149,39 @@ impl Circuit {
     }
 }
 
+/// Replay identity for an explicitly compiled IR execution.
+/// A READ is marked identity-only; semantic grounding is not certified.
+#[derive(Clone, Debug)]
+pub struct NumericIrAudit {
+    pub graph: NumericIrGraph,
+    pub graph_digest: Digest,
+    pub result_digest: Digest,
+    pub backend: &'static str,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NumericIrExecutionError {
+    Ir(IrError),
+    Native(NativeProgramError),
+    Parity,
+}
+impl std::fmt::Display for NumericIrExecutionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+impl std::error::Error for NumericIrExecutionError {}
+impl From<IrError> for NumericIrExecutionError {
+    fn from(e: IrError) -> Self {
+        Self::Ir(e)
+    }
+}
+impl From<NativeProgramError> for NumericIrExecutionError {
+    fn from(e: NativeProgramError) -> Self {
+        Self::Native(e)
+    }
+}
+
 /// Reuses each arithmetic DAG and scratch across model requests.
 pub struct NumericAnfExecutor {
     sum: Circuit,
@@ -159,6 +194,49 @@ impl NumericAnfExecutor {
             gap: Circuit::gap()?,
         })
     }
+    /// Compile only the supported normalized integer IR plan. The native result is
+    /// authoritative; the scalar reference is a parity check, never fallback.
+    pub fn execute_ir(
+        &mut self,
+        graph: NumericIrGraph,
+        q: &str,
+        passage: &str,
+    ) -> Result<(u32, Option<NativeProgramReceipt>, NumericIrAudit), NumericIrExecutionError> {
+        let bytes = graph.canonical_bytes(q, passage)?;
+        let plan = graph.native_integer_plan(q, passage)?;
+        let (value, receipt, backend) = match plan {
+            NativeIntegerPlan::Read(a) => (a, None, "identity_read"),
+            NativeIntegerPlan::Add(a, b) => {
+                let (v, r) = self.execute(false, a, b)?;
+                (v, Some(r), "native_anf_cpu")
+            }
+            NativeIntegerPlan::AbsGap(a, b) => {
+                let (v, r) = self.execute(true, a, b)?;
+                (v, Some(r), "native_anf_cpu")
+            }
+        };
+        let expected = graph.evaluate(q, passage)?;
+        if expected.value != value.to_string() {
+            return Err(NumericIrExecutionError::Parity);
+        }
+        let graph_digest = Digest::of(&bytes);
+        let mut result_bytes = bytes;
+        result_bytes.extend_from_slice(b"SML-NUMERIC-IR-RESULT-v1");
+        result_bytes.extend_from_slice(&value.to_le_bytes());
+        result_bytes.extend_from_slice(backend.as_bytes());
+        let result_digest = Digest::of(&result_bytes);
+        Ok((
+            value,
+            receipt,
+            NumericIrAudit {
+                graph,
+                graph_digest,
+                result_digest,
+                backend,
+            },
+        ))
+    }
+
     pub(super) fn execute(
         &mut self,
         is_gap: bool,
