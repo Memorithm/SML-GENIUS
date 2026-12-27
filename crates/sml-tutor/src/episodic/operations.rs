@@ -22,7 +22,11 @@ mod links;
 mod mentions;
 #[path = "operations/native_anf.rs"]
 mod native_anf;
-pub use native_anf::NumericAnfExecutor;
+use extended::ir::{
+    Node as IrNode, NumericIrGraph, Operator as IrOperator, Profile as IrProfile,
+    Source as IrSource, Span as IrSpan,
+};
+pub use native_anf::{NumericAnfExecutor, NumericIrAudit, NumericIrExecutionError};
 use sml_core::anf_native_program::{NativeProgramError, NativeProgramReceipt};
 const LINKED: &[u8; 8] = b"SMLOPS02";
 const MAGIC: &[u8; 8] = b"SMLOPS01";
@@ -46,6 +50,7 @@ struct Arg {
     link: links::Link,
     value: u32,
     statement: usize,
+    span: IrSpan,
     bytes: usize,
     features: Vec<u32>,
 }
@@ -187,6 +192,11 @@ impl Problem {
                     link,
                     value: n,
                     statement: id,
+                    span: IrSpan {
+                        source: IrSource::Passage,
+                        start: a + v.lo,
+                        end: a + v.hi,
+                    },
                     bytes: s.len(),
                     features,
                 });
@@ -275,6 +285,13 @@ fn indices(features: &[u32], slot: usize) -> impl Iterator<Item = usize> + '_ {
             % (WIDTH / 2))
     })
 }
+/// Parallel opt-in IR trace; ordinary readers and lesson bytes are unchanged.
+pub struct NumericIrPrediction {
+    pub answer: Option<Answer>,
+    pub native: Option<NativeProgramReceipt>,
+    pub audit: Option<NumericIrAudit>,
+}
+
 pub struct Selector {
     checked: bool,
     training: Digest,
@@ -336,6 +353,68 @@ impl Selector {
             receipt,
         ))
     }
+    /// Emit the exact already selected integer occurrences into a bounded IR,
+    /// execute through the native backend and compare the reference. This
+    /// compatibility path does not certify unresolved dimensions or roles.
+    pub fn predict_anf_ir(
+        &self,
+        q: &str,
+        passage: &str,
+        executor: &mut NumericAnfExecutor,
+    ) -> Result<NumericIrPrediction, NumericIrExecutionError> {
+        let empty = || NumericIrPrediction {
+            answer: None,
+            native: None,
+            audit: None,
+        };
+        let Some(x) = Problem::parse_with_policy(q, passage, self.linked(), self.checked) else {
+            return Ok(empty());
+        };
+        let Some(p) = self.prediction(&x) else {
+            return Ok(empty());
+        };
+        let Some(evidence) = x.evidence(p) else {
+            return Ok(empty());
+        };
+        let literal = |i: usize| IrNode::Legacy {
+            number: x.args[i].span,
+            value: x.args[i].value,
+        };
+        let nodes = match p.op {
+            READ => vec![literal(p.a)],
+            ADD | GAP => vec![
+                literal(p.a),
+                literal(p.b),
+                IrNode::Binary {
+                    op: if p.op == ADD {
+                        IrOperator::Add
+                    } else {
+                        IrOperator::AbsGap
+                    },
+                    left: 0,
+                    right: 1,
+                },
+            ],
+            _ => return Err(NativeProgramError::Shape.into()),
+        };
+        let graph = NumericIrGraph {
+            profile: IrProfile::LegacyUnsigned,
+            french: false,
+            root: nodes.len() - 1,
+            nodes,
+        };
+        let (value, native, audit) = executor.execute_ir(graph, q, passage)?;
+        Ok(NumericIrPrediction {
+            answer: Some(Answer {
+                text: value.to_string(),
+                operator: OPS[p.op],
+                evidence,
+            }),
+            native,
+            audit: Some(audit),
+        })
+    }
+
     fn score(&self, f: &[u32], slot: usize) -> i64 {
         indices(f, slot).map(|k| i64::from(self.weights[k])).sum()
     }

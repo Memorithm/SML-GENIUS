@@ -5,6 +5,8 @@ use super::{mentions, text, Answer, Digest, Problem, Selector, BUDGET};
 mod expression;
 #[path = "extended/ground.rs"]
 mod ground;
+#[path = "extended/ir.rs"]
+pub mod ir;
 #[path = "extended/number.rs"]
 mod number;
 #[path = "extended/plans.rs"]
