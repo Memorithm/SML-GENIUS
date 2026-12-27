@@ -42,3 +42,16 @@ A separate checker reads the raw question and all clauses with a deliberately cl
 The planner regresses the requested stock by one transfer per subgoal. Inverse synthesis undoes events in reverse order. A separate walk checks leaf identity, order, signs and dependencies. Numeric IR v1 checks the typed graph and provides the independent exact reference. Intermediate stocks must be nonnegative and at most 10^18. Each binary result comes from a native ripple ANF integer program with operand-dependent width. Both Truth2 and Wide nodes consume budget. No inference falls back to the oracle. Partial receipts after exhaustion are not answers. This experiment neither extends the native wide arithmetic limit nor learns arithmetic gates.
 
 The batch route keeps existing IR bounds of 2,048 question bytes and 16,384 passage bytes and the shared scanner limit of 48 quantities per clause. Each document permits at most 256 observations. The bound of 256 IR nodes accommodates 128 selected counts, including the anchor. Unparsed numerical tokens preclude execution. Conversation inherits the tighter complete-premise bound. Keep historical bank bytes for rollback. To disable, stop calling this opt-in route. The separate scoped purchase change checks remainder consistency for explicit amounts when quantity is missing, never returns an inferred quantity and can be reverted independently.
+
+## Independent diagnostic on the frozen plan reader
+
+The shadow example uses the existing Reader and PlanBank images directly. It runs the frozen reader twice per query, first unchanged and then with at most one outer sentence removed. Both outputs include citations mapped to original byte offsets. No shadow value is an admitted reply or a semantic proof.
+
+```bash
+cargo test --locked -p sml-tutor --example astra_scope_probe
+cargo build --locked -p sml-tutor --example astra_scope_probe
+```
+
+The example accepts nine positional arguments. Use the existing selector file and its SHA-256, plan bank and SHA-256, role labels and SHA-256, input JSONL and SHA-256, then a mode. Each training row has only a string sentence and a Boolean metadata field, with exactly one token containing digits. Include both classes. Requests have only question and passage strings. The training order and eight passes determine a sparse integer averaged perceptron. No numeric answer, imported model or evaluation annotation enters inference. Labels and evaluation documents stay private.
+
+Off keeps the original text. Shape uses clause geometry, words uses lexical features with numerical tokens masked, joint combines both and linked also vetoes removal on question overlap. Only the two ends are probed, with no removal when both are proposed. A positive score does not establish that a sentence is irrelevant. Measure harm on necessary facts and intact documents as well as recoveries on independently perturbed copies. Each output row includes both readings and the image and input identities. Timings on stderr cover preparation and both calls before serialization. No GPU or ANF execution is implied by a plan trace.
