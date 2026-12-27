@@ -3,6 +3,8 @@
 use super::{number::N, units::Unit};
 use std::collections::BTreeMap;
 
+#[path = "ir/characterization.rs"]
+pub mod characterization;
 #[path = "ir/scoped.rs"]
 pub mod scoped;
 #[path = "ir/wide.rs"]
@@ -14,12 +16,12 @@ const MAX_TAG: usize = 64;
 const MAX_POWER: i8 = 8;
 const MAX_LEGACY: u32 = 999_999;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
 pub enum Source {
     Question,
     Passage,
 }
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct Span {
     pub source: Source,
     pub start: usize,

@@ -165,16 +165,65 @@ fn scoped(args: &[OsString]) -> Result<()> {
     let model =
         Model::fit(std::str::from_utf8(&roles)?).map_err(|e| format!("role lesson {e:?}"))?;
     let bytes = pinned(requests, request_pin, 128 << 20)?;
-    let mut expected = trace.map(std::io::Cursor::new);
-    let mut out = std::io::stdout().lock();
-    let mut count = 0usize;
-    for (index, line) in std::str::from_utf8(&bytes)?.lines().enumerate() {
-        let doc: Document = serde_json::from_str(line)?;
+    decisions(&bytes, trace, |doc| {
         let decision = model.read(&doc.question, &doc.passage, budget);
         if cmd == "--numeric-scope-profile" {
             eprintln!("{}", serde_json::to_string(&decision.timing)?);
         }
-        let mut row = serde_json::to_vec(&decision)?;
+        Ok(serde_json::to_vec(&decision)?)
+    })
+}
+
+fn characterize(args: &[OsString]) -> Result<()> {
+    use sml_tutor::episodic::operations::extended::ir::characterization::{Mode, Model};
+    let [cmd, lesson, pin, requests, request_pin, gates, mode, tail @ ..] = args else {
+        return Err(USAGE.into());
+    };
+    let trace = match tail {
+        [] if cmd == "--numeric-characterize"
+            || cmd == "--numeric-characterize-profile"
+            || cmd == "--numeric-characterize-brief" =>
+        {
+            None
+        }
+        [path, digest] if cmd == "--numeric-characterize-replay" => {
+            Some(pinned(path, digest, 128 << 20)?)
+        }
+        _ => return Err(USAGE.into()),
+    };
+    let mode: Mode = serde_json::from_value(serde_json::Value::String(
+        mode.to_str().ok_or(USAGE)?.into(),
+    ))?;
+    let budget = gates.to_str().ok_or(USAGE)?.parse::<usize>()?;
+    let training = pinned(lesson, pin, 1 << 20)?;
+    let model = Model::fit(std::str::from_utf8(&training)?)
+        .map_err(|e| format!("inventory lesson {e:?}"))?;
+    let bytes = pinned(requests, request_pin, 128 << 20)?;
+    decisions(&bytes, trace, |doc| {
+        let d = model.read(&doc.question, &doc.passage, budget, mode);
+        if cmd == "--numeric-characterize-profile" {
+            eprintln!("{}", serde_json::to_string(&d.timing)?);
+        }
+        if cmd == "--numeric-characterize-brief" {
+            return Ok(serde_json::to_vec(
+                &serde_json::json!({"answer":d.answer,"refusal":d.refusal}),
+            )?);
+        }
+        Ok(serde_json::to_vec(&d)?)
+    })
+}
+
+fn decisions(
+    bytes: &[u8],
+    trace: Option<Vec<u8>>,
+    mut decide: impl FnMut(Document) -> Result<Vec<u8>>,
+) -> Result<()> {
+    let mut expected = trace.map(std::io::Cursor::new);
+    let mut out = std::io::stdout().lock();
+    let mut count = 0usize;
+    for (index, line) in std::str::from_utf8(bytes)?.lines().enumerate() {
+        let doc: Document = serde_json::from_str(line)?;
+        let mut row = decide(doc)?;
         row.push(b'\n');
         if let Some(t) = expected.as_mut() {
             let mut reference = vec![0; row.len()];
@@ -197,6 +246,7 @@ fn scoped(args: &[OsString]) -> Result<()> {
 }
 
 const USAGE: &str = concat!(
+    "--numeric-characterize[-profile|-brief|-replay] TRAIN PIN DOCS PIN GATES off|lexical|structure|fixed|learned [TRACE PIN] | ",
     "--numeric-scope-guard ROLES PIN CANDIDATE PIN PANEL PIN GATES | ",
     "--numeric-scope-read ROLES PIN DOCS PIN GATES | --numeric-scope-profile ROLES PIN DOCS PIN GATES | --numeric-scope-replay ROLES PIN DOCS PIN GATES TRACE PIN | ",
     "--numeric-fit TRAIN PIN NEW | --numeric-fit-linked TRAIN PIN NEW | ",
@@ -214,6 +264,12 @@ const USAGE: &str = concat!(
 );
 
 pub(super) fn run(args: &[OsString]) -> Result<()> {
+    if args
+        .first()
+        .is_some_and(|s| s.to_string_lossy().starts_with("--numeric-characterize"))
+    {
+        return characterize(args);
+    }
     if let [cmd, old, old_pin, new, new_pin, cases, cases_pin, budget] = args {
         if cmd == "--numeric-scope-guard" {
             use sml_tutor::episodic::operations::extended::ir::scoped::Model;
