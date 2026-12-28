@@ -221,6 +221,19 @@ impl<'a> Conversation<'a> {
         }
         Ok(model.read(question, &self.premise, gate_budget, mode))
     }
+    /// Re-evaluate the complete chronology for each time and target.
+    pub fn ask_transfers(
+        &self,
+        model: &characterization::Model,
+        question: &str,
+        mode: characterization::transfer::Mode,
+        gate_budget: usize,
+    ) -> Result<characterization::transfer::Decision, characterization::Refusal> {
+        if !self.whole {
+            return Err(characterization::Refusal::Source);
+        }
+        Ok(model.transfers(question, &self.premise, mode, gate_budget))
+    }
     /// Select operand occurrences before the first inventory subgoal. No
     /// fragment or selection supplied by the caller can replace the premise.
     pub fn ask_needed_inventory(
