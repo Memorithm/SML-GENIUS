@@ -489,3 +489,32 @@ fn unit_flow_uses_both_sources_and_the_whole_conversation() {
         );
     }
 }
+
+#[test]
+fn necessity_audit_requires_the_same_complete_conversation() {
+    use sml_tutor::episodic::operations::extended::ir::characterization::{
+        bridge::{Mode, Model, Policy},
+        Refusal,
+    };
+    let m = Model::fit(include_str!(
+        "../../../scripts/episodic/astra/bridges.jsonl"
+    ))
+    .unwrap();
+    let e = engine();
+    let mut talk = Conversation::new(&e);
+    talk.observe(0, "Every tub holds 3 packets.");
+    talk.observe(1, "Each packet contains 9 stamps.");
+    let q = "If there are 0 tubs, how many stamps are there?";
+    let audit = talk
+        .audit_unit_flow(&m, q, Mode::Both, Policy::Isolate)
+        .unwrap();
+    assert_eq!(audit.certificate.unwrap().indispensable, [2]);
+    talk.observe(2, &"X".repeat(2048));
+    for t in [talk, Conversation::lasting(&e)] {
+        assert_eq!(
+            t.audit_unit_flow(&m, q, Mode::Both, Policy::Isolate)
+                .unwrap_err(),
+            Refusal::Source
+        );
+    }
+}

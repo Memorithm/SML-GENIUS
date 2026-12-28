@@ -225,6 +225,11 @@ impl Model {
             weights,
         })
     }
+    // A conflicting vote is not an absent vote.
+    pub(super) fn has_vote(&self, predicate: &str) -> bool {
+        self.roles.contains_key(&predicate.to_lowercase())
+    }
+
     pub(super) fn observe(&self, q: &str, p: &str, d: &mut Plan) -> Result<(), Refusal> {
         let (target, entries) = extract(q, p)?;
         d.target = target;

@@ -252,7 +252,12 @@ fn bridge(args: &[OsString]) -> Result<()> {
     };
     use sml_tutor::episodic::operations::extended::ir::characterization::dependencies;
     let (prior, rest) = match cmd.to_str() {
-        Some("--numeric-bridge" | "--numeric-bridge-replay") => (None, rest),
+        Some(
+            "--numeric-bridge"
+            | "--numeric-bridge-replay"
+            | "--numeric-bridge-audit"
+            | "--numeric-bridge-audit-replay",
+        ) => (None, rest),
         Some("--numeric-bridge-extend" | "--numeric-bridge-extend-replay") => {
             let [old, hash, tail @ ..] = rest else {
                 return Err(USAGE.into());
@@ -274,6 +279,23 @@ fn bridge(args: &[OsString]) -> Result<()> {
     let mode: Mode = serde_json::from_value(serde_json::Value::String(
         mode.to_str().ok_or(USAGE)?.into(),
     ))?;
+    if matches!(
+        cmd.to_str(),
+        Some("--numeric-bridge-audit" | "--numeric-bridge-audit-replay")
+    ) {
+        let policy = serde_json::from_value(serde_json::Value::String(
+            limit.to_str().ok_or(USAGE)?.into(),
+        ))?;
+        let requests = pinned(docs, doc_pin, 128 << 20)?;
+        return decisions(&requests, trace, |d| {
+            Ok(serde_json::to_vec(&m.audit(
+                &d.question,
+                &d.passage,
+                mode,
+                policy,
+            ))?)
+        });
+    }
     let budget = limit.to_str().ok_or(USAGE)?.parse::<usize>()?;
     let requests = pinned(docs, doc_pin, 128 << 20)?;
     decisions(&requests, trace, |d| {
@@ -301,6 +323,7 @@ mod dependencies;
 mod necessity;
 const USAGE: &str = concat!(
     "--numeric-bridge[-extend][-replay] LABELS PIN DOCS PIN all|local|units|both GATES [PRIOR PIN] [TRACE PIN] | ",
+    "--numeric-bridge-audit[-replay] LABELS PIN DOCS PIN all|local|units|both strict|isolate [TRACE PIN] | ",
     "--numeric-dependencies[-inventory|-guard][-replay] LABELS PIN DOCS PIN surface|references|factors|both [GATES | PRIOR PIN POLICY] [TRACE PIN] | ",
     "--numeric-necessity[-replay|-inventory|-shadow] LABELS PIN DOCS PIN all|local|links|joint [TRACE PIN | ROLES PIN GATES | OPS PIN BANK PIN] | ",
     "--numeric-characterize[-profile|-brief|-replay] TRAIN PIN DOCS PIN GATES off|lexical|structure|fixed|learned [TRACE PIN] | ",
@@ -328,6 +351,8 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
                 | "--numeric-bridge-replay"
                 | "--numeric-bridge-extend"
                 | "--numeric-bridge-extend-replay"
+                | "--numeric-bridge-audit"
+                | "--numeric-bridge-audit-replay"
         )
     ) {
         return bridge(args);
