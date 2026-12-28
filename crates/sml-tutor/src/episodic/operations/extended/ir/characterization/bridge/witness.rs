@@ -151,6 +151,18 @@ fn condition(q: &str) -> Result<(&str, &str, bool), Refusal> {
 }
 
 pub(super) fn check(q: &str, p: &str, d: &Plan) -> Result<Vec<usize>, Refusal> {
+    checked_path(q, p, d, None).map(|(path, _)| path)
+}
+
+/// The execution path always passes None. An audit can record absent
+/// off-path votes, never conflicts, independently of the proposed mask.
+pub(super) fn checked_path(
+    q: &str,
+    p: &str,
+    d: &Plan,
+    audit: Option<&super::Model>,
+) -> Result<(Vec<usize>, Vec<usize>), Refusal> {
+    let mut isolated = Vec::new();
     if let Some(e) = d.refusal {
         return Err(e);
     }
@@ -186,10 +198,15 @@ pub(super) fn check(q: &str, p: &str, d: &Plan) -> Result<Vec<usize>, Refusal> {
             paths.insert(f.output, vec![i]);
             Role::Base
         };
-        if (m.number, m.before, m.input, m.output, m.role)
-            != (f.number, Some(f.verb), f.from, Some(f.unit), Some(kind))
-        {
+        if (m.number, m.before, m.output) != (f.number, Some(f.verb), Some(f.unit)) {
             return Err(Refusal::Conflict);
+        }
+        if (m.input, m.role) != (f.from, Some(kind)) {
+            let model = audit.ok_or(Refusal::Conflict)?;
+            if m.role.is_some() || m.input.is_some() || model.has_vote(raw(f.verb, q, p)?) {
+                return Err(Refusal::Conflict);
+            }
+            isolated.push(i);
         }
         let literal = whole_numeric_span(f.number, q, p).map_err(|_| Refusal::Source)?;
         if literal.len() > 1 && literal.starts_with('0') {
@@ -226,7 +243,10 @@ pub(super) fn check(q: &str, p: &str, d: &Plan) -> Result<Vec<usize>, Refusal> {
     if path != d.path || required != d.needed {
         return Err(Refusal::Proof);
     }
-    Ok(path)
+    if isolated.iter().any(|i| path.contains(i)) {
+        return Err(Refusal::Conflict);
+    }
+    Ok((path, isolated))
 }
 
 pub(super) fn execute(q: &str, p: &str, d: &mut Checked) -> Result<String, Refusal> {

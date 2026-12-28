@@ -223,3 +223,51 @@ The two solvers can never each spend the same gate allowance.
 # With the shell variables and pin_input from B12 above
 "$bin" --numeric-bridge-extend "${args[@]}" both 4000000 "$d/dependencies.jsonl" "$(pin_input "$d/dependencies.jsonl")"
 ```
+
+## B13 · audit value necessity without arithmetic
+
+`Conversation::audit_unit_flow` and `characterization::bridge::Model::audit`
+use B12's selection from the immutable document and its independent forward
+witness. A certificate describes an exact mathematical product over
+independently variable natural-number slots. Units, relations, target and
+all other structure stay fixed. It makes no claim that an answer fits a
+circuit or that an entire sentence can be deleted. No product, answer,
+execution permission or gate expenditure is part of this diagnostic.
+
+The path records structural dependencies. A value support fixes enough
+of those slots to determine the product for every completion of the
+others. Without any observed zero, the only minimal support is the path,
+including factors equal to one. With zeros, each path zero is a singleton
+support. Any set lacking a fixed zero and missing a factor admits both a
+positive and a zero completion. The indispensable indices are the
+intersection of all minimal supports. Two zeros yield an empty intersection
+even though the empty set is insufficient. Off-path zeros never count.
+
+`strict` uses all B12 checks. Diagnostic `isolate` also permits an absent
+predicate vote outside the independently confirmed target path when the
+whole clause is structurally verified. The grammar must recognize it.
+The verifier still checks the original numbers, sources, all definitions,
+cycles, malformed literals and conflicts, including conflicting learned
+votes. The isolated indices remain visible. Neither policy changes the
+solver. Missing on-path votes and local-only proposals cannot certify.
+
+Run the paired test and exact replay from the workspace root.
+
+```bash
+set -euo pipefail
+cargo test --locked -p sml-tutor --test astra_necessity_audit --test episodic_memory
+cargo build --locked -p sml-tutor --bin sml-tutor-a5
+bin="${CARGO_TARGET_DIR:-target}/debug/sml-tutor-a5"
+d=scripts/episodic/astra
+pin_input() { sha256sum "$1" | cut -d' ' -f1; }
+args=("$d/bridges.jsonl" "$(pin_input "$d/bridges.jsonl")" "$d/bridge-demo.jsonl" "$(pin_input "$d/bridge-demo.jsonl")")
+trace="$(mktemp)"
+trap 'rm -f "$trace"' EXIT
+for policy in strict isolate; do
+  "$bin" --numeric-bridge-audit "${args[@]}" both "$policy" > "$trace"
+  "$bin" --numeric-bridge-audit-replay "${args[@]}" both "$policy" "$trace" "$(pin_input "$trace")"
+done
+```
+
+Keep using the previous calls to opt out. No snapshot or lesson update
+is needed. No ordinary answers or training weights change.

@@ -4,6 +4,9 @@ use super::{dependencies, Refusal, Source, Span};
 use serde::{Deserialize, Serialize};
 use sml_core::tutor::hash::Digest;
 
+#[path = "bridge/audit.rs"]
+mod audit;
+pub use audit::{Audit, Certificate, Policy};
 #[path = "bridge/fit.rs"]
 mod fit;
 #[path = "bridge/witness.rs"]

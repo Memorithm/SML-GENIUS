@@ -262,6 +262,20 @@ impl<'a> Conversation<'a> {
         }
         Ok(model.solve(question, &self.premise, mode, gate_budget))
     }
+    /// Classify necessary values without authorizing or running arithmetic.
+    pub fn audit_unit_flow(
+        &self,
+        model: &characterization::bridge::Model,
+        question: &str,
+        mode: characterization::bridge::Mode,
+        policy: characterization::bridge::Policy,
+    ) -> Result<characterization::bridge::Audit, characterization::Refusal> {
+        if !self.whole {
+            return Err(characterization::Refusal::Source);
+        }
+        Ok(model.audit(question, &self.premise, mode, policy))
+    }
+
     pub fn statements(&self) -> usize {
         self.memory.statements.len()
     }
