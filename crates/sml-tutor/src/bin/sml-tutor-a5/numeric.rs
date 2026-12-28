@@ -245,11 +245,62 @@ fn decisions(
     Ok(())
 }
 
+fn bridge(args: &[OsString]) -> Result<()> {
+    use sml_tutor::episodic::operations::extended::ir::characterization::bridge::{Mode, Model};
+    let [cmd, labels, pin, docs, doc_pin, mode, limit, rest @ ..] = args else {
+        return Err(USAGE.into());
+    };
+    use sml_tutor::episodic::operations::extended::ir::characterization::dependencies;
+    let (prior, rest) = match cmd.to_str() {
+        Some("--numeric-bridge" | "--numeric-bridge-replay") => (None, rest),
+        Some("--numeric-bridge-extend" | "--numeric-bridge-extend-replay") => {
+            let [old, hash, tail @ ..] = rest else {
+                return Err(USAGE.into());
+            };
+            let prior =
+                dependencies::Model::fit(std::str::from_utf8(&pinned(old, hash, 1 << 20)?)?)
+                    .map_err(|e| format!("prior lesson {e:?}"))?;
+            (Some(prior), tail)
+        }
+        _ => return Err(USAGE.into()),
+    };
+    let trace = match (cmd.to_string_lossy().ends_with("-replay"), rest) {
+        (false, []) => None,
+        (true, [trace, key]) => Some(pinned(trace, key, 128 << 20)?),
+        _ => return Err(USAGE.into()),
+    };
+    let m = Model::fit(std::str::from_utf8(&pinned(labels, pin, 4 << 20)?)?)
+        .map_err(|e| format!("unit-flow lesson {e:?}"))?;
+    let mode: Mode = serde_json::from_value(serde_json::Value::String(
+        mode.to_str().ok_or(USAGE)?.into(),
+    ))?;
+    let budget = limit.to_str().ok_or(USAGE)?.parse::<usize>()?;
+    let requests = pinned(docs, doc_pin, 128 << 20)?;
+    decisions(&requests, trace, |d| {
+        if let Some(old) = &prior {
+            return Ok(serde_json::to_vec(&m.extend(
+                old,
+                &d.question,
+                &d.passage,
+                mode,
+                budget,
+            ))?);
+        }
+        Ok(serde_json::to_vec(&m.solve(
+            &d.question,
+            &d.passage,
+            mode,
+            budget,
+        ))?)
+    })
+}
+
 #[path = "dependencies.rs"]
 mod dependencies;
 #[path = "necessity.rs"]
 mod necessity;
 const USAGE: &str = concat!(
+    "--numeric-bridge[-extend][-replay] LABELS PIN DOCS PIN all|local|units|both GATES [PRIOR PIN] [TRACE PIN] | ",
     "--numeric-dependencies[-inventory|-guard][-replay] LABELS PIN DOCS PIN surface|references|factors|both [GATES | PRIOR PIN POLICY] [TRACE PIN] | ",
     "--numeric-necessity[-replay|-inventory|-shadow] LABELS PIN DOCS PIN all|local|links|joint [TRACE PIN | ROLES PIN GATES | OPS PIN BANK PIN] | ",
     "--numeric-characterize[-profile|-brief|-replay] TRAIN PIN DOCS PIN GATES off|lexical|structure|fixed|learned [TRACE PIN] | ",
@@ -270,6 +321,17 @@ const USAGE: &str = concat!(
 );
 
 pub(super) fn run(args: &[OsString]) -> Result<()> {
+    if matches!(
+        args.first().and_then(|c| c.to_str()),
+        Some(
+            "--numeric-bridge"
+                | "--numeric-bridge-replay"
+                | "--numeric-bridge-extend"
+                | "--numeric-bridge-extend-replay"
+        )
+    ) {
+        return bridge(args);
+    }
     if args
         .first()
         .is_some_and(|s| s.to_string_lossy().starts_with("--numeric-dependencies"))

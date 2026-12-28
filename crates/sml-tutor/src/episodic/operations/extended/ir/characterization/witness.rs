@@ -63,7 +63,7 @@ fn name(s: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
-fn count_noun(s: &str) -> Result<(), Refusal> {
+pub(super) fn count_noun(s: &str) -> Result<(), Refusal> {
     if s.len() > 64
         || !s.chars().all(char::is_lowercase)
         || super::super::Unit::from(s).is_some()

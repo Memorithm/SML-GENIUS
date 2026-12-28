@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 use sml_core::tutor::hash::Digest;
 use std::time::Instant;
 
+#[path = "characterization/bridge.rs"]
+pub mod bridge;
 #[path = "characterization/dependencies.rs"]
 pub mod dependencies;
 #[path = "characterization/execute.rs"]

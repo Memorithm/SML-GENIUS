@@ -1,0 +1,26 @@
+{"passage":"Each crate contains 6 lemons.","question":"If there are 8 crates, how many lemons are there?","labels":[["Passage",20,21,"rate"],["Question",13,14,"base"]]}
+{"passage":"There are 6 barges.","question":"How many parcels are there if each barge carries 9 parcels?","labels":[["Passage",10,11,"base"],["Question",49,50,"rate"]]}
+{"passage":"Every rack holds 5 coats.","question":"How many coats are there if there are 9 racks?","labels":[["Passage",17,18,"rate"],["Question",38,39,"base"]]}
+{"passage":"There are 28 folders.","question":"If every folder has 10 reports, how many reports are there?","labels":[["Passage",10,12,"base"],["Question",20,22,"rate"]]}
+{"passage":"Il y a 9 caisses.","question":"Si chaque caisse contient 6 tuiles, combien de tuiles y a-t-il ?","labels":[["Passage",7,8,"base"],["Question",26,27,"rate"]]}
+{"passage":"Chaque classe comprend 8 groupes.","question":"Combien de groupes y a-t-il si il y a 8 classes ?","labels":[["Passage",23,24,"rate"],["Question",38,39,"base"]]}
+{"passage":"Chaque carton contient 9 paquets.","question":"S’il y a 5 cartons, combien de paquets y a-t-il ?","labels":[["Passage",23,24,"rate"],["Question",11,12,"base"]]}
+{"passage":"Chaque boîte renferme 7 stylos.","question":"Combien de stylos y a-t-il s’il y a 8 boîtes ?","labels":[["Passage",23,24,"rate"],["Question",38,39,"base"]]}
+{"passage":"There are 22 shelves.","question":"If each shelf contains 4 shoes, how many shoes are there?","labels":[["Passage",10,12,"base"],["Question",23,24,"rate"]]}
+{"passage":"Every pen has 17 birds.","question":"If there are 5 pens, how many birds are there?","labels":[["Passage",14,16,"rate"],["Question",13,14,"base"]]}
+{"passage":"Dossier 9. On a vendu 14 objets.","question":"Si on en donne 5 autres, combien sont partis ?","labels":[["Passage",8,9,"skip"],["Passage",22,24,"keep"],["Question",15,16,"keep"]]}
+{"passage":"File 6. The cash drawer held $48.","question":"How much is left after spending $6?","labels":[["Passage",5,6,"skip"],["Passage",30,32,"keep"],["Question",33,34,"keep"]]}
+{"passage":"Record 4. We need 22 roses.","question":"How many more do we need after buying 5?","labels":[["Passage",7,8,"skip"],["Passage",18,20,"keep"],["Question",38,39,"keep"]]}
+{"passage":"Archive 3. There were 9 ducks.","question":"How many are left if 2 escape?","labels":[["Passage",8,9,"skip"],["Passage",22,23,"keep"],["Question",21,22,"keep"]]}
+{"passage":"Archive 15. Il reste 7 lots.","question":"Chaque lot coûte 3 euros, quel prix total ?","labels":[["Passage",8,10,"skip"],["Passage",21,22,"keep"],["Question",18,19,"keep"]]}
+{"passage":"The annual fee is $120.","question":"What is the total for 2 years on invoice 76?","labels":[["Passage",19,22,"keep"],["Question",22,23,"keep"],["Question",41,43,"skip"]]}
+{"passage":"She sold 13 apples.","question":"Record 13. How much did she earn at $2 per apple?","labels":[["Passage",9,11,"keep"],["Question",7,9,"skip"],["Question",37,38,"keep"]]}
+{"passage":"Il fabrique 7 roues.","question":"Dossier 7. Combien de rayons pour 8 par roue ?","labels":[["Passage",12,13,"keep"],["Question",8,9,"skip"],["Question",34,35,"keep"]]}
+{"passage":"He spent 8 hours on site.","question":"File 8. How much did he earn at $9 per hour?","labels":[["Passage",9,10,"keep"],["Question",5,6,"skip"],["Question",33,34,"keep"]]}
+{"passage":"A library bought 5 books.","question":"Archive 5. How many pages if each has 88?","labels":[["Passage",17,18,"keep"],["Question",8,9,"skip"],["Question",38,40,"keep"]]}
+{"passage":"A bus carries 45 people. Fourteen people leave and 6 arrive.","question":"If another 5 arrive, how many are on board?","labels":[["Passage",14,16,"keep"],["Passage",51,52,"keep"],["Question",11,12,"keep"]]}
+{"passage":"From a total of 18, he uses 3.","question":"How many will remain if he gives 5 away?","labels":[["Passage",16,18,"keep"],["Passage",28,29,"keep"],["Question",33,34,"keep"]]}
+{"passage":"At $8 per jar and $5 per pen, she buys a pen.","question":"If she buys 4 jars too, how much is due?","labels":[["Passage",4,5,"keep"],["Passage",19,20,"keep"],["Question",12,13,"keep"]]}
+{"passage":"Un ouvrier pose 25 carreaux par heure.","question":"Combien en pose-t-il en 4 heures ?","labels":[["Passage",16,18,"keep"],["Question",24,25,"keep"]]}
+{"passage":"Kevin keeps 12 ducks.","question":"How many ducks are on plot 34?","labels":[["Passage",12,14,"keep"],["Question",27,29,"skip"]]}
+{"passage":"She buys 12 postcards.","question":"If she pays $4 each, what is the total cost?","labels":[["Passage",9,11,"keep"],["Question",13,14,"keep"]]}

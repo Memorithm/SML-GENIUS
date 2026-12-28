@@ -460,3 +460,32 @@ fn dependent_inventory_cannot_use_a_partial_conversation() {
         );
     }
 }
+
+#[test]
+fn unit_flow_uses_both_sources_and_the_whole_conversation() {
+    use sml_tutor::episodic::operations::extended::ir::characterization::{
+        bridge::{Mode, Model},
+        Refusal,
+    };
+    let m = Model::fit(include_str!(
+        "../../../scripts/episodic/astra/bridges.jsonl"
+    ))
+    .unwrap();
+    let e = engine();
+    let mut talk = Conversation::new(&e);
+    talk.observe(0, "Every tub holds 3 packets.");
+    talk.observe(1, "Each packet contains 9 stamps.");
+    let q = "If there are 5 tubs, how many stamps are there?";
+    let off = talk.ask_unit_flow(&m, q, Mode::Local, 4000).unwrap();
+    assert!(off.answer.is_none() && off.gates == 0);
+    let on = talk.ask_unit_flow(&m, q, Mode::Both, 4000).unwrap();
+    assert_eq!(on.answer.as_deref(), Some("135"));
+    assert_eq!(on.plan.path, [2, 0, 1]);
+    talk.observe(2, &"X".repeat(2048));
+    for t in [talk, Conversation::lasting(&e)] {
+        assert_eq!(
+            t.ask_unit_flow(&m, q, Mode::Both, 4000).unwrap_err(),
+            Refusal::Source
+        );
+    }
+}

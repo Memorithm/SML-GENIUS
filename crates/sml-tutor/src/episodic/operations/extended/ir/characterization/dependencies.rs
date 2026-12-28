@@ -179,7 +179,16 @@ impl Model {
     /// The caller cannot inject a saved graph. Verification consumes the
     /// entire premise and checks the learned movement before native execution.
     pub fn inventory(&self, q: &str, p: &str, mode: Use, gate_budget: usize) -> Checked {
-        let graph = self.select(q, p, mode);
+        self.check_inventory(q, p, self.select(q, p, mode), gate_budget)
+    }
+
+    pub(super) fn check_inventory(
+        &self,
+        q: &str,
+        p: &str,
+        graph: Graph,
+        gate_budget: usize,
+    ) -> Checked {
         let mut d = Checked {
             graph,
             gate_budget,
