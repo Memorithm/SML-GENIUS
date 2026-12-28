@@ -518,3 +518,41 @@ fn necessity_audit_requires_the_same_complete_conversation() {
         );
     }
 }
+
+#[test]
+fn transfer_questions_reuse_only_the_complete_conversation() {
+    use sml_tutor::episodic::operations::extended::ir::characterization::{
+        transfer::Mode, Model, Refusal,
+    };
+    let m = Model::fit(include_str!(
+        "../../../scripts/episodic/astra/inventory.jsonl"
+    ))
+    .unwrap();
+    let e = engine();
+    let mut talk = Conversation::new(&e);
+    talk.observe(0, "Uma had 35 pins.");
+    talk.observe(1, "Ada had 5 pins.");
+    talk.observe(2, "Uma gave 4 pins to Ada.");
+    let q = "How many pins do Uma and Ada have now?";
+    assert_eq!(
+        talk.ask_transfers(&m, q, Mode::Both, 4000)
+            .unwrap()
+            .answer
+            .as_deref(),
+        Some("40")
+    );
+    assert_eq!(
+        talk.ask_transfers(&m, "How many pins does Ada have now?", Mode::Both, 4000)
+            .unwrap()
+            .answer
+            .as_deref(),
+        Some("9")
+    );
+    talk.observe(3, &"X".repeat(2048));
+    for t in [talk, Conversation::lasting(&e)] {
+        assert_eq!(
+            t.ask_transfers(&m, q, Mode::Both, 4000).unwrap_err(),
+            Refusal::Source
+        );
+    }
+}

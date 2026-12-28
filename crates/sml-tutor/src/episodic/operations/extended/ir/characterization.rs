@@ -18,6 +18,8 @@ mod learn;
 pub mod necessity;
 #[path = "characterization/observe.rs"]
 mod observe;
+#[path = "characterization/transfer.rs"]
+pub mod transfer;
 #[path = "characterization/witness.rs"]
 mod witness;
 pub use execute::Proof;

@@ -13,7 +13,7 @@ struct Goal<'a> {
     form: Form,
 }
 
-fn name(s: &str) -> Result<(), Refusal> {
+pub(super) fn name(s: &str) -> Result<(), Refusal> {
     let mut chars = s.chars();
     if s.len() > 64
         || !chars.next().is_some_and(char::is_uppercase)
@@ -148,16 +148,16 @@ pub(super) fn forward_subject(q: &str) -> Result<(&str, &str, bool), Refusal> {
 
 // A transfer has exactly two participants. Direction here is always relative
 // to the grammatical subject, before selection of the requested account.
-struct Entry<'a> {
-    actor: &'a str,
-    verb: &'a str,
-    item: &'a str,
-    partner: Option<&'a str>,
-    direction: Edge,
-    connector: Option<&'a str>,
+pub(super) struct Entry<'a> {
+    pub(super) actor: &'a str,
+    pub(super) verb: &'a str,
+    pub(super) item: &'a str,
+    pub(super) partner: Option<&'a str>,
+    pub(super) direction: Edge,
+    pub(super) connector: Option<&'a str>,
 }
 
-fn clause(sentence: &str, french: bool) -> Result<(&str, Option<Entry<'_>>), Refusal> {
+pub(super) fn clause(sentence: &str, french: bool) -> Result<(&str, Option<Entry<'_>>), Refusal> {
     use Edge::*;
     let words: Vec<_> = sentence.split_whitespace().collect();
     let (actor, verb, number, item, partner, direction) = match (french, words.as_slice()) {
@@ -203,7 +203,7 @@ fn clause(sentence: &str, french: bool) -> Result<(&str, Option<Entry<'_>>), Ref
 }
 
 // Inputs are always direct subslices of the passage, including accented text.
-fn span(p: &str, part: &str) -> Span {
+pub(super) fn span(p: &str, part: &str) -> Span {
     let start = part.as_ptr() as usize - p.as_ptr() as usize;
     Span {
         source: Source::Passage,

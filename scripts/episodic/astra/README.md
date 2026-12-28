@@ -271,3 +271,63 @@ done
 
 Keep using the previous calls to opt out. No snapshot or lesson update
 is needed. No ordinary answers or training weights change.
+
+## B14 · Temporal transfer projection (opt-in)
+
+`characterization::Model::transfer_plan` projects subject-oriented roles from
+the existing inventory lessons. The question selects one account or the
+joint stock of two, initially, after a one-based movement rank in document
+order (all items), or now. Each account needs exactly one observation of
+its own item, at opening or closing. Each transfer has a named sender and
+recipient. No intermediate stock citations, coreference or inferred units.
+The same closed inventory vocabulary and source limits apply, with one
+canonical unsigned integer of at most 18 digits per sentence and up to 128
+sentences. Accounts without observations outside the target can start at any
+sufficiently large nonnegative balance. A second observation on an account
+is out of scope. Use complete chronological documents only.
+
+The proposal uses occurrence positions, order and learned predicates before
+amount arithmetic. A forward account contributes a prefix and an inverse
+one a reversed suffix. Only opposing contributions to the **same occurrence**
+cancel. The independent grammar and ledger walk veto any disagreement in
+either path, even if the group total would be unaffected. Then all observed
+accounts must remain solvent, including outside the query interval.
+
+`Model::transfers` reports the checked algebraic support, cancelled and
+outside rows. Within support, an indispensable amount admits a change
+by one in at least one direction with all other readings fixed. A locked
+amount admits neither. This test concerns nonnegative integer histories,
+independently of implementation limits. It does not remove locked operands
+from the proof or infer a minimal jointly sufficient set. For the answer,
+the typed graph uses positive terms before debits, checks each native ANF
+operation and compares against separate chronological reconstruction.
+Direct observations require zero arithmetic. Budget failure never returns
+a scalar fallback. Span offsets are half-open UTF-8 bytes.
+
+`Conversation::ask_transfers` requires the entire premise. For the CLI,
+`surface` traverses the full changes and keeps the first nonzero contribution
+per movement. `time` restricts traversal to the requested instant, `group`
+sums contributions, and `both` enables both mechanisms. All four policies
+use the same downstream checks and gate allowance.
+
+```bash
+cargo test --locked -p sml-tutor --test astra_transfers --test episodic_memory
+cargo build --locked -p sml-tutor --bin sml-tutor-a5
+bin="${CARGO_TARGET_DIR:-target}/debug/sml-tutor-a5"
+pin_input() { sha256sum "$1" | cut -d' ' -f1; }
+train=scripts/episodic/astra/inventory.jsonl
+work=$(mktemp -d)
+docs="$work/docs.jsonl"
+trace="$work/trace.jsonl"
+echo '{"question":"How many stamps did Lena and Sam have after transfer 1?","passage":"Lena had 6 stamps. Sam had 2 stamps. Sam received 3 stamps from Lena. Sam gave 2 stamps to Clare."}' >"$docs"
+opts=("$train" "$(pin_input "$train")" "$docs" "$(pin_input "$docs")" 4000000)
+"$bin" --numeric-characterize "${opts[@]}" learned
+for policy in surface time group both; do
+    "$bin" --numeric-transfers "${opts[@]}" "$policy" >"$trace"
+    "$bin" --numeric-transfers-replay "${opts[@]}" "$policy" "$trace" "$(pin_input "$trace")"
+done
+```
+
+Disable by omitting the new opt-in calls. No ordinary route, trained image,
+bank or memory format changes. Constructed checks give no admission on
+unrestricted text.

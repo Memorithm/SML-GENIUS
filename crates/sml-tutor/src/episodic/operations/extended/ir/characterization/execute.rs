@@ -227,6 +227,17 @@ pub(super) fn prove(
     };
     proof.leaves = verify(q, p, form, facts, &g)?;
     proof.ir_sha256 = Some(Digest::of(&g.canonical_bytes(q, p).map_err(ir_error)?).to_hex());
+    evaluate_verified(q, p, &g, budget, proof)
+}
+
+// Shared only by checked, single-object, left-fold stock programs.
+fn evaluate_verified(
+    q: &str,
+    p: &str,
+    g: &NumericIrGraph,
+    budget: usize,
+    proof: &mut Proof,
+) -> Result<String, Refusal> {
     let reference = g.evaluate(q, p).map_err(ir_error)?;
     // Reject even transient negative stock before native evaluation. A
     // later deposit cannot legitimize an earlier impossible withdrawal.
@@ -307,6 +318,63 @@ pub(super) fn prove(
         values.push(result);
     }
     Ok(values[g.root].to_string())
+}
+
+/// Build only the reduced expression certified by the transfer witness.
+/// Positive terms precede debits. Actual solvency in document order was
+/// separately checked on every account, even for cancelled transfers.
+pub(super) fn sum_transfers(
+    q: &str,
+    p: &str,
+    terms: &[Fact],
+    budget: usize,
+    proof: &mut Proof,
+) -> Result<String, Refusal> {
+    if terms.is_empty() || terms.len() > MAX_NODES.div_ceil(2) {
+        return Err(Refusal::Budget);
+    }
+    let mut nodes = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    let offsets = |s: Span| [s.start, s.end];
+    for f in terms {
+        let node = nodes.len();
+        if !seen.insert(f.index) || f.number.source != Source::Passage {
+            return Err(Refusal::Proof);
+        }
+        let value = whole_numeric_span(f.number, q, p)
+            .map_err(ir_error)?
+            .to_owned();
+        nodes.push(leaf(f));
+        proof.leaves.push(Leaf {
+            node,
+            observation: f.index,
+            edge: f.edge,
+            value,
+            number: offsets(f.number),
+            item: offsets(f.item),
+            owner: offsets(f.owner),
+        });
+        let op = match f.edge {
+            Edge::Opening | Edge::Closing | Edge::Inflow => Operator::Add,
+            Edge::Outflow if node > 0 => Operator::Sub,
+            _ => return Err(Refusal::Proof),
+        };
+        if node > 0 {
+            nodes.push(Node::Binary {
+                op,
+                left: node - 1,
+                right: node,
+            });
+        }
+    }
+    let g = NumericIrGraph {
+        profile: Profile::TypedReference,
+        french: false,
+        root: nodes.len() - 1,
+        nodes,
+    };
+    proof.ir_sha256 = Some(Digest::of(&g.canonical_bytes(q, p).map_err(ir_error)?).to_hex());
+    evaluate_verified(q, p, &g, budget, proof)
 }
 
 #[cfg(test)]

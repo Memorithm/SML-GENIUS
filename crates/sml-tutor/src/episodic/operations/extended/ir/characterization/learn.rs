@@ -136,6 +136,29 @@ impl Model {
         })
     }
 
+    // Project the existing prototypes onto the grammatical subject.
+    // Identical lexical contexts with incompatible lessons never get
+    // resolved by a numeric value or by the independent verifier.
+    pub(super) fn subject_edge(
+        &self,
+        verb: &str,
+        connector: Option<&str>,
+    ) -> Result<Edge, Refusal> {
+        let mut votes = self.edges.iter().filter_map(|(context, edge)| {
+            (context.links[0]
+                && context.links[2]
+                && context.links[3] == connector.is_some()
+                && context.predicate.as_deref() == Some(verb)
+                && context.connector.as_deref() == connector)
+                .then_some(*edge)
+        });
+        let first = votes.next().ok_or(Refusal::Untrained)?;
+        if votes.any(|edge| edge != first) {
+            return Err(Refusal::Ambiguous);
+        }
+        Ok(first)
+    }
+
     pub(super) fn propose(
         &self,
         q: &str,
