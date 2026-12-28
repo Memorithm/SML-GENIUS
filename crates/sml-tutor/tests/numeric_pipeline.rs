@@ -627,7 +627,7 @@ fn feasible_nonzero_assignment_is_reused_by_pipeline() {
         target_evidence: e(q, q, true),
     };
     assert_eq!(h.solve(q, p), Err(ProblemError::Domain));
-    let r = audit(q, p, &[h.clone()]);
+    let r = audit(q, p, std::slice::from_ref(&h));
     assert!(!r.admissible);
     let c = r.hypotheses[0].arithmetic.as_ref().unwrap();
     assert_eq!(c.arithmetic.value, "6");
