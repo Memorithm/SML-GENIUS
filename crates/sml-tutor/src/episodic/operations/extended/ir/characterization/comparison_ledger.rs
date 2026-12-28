@@ -155,7 +155,7 @@ struct Total {
 fn collective(t: &[Token], p: &str, source: Evidence) -> Option<Total> {
     let (prefix, tail) = if t.first()?.lower == "together" {
         (true, &t[1..])
-    } else if t.get(0)?.lower == "in" && t.get(1)?.lower == "total" {
+    } else if t.first()?.lower == "in" && t.get(1)?.lower == "total" {
         (true, &t[2..])
     } else {
         (false, t)

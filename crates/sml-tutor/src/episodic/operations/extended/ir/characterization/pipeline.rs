@@ -615,8 +615,10 @@ fn audit_internal(
             },
             if !semantic_goals.is_empty() {
                 "target-specific transfer witness checked; broader semantics not qualified"
+            } else if !output_units.is_empty() {
+                "arithmetic and explicit target-unit compatibility checked; semantic proof absent"
             } else {
-                if !output_units.is_empty(){"arithmetic and explicit target-unit compatibility checked; semantic proof absent"}else{"arithmetic certificate replayed; independent semantic proof absent"}
+                "arithmetic certificate replayed; independent semantic proof absent"
             },
             if semantic_goals.is_empty() {
                 solved
