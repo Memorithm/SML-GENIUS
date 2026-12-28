@@ -98,6 +98,16 @@ pub(super) fn numeric_fragment(s: &str, lo: usize, hi: usize) -> bool {
 
 /// Sentence ranges. A period after an initial or a usual title does not split.
 pub fn sentences(s: &str) -> Vec<(usize, usize)> {
+    sentence_ranges(s, true)
+}
+
+/// Explicit prose only. A clause-final count followed by a period and
+/// a capitalized subject is not a flattened list marker in this mode.
+pub(crate) fn prose_sentences(s: &str) -> Vec<(usize, usize)> {
+    sentence_ranges(s, false)
+}
+
+fn sentence_ranges(s: &str, list_markers: bool) -> Vec<(usize, usize)> {
     let b = s.as_bytes();
     let mut out = Vec::new();
     let mut lo = 0;
@@ -105,7 +115,7 @@ pub fn sentences(s: &str) -> Vec<(usize, usize)> {
     let mut item = 0u32;
     let mut marker = 0;
     for (i, c) in s.char_indices() {
-        if c.is_ascii_digit() && (i == 0 || b[i - 1].is_ascii_whitespace()) {
+        if list_markers && c.is_ascii_digit() && (i == 0 || b[i - 1].is_ascii_whitespace()) {
             let n = b[i..].iter().take_while(|v| v.is_ascii_digit()).count();
             let tail = &b[i + n..];
             let head = tail

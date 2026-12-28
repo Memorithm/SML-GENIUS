@@ -87,3 +87,68 @@ done
 ```
 
 For private paired evaluation only, `--numeric-necessity-shadow` takes the same four input arguments and policy followed by selector, selector pin, bank and bank pin. It chooses the mask before either V5 prediction. Two predictions per question compare the original with a same-byte-length copy that blanks excluded passage magnitudes. No question is edited. Unresolved selection, exclusion in the question or an empty projected passage leaves the text unchanged. Offsets survive, token and sentence boundaries need not. Neither prediction is a semantic certificate or a service response. Internal timings on stderr are fitting nanoseconds, then per query selection plus projection, original evaluation, second evaluation, and total through JSON serialization excluding writes. Keep private receipts out of commits.
+
+## B11. Quantity dependencies before calculation
+
+Opt-in in the episodic reader via
+`Conversation::ask_dependent_inventory`. Use
+`characterization::dependencies::Model::select` for pre-calculation evidence alone.
+The trained model sees original UTF-8 positions and local lexical/structural
+features, not answer values. The lesson format is a passage and an ordered
+list of [start, exclusive end, relation, optional action] for every occurrence.
+The training stream is bounded at 1 MiB and 4,096 annotated observations.
+The averaged multiclass perceptron learns direct counts, references, factors
+and context. Predicate votes supply independent action proposals. Ambiguous
+action votes have no sign. Scores are not probabilities.
+
+A question seeds the search through matching count-noun lemmas directly
+after numbers. A reference can use only a unique earlier explicit anchor.
+A quantity per group can depend on the preceding group. Across sentences it
+must also have a lexical bridge to that group. A reference shares relevance in
+both directions while a group count is needed only from the child upwards.
+Use surface, references, factors and both to ablate graph traversal after
+the same fit and proposals. Missing or ambiguous bindings can leave the
+selection unresolved. Numbers in the question are currently unsupported.
+This path takes prose, not flattened numbered lists. Segmentation here
+does not use a count of one or any other magnitude as a list marker.
+The existing reader and earlier ASTRA routes keep their list handling.
+
+These hypotheses are not a permission to rewrite the premise. The guard
+recomputes the B5 decision and the graph from the same raw sources. It
+vetoes unresolved selections and exclusions that intersect the newly needed
+occurrences. A lack of veto is not a certificate. No bank or answer is read.
+
+The separate stock entry point can calculate only after a closed independent
+witness accepts the whole premise, the original question, all selected
+positions, the signed action votes and the link to the original owner and
+item. One named account, one literal opening stock and single-subject
+anaphoric changes are assumed. In this controlled language every pronoun
+refers to that unique owner. Non-inventory dependencies such as packaging
+chains are proposals only. The existing typed IR and native ANF proof code
+enforce the budget and nonnegative balances. Ordinary reads and stored
+images are unchanged. Roll back by discontinuing the explicit new calls.
+
+```bash
+set -euo pipefail
+cargo test --locked -p sml-tutor --test astra_dependencies
+cargo test --locked -p sml-tutor --test episodic_memory dependent_inventory
+cargo build --locked -p sml-tutor --bin sml-tutor-a5
+bin="${CARGO_TARGET_DIR:-target}/debug/sml-tutor-a5"
+d=scripts/episodic/astra
+pin_input() { sha256sum "$1" | cut -d' ' -f1; }
+args=("$d/dependencies.jsonl" "$(pin_input "$d/dependencies.jsonl")" "$d/dependency-demo.jsonl" "$(pin_input "$d/dependency-demo.jsonl")")
+trace="$(mktemp)"
+trap 'rm -f "$trace"' EXIT
+for mode in surface references factors both; do
+  "$bin" --numeric-dependencies "${args[@]}" "$mode" > "$trace"
+  "$bin" --numeric-dependencies-replay "${args[@]}" "$mode" "$trace" "$(pin_input "$trace")"
+done
+"$bin" --numeric-dependencies-inventory "${args[@]}" both 4000000
+"$bin" --numeric-dependencies-guard "${args[@]}" both "$d/necessity.jsonl" "$(pin_input "$d/necessity.jsonl")" joint
+```
+
+Append `-replay` to the inventory or guard command and add the trace path
+and SHA-256 after its ordinary arguments to require exact replay. All three
+commands reject unknown request fields. The demonstration and test fixtures
+are development material. Keep experimental evaluation inputs, traces and
+weights private. No automatic promotion.

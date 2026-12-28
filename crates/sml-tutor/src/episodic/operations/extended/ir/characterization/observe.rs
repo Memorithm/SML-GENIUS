@@ -46,6 +46,16 @@ fn unique(mut it: impl Iterator<Item = Span>) -> Option<Span> {
 }
 
 pub(super) fn extract(q: &str, p: &str) -> Result<(Target, Vec<Observation>, Vec<Span>), Refusal> {
+    extract_in(q, p, None)
+}
+
+// Only internal callers may supply a segmentation of the full premise.
+// Ordinary ASTRA users retain Reading's list-aware sentence boundaries.
+pub(super) fn extract_in(
+    q: &str,
+    p: &str,
+    prose: Option<&[(usize, usize)]>,
+) -> Result<(Target, Vec<Observation>, Vec<Span>), Refusal> {
     super::super::source_bounds(q, p).map_err(|_| Refusal::Source)?;
     let reading = Reading::new(q, p);
     let questions = reading.question_tokens();
@@ -92,8 +102,8 @@ pub(super) fn extract(q: &str, p: &str) -> Result<(Target, Vec<Observation>, Vec
     let fr = localized(&q.to_lowercase());
     let mut hits = Vec::new();
     let mut unparsed = Vec::new();
-    for (sid, (lo, hi)) in reading
-        .spans()
+    for (sid, (lo, hi)) in prose
+        .unwrap_or_else(|| reading.spans())
         .iter()
         .copied()
         .enumerate()

@@ -1,0 +1,77 @@
+{"passage":"A lab used 13 tubes and broke 4 of them, but kept 5 vials.","labels":[[11,13,"direct",null],[30,31,"reference",null],[50,51,"direct",null]]}
+{"passage":"Hugo ramasse 3 fleurs et 4 cailloux.","labels":[[13,14,"direct",null],[25,26,"direct",null]]}
+{"passage":"Dora had 12 badges. She used 4 of them.","labels":[[9,11,"direct","opening"],[29,30,"reference","outflow"]]}
+{"passage":"Le magasin compte 4 sacs de 8 pommes et 4 filets de 5 citrons.","labels":[[18,19,"direct",null],[28,29,"factor",null],[40,41,"direct",null],[52,53,"factor",null]]}
+{"passage":"Le port a 24 pontons, il en ouvre 7 ce soir.","labels":[[10,12,"direct",null],[34,35,"reference",null]]}
+{"passage":"Il reste 15 livres pour le dossier 9.","labels":[[9,11,"direct",null],[35,36,"context",null]]}
+{"passage":"They ordered 4 racks. Each rack holds 6 monitors.","labels":[[13,14,"direct",null],[38,39,"factor",null]]}
+{"passage":"Zoé avait 12 rubans. Elle en donne 6.","labels":[[11,13,"direct","opening"],[36,37,"reference","outflow"]]}
+{"passage":"Olivier had 39 cards. He lost 3 of them.","labels":[[12,14,"direct","opening"],[30,31,"reference","outflow"]]}
+{"passage":"A vendor has 3 bundles of 6 cans.","labels":[[13,14,"direct",null],[26,27,"factor",null]]}
+{"passage":"She got 3 more stamps and bought 2 gloves.","labels":[[8,9,"direct",null],[33,34,"direct",null]]}
+{"passage":"Shipment 13 includes 3 bars.","labels":[[9,11,"context",null],[21,22,"direct",null]]}
+{"passage":"On cueille 30 fleurs, on en offre 6 et on en garde 15.","labels":[[11,13,"direct",null],[34,35,"reference",null],[51,53,"reference",null]]}
+{"passage":"Dossier 53. Olga a 19 billes et 6 cartes.","labels":[[8,10,"context",null],[19,21,"direct",null],[32,33,"direct",null]]}
+{"passage":"James had 48 stamps. He lost 3 stamps.","labels":[[10,12,"direct",null],[29,30,"direct",null]]}
+{"passage":"Lina had 27 dolls. Lina gained 6 more.","labels":[[9,11,"direct","opening"],[31,32,"reference","inflow"]]}
+{"passage":"I bought 7 melons and 5 apples.","labels":[[9,10,"direct",null],[22,23,"direct",null]]}
+{"passage":"Lou avait 40 pétales. Lou en perd 5. Lou en reçoit 7.","labels":[[10,12,"direct","opening"],[35,36,"reference","outflow"],[53,54,"reference","inflow"]]}
+{"passage":"Les artisans ont reçu 3 cartons et ont perdu 2 caisses.","labels":[[23,24,"direct",null],[46,47,"direct",null]]}
+{"passage":"Patty used 11 apples. She used 4 lemons.","labels":[[11,13,"direct",null],[31,32,"direct",null]]}
+{"passage":"She collected 32 marbles, then found 7 more.","labels":[[14,16,"direct",null],[37,38,"reference",null]]}
+{"passage":"Ravi owned 40 coins. He lost 2 of those. Ravi used 12 of them.","labels":[[11,13,"direct","opening"],[29,30,"reference","outflow"],[51,53,"reference","outflow"]]}
+{"passage":"La réserve contient 6 bouteilles de lait et 3 paquets de beurre.","labels":[[21,22,"direct",null],[45,46,"direct",null]]}
+{"passage":"A set of 15 envelopes came from file 3.","labels":[[9,11,"direct",null],[37,38,"context",null]]}
+{"passage":"Jules fabrique 20 flèches et en utilise 2 pour le test.","labels":[[15,17,"direct",null],[41,42,"reference",null]]}
+{"passage":"A shop owns 3 ovens, 4 counters and 7 clocks.","labels":[[12,13,"direct",null],[21,22,"direct",null],[36,37,"direct",null]]}
+{"passage":"Clara possède 9 vestes. Elle vend 9 tapis.","labels":[[15,16,"direct",null],[35,36,"direct",null]]}
+{"passage":"Ruth handled 17 cups. She broke 2 of them on the stairs.","labels":[[13,15,"direct",null],[32,33,"reference",null]]}
+{"passage":"Harriet sold 3 boxes and received 4 checks.","labels":[[13,14,"direct",null],[34,35,"direct",null]]}
+{"passage":"The truck holds 5 boxes of 3 packs of 2 bulbs.","labels":[[16,17,"direct",null],[27,28,"factor",null],[38,39,"factor",null]]}
+{"passage":"Robin collected 6 bags, 12 jars and 4 towels.","labels":[[16,17,"direct",null],[24,26,"direct",null],[36,37,"direct",null]]}
+{"passage":"Dossier 9. On compte 2 casques.","labels":[[8,9,"context",null],[21,22,"direct",null]]}
+{"passage":"La boutique stocke 44 assiettes et en propose 20.","labels":[[19,21,"direct",null],[46,48,"reference",null]]}
+{"passage":"There are 8 types of berries and 5 kinds of pears.","labels":[[10,11,"direct",null],[33,34,"direct",null]]}
+{"passage":"We see 8 trees. Each tree has 12 birds.","labels":[[7,8,"direct",null],[30,32,"factor",null]]}
+{"passage":"Maya owned 18 pencils. Maya sold 9 of those.","labels":[[11,13,"direct","opening"],[33,34,"reference","outflow"]]}
+{"passage":"Hélène avait 60 gommes. Hélène en perd 8.","labels":[[15,17,"direct","opening"],[43,44,"reference","outflow"]]}
+{"passage":"The field has 2 pens with 18 cows each.","labels":[[14,15,"direct",null],[26,28,"factor",null]]}
+{"passage":"We filled 7 bags with 4 melon seeds each.","labels":[[10,11,"direct",null],[22,23,"factor",null]]}
+{"passage":"She has 3 more stickers than her friend, who owns 8 stickers.","labels":[[8,9,"direct",null],[50,51,"direct",null]]}
+{"passage":"Léo possédait 73 livres. Léo en vend 17.","labels":[[16,18,"direct","opening"],[40,42,"reference","outflow"]]}
+{"passage":"We ordered 32 pairs of 2 gloves and 2 sets of 5 brushes.","labels":[[11,13,"direct",null],[23,24,"factor",null],[36,37,"direct",null],[46,47,"factor",null]]}
+{"passage":"Louis a 32 cartes et en prête 9 ce matin.","labels":[[8,10,"direct",null],[31,32,"reference",null]]}
+{"passage":"Order 8 lists 2 bags of 5 plums.","labels":[[6,7,"context",null],[14,15,"direct",null],[24,25,"factor",null]]}
+{"passage":"Nous avons 5 sacs. Chaque sac contient 7 noix.","labels":[[11,12,"direct",null],[39,40,"factor",null]]}
+{"passage":"Line a 9 fleurs. Simon a 8 perles.","labels":[[7,8,"direct",null],[25,26,"direct",null]]}
+{"passage":"There were 25 boxes in room A and 3 cartons in room B.","labels":[[11,13,"direct",null],[34,35,"direct",null]]}
+{"passage":"The room holds 13 chairs and 3 tables.","labels":[[15,17,"direct",null],[29,30,"direct",null]]}
+{"passage":"Sami possédait 15 clés. Sami en reçoit 6.","labels":[[16,18,"direct","opening"],[42,43,"reference","inflow"]]}
+{"passage":"Andy packed 18 mugs, with 8 of them chipped.","labels":[[12,14,"direct",null],[26,27,"reference",null]]}
+{"passage":"They found 7 bowls of soup and 4 plates on the table.","labels":[[11,12,"direct",null],[31,32,"direct",null]]}
+{"passage":"Arnaud avait 18 billes. Il en gagne 5.","labels":[[13,15,"direct","opening"],[36,37,"reference","inflow"]]}
+{"passage":"Une livraison comprend 7 lots de 3 bidons de 9 litres.","labels":[[23,24,"direct",null],[33,34,"factor",null],[45,46,"factor",null]]}
+{"passage":"Il reste 12 lots de 4 filets de 7 citrons.","labels":[[9,11,"direct",null],[20,21,"factor",null],[32,33,"factor",null]]}
+{"passage":"Our shipment included 5 bags of 15 sets of 5 hooks.","labels":[[22,23,"direct",null],[32,34,"factor",null],[43,44,"factor",null]]}
+{"passage":"Luc prépare 6 paquets de 12 billes et 3 vestes.","labels":[[13,14,"direct",null],[26,28,"factor",null],[39,40,"direct",null]]}
+{"passage":"There are 6 rows with 3 chairs each.","labels":[[10,11,"direct",null],[22,23,"factor",null]]}
+{"passage":"The company ordered 15 dolls. A client chose 3 of these.","labels":[[20,22,"direct",null],[45,46,"reference",null]]}
+{"passage":"In storage there are 54 planks, we need 11 of those.","labels":[[21,23,"direct",null],[40,42,"reference",null]]}
+{"passage":"Léa regarde 16 billes et 3 photos.","labels":[[13,15,"direct",null],[26,27,"direct",null]]}
+{"passage":"Eve sold 7 rings and ordered 2 more for tomorrow.","labels":[[9,10,"direct",null],[29,30,"reference",null]]}
+{"passage":"We store 3 boxes of 17 pins and 4 cups.","labels":[[9,10,"direct",null],[20,22,"factor",null],[32,33,"direct",null]]}
+{"passage":"The top drawer holds 8 cards with 2 logos in the next drawer.","labels":[[21,22,"direct",null],[34,35,"direct",null]]}
+{"passage":"Project 9 needs 12 architects.","labels":[[8,9,"context",null],[16,18,"direct",null]]}
+{"passage":"File number 12. Anna has 5 buttons.","labels":[[12,14,"context",null],[25,26,"direct",null]]}
+{"passage":"We need 8 boxes of 13 pencils.","labels":[[8,9,"direct",null],[19,21,"factor",null]]}
+{"passage":"Un marchand vend 3 filets de 8 balles.","labels":[[17,18,"direct",null],[29,30,"factor",null]]}
+{"passage":"Élise avait 9 billes. Elle en gagne 6. Elle en donne 2.","labels":[[13,14,"direct","opening"],[37,38,"reference","inflow"],[54,55,"reference","outflow"]]}
+{"passage":"Mary owns 6 tents. Each tent contains 4 bags.","labels":[[10,11,"direct",null],[38,39,"factor",null]]}
+{"passage":"Alex had 23 cards. Martin had 3 spoons.","labels":[[9,11,"direct",null],[30,31,"direct",null]]}
+{"passage":"Sam stocke 7 boîtes de 4 bagues.","labels":[[11,12,"direct",null],[24,25,"factor",null]]}
+{"passage":"Sur 33 paquets, la cliente en commande 11.","labels":[[4,6,"direct",null],[39,41,"reference",null]]}
+{"passage":"Julian had 14 pears. Julian gained 9 more. He used 5 of those.","labels":[[11,13,"direct","opening"],[35,36,"reference","inflow"],[51,52,"reference","outflow"]]}
+{"passage":"The baker sold 9 pies. He saved 3 more for lunch.","labels":[[15,16,"direct",null],[32,33,"reference",null]]}
+{"passage":"Lino owned 15 stones. He received 4 more.","labels":[[11,13,"direct","opening"],[34,35,"reference","inflow"]]}
+{"passage":"Gilles possédait 47 stylos. Il en donne 2. Il en vend 3.","labels":[[18,20,"direct","opening"],[41,42,"reference","outflow"],[55,56,"reference","outflow"]]}
+{"passage":"Lucy had 63 beads. Lucy sold 7 of them. She received 6 more.","labels":[[9,11,"direct","opening"],[29,30,"reference","outflow"],[53,54,"reference","inflow"]]}

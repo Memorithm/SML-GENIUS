@@ -138,6 +138,14 @@ fn question(q: &str) -> Result<Goal<'_>, Refusal> {
     })
 }
 
+pub(super) fn forward_subject(q: &str) -> Result<(&str, &str, bool), Refusal> {
+    let goal = question(q)?;
+    if goal.form != Form::Forward {
+        return Err(Refusal::Unsupported);
+    }
+    Ok((goal.owner, goal.item, goal.french))
+}
+
 // A transfer has exactly two participants. Direction here is always relative
 // to the grammatical subject, before selection of the requested account.
 struct Entry<'a> {
