@@ -249,6 +249,19 @@ impl<'a> Conversation<'a> {
         }
         Ok(model.inventory(question, &self.premise, mode, gate_budget))
     }
+    /// Optional two-source count-flow experiment. No partial memory is accepted.
+    pub fn ask_unit_flow(
+        &self,
+        model: &characterization::bridge::Model,
+        question: &str,
+        mode: characterization::bridge::Mode,
+        gate_budget: usize,
+    ) -> Result<characterization::bridge::Checked, characterization::Refusal> {
+        if !self.whole {
+            return Err(characterization::Refusal::Source);
+        }
+        Ok(model.solve(question, &self.premise, mode, gate_budget))
+    }
     pub fn statements(&self) -> usize {
         self.memory.statements.len()
     }

@@ -152,3 +152,74 @@ and SHA-256 after its ordinary arguments to require exact replay. All three
 commands reject unknown request fields. The demonstration and test fixtures
 are development material. Keep experimental evaluation inputs, traces and
 weights private. No automatic promotion.
+
+## B12 · Count dependencies across passage and question
+
+`Conversation::ask_unit_flow` requires the entire ordered premise.
+`characterization::bridge::Model::select` proposes digit positions from both
+original strings (half-open UTF-8 bytes). A target in the question can require
+a factor in that same question, at any depth, or none of its numbers.
+No answer, formula or magnitude is an input feature. The free-text branch
+is an averaged binary perceptron over local cues, shared lemmas and target
+agreement. Its training labels mark digit spans, with each side of a written
+fraction counted separately. It does not resolve implicit quantities,
+spelled numbers, or all numeric formats. A positive margin is a proposal,
+never a mathematical claim. The other head learns unanimous cardinality
+and rate votes for observed predicates. It proposes a backward path by
+linking matching regular count nouns, including links across the two sources.
+
+`Model::solve` requires a second, forward reconstruction from the original
+document, without the learned weights. The witness only accepts a controlled
+language of homogeneous, disjoint groups with no unmentioned contributors,
+regular plural nouns, one definition per count and a single explicit
+conditional fact before or after a count question. The per-group relation
+can also be the condition. Units are literal count labels, not physical
+measures. A witness certifies the conditional total under these assumptions,
+not their truth in the world. The whole forest must be well defined. A
+cycle, even outside the queried branch, invalidates the proof. Only a
+verified path of two or more positions can run native Truth2 products.
+Each step is checked against the existing independent decimal oracle.
+An exhausted budget can leave a partial trace but no answer.
+
+All modes compute the same local observations and candidate path. The
+`all` and `local` controls suppress the path and cannot execute.
+`units` uses that path or retains all digits, `both` uses the path
+or falls back to local proposals. Only the path licenses a witness check
+that can succeed. No ordinary command or stored image is changed.
+Use the ordinary interface to roll back. Never project these masks onto
+a deployed reader or admit weights from an experiment automatically.
+
+```bash
+set -euo pipefail
+cargo test --locked -p sml-tutor --test astra_bridge --test episodic_memory
+cargo build --locked -p sml-tutor --bin sml-tutor-a5
+bin="${CARGO_TARGET_DIR:-target}/debug/sml-tutor-a5"
+d=scripts/episodic/astra
+pin_input() { sha256sum "$1" | cut -d' ' -f1; }
+args=("$d/bridges.jsonl" "$(pin_input "$d/bridges.jsonl")" "$d/bridge-demo.jsonl" "$(pin_input "$d/bridge-demo.jsonl")")
+trace="$(mktemp)"
+trap 'rm -f "$trace"' EXIT
+for mode in all local units both; do
+  "$bin" --numeric-bridge "${args[@]}" "$mode" 4000000 > "$trace"
+  "$bin" --numeric-bridge-replay "${args[@]}" "$mode" 4000000 "$trace" "$(pin_input "$trace")"
+done
+cat "$trace"
+```
+
+The public demonstration contains both refusals and verifiable examples.
+Private measurements, learned weights and historical data stay outside Git.
+
+### Retaining previous selections
+
+A single matching noun without an actual dependency cannot displace
+the ordinary position proposal. To extend B11, pass its pinned lesson
+set to `Model::extend` or the explicit CLI below. A B11 selection is
+retained verbatim, including an abstention during its verification or
+execution. B12 is consulted only after a selection refusal. Its output
+retains that refusal and distinguishes proposals from verified answers.
+The two solvers can never each spend the same gate allowance.
+
+```bash
+# With the shell variables and pin_input from B12 above
+"$bin" --numeric-bridge-extend "${args[@]}" both 4000000 "$d/dependencies.jsonl" "$(pin_input "$d/dependencies.jsonl")"
+```

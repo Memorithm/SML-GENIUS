@@ -99,7 +99,11 @@ fn compatible_amount(total: &str, price: &str) -> bool {
     remainder.iter().all(|&d| d == 0)
 }
 
-pub(super) fn arithmetic(a: &str, b: &str, product: bool) -> String {
+pub(in crate::episodic::operations::extended::ir) fn arithmetic(
+    a: &str,
+    b: &str,
+    product: bool,
+) -> String {
     let digits = |s: &str| {
         s.bytes()
             .rev()

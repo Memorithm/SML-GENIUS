@@ -15,6 +15,7 @@ mod program;
 mod retention;
 #[path = "scoped/witness.rs"]
 mod witness;
+pub(super) use witness::arithmetic as decimal_oracle;
 
 pub use retention::{Headings, Review};
 
