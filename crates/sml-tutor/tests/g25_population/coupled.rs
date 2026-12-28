@@ -1,5 +1,8 @@
 //! End-to-end synthetic witness. The two native pages deliberately write
 //! different bits so a multi-selection can reach the agreement check.
+#[path = "g25_observe.rs"]
+mod g25_observe;
+
 use super::{fixture, Fixture};
 use sml_core::{
     anf_local::{LocalAnfGate, LocalAnfNetwork, LocalAnfRewriter},

@@ -6,20 +6,70 @@ use serde::{Deserialize, Serialize};
 use sml_core::tutor::hash::Digest;
 use std::time::Instant;
 
+#[path = "characterization/affine_projection.rs"]
+pub mod affine_projection;
+#[path = "characterization/ambiguity.rs"]
+pub mod ambiguity;
+#[path = "characterization/analogy.rs"]
+pub mod analogy;
+#[path = "characterization/arbitration.rs"]
+pub mod arbitration;
 #[path = "characterization/bridge.rs"]
 pub mod bridge;
 #[path = "characterization/comparison.rs"]
 pub mod comparison;
+#[path = "characterization/comparison_ledger.rs"]
+pub mod comparison_ledger;
+#[path = "characterization/contrast.rs"]
+pub mod contrast;
+#[path = "characterization/coupled_witness.rs"]
+pub mod coupled_witness;
 #[path = "characterization/dependencies.rs"]
 pub mod dependencies;
+#[path = "characterization/event_ledger.rs"]
+pub mod event_ledger;
 #[path = "characterization/execute.rs"]
 mod execute;
+#[path = "characterization/goal_contract.rs"]
+pub mod goal_contract;
+#[path = "characterization/goal_dimension.rs"]
+pub mod goal_dimension;
+#[path = "characterization/goal_inventory.rs"]
+pub mod goal_inventory;
+#[path = "characterization/grounded_problem.rs"]
+pub mod grounded_problem;
+#[path = "characterization/grounded_program.rs"]
+pub mod grounded_program;
+#[path = "characterization/implicit_units.rs"]
+pub mod implicit_units;
 #[path = "characterization/learn.rs"]
 mod learn;
+#[path = "characterization/linear_relations.rs"]
+pub mod linear_relations;
 #[path = "characterization/necessity.rs"]
 pub mod necessity;
 #[path = "characterization/observe.rs"]
 mod observe;
+#[path = "characterization/output_unit.rs"]
+pub mod output_unit;
+#[path = "characterization/pipeline.rs"]
+pub mod pipeline;
+#[path = "characterization/predicate_ledger.rs"]
+pub mod predicate_ledger;
+#[path = "characterization/problem.rs"]
+pub mod problem;
+#[path = "characterization/rate_inventory.rs"]
+pub mod rate_inventory;
+#[path = "characterization/relation_frames.rs"]
+pub mod relation_frames;
+#[path = "characterization/relation_graph.rs"]
+pub mod relation_graph;
+#[path = "characterization/semantic_transfer.rs"]
+pub mod semantic_transfer;
+#[path = "characterization/symbolic_affine.rs"]
+pub mod symbolic_affine;
+#[path = "characterization/synthesis.rs"]
+pub mod synthesis;
 #[path = "characterization/transfer.rs"]
 pub mod transfer;
 #[path = "characterization/witness.rs"]

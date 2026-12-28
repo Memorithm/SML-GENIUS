@@ -259,3 +259,8 @@ impl Model {
         d
     }
 }
+
+pub(super) fn goal_reference(q: &str, p: &str) -> Result<(Vec<(Span, i8)>, i128), Refusal> {
+    super::super::source_bounds(q, p).map_err(|_| Refusal::Source)?;
+    check::goal_reference(q, p)
+}

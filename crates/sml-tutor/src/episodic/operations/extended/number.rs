@@ -104,6 +104,9 @@ impl N {
         }
         (x != 0).then_some(Self(x, 1))
     }
+    pub(super) fn rational_pair(self) -> (i128, i128) {
+        (self.0, self.1)
+    }
     pub fn render(self) -> String {
         let a = self.0.abs();
         let mut rem = a % self.1;

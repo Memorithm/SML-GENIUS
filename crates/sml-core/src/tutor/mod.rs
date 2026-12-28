@@ -3,6 +3,8 @@
 //! The sml-tutor package exposes these same types to the existing supervisor.
 pub mod agentic_learning;
 pub mod anf_lesson;
+// Opt-in local inference within a declared, partially learned GF(2) basis.
+pub mod partial_anf_projection;
 pub use crate::learning::domain;
 pub mod g25;
 pub use crate::learning::hash;

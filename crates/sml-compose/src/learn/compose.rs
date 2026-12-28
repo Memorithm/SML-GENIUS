@@ -651,3 +651,37 @@ mod tests {
         assert_eq!(before.net.encode(before.root), after.net.encode(after.root));
     }
 }
+
+#[cfg(test)]
+mod iris_margin_audit {
+    use super::*;
+    #[test]
+    fn fixed_region_linear_outcome_depends_on_prior_probes() {
+        let n = 4u8;
+        let data = Dataset::labelled(n, (0..14).collect(), |x| (x & 7).count_ones() % 2 == 1);
+        let ctx = FitContext::exact(n);
+        let cfg = ComposeConfig::default();
+        let mut net = Net::new(n);
+        let mut basis = vec![(Net::ONE, Col::ones(data.len()))];
+        for i in 0..n {
+            basis.push((net.var(i), data.vars()[i as usize].clone()));
+        }
+        let mut state = State {
+            data: &data,
+            ctx: &ctx,
+            cfg: &cfg,
+            net,
+            basis,
+            pivots: vec![],
+            calls: 0,
+            tests: 0,
+        };
+        let mask = Col::ones(data.len());
+        assert!(state.linear(&mask).is_some());
+        let mut later = vec![];
+        for _ in 0..10 {
+            later.push(state.linear(&mask).is_some());
+        }
+        assert!(later.contains(&false));
+    }
+}
