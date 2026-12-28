@@ -221,6 +221,20 @@ impl<'a> Conversation<'a> {
         }
         Ok(model.read(question, &self.premise, gate_budget, mode))
     }
+    /// Optional comparison proof over the complete premise, with no
+    /// access to prior answers, memory fragments or expected values.
+    pub fn ask_comparison(
+        &self,
+        model: &characterization::comparison::Model,
+        question: &str,
+        mode: characterization::comparison::Mode,
+        gate_budget: usize,
+    ) -> Result<characterization::comparison::Decision, characterization::Refusal> {
+        if !self.whole {
+            return Err(characterization::Refusal::Source);
+        }
+        Ok(model.read(question, &self.premise, mode, gate_budget))
+    }
     /// Re-evaluate the complete chronology for each time and target.
     pub fn ask_transfers(
         &self,

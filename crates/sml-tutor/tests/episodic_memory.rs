@@ -556,3 +556,34 @@ fn transfer_questions_reuse_only_the_complete_conversation() {
         );
     }
 }
+
+#[test]
+fn comparison_rejects_partial_or_persistent_memory() {
+    use sml_tutor::episodic::operations::extended::ir::characterization::{
+        comparison::{Mode, Model},
+        Refusal,
+    };
+    let m = Model::fit(include_str!(
+        "../../../scripts/episodic/astra/comparisons.jsonl"
+    ))
+    .unwrap();
+    let e = engine();
+    let mut talk = Conversation::new(&e);
+    talk.observe(0, "Uma has twice as many pins as Sam.");
+    talk.observe(1, "Sam has 5 pins.");
+    let q = "How many pins do Uma and Sam have together?";
+    assert_eq!(
+        talk.ask_comparison(&m, q, Mode::Both, 4000)
+            .unwrap()
+            .answer
+            .as_deref(),
+        Some("15")
+    );
+    talk.observe(2, &"X".repeat(2048));
+    for t in [talk, Conversation::lasting(&e)] {
+        assert_eq!(
+            t.ask_comparison(&m, q, Mode::Both, 4000).unwrap_err(),
+            Refusal::Source
+        );
+    }
+}

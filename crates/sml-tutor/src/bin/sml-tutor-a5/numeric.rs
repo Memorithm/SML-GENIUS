@@ -174,6 +174,42 @@ fn scoped(args: &[OsString]) -> Result<()> {
     })
 }
 
+fn compare_counts(args: &[OsString]) -> Result<()> {
+    use sml_tutor::episodic::operations::extended::ir::characterization::comparison::Model;
+    let [cmd, lesson, lesson_pin, docs, docs_pin, ops, ops_pin, bank, bank_pin, gates, policy, tail @ ..] =
+        args
+    else {
+        return Err(USAGE.into());
+    };
+    let expected = match tail {
+        [] if cmd == "--numeric-comparisons" => None,
+        [path, digest] if cmd == "--numeric-comparisons-replay" => {
+            Some(pinned(path, digest, 128 << 20)?)
+        }
+        _ => return Err(USAGE.into()),
+    };
+    let mode = serde_json::from_value(serde_json::Value::String(
+        policy.to_str().ok_or(USAGE)?.into(),
+    ))?;
+    let limit = gates.to_str().ok_or(USAGE)?.parse::<usize>()?;
+    let labels = pinned(lesson, lesson_pin, 1 << 20)?;
+    let learner = Model::fit(std::str::from_utf8(&labels)?)
+        .map_err(|e| format!("comparison lessons {e:?}"))?;
+    let sel = model(ops, ops_pin)?;
+    let parent = load_bank(bank, bank_pin)?;
+    let input = pinned(docs, docs_pin, 128 << 20)?;
+    decisions(&input, expected, |doc| {
+        Ok(serde_json::to_vec(&parent.predict_comparison(
+            &sel,
+            &learner,
+            &doc.question,
+            &doc.passage,
+            mode,
+            limit,
+        ))?)
+    })
+}
+
 fn characterize(args: &[OsString]) -> Result<()> {
     use sml_tutor::episodic::operations::extended::ir::characterization::{Mode, Model};
     let [cmd, lesson, pin, requests, request_pin, gates, mode, tail @ ..] = args else {
@@ -346,6 +382,7 @@ const USAGE: &str = concat!(
     "--numeric-bridge-audit[-replay] LABELS PIN DOCS PIN all|local|units|both strict|isolate [TRACE PIN] | ",
     "--numeric-dependencies[-inventory|-guard][-replay] LABELS PIN DOCS PIN surface|references|factors|both [GATES | PRIOR PIN POLICY] [TRACE PIN] | ",
     "--numeric-necessity[-replay|-inventory|-shadow] LABELS PIN DOCS PIN all|local|links|joint [TRACE PIN | ROLES PIN GATES | OPS PIN BANK PIN] | ",
+    "--numeric-comparisons[-replay] LABELS PIN DOCS PIN OPS PIN BANK PIN GATES off|local|forward|both [TRACE PIN] | ",
     "--numeric-transfers[-replay] TRAIN PIN DOCS PIN GATES surface|time|group|both [TRACE PIN] | ",
     "--numeric-characterize[-profile|-brief|-replay] TRAIN PIN DOCS PIN GATES off|lexical|structure|fixed|learned [TRACE PIN] | ",
     "--numeric-scope-guard ROLES PIN CANDIDATE PIN PANEL PIN GATES | ",
@@ -365,6 +402,12 @@ const USAGE: &str = concat!(
 );
 
 pub(super) fn run(args: &[OsString]) -> Result<()> {
+    if args
+        .first()
+        .is_some_and(|s| s.to_string_lossy().starts_with("--numeric-comparisons"))
+    {
+        return compare_counts(args);
+    }
     if matches!(
         args.first().and_then(|c| c.to_str()),
         Some(

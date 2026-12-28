@@ -8,6 +8,8 @@ use std::time::Instant;
 
 #[path = "characterization/bridge.rs"]
 pub mod bridge;
+#[path = "characterization/comparison.rs"]
+pub mod comparison;
 #[path = "characterization/dependencies.rs"]
 pub mod dependencies;
 #[path = "characterization/execute.rs"]
