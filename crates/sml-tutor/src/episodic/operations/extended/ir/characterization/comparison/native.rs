@@ -15,13 +15,19 @@ use sml_core::{
 use std::collections::BTreeMap;
 
 #[derive(Default)]
-struct Tape {
+pub(super) struct Tape {
     text: String,
     nodes: Vec<Node>,
     literals: Vec<Literal>,
 }
 impl Tape {
-    fn number(&mut self, row: usize, value: u64, scalar: bool, component: &'static str) -> usize {
+    pub(super) fn number(
+        &mut self,
+        row: usize,
+        value: u64,
+        scalar: bool,
+        component: &'static str,
+    ) -> usize {
         let node = self.nodes.len();
         let start = self.text.len();
         self.text.push_str(&value.to_string());
@@ -47,7 +53,7 @@ impl Tape {
         });
         node
     }
-    fn pair(&mut self, op: Operator, left: usize, right: usize) -> usize {
+    pub(super) fn pair(&mut self, op: Operator, left: usize, right: usize) -> usize {
         let id = self.nodes.len();
         self.nodes.push(Node::Binary { op, left, right });
         id
@@ -248,6 +254,16 @@ pub(super) fn execute(
 ) -> Result<u64, Refusal> {
     let mut tape = Tape::default();
     let root = tape.compose(plan, amounts)?;
+    run(tape, root, budget, proof)
+}
+
+// Common parity and budget gate for both graph planners.
+pub(super) fn run(
+    tape: Tape,
+    root: usize,
+    budget: usize,
+    proof: &mut Proof,
+) -> Result<u64, Refusal> {
     let ir = NumericIrGraph {
         nodes: tape.nodes,
         root,

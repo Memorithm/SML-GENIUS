@@ -1,0 +1,12 @@
+{"clause":"The boxes contain 26 stones combined","marker":"combined","role":"pool"}
+{"clause":"They have 16 sheets together","marker":"together","role":"pool"}
+{"clause":"They have 9 tiles total","marker":"total","role":"pool"}
+{"clause":"They have 13 jars altogether","marker":"altogether","role":"pool"}
+{"clause":"They divide the seeds equally","marker":"equally","role":"equal"}
+{"clause":"They share the pins evenly","marker":"evenly","role":"equal"}
+{"clause":"A shuttle arrives every 9 minutes","marker":"every","role":"period"}
+{"clause":"Rin prints 7 pages per minute","marker":"per","role":"period"}
+{"clause":"Hugo packs 3 boxes a week","marker":"a","role":"period"}
+{"clause":"They read 15 pages an hour","marker":"an","role":"period"}
+{"clause":"Two crates carry 12 apples each","marker":"each","role":"unit"}
+{"clause":"Their daily wages are equal","marker":"daily","role":"period"}

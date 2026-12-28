@@ -1,5 +1,6 @@
 //! Lexical observations, learned edge votes, and a separate closed
 //! comparison witness. The same bytes must survive both readings.
+use super::binding::{people, Route};
 use super::{solve::Amount, Fact, Mode, Model, Plan, Refusal, Relation, Source, Span, Target};
 use crate::episodic::{
     operations::extended::{scan, N},
@@ -17,7 +18,7 @@ fn at(s: &str, part: &str, source: Source) -> Span {
         end: start + part.len(),
     }
 }
-fn join<'a>(s: &'a str, words: &[&str]) -> Result<&'a str> {
+pub(super) fn join<'a>(s: &'a str, words: &[&str]) -> Result<&'a str> {
     let a = words.first().ok_or(Refusal::Missing)?;
     let b = words.last().ok_or(Refusal::Missing)?;
     let offset = |w: &str| w.as_ptr() as usize - s.as_ptr() as usize;
@@ -26,7 +27,7 @@ fn join<'a>(s: &'a str, words: &[&str]) -> Result<&'a str> {
 fn phrase(words: &[&str]) -> String {
     words.join(" ").to_lowercase()
 }
-fn proper(x: &str) -> bool {
+pub(super) fn proper(x: &str) -> bool {
     x.len() <= 48
         && x.starts_with(char::is_uppercase)
         && x.chars().all(char::is_alphabetic)
@@ -102,7 +103,7 @@ fn local(words: &[&str]) -> Result<Cue> {
     })
 }
 
-fn normalized_verb(w: &str) -> Option<&'static str> {
+pub(super) fn normalized_verb(w: &str) -> Option<&'static str> {
     Some(match w {
         "has" | "have" | "owns" | "own" => "own",
         "had" | "owned" => "owned",
@@ -191,7 +192,7 @@ fn actors(words: &[&str], names: &BTreeSet<String>, total: bool) -> Result<Vec<S
     }
     Ok(result)
 }
-fn object(words: &[&str]) -> Result<()> {
+pub(super) fn object(words: &[&str]) -> Result<()> {
     if words.is_empty()
         || words.len() > 3
         || words.iter().any(|s| {
@@ -242,13 +243,26 @@ fn object(words: &[&str]) -> Result<()> {
 }
 
 fn target(
+    route: Route,
     q: &str,
     raw: &str,
     names: &BTreeSet<String>,
     action: &str,
     facts: &[Fact],
 ) -> Result<Target> {
-    let w: Vec<_> = raw.split_whitespace().collect();
+    let expanded = route == Route::People;
+    let w = if expanded {
+        people::tokens(raw)?
+    } else {
+        raw.split_whitespace().collect()
+    };
+    let actors = |words: &[&str], names: &BTreeSet<String>, total| {
+        if expanded {
+            people::actors(words, names, total)
+        } else {
+            actors(words, names, total)
+        }
+    };
     let mut terms = w.get(2..).ok_or(Refusal::Source)?;
     let mut total = false;
     for suffix in [
@@ -287,7 +301,9 @@ fn target(
             .find_map(|f| f.object)
             .ok_or(Refusal::Missing)?
     } else {
-        object(noun)?;
+        if route != Route::Pairs || !people::paired_object(noun) {
+            object(noun)?;
+        }
         at(q, join(q, noun)?, Source::Question)
     };
     let mut subject = &terms[pos + 1..];
@@ -296,11 +312,20 @@ fn target(
         if total {
             return Err(Refusal::Ambiguous);
         }
-        let split = subject
-            .iter()
-            .position(|&s| s == "than")
-            .ok_or(Refusal::Unsupported)?;
-        other = Some(actors(&subject[split + 1..], names, false)?);
+        let (split, width) = if let Some(i) = subject.iter().position(|&s| s == "than") {
+            (i, 1)
+        } else if expanded {
+            (
+                subject
+                    .windows(2)
+                    .position(|w| w == ["compared", "to"])
+                    .ok_or(Refusal::Unsupported)?,
+                2,
+            )
+        } else {
+            return Err(Refusal::Unsupported);
+        };
+        other = Some(actors(&subject[split + width..], names, false)?);
         subject = &subject[..split];
         if subject.last() == Some(&"more") && !reverse {
             subject = &subject[..subject.len() - 1]
@@ -352,8 +377,13 @@ fn target(
 }
 
 type Parts<'a> = (&'a str, &'a str, Option<&'a str>, Option<&'a str>);
-fn statement(row: &str, role: Relation, compound: bool) -> Result<Parts<'_>> {
-    let w: Vec<_> = row.split_whitespace().collect();
+fn statement<'a>(
+    row: &'a str,
+    w: &[&'a str],
+    role: Relation,
+    compound: bool,
+    route: Route,
+) -> Result<Parts<'a>> {
     let who = w.first().copied().ok_or(Refusal::Missing)?;
     let skip = if compound { 5 } else { 2 };
     let [number, rest @ ..] = w.get(skip..).ok_or(Refusal::Missing)? else {
@@ -409,14 +439,52 @@ fn statement(row: &str, role: Relation, compound: bool) -> Result<Parts<'_>> {
     let noun = if tail.is_empty() && reference.is_some() {
         None
     } else {
-        object(tail)?;
+        if route != Route::Pairs || !people::paired_object(tail) {
+            object(tail)?;
+        }
         Some(join(row, tail)?)
     };
     Ok((who, number, noun, reference))
 }
 
 pub(super) fn read(model: &Model, q: &str, p: &str, mode: Mode) -> Result<(Vec<Fact>, Target)> {
-    let (query, rows) = clauses(q, p)?;
+    read_with(model, q, p, mode, Route::Prior)
+}
+type Parsed<'a> = (&'a str, Vec<(&'a str, Source)>, Option<(String, String)>);
+fn parse_rows<'a>(q: &'a str, p: &'a str, route: Route) -> Result<Parsed<'a>> {
+    let (query, mut rows) = clauses(q, p)?;
+    let mut scene = None;
+    if route == Route::People {
+        if let Some((intro, _)) = rows.first() {
+            if let Some(rest) = p
+                .trim_start()
+                .strip_prefix(intro)
+                .and_then(|x| x.strip_prefix(" and "))
+            {
+                if let Some((suffix, _)) = rest.split_once('.') {
+                    let literal = &p.trim_start()[..intro.len() + 5 + suffix.len()];
+                    scene = people::scene(literal, &rows)?;
+                    if scene.is_some() {
+                        if rows.len() < 4 || rows[1].0 != suffix.trim() {
+                            return Err(Refusal::Source);
+                        }
+                        rows.drain(0..2);
+                    }
+                }
+            }
+        }
+    }
+    Ok((query, rows, scene))
+}
+pub(super) fn read_with(
+    model: &Model,
+    q: &str,
+    p: &str,
+    mode: Mode,
+    route: Route,
+) -> Result<(Vec<Fact>, Target)> {
+    let (query, rows, scene) = parse_rows(q, p, route)?;
+    let expanded = route == Route::People;
     let mut names = BTreeSet::<String>::new();
     let mut action = None;
     let mut tense = None;
@@ -429,8 +497,15 @@ pub(super) fn read(model: &Model, q: &str, p: &str, mode: Mode) -> Result<(Vec<F
             }
             votes.first().copied().ok_or(Refusal::Untrained)
         };
-        let mut role = classify(cue(row)?)?;
-        let words = row.split_whitespace().collect::<Vec<_>>();
+        let words = if expanded {
+            people::tokens(row)?
+        } else {
+            row.split_whitespace().collect::<Vec<_>>()
+        };
+        if !(3..=32).contains(&words.len()) {
+            return Err(Refusal::Source);
+        }
+        let mut role = classify(local(&words[2..])?)?;
         let mut offset = None;
         if matches!(role, Relation::Plus | Relation::Minus)
             && words.get(4) == Some(&"than")
@@ -445,12 +520,8 @@ pub(super) fn read(model: &Model, q: &str, p: &str, mode: Mode) -> Result<(Vec<F
                 return Err(Refusal::Conflict);
             }
         }
-        let (who, n, item, reference) = statement(row, role, offset.is_some())?;
-        let verb = row
-            .split_whitespace()
-            .nth(1)
-            .and_then(normalized_verb)
-            .ok_or(Refusal::Unsupported)?;
+        let (who, n, item, reference) = statement(row, &words, role, offset.is_some(), route)?;
+        let verb = normalized_verb(words[1]).ok_or(Refusal::Unsupported)?;
         let past = matches!(
             words[1],
             "had"
@@ -476,7 +547,9 @@ pub(super) fn read(model: &Model, q: &str, p: &str, mode: Mode) -> Result<(Vec<F
         if action.replace(verb).is_some_and(|x| x != verb) {
             return Err(Refusal::Conflict);
         }
-        let owner = if proper(who) {
+        let owner = if expanded && people::relative(who) {
+            who.to_ascii_lowercase()
+        } else if proper(who) {
             who.to_owned()
         } else if who == "who" && source == Source::Passage {
             let last = facts.last().ok_or(Refusal::Missing)?;
@@ -491,14 +564,23 @@ pub(super) fn read(model: &Model, q: &str, p: &str, mode: Mode) -> Result<(Vec<F
             return Err(Refusal::Ambiguous);
         };
         names.insert(owner.clone());
+        let mut parent = None;
         if let Some(other) = reference {
-            if !proper(other) || other == owner {
+            let other = if expanded && people::relative(other) {
+                other.to_ascii_lowercase()
+            } else if proper(other) {
+                other.to_string()
+            } else {
+                return Err(Refusal::Conflict);
+            };
+            if other == owner {
                 return Err(Refusal::Conflict);
             }
             if mode == Mode::Local && facts.last().is_none_or(|f| f.owner != other) {
                 return Err(Refusal::Unsupported);
             }
-            names.insert(other.to_owned());
+            names.insert(other.clone());
+            parent = Some(other);
         }
         let pos = |x| at(if source == Source::Passage { p } else { q }, x, source);
         facts.push(Fact {
@@ -506,19 +588,29 @@ pub(super) fn read(model: &Model, q: &str, p: &str, mode: Mode) -> Result<(Vec<F
             subject: pos(who),
             owner,
             reference: reference.map(pos),
-            parent: reference.map(str::to_owned),
+            parent,
             object: item.map(pos),
             quantity: pos(n),
             offset: offset.map(|(w, r)| (pos(w), r)),
             relation: role,
         });
     }
-    let target = target(q, query, &names, action.ok_or(Refusal::Missing)?, &facts)?;
+    if expanded {
+        people::validate(&names, scene)?;
+    }
+    let target = target(
+        route,
+        q,
+        query,
+        &names,
+        action.ok_or(Refusal::Missing)?,
+        &facts,
+    )?;
     Ok((facts, target))
 }
 
 // Decode the original unmapped observations only after dependency selection.
-fn cardinal(token: &str) -> Result<u64> {
+pub(super) fn cardinal(token: &str) -> Result<u64> {
     if let Some(n) = quantity::small(&token.to_lowercase()) {
         if token != "twice" {
             return Ok(n as u64);
@@ -584,8 +676,13 @@ fn surface_relation(raw: &str, after: &str) -> Result<(Relation, bool)> {
 
 // The witness finds the requested accounts afresh in the question.
 // A coincidentally equal total cannot certify a substituted individual.
-fn check_target(query: &str, names: &BTreeSet<String>, goal: &Target) -> Result<()> {
-    let words = query.split_whitespace().collect::<Vec<_>>();
+fn check_target(query: &str, names: &BTreeSet<String>, goal: &Target, route: Route) -> Result<()> {
+    let expanded = route == Route::People;
+    let words = if expanded {
+        people::tokens(query)?
+    } else {
+        query.split_whitespace().collect()
+    };
     let cue = words.get(2).copied();
     let difference = matches!(cue, Some("more" | "less" | "fewer"));
     let after = words
@@ -594,8 +691,14 @@ fn check_target(query: &str, names: &BTreeSet<String>, goal: &Target) -> Result<
         .ok_or(Refusal::Missing)?;
     let mut accounts = words[after + 1..]
         .iter()
-        .filter(|w| names.contains(**w))
-        .map(|s| s.to_string())
+        .filter_map(|w| {
+            if expanded {
+                people::key(w.trim_end_matches(','))
+            } else {
+                Some(w.to_string())
+            }
+        })
+        .filter(|s| names.contains(s))
         .collect::<Vec<_>>();
     if difference && cue != Some("more") {
         accounts.reverse()
@@ -618,6 +721,10 @@ fn check_target(query: &str, names: &BTreeSet<String>, goal: &Target) -> Result<
 }
 
 pub(super) fn check(q: &str, p: &str, plan: &Plan) -> Result<Vec<Amount>> {
+    check_with(q, p, plan, Route::Prior)
+}
+pub(super) fn check_with(q: &str, p: &str, plan: &Plan, route: Route) -> Result<Vec<Amount>> {
+    let expanded = route == Route::People;
     let get = |s: Span| s.text(q, p).map_err(|_| Refusal::Source);
     let goal = phrase(
         &get(plan.target.item)?
@@ -629,9 +736,13 @@ pub(super) fn check(q: &str, p: &str, plan: &Plan) -> Result<Vec<Amount>> {
     let mut item_seen = false;
     let mut exact_anchor = false;
     let mut shortened = false;
-    let (query, rows) = clauses(q, p)?;
+    let (query, rows, scene) = parse_rows(q, p, route)?;
     if rows.len() != plan.facts.len() || plan.target.question != at(q, query, Source::Question) {
         return Err(Refusal::Proof);
+    }
+    let pair = route == Route::Pairs;
+    if pair && !people::paired_object(&goal.split_whitespace().collect::<Vec<_>>()) {
+        return Err(Refusal::Dimension);
     }
     let mut linked = BTreeSet::new();
     for ((row, source), fact) in rows.into_iter().zip(&plan.facts) {
@@ -696,6 +807,9 @@ pub(super) fn check(q: &str, p: &str, plan: &Plan) -> Result<Vec<Amount>> {
             && plan.facts[result.len() - 1].parent.as_ref() == Some(&fact.owner);
         if fact.subject.start != fact.clause.start
             || (subject != fact.owner
+                && !(expanded
+                    && people::relative(subject)
+                    && subject.eq_ignore_ascii_case(&fact.owner))
                 && !relative
                 && (names.len() != 1 || !names.contains(&fact.owner)))
         {
@@ -704,17 +818,26 @@ pub(super) fn check(q: &str, p: &str, plan: &Plan) -> Result<Vec<Amount>> {
         names.insert(fact.owner.clone());
         if let Some(span) = fact.reference {
             let last = get(span)?;
+            let canonical = if expanded && people::relative(last) {
+                last.to_ascii_lowercase()
+            } else if proper(last) {
+                last.to_string()
+            } else {
+                return Err(Refusal::Conflict);
+            };
             if edge == Relation::Stock
-                || fact.parent.as_deref() != Some(last)
-                || last == fact.owner
-                || !proper(last)
+                || fact.parent.as_ref() != Some(&canonical)
+                || canonical == fact.owner
             {
                 return Err(Refusal::Conflict);
             }
             let after = span.end;
             let rest = s[after..fact.clause.end].trim();
             let before = s[fact.quantity.end..span.start].trim();
-            let predicate = row.split_whitespace().nth(1).and_then(normalized_verb);
+            let predicate = row
+                .split_whitespace()
+                .nth(subject.split_whitespace().count())
+                .and_then(normalized_verb);
             let tokens = before.split_whitespace().collect::<Vec<_>>();
             let last_link = match tokens.as_slice() {
                 [.., link, "his" | "her" | "their", "brother" | "sister" | "friend" | "cousin"] => {
@@ -740,14 +863,17 @@ pub(super) fn check(q: &str, p: &str, plan: &Plan) -> Result<Vec<Amount>> {
                 return Err(Refusal::Conflict);
             }
             linked.insert(fact.owner.clone());
-            linked.insert(last.to_owned());
-            names.insert(last.to_owned());
+            linked.insert(canonical.clone());
+            names.insert(canonical);
         } else if edge != Relation::Stock {
             return Err(Refusal::Conflict);
         }
         if let Some(span) = fact.object {
             let item = get(span)?.split_whitespace().collect::<Vec<_>>();
             let label = phrase(&item);
+            if pair && !people::pair_fact(&goal, &label, fact) {
+                return Err(Refusal::Dimension);
+            }
             if label == goal {
                 exact_anchor |= edge == Relation::Stock;
             } else if edge != Relation::Stock
@@ -762,9 +888,15 @@ pub(super) fn check(q: &str, p: &str, plan: &Plan) -> Result<Vec<Amount>> {
             }
             item_seen = true;
         }
+        if pair && (fact.object.is_none() || fact.offset.is_some()) {
+            return Err(Refusal::Dimension);
+        }
         result.push(n);
     }
-    check_target(query, &names, &plan.target)?;
+    if expanded {
+        people::validate(&names, scene)?;
+    }
+    check_target(query, &names, &plan.target, route)?;
     if !item_seen
         || (shortened && !exact_anchor)
         || !plan.target.accounts.iter().any(|a| linked.contains(a))

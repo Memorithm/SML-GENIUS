@@ -235,6 +235,25 @@ impl<'a> Conversation<'a> {
         }
         Ok(model.read(question, &self.premise, mode, gate_budget))
     }
+    /// Keep the exact parent decision alongside an explicit supplemental reading.
+    pub fn ask_bound(
+        &self,
+        model: &characterization::comparison::binding::Model,
+        question: &str,
+        mode: characterization::comparison::binding::Route,
+        gate_budget: usize,
+    ) -> Result<
+        (
+            characterization::comparison::Decision,
+            characterization::comparison::binding::Decision,
+        ),
+        characterization::Refusal,
+    > {
+        if !self.whole {
+            return Err(characterization::Refusal::Source);
+        }
+        Ok(model.read(question, &self.premise, mode, gate_budget))
+    }
     /// Re-evaluate the complete chronology for each time and target.
     pub fn ask_transfers(
         &self,

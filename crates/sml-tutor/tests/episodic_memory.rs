@@ -587,3 +587,35 @@ fn comparison_rejects_partial_or_persistent_memory() {
         );
     }
 }
+
+#[test]
+fn binding_requires_complete_ephemeral_memory() {
+    use sml_tutor::episodic::operations::extended::ir::characterization::{
+        comparison::binding::{Model, Route},
+        Refusal,
+    };
+    let m = Model::fit(
+        include_str!("../../../scripts/episodic/astra/comparisons.jsonl"),
+        include_str!("../../../scripts/episodic/astra/bindings.jsonl"),
+    )
+    .unwrap();
+    let e = engine();
+    let mut talk = Conversation::new(&e);
+    talk.observe(0, "Elle makes 6 candles every 2 hours.");
+    let q = "How many candles does Elle make in 10 hours?";
+    assert_eq!(
+        talk.ask_bound(&m, q, Route::All, 4000)
+            .unwrap()
+            .1
+            .answer
+            .as_deref(),
+        Some("30")
+    );
+    talk.observe(1, &"X".repeat(2048));
+    for t in [talk, Conversation::lasting(&e)] {
+        assert_eq!(
+            t.ask_bound(&m, q, Route::All, 4000).unwrap_err(),
+            Refusal::Source
+        );
+    }
+}

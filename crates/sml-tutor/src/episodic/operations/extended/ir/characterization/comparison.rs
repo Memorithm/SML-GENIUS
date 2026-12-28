@@ -9,6 +9,8 @@ use crate::episodic::{
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "comparison/binding.rs"]
+pub mod binding;
 #[path = "comparison/language.rs"]
 mod language;
 #[path = "comparison/native.rs"]
