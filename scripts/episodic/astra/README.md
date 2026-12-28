@@ -401,3 +401,53 @@ done
 
 Rollback is to select `off` or resume ordinary `PlanBank::predict` calls.
 No admission, bank migration or production publication is requested here.
+
+### Grounded groups and rates (ASTRA B16, opt-in)
+
+Use `comparison::binding::Model::fit` with the comparison clauses and the
+separate marker lessons in `bindings.jsonl`. A lesson labels a single word.
+The votes can veto a role, including when labels disagree. The equation
+families and their grammar are explicit Rust rules. Neither file carries
+a benchmark index, a target answer or an executable formula.
+
+`PlanBank::predict_bound` keeps the full comparison reading in `prior`.
+`Conversation::ask_bound` exposes the two decisions on a complete temporary
+premise. After an unresolved comparison, `people` adds coordinated lists
+and single kin references, and `pairs` allows homogeneous count ratios
+anchored and requested in pairs. These paths reuse the comparison lessons.
+`total` looks for two constrained stocks or an explicit equal division.
+`rate` binds group size, price or interval to a matching output and time
+window. The last two paths use the additional marker votes. The reader
+retains source offsets, checks units and whole counts, and verifies a
+separate arithmetic witness against the native result. Fixed time and
+calendar units belong to separate families. Unknown wording, inconsistent
+units, partial cycles and insufficient gates yield no new answer.
+
+Only one native tape can run across the two specialists. The ceiling
+covers native gates, excluding the ordinary bank, parsing, witnesses,
+serialization and replay. A prior proof attempt or hard arithmetic refusal
+blocks the extension. Generalization beyond the supported English forms
+is unmeasured. To roll back, use `prior` or the previous comparison API.
+Existing bank images and default entry points stay unchanged.
+
+With private `OPS` and `BANK` paths as in the comparison example, run
+
+```bash
+cargo test --locked -p sml-tutor --test astra_bindings --test episodic_memory
+cargo build --locked -p sml-tutor --bin sml-tutor-a5
+bin="${CARGO_TARGET_DIR:-target}/debug/sml-tutor-a5"
+train=scripts/episodic/astra/comparisons.jsonl
+roles=scripts/episodic/astra/bindings.jsonl
+work=$(mktemp -d)
+docs="$work/docs.jsonl"
+echo '{"question":"How many pages does Emi print in 3 hours?","passage":"Emi prints 5 pages every 15 minutes."}' >"$docs"
+opts=()
+for f in "$train" "$roles" "$docs" "$OPS" "$BANK"; do
+    opts+=("$f" "$(sha256sum "$f" | cut -d' ' -f1)")
+done
+for mode in prior people pairs total rate all; do
+    trace="$work/$mode.jsonl"
+    "$bin" --numeric-bindings "${opts[@]}" 4000000 "$mode" >"$trace"
+    "$bin" --numeric-bindings-replay "${opts[@]}" 4000000 "$mode" "$trace" "$(sha256sum "$trace" | cut -d' ' -f1)"
+done
+```

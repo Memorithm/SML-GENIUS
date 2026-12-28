@@ -174,6 +174,43 @@ fn scoped(args: &[OsString]) -> Result<()> {
     })
 }
 
+fn bound_counts(args: &[OsString]) -> Result<()> {
+    use sml_tutor::episodic::operations::extended::ir::characterization::comparison::binding::Model;
+    let [cmd, lesson, lesson_pin, bindings, bindings_pin, docs, docs_pin, ops, ops_pin, bank, bank_pin, gates, policy, tail @ ..] =
+        args
+    else {
+        return Err(USAGE.into());
+    };
+    let expected = match tail {
+        [] if cmd == "--numeric-bindings" => None,
+        [path, digest] if cmd == "--numeric-bindings-replay" => {
+            Some(pinned(path, digest, 128 << 20)?)
+        }
+        _ => return Err(USAGE.into()),
+    };
+    let mode = serde_json::from_value(serde_json::Value::String(
+        policy.to_str().ok_or(USAGE)?.into(),
+    ))?;
+    let limit = gates.to_str().ok_or(USAGE)?.parse::<usize>()?;
+    let labels = pinned(lesson, lesson_pin, 1 << 20)?;
+    let roles = pinned(bindings, bindings_pin, 1 << 20)?;
+    let learner = Model::fit(std::str::from_utf8(&labels)?, std::str::from_utf8(&roles)?)
+        .map_err(|e| format!("binding lessons {e:?}"))?;
+    let sel = model(ops, ops_pin)?;
+    let parent = load_bank(bank, bank_pin)?;
+    let input = pinned(docs, docs_pin, 128 << 20)?;
+    decisions(&input, expected, |doc| {
+        Ok(serde_json::to_vec(&parent.predict_bound(
+            &sel,
+            &learner,
+            &doc.question,
+            &doc.passage,
+            mode,
+            limit,
+        ))?)
+    })
+}
+
 fn compare_counts(args: &[OsString]) -> Result<()> {
     use sml_tutor::episodic::operations::extended::ir::characterization::comparison::Model;
     let [cmd, lesson, lesson_pin, docs, docs_pin, ops, ops_pin, bank, bank_pin, gates, policy, tail @ ..] =
@@ -382,6 +419,7 @@ const USAGE: &str = concat!(
     "--numeric-bridge-audit[-replay] LABELS PIN DOCS PIN all|local|units|both strict|isolate [TRACE PIN] | ",
     "--numeric-dependencies[-inventory|-guard][-replay] LABELS PIN DOCS PIN surface|references|factors|both [GATES | PRIOR PIN POLICY] [TRACE PIN] | ",
     "--numeric-necessity[-replay|-inventory|-shadow] LABELS PIN DOCS PIN all|local|links|joint [TRACE PIN | ROLES PIN GATES | OPS PIN BANK PIN] | ",
+    "--numeric-bindings[-replay] LABELS PIN ROLES PIN DOCS PIN OPS PIN BANK PIN GATES prior|people|pairs|total|rate|all [TRACE PIN] | ",
     "--numeric-comparisons[-replay] LABELS PIN DOCS PIN OPS PIN BANK PIN GATES off|local|forward|both [TRACE PIN] | ",
     "--numeric-transfers[-replay] TRAIN PIN DOCS PIN GATES surface|time|group|both [TRACE PIN] | ",
     "--numeric-characterize[-profile|-brief|-replay] TRAIN PIN DOCS PIN GATES off|lexical|structure|fixed|learned [TRACE PIN] | ",
@@ -402,6 +440,12 @@ const USAGE: &str = concat!(
 );
 
 pub(super) fn run(args: &[OsString]) -> Result<()> {
+    if args
+        .first()
+        .is_some_and(|s| s.to_string_lossy().starts_with("--numeric-bindings"))
+    {
+        return bound_counts(args);
+    }
     if args
         .first()
         .is_some_and(|s| s.to_string_lossy().starts_with("--numeric-comparisons"))
