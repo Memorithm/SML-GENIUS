@@ -425,3 +425,38 @@ fn needed_inventory_consumes_a_complete_premise_only() {
         );
     }
 }
+
+#[test]
+fn dependent_inventory_cannot_use_a_partial_conversation() {
+    use sml_tutor::episodic::operations::extended::ir::characterization::{
+        dependencies::{Model, Use},
+        Refusal,
+    };
+    let m = Model::fit(include_str!(
+        "../../../scripts/episodic/astra/dependencies.jsonl"
+    ))
+    .unwrap();
+    let e = engine();
+    let mut talk = Conversation::new(&e);
+    talk.observe(0, "Nina avait 21 cartes.");
+    talk.observe(1, "Nina en donne 6.");
+    talk.observe(2, "Elle en reçoit 3.");
+    let q = "Combien de cartes possède Nina maintenant ?";
+    let off = talk
+        .ask_dependent_inventory(&m, q, Use::Surface, 4000)
+        .unwrap();
+    assert!(off.answer.is_none() && off.proof.gates == 0);
+    let on = talk
+        .ask_dependent_inventory(&m, q, Use::Both, 4000)
+        .unwrap();
+    assert_eq!(on.answer.as_deref(), Some("18"));
+    assert_eq!(talk.statements(), 3);
+    talk.observe(3, &"X".repeat(2048));
+    for t in [talk, Conversation::lasting(&e)] {
+        assert_eq!(
+            t.ask_dependent_inventory(&m, q, Use::Both, 4000)
+                .unwrap_err(),
+            Refusal::Source
+        );
+    }
+}

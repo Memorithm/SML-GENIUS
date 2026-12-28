@@ -235,6 +235,20 @@ impl<'a> Conversation<'a> {
         }
         Ok(selector.inventory(model, question, &self.premise, gate_budget))
     }
+    /// Research-only, single-account dependency check. No fragments or
+    /// caller-supplied graphs are accepted as input to numerical execution.
+    pub fn ask_dependent_inventory(
+        &self,
+        model: &characterization::dependencies::Model,
+        question: &str,
+        mode: characterization::dependencies::Use,
+        gate_budget: usize,
+    ) -> Result<characterization::dependencies::Checked, characterization::Refusal> {
+        if !self.whole {
+            return Err(characterization::Refusal::Source);
+        }
+        Ok(model.inventory(question, &self.premise, mode, gate_budget))
+    }
     pub fn statements(&self) -> usize {
         self.memory.statements.len()
     }
