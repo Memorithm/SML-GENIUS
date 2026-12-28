@@ -1,0 +1,14 @@
+{"clause":"Faye has 11 books","role":"stock"}
+{"clause":"Ivan had nine stones","role":"stock"}
+{"clause":"Luz owns 6 more pens than Bo","role":"plus"}
+{"clause":"Ari has 4 fewer pins than Luz","role":"minus"}
+{"clause":"Bo has two less than Ivan","role":"minus"}
+{"clause":"Luz has 3 times as many kites as Ivan","role":"scale"}
+{"clause":"Luz has twice as many charms as Ari","role":"scale"}
+{"clause":"Bo has half as many as Ari","role":"scale"}
+{"clause":"Luz has 2/5 as many toys as Faye","role":"scale"}
+{"clause":"Ivan has double the number of caps Bo has","role":"scale"}
+{"clause":"Ari has triple the number of caps Bo has","role":"scale"}
+{"clause":"Ari has 25% more caps than Bo","role":"raise"}
+{"clause":"Ivan has 10% fewer books than Ari","role":"reduce"}
+{"clause":"Ari has 10 percent less than Bo","role":"reduce"}

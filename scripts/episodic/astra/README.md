@@ -331,3 +331,73 @@ done
 Disable by omitting the new opt-in calls. No ordinary route, trained image,
 bank or memory format changes. Constructed checks give no admission on
 unrestricted text.
+
+## B15 · Linked counts in free text
+
+The opt-in second reading is available through
+`characterization::comparison::Model::{fit,plan,read}` and
+`Conversation::ask_comparison` for a complete premise. For paired use call
+`PlanBank::predict_comparison` with the original selector and bank.
+Its `value` is the proposed output. `changed` indicates a replacement.
+On a veto or equal value retain the original value, program and citations
+under `baseline`. On a change the evidence is the checked `comparison`
+object. Its proposal alone is never permission to replace a value.
+Ordinary CLI calls and all historical bank bytes stay unchanged.
+
+The small supervised model projects a masked clause onto a relation
+cue and number form, retaining possible roles per context. No magnitude,
+name, target value or document ID is a key. The 14 original examples in
+`comparisons.jsonl` label relation types only. Absent or contradictory
+votes veto the reading. The English grammar, entity links, time checks,
+implicit units, target resolution and arithmetic checks are deterministic.
+Use comparable stocks or activities, one item type, named participants
+and one anchor per connected component. An unambiguous pronoun, a relative
+clause or a fact supplied in the question can contribute an edge. A stated
+group size checks coverage and is never an operand. The scope excludes
+arbitrary coreference, unseen syntax, changes over multiple periods and
+ambiguous comparisons. Unqualified group totals assume all the named
+accounts are intended. A shortened head may inherit the unique fully
+specified noun of the anchor and question.
+
+Each accepted plan lists source spans in UTF-8 bytes, directed paths,
+and required row indices before value arithmetic. A separate witness checks
+the surface directions, original amounts against the shared scanner,
+targets, domain and solvability of every component. It propagates from
+known values, including branches outside the requested path. The reduced
+program shares common prefixes. Original spans live in the plan. The
+typed IR hash covers a normalized component tape, with each input linked
+to an original row. Each native sum, product, subtraction and exact
+division must match its IR intermediate. Division uses repeated native
+subtraction with borrow-directed shift wiring. CPU control and source
+checks do not count as ANF gates. On budget exhaustion, the comparison
+returns no answer, even when the reference evaluation has succeeded.
+
+- `off` retains the ordinary prediction.
+- `local` requires the immediately preceding account as the reference.
+- `forward` resolves named references anywhere in the story.
+- `both` also traverses inverse relations.
+
+All modes receive the same original document. The gate ceiling applies to
+the new reading only. A replay recomputes both readings and compares the
+entire pinned output. Example with an existing private selector and bank
+in the environment variables `OPS` and `BANK` follows.
+
+```bash
+cargo test --locked -p sml-tutor --test astra_comparison --test episodic_memory
+cargo build --locked -p sml-tutor --bin sml-tutor-a5
+bin="${CARGO_TARGET_DIR:-target}/debug/sml-tutor-a5"
+pin_input() { sha256sum "$1" | cut -d' ' -f1; }
+train=scripts/episodic/astra/comparisons.jsonl
+work=$(mktemp -d)
+docs="$work/docs.jsonl"
+trace="$work/trace.jsonl"
+echo '{"question":"If Jia has 42 postcards, how many postcards do they have altogether?","passage":"Nils has 4 fewer postcards than Rae. Jia has twice as many postcards as Nils."}' >"$docs"
+opts=("$train" "$(pin_input "$train")" "$docs" "$(pin_input "$docs")" "$OPS" "$(pin_input "$OPS")" "$BANK" "$(pin_input "$BANK")" 4000000)
+for mode in off local forward both; do
+    "$bin" --numeric-comparisons "${opts[@]}" "$mode" >"$trace"
+    "$bin" --numeric-comparisons-replay "${opts[@]}" "$mode" "$trace" "$(pin_input "$trace")"
+done
+```
+
+Rollback is to select `off` or resume ordinary `PlanBank::predict` calls.
+No admission, bank migration or production publication is requested here.
