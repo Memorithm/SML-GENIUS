@@ -445,6 +445,59 @@ mod tests {
     }
 
     #[test]
+    fn all_wrong_direction_masks_fail_after_correct_reading() {
+        // Unlike the suggested triplet, the forward grammar accepts exactly
+        // one observed endpoint for the requested account. Keep both transfers
+        // in the same lexical item and use the accepted source-bound observer.
+        let q = "How many rings does Ada have now?";
+        let p = "Ada had 8 rings. Ada gave 3 rings to Bea. Bea gave 2 rings to Ada.";
+        let (target, observed, _) = observe::extract(q, p).unwrap();
+        let correct = [Edge::Opening, Edge::Outflow, Edge::Inflow];
+        let (facts, excluded) = check(q, p, &observed, &correct, Form::Forward, &target)
+            .expect("closed-fragment positive control");
+        assert_eq!(facts.len(), 3);
+        assert!(excluded.is_empty());
+        for mask in 1..4 {
+            let mut mutated = correct;
+            if mask & 1 != 0 {
+                mutated[1] = Edge::Inflow;
+            }
+            if mask & 2 != 0 {
+                mutated[2] = Edge::Outflow;
+            }
+            assert!(
+                matches!(
+                    check(q, p, &observed, &mutated, Form::Forward, &target),
+                    Err(Refusal::Proof)
+                ),
+                "mask {mask}"
+            );
+        }
+        let p = "Ada had 5 rings. Bea received 5 rings from Ada.";
+        let (target, observed, _) = observe::extract(q, p).unwrap();
+        check(
+            q,
+            p,
+            &observed,
+            &[Edge::Opening, Edge::Outflow],
+            Form::Forward,
+            &target,
+        )
+        .unwrap();
+        assert!(matches!(
+            check(
+                q,
+                p,
+                &observed,
+                &[Edge::Opening, Edge::Inflow],
+                Form::Forward,
+                &target
+            ),
+            Err(Refusal::Proof)
+        ));
+    }
+
+    #[test]
     fn non_target_balances_must_admit_every_prefix() {
         let q = "How many rings does Ada have now?";
         for raw in [

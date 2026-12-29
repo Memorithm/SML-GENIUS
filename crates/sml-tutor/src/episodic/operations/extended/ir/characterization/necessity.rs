@@ -305,3 +305,126 @@ impl Selector {
         }
     }
 }
+
+/// Research-only exposure audit of the identical historical feature encoder.
+/// No weights, labels, output admission, or alternative representation.
+#[derive(Debug, Serialize)]
+pub struct FeatureObservation {
+    pub number: Span,
+    pub attributes: u32,
+}
+pub fn diagnostic_features(q: &str, p: &str) -> Result<Vec<FeatureObservation>, Refusal> {
+    let (observations, bits) = observe_all(q, p)?;
+    Ok(observations
+        .into_iter()
+        .zip(bits)
+        .map(|(o, attributes)| FeatureObservation {
+            number: o.number,
+            attributes,
+        })
+        .collect())
+}
+
+/// Versioned diagnostic extension, never used to prune or admit answers.
+/// The role bits are hypotheses based on source text, not semantic proof.
+/// The historical 22-bit feature encoder remains byte-for-byte unchanged.
+#[derive(Debug, Serialize)]
+pub struct RelationFeatureObservation {
+    pub number: Span,
+    pub attributes: u32,
+    pub role_attributes: u16,
+}
+pub fn diagnostic_relation_features(
+    q: &str,
+    p: &str,
+) -> Result<Vec<RelationFeatureObservation>, Refusal> {
+    use super::{
+        goal_inventory::{self, GoalRole},
+        grounded_problem, rate_inventory,
+        relation_frames::{self, Direction, Kind},
+        relation_graph,
+    };
+    let legacy = diagnostic_features(q, p)?;
+    let source = grounded_problem::inventory(q, p)?;
+    let goals = goal_inventory::suggest(q, p, &source);
+    let rates = rate_inventory::suggest(q, p, &source);
+    let graph = relation_graph::build(q, p, &source, Some(&goals), &rates);
+    let deps = relation_graph::goal_dependencies(&graph);
+    let frames = relation_frames::suggest(q, p, &source);
+    let matches_goal = |span: Option<Span>, role: GoalRole| {
+        span.is_some_and(|s| {
+            goals
+                .mentions
+                .iter()
+                .any(|m| m.role == role && m.source == Some(s))
+        })
+    };
+    let mut result = Vec::with_capacity(legacy.len());
+    for x in legacy {
+        let mut indices = source
+            .candidates
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.observation.number == x.number);
+        let (i, _) = indices.next().ok_or(Refusal::Source)?;
+        if indices.next().is_some() {
+            return Err(Refusal::Conflict);
+        }
+        let f: Vec<_> = frames
+            .frames
+            .iter()
+            .filter(|f| f.observation == i)
+            .collect();
+        let l: Vec<_> = frames
+            .local_bindings
+            .iter()
+            .filter(|l| l.observation == i)
+            .collect();
+        let paths: Vec<_> = deps
+            .contexts
+            .iter()
+            .flat_map(|c| &c.paths)
+            .filter(|p| p.observation == i)
+            .collect();
+        let has_dir = |d| f.iter().any(|v| v.direction == d) || l.iter().any(|v| v.direction == d);
+        let flags = [
+            has_dir(Direction::ActorToPeer),
+            has_dir(Direction::PeerToActor),
+            f.iter().any(|v| v.kind == Kind::Snapshot),
+            f.iter()
+                .any(|v| matches!(v.kind, Kind::Ratio | Kind::Rate | Kind::Comparison)),
+            f.iter().any(|v| matches_goal(v.actor, GoalRole::Owner))
+                || l.iter()
+                    .any(|v| matches_goal(Some(v.actor), GoalRole::Owner)),
+            f.iter().any(|v| matches_goal(v.peer, GoalRole::Owner))
+                || l.iter()
+                    .any(|v| matches_goal(Some(v.peer), GoalRole::Owner)),
+            f.iter().any(|v| matches_goal(v.item, GoalRole::Item))
+                || l.iter().any(|v| matches_goal(Some(v.item), GoalRole::Item)),
+            f.iter().any(|v| v.unresolved_roles),
+            l.iter().any(|v| v.named_roles),
+            !paths.is_empty(),
+            paths.iter().any(|v| v.event_hops > 1),
+            deps.budget_exhausted,
+            // The first two bits preserve both possible directions; these
+            // two preserve directional surface evidence separately, without
+            // eliminating the competing interpretation.
+            f.iter()
+                .any(|v| v.lexical_preference && v.direction == Direction::ActorToPeer)
+                || l.iter().any(|v| v.direction == Direction::ActorToPeer),
+            f.iter()
+                .any(|v| v.lexical_preference && v.direction == Direction::PeerToActor)
+                || l.iter().any(|v| v.direction == Direction::PeerToActor),
+        ];
+        let role_attributes = flags
+            .into_iter()
+            .enumerate()
+            .fold(0u16, |bits, (i, enabled)| bits | (u16::from(enabled) << i));
+        result.push(RelationFeatureObservation {
+            number: x.number,
+            attributes: x.attributes,
+            role_attributes,
+        });
+    }
+    Ok(result)
+}

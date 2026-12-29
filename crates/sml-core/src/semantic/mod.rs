@@ -6,9 +6,11 @@
 
 pub mod algebra;
 pub mod ambiguity;
+pub mod astra_sbg;
 pub mod bitfield;
 pub mod composition;
 pub mod context;
+pub mod distinction;
 pub mod elastic_regions;
 pub mod evidence_learning;
 pub mod linguistic_bench;

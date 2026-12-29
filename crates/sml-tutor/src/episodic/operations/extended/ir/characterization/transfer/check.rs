@@ -318,3 +318,140 @@ pub(super) fn certify(
     terms.sort_by_key(|f| f.edge == Edge::Outflow);
     Ok((cert, terms, expected))
 }
+/// Reconstruct the reference goal from the already existing independent closed
+/// transfer witness. No learned plan, candidate expression or answer is read.
+pub(super) fn goal_reference(q: &str, p: &str) -> Result<(Vec<(Span, i8)>, i128), Refusal> {
+    let (goal, fr) = question(q)?;
+    let mut rows = Vec::new();
+    // This closed English/French reference has no cross-script identity resolver.
+    // Restrict certification, not source ingestion, to its supported Latin names.
+    let latin_name = |name: &str| {
+        name.chars().all(|c| {
+            matches!(c,
+        'A'..='Z' | 'a'..='z' | '\u{00c0}'..='\u{00d6}' | '\u{00d8}'..='\u{00f6}' |
+        '\u{00f8}'..='\u{024f}' | '\u{1e00}'..='\u{1eff}')
+        })
+    };
+    if goal.owners.iter().any(|s| !latin_name(&q[s.start..s.end])) {
+        return Err(Refusal::Ambiguous);
+    }
+    // This diagnostic reference does not prove event identity or morphology.
+    // Refuse rather than attach a certificate to an unresolved split account
+    // or to two potentially co-referent descriptions of one movement.
+    let mut items = std::collections::BTreeMap::new();
+    let target_item = &q[goal.item.start..goal.item.end];
+    let lemma = |item: &str| {
+        crate::episodic::text::tokenize(item)
+            .first()
+            .map(|t| t.lemma.clone())
+            .unwrap_or_default()
+    };
+    items.insert(lemma(target_item), target_item);
+    let mut movements = std::collections::BTreeSet::new();
+    let pos = |s| witness::span(p, s);
+    for clause in p
+        .trim()
+        .strip_suffix('.')
+        .ok_or(Refusal::Source)?
+        .split('.')
+    {
+        if rows.len() == 128 {
+            return Err(Refusal::Budget);
+        }
+        let (n, event) = witness::clause(clause, fr)?;
+        natural(n)?;
+        let mut row = Observation {
+            number: pos(n),
+            actor: None,
+            item: None,
+            predicate: None,
+            peer: None,
+            connector: None,
+            role: Edge::Other,
+        };
+        if let Some(e) = event {
+            if !latin_name(e.actor) || e.partner.is_some_and(|peer| !latin_name(peer)) {
+                return Err(Refusal::Ambiguous);
+            }
+            let object = lemma(e.item);
+            if items.get(&object).is_some_and(|&old| old != e.item) {
+                return Err(Refusal::Ambiguous);
+            }
+            items.insert(object, e.item);
+            if let Some(peer) = e.partner {
+                let (from, to) = match e.direction {
+                    Edge::Outflow => (e.actor, peer),
+                    Edge::Inflow => (peer, e.actor),
+                    _ => return Err(Refusal::Unsupported),
+                };
+                if !movements.insert((from, to, e.item, n)) {
+                    return Err(Refusal::Ambiguous);
+                }
+            }
+            row.actor = Some(pos(e.actor));
+            row.item = Some(pos(e.item));
+            row.predicate = Some(pos(e.verb));
+            row.peer = e.partner.map(pos);
+            row.connector = e.connector.map(pos);
+            row.role = e.direction;
+        }
+        rows.push(row);
+    }
+    let (book, total) = bind(p, fr, &rows)?;
+    let cut = match goal.moment {
+        Moment::Initial => 0,
+        Moment::Now => total,
+        Moment::After(i) if i > 0 && i <= total => i,
+        _ => return Err(Refusal::Missing),
+    };
+    let text = |s: Span| &q[s.start..s.end];
+    // An unqualified ordinal could count all transfers, only this object,
+    // or only changes involving the requested owners. Never silently choose
+    // when the resulting source polynomial differs or the rank is undefined.
+    let mut alternate_cuts = Vec::new();
+    if let Moment::After(i) = goal.moment {
+        let mut object_ranks = std::collections::BTreeSet::new();
+        let mut account_ranks = std::collections::BTreeSet::new();
+        for (&(owner, item), account) in &book {
+            if item == text(goal.item) {
+                object_ranks.extend(account.changes.iter().map(|&(rank, _, _)| rank));
+                if goal.owners.iter().any(|&span| text(span) == owner) {
+                    account_ranks.extend(account.changes.iter().map(|&(rank, _, _)| rank));
+                }
+            }
+        }
+        for ranks in [&object_ranks, &account_ranks] {
+            alternate_cuts.push(*ranks.iter().nth(i - 1).ok_or(Refusal::Ambiguous)?);
+        }
+    }
+    let mut paths = Vec::new();
+    for &owner in &goal.owners {
+        let account = book
+            .get(&(text(owner), text(goal.item)))
+            .ok_or(Refusal::Missing)?;
+        let path = account.project(cut, rows.len())?;
+        for &alternate in &alternate_cuts {
+            if account.project(alternate, rows.len())? != path {
+                return Err(Refusal::Ambiguous);
+            }
+        }
+        paths.push(path);
+    }
+    let coefficients: Vec<i8> = (0..rows.len())
+        .map(|i| paths.iter().map(|path| path[i]).sum())
+        .collect();
+    let plan = Plan {
+        goal,
+        rows,
+        paths,
+        coefficients,
+    };
+    let (_, _, expected) = certify(q, p, &plan)?;
+    let terms = plan
+        .rows
+        .iter()
+        .zip(plan.coefficients)
+        .filter_map(|(r, c)| (c != 0).then_some((r.number, c)))
+        .collect();
+    Ok((terms, expected))
+}

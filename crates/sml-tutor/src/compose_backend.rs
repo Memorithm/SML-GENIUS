@@ -355,6 +355,17 @@ pub(crate) fn witness_from_compose(
     examples: &[(u32, bool)],
     checkpoints: &[&[u8]],
 ) -> Option<Hypothesis> {
+    witness_from_compose_candidate(inputs, examples, checkpoints, false)
+}
+
+// Experimental, default OFF: FIT-only residual lookup for a pair of certified
+// primitives. This changes neither the independent examiner nor admission.
+fn witness_from_compose_candidate(
+    inputs: u8,
+    examples: &[(u32, bool)],
+    checkpoints: &[&[u8]],
+    allow_pairs: bool,
+) -> Option<Hypothesis> {
     if !(1..=crate::anf_lesson::MAX_INPUTS).contains(&inputs)
         || examples.len() > (1usize << inputs)
         || examples.len() < 12
@@ -422,6 +433,35 @@ pub(crate) fn witness_from_compose(
             if solve.consistent && solve.rank == trial.len() && solve.coeffs.last() == Some(&true) {
                 selected = Some(trial);
                 break;
+            }
+        }
+        if selected.is_none() && allow_pairs && fit.len() >= raw + 8 {
+            // Quotient by the full-rank raw affine basis. A pair fits iff
+            // their residual XOR is the target residual. Nonzero distinct
+            // residuals guarantee independence modulo the raw columns.
+            let reduce = |col: &Col| {
+                let mut v = col.clone();
+                for (pivot, b) in basis.iter().take(raw) {
+                    if v.get(*pivot) {
+                        v = v.xor(b);
+                    }
+                }
+                v
+            };
+            let target = reduce(fit.y());
+            let mut seen: HashMap<Col, usize> = HashMap::new();
+            if target.count_ones() != 0 {
+                for (j, column) in columns.iter().enumerate().skip(raw) {
+                    let residual = reduce(column);
+                    if residual.count_ones() == 0 {
+                        continue;
+                    }
+                    if let Some(&i) = seen.get(&residual.xor(&target)) {
+                        selected = Some((0..raw).chain([i, j]).collect());
+                        break;
+                    }
+                    seen.entry(residual).or_insert(j);
+                }
             }
         }
         chosen = selected?;
@@ -769,5 +809,42 @@ mod tests {
             receipt.active_terms,
             coefficients.iter().filter(|&&c| c).count()
         );
+    }
+}
+
+#[cfg(test)]
+mod iris_compose_audit {
+    use super::*;
+    fn parent(a: u8, b: u8) -> Vec<u8> {
+        let mut net = Net::new(5);
+        let left = net.var(a);
+        let right = net.var(b);
+        let root = net.and(left, right);
+        Hypothesis::Circuit { net, root }.encode()
+    }
+    #[test]
+    fn added_independent_feature_can_hide_exact_pair_in_reference_path() {
+        let a = parent(0, 1);
+        let b = parent(2, 3);
+        let noise = parent(0, 4);
+        let oracle = |x: u32| ((x & 3) == 3) ^ ((x & 12) == 12);
+        let xs = [0, 1, 2, 4, 5, 8, 16, 3, 12, 6, 17, 7, 9, 10, 11, 13, 14];
+        let train: Vec<_> = xs.into_iter().map(|x| (x, oracle(x))).collect();
+        let original = witness_from_compose(5, &train, &[&a, &b])
+            .expect("original pair")
+            .to_model();
+        assert!((0..32).all(|x| original.eval(u64::from(x)) == oracle(x)));
+        let enriched = witness_from_compose(5, &train, &[&a, &b, &noise]);
+        assert!(
+            enriched.is_none(),
+            "reference pair loss absent; reassess hypothesis"
+        );
+        for order in [[&a, &b, &noise], [&noise, &a, &b], [&b, &noise, &a]] {
+            let checkpoints: Vec<&[u8]> = order.into_iter().map(Vec::as_slice).collect();
+            let recovered = witness_from_compose_candidate(5, &train, &checkpoints, true)
+                .expect("residual pair recovery")
+                .to_model();
+            assert!((0..32).all(|x| recovered.eval(u64::from(x)) == oracle(x)));
+        }
     }
 }
