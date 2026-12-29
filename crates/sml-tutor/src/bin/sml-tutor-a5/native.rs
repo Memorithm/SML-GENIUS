@@ -68,6 +68,7 @@ struct ReadMode<'a, 's> {
     support: Option<&'s mut r3_support_route::Session>,
     support_allowed: bool,
     reasoning_trace: Option<&'s mut ReasoningTrace>,
+    eval: Option<EvalObservation>,
 }
 
 fn fingerprint(x: impl Hash) -> u64 {
@@ -554,8 +555,13 @@ impl Native {
             support,
             support_allowed,
             mut reasoning_trace,
+            eval,
         } = mode;
-        if !valid_line(q) || q.len() > 8192 {
+        if !(if eval.is_some() {
+            valid_eval_query(q)
+        } else {
+            valid_query(q)
+        }) {
             return Err("invalid query".into());
         }
         let start = Instant::now();
@@ -885,14 +891,23 @@ impl Native {
             }
             eprintln!("a24\t{}", profile.trace);
         }
-        println!(
-            "{ns}\t{}\t{bytes}\t{}\t{}\t{}\t{}\t{text}",
-            a.units,
-            pick.wakes,
-            pick.paths,
-            u8::from(pick.conflict),
-            refs.join(",")
-        );
+        if let Some(eval) = eval {
+            eval.emit(
+                ns,
+                "native",
+                text,
+                text == "-" || text == "Je ne sais pas." || text == "I don't know.",
+            );
+        } else {
+            println!(
+                "{ns}\t{}\t{bytes}\t{}\t{}\t{}\t{}\t{text}",
+                a.units,
+                pick.wakes,
+                pick.paths,
+                u8::from(pick.conflict),
+                refs.join(",")
+            );
+        }
         Ok(())
     }
 }
@@ -914,6 +929,11 @@ pub(crate) fn run(args: &[OsString]) -> Result<()> {
 /// The historical six-argument grammar explicitly selects a baseline mask;
 /// preserve it for pinned replay scripts, not as the default reader.
 pub(crate) fn a26(args: &[OsString]) -> Result<()> {
+    if let [path, pin, lessons, lessons_pin, input, switch, source_pin] = args {
+        if switch == "--eval-jsonl" {
+            return eval_jsonl([path, pin, lessons, lessons_pin, input, source_pin], false);
+        }
+    }
     if args.len() == 6 && args.last().is_none_or(|x| x != "--reasoning-trace") {
         eprintln!("a26_profile=baseline_explicit; prefer --a26-baseline-read for replay");
         return replay("--a26-baseline-read", args);
@@ -1207,6 +1227,18 @@ fn checked_a26(flag: &str, args: &[OsString], mode: ProfileMode) -> Result<()> {
 /// question it abstains from: A23 with `local`, `ccos` or `oracle`, A26 with
 /// `epa`. `- -` in place of the image leaves the abstention as the answer.
 pub(crate) fn episodic(args: &[OsString], checked: bool) -> Result<()> {
+    if let ([path, pin, lessons, lessons_pin, name, input, switch, source_pin], true) =
+        (args, checked)
+    {
+        if switch == "--eval-jsonl" {
+            if path != "-" || pin != "-" || name != "epa" {
+                return Err(
+                    "evaluation probe requires - - EPISODIC PIN epa INPUT --eval-jsonl PIN".into(),
+                );
+            }
+            return eval_jsonl([path, pin, lessons, lessons_pin, input, source_pin], true);
+        }
+    }
     if checked {
         if let [rest @ .., switch] = args {
             if switch == "--reasoning-trace" {
@@ -1459,11 +1491,22 @@ fn reply_with_support(
     mode: ProfileMode,
     nir: Option<&mut nir_route::NirSession<'_>>,
     support: Option<&mut r3_support_route::Session>,
-    mut reasoning_trace: Option<&mut ReasoningTrace>,
+    reasoning_trace: Option<&mut ReasoningTrace>,
 ) -> Result<Reply> {
     if !valid_query(q) {
         return Err("invalid query".into());
     }
+    reply_validated(talk, q, nli, mode, nir, support, reasoning_trace)
+}
+fn reply_validated(
+    talk: &Conversation,
+    q: &str,
+    nli: bool,
+    mode: ProfileMode,
+    nir: Option<&mut nir_route::NirSession<'_>>,
+    support: Option<&mut r3_support_route::Session>,
+    mut reasoning_trace: Option<&mut ReasoningTrace>,
+) -> Result<Reply> {
     let mut unknown = false;
     let (text, bytes, refs, operator) = if nli {
         match if let Some(nir) = nir {
@@ -1639,6 +1682,185 @@ fn reply_with_support(
         ),
     })
 }
+/// Exact source-only benchmark transport. It never accepts memory rows,
+/// gold labels or evaluation-provided evidence. The audited underlying organ
+/// remains the checked episodic+EPA reader, not a free-running chat generator.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EvalPrompt {
+    prompt: String,
+}
+
+#[derive(Clone, Copy)]
+struct EvalObservation {
+    ordinal: usize,
+    question_digest: Digest,
+}
+impl EvalObservation {
+    fn emit(&self, ns: u128, route: &str, text: &str, refused: bool) {
+        println!(
+            "{}",
+            serde_json::json!({
+                "schema":"sml.a26_eval_response/v1",
+                "ordinal":self.ordinal,
+                "question_digest":self.question_digest.to_hex(),
+                "route":route,
+                "response":text,
+                "refused":refused,
+                "latency_ns":ns
+            })
+        );
+    }
+}
+const MAX_EVAL_INPUT: u64 = 16 * 1024 * 1024;
+const MAX_EVAL_ROWS: usize = 100_000;
+
+fn valid_eval_query(q: &str) -> bool {
+    q.len() <= 8192
+        && !q.trim().is_empty()
+        && !q
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+}
+fn eval_inputs(file: &mut File, pin: Digest) -> Result<Vec<EvalPrompt>> {
+    let mut raw = Vec::new();
+    Read::by_ref(file)
+        .take(MAX_EVAL_INPUT + 1)
+        .read_to_end(&mut raw)?;
+    if raw.len() as u64 > MAX_EVAL_INPUT || raw.last() != Some(&b'\n') || Digest::of(&raw) != pin {
+        return Err("evaluation input pin or quota".into());
+    }
+    let text = std::str::from_utf8(&raw)?;
+    let mut prompts = Vec::new();
+    for line in text.split_terminator('\n') {
+        if prompts.len() >= MAX_EVAL_ROWS || line.len() > 6 * 8192 + 64 {
+            return Err("evaluation row quota".into());
+        }
+        let row: EvalPrompt = serde_json::from_str(line)?;
+        if !valid_eval_query(&row.prompt) {
+            return Err("invalid evaluation prompt".into());
+        }
+        prompts.push(row);
+    }
+    if prompts.is_empty() {
+        return Err("empty evaluation panel".into());
+    }
+    file.seek(SeekFrom::Start(0))?;
+    Ok(prompts)
+}
+
+fn eval_jsonl(args: [&OsString; 6], probe: bool) -> Result<()> {
+    let [path, pin, lessons, lessons_pin, input, source_pin] = args;
+    if lessons == "-"
+        || lessons_pin == "-"
+        || input == "-"
+        || (!probe && (path == "-" || pin == "-"))
+    {
+        return Err("evaluation requires pinned model and source-only file".into());
+    }
+    let expected =
+        Digest::from_hex(lessons_pin.to_str().ok_or("lessons pin")?).ok_or("lessons pin")?;
+    let input_pin =
+        Digest::from_hex(source_pin.to_str().ok_or("source pin")?).ok_or("source pin")?;
+    let mut file = journal(input)?;
+    // Prevalidate the entire bounded panel before producing any answers.
+    let prompts = eval_inputs(&mut file, input_pin)?;
+    let engine = Engine::open(lessons.as_ref(), expected)?;
+    let mut model = if probe {
+        None
+    } else {
+        let mut profile = facets::Profile::new("epa", 2, BUDGET)?;
+        (profile.chronology, profile.preserve) = (true, true);
+        Some(load(path, pin, Some(profile))?)
+    };
+    for (index, row) in prompts.iter().enumerate() {
+        let q = &row.prompt;
+        let obs = EvalObservation {
+            ordinal: index + 1,
+            question_digest: Digest::of(q.as_bytes()),
+        };
+        let talk = Conversation::new(&engine);
+        let empty_archive = Archive::default();
+        let mut trace = ReasoningTrace::default();
+        // Preserve the actual Q-only router and checked native fallback.
+        let quoted = model.as_ref().is_some_and(|m| m.quoted(dated(q).1));
+        let done = if !quoted || model.is_none() {
+            let start = Instant::now();
+            let reply = reply_validated(
+                &talk,
+                q,
+                false,
+                ProfileMode::Checked,
+                None,
+                None,
+                Some(&mut trace),
+            )?;
+            if !reply.unknown || model.is_none() {
+                let mut cols = reply.columns.splitn(7, '\t');
+                let operator = cols.nth(3).ok_or("episodic response metadata")?;
+                let text = cols.nth(2).ok_or("episodic response body")?;
+                obs.emit(
+                    start.elapsed().as_nanos(),
+                    "episodic",
+                    text,
+                    operator == "abstain",
+                );
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        trace.record(
+            "router",
+            if done {
+                "episodic_answer_or_final_refusal"
+            } else {
+                "native_fallback"
+            },
+            None,
+            &[],
+            None,
+            None,
+        );
+        if let Some(m) = model.as_mut().filter(|_| !done) {
+            m.answer(
+                &empty_archive,
+                &mut file,
+                Arm::Integrated,
+                dated(q).1,
+                ReadMode {
+                    clock: (i64::MAX, i64::MAX),
+                    nli: false,
+                    profile: None,
+                    support: None,
+                    support_allowed: false,
+                    reasoning_trace: Some(&mut trace),
+                    eval: Some(obs),
+                },
+            )?;
+        }
+        eprintln!(
+            "reasoning_trace_v1\t{}",
+            serde_json::json!({
+                "schema":"sml.reasoning_observations/v1",
+                "ordinal":obs.ordinal,"kind":"Q","question_digest":obs.question_digest.to_hex(),"trace":trace
+            })
+        );
+        // Match ordinary stateless Q reset; no document memory is consulted.
+        if let Some(p) = model.as_mut().and_then(|m| m.facets.as_mut()) {
+            p.notes = facets::Notes::default();
+        }
+    }
+    eprintln!(
+        "SML_A26_EVAL_JSONL_OK\trows={}\tinput_sha256={}\tprobe={probe}",
+        prompts.len(),
+        input_pin.to_hex()
+    );
+    Ok(())
+}
+
 /// Prints an answer. False when the engine abstains and the previous reader
 /// is there to answer.
 fn deliver(reply: &Reply, ns: u128, last: bool) -> bool {
@@ -1992,6 +2214,7 @@ fn stream_profile(
                             support: support.as_deref_mut(),
                             support_allowed,
                             reasoning_trace: trace.as_mut(),
+                            eval: None,
                         },
                     )?;
                     file.seek(SeekFrom::Start(at))?;
