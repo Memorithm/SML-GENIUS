@@ -1,12 +1,12 @@
 //! Local source-bound rate relations, not complete document proofs.
 //! The proposal scanner and raw-evidence verifier are separate. No numeric
 //! answer is used. Unresolved subject/time references survive as unknown.
-use serde::{Deserialize, Serialize};
 use crate::episodic::operations::extended::ir::characterization::{
     grounded_problem::{GroundedScalar, ScalarSource},
     grounded_program::{GroundedProgram, Op, ProgramCertificate, ProgramNode},
     problem::Evidence,
 };
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 type Span = [usize; 2];
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
