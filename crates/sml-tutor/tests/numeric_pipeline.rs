@@ -919,3 +919,88 @@ fn independent_comparison_reference_covers_direct_total_and_rejects_wrong_source
     changed.program.program.root = 0;
     assert!(verify(q, p, &changed).is_none());
 }
+
+#[test]
+fn reader_sbg_audit_preserves_competing_source_linked_roles() {
+    let q = "How many apples does Paul have now?";
+    let p = "Paul had 12 apples. Paul gave 5 apples to Lea.";
+    let report = audit(q, p, &[]);
+    let exact = report.relation_frames.as_ref().unwrap();
+    let sketches = report.sbg_audit.as_ref().unwrap();
+    assert_eq!(sketches.frame_candidates, exact.frames.len());
+    assert_eq!(sketches.complete_transfers, 2);
+    assert_eq!(
+        sketches.complete_transfers + sketches.unsupported,
+        exact.frames.len()
+    );
+    assert_eq!(sketches.distinct_exact_pairs, 1);
+    assert_eq!(sketches.layouts.len(), 3);
+    for layout in &sketches.layouts {
+        assert_eq!(layout.projected, 2);
+        assert_eq!(layout.rejected, 0);
+        assert_eq!(layout.distinct_exact_pairs, 1);
+    }
+    assert_eq!(sketches.layouts[2].sketch_collisions, 0);
+    assert_eq!(sketches.question_sha256, report.question_sha256);
+    assert_eq!(sketches.passage_sha256, report.passage_sha256);
+    assert!(!sketches.admissible && !report.admissible);
+    assert!(exact.frames.iter().all(|f| !f.semantic_verified));
+}
+
+#[test]
+fn local_role_audit_keeps_names_and_counter_readings_without_admission() {
+    let q = "How many apples does Lily have now?";
+    let p = "On Tuesday, Mike gave 10 apples to Lily. Corey gave Lily 3 apples. Lily received 2 apples from Mike.";
+    let r = audit(q, p, &[]);
+    let v = r.local_role_audit.unwrap();
+    assert_eq!(v.local_bindings, 3);
+    assert_eq!(v.named_bindings, 3);
+    assert_eq!(v.local_projection.complete_transfers, 6);
+    assert_eq!(v.local_projection.layouts[2].sketch_collisions, 0);
+    for a in &v.receipts {
+        let x = a.observed.unwrap();
+        let y = a.opposite.unwrap();
+        assert_eq!(x.from, y.to);
+        assert_eq!(x.to, y.from);
+        assert!(!a.semantic_verified);
+    }
+    let x = v.receipts[2].observed.unwrap();
+    assert_eq!(&p[x.from.start..x.from.end], "Mike");
+    assert_eq!(&p[x.to.start..x.to.end], "Lily");
+    assert!(!v.admissible && !r.admissible);
+}
+
+#[test]
+fn local_role_audit_does_not_invent_pronoun_identity() {
+    let r = audit("How many apples?", "She gave him 5 apples.", &[]);
+    let v = r.local_role_audit.unwrap();
+    assert_eq!(v.local_bindings, 1);
+    assert_eq!(v.named_bindings, 0);
+    assert_eq!(v.local_projection.complete_transfers, 0);
+    assert!(matches!(v.receipts[0].comparison,
+        sml_tutor::episodic::operations::extended::ir::characterization::local_role_audit::Comparison::UnresolvedLocal));
+    assert!(!v.admissible);
+}
+
+#[test]
+fn local_role_audit_marks_relative_amount_and_preserves_possible_compound() {
+    use sml_tutor::episodic::operations::extended::ir::characterization::local_role_audit::AmountScope;
+    let p = "Nora gave Yves 4 more than Liam gave. Rosa gave Evan 3 toy trains.";
+    let r = audit("How many trains does Evan have?", p, &[]);
+    let v = r.local_role_audit.unwrap();
+    let relative = v
+        .receipts
+        .iter()
+        .find(|r| r.scope.amount == AmountScope::RelativeOrComparative)
+        .unwrap();
+    let marker = relative.scope.relative_marker.unwrap();
+    assert_eq!(&p[marker.start..marker.end], "more");
+    let compound = v
+        .receipts
+        .iter()
+        .find_map(|r| r.scope.possible_item_extension)
+        .unwrap();
+    assert_eq!(&p[compound.start..compound.end], "toy trains");
+    assert!(v.receipts.iter().all(|r| !r.semantic_verified));
+    assert!(!v.admissible && !r.admissible);
+}

@@ -48,6 +48,8 @@ pub mod implicit_units;
 mod learn;
 #[path = "characterization/linear_relations.rs"]
 pub mod linear_relations;
+#[path = "characterization/local_role_audit.rs"]
+pub mod local_role_audit;
 #[path = "characterization/necessity.rs"]
 pub mod necessity;
 #[path = "characterization/observe.rs"]
@@ -66,6 +68,8 @@ pub mod rate_inventory;
 pub mod relation_frames;
 #[path = "characterization/relation_graph.rs"]
 pub mod relation_graph;
+#[path = "characterization/sbg_adapter.rs"]
+pub mod sbg_adapter;
 #[path = "characterization/semantic_transfer.rs"]
 pub mod semantic_transfer;
 #[path = "characterization/symbolic_affine.rs"]

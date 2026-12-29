@@ -96,6 +96,8 @@ pub struct PipelineReport {
     pub source_graph: Option<super::relation_graph::SourceGraph>,
     pub goal_dependencies: Option<super::relation_graph::GoalDependencies>,
     pub relation_frames: Option<super::relation_frames::Frames>,
+    pub sbg_audit: Option<super::sbg_adapter::Audit>,
+    pub local_role_audit: Option<super::local_role_audit::Audit>,
     pub event_ledger: Option<super::event_ledger::Ledger>,
     pub predicate_ledger: Option<super::predicate_ledger::Ledger>,
     pub supplied_hypotheses: usize,
@@ -393,6 +395,12 @@ fn audit_internal(
     let relation_frames = source
         .as_ref()
         .map(|s| super::relation_frames::suggest(q, p, s));
+    let sbg_audit = relation_frames
+        .as_ref()
+        .map(|r| super::sbg_adapter::audit(q, p, &r.frames, r.coverage.budget_exhausted));
+    let local_role_audit = relation_frames
+        .as_ref()
+        .map(|r| super::local_role_audit::audit(q, p, r));
     let target_unit = source.as_ref().and_then(|_| super::output_unit::target(q));
     let goal_dimension = goal_model.and_then(|m| source.as_ref().and_then(|s| m.predict(q, s)));
     let goal_votes = goal_dimension.as_ref().map_or(0, |p| p.ranked.len());
@@ -664,6 +672,8 @@ fn audit_internal(
         source_graph,
         goal_dependencies,
         relation_frames,
+        sbg_audit,
+        local_role_audit,
         event_ledger,
         predicate_ledger,
         supplied_hypotheses,
