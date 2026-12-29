@@ -15,6 +15,7 @@ pub enum CueKind {
     Ratio,
     SignedDelta,
     PercentFactor,
+    PartitiveFraction,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -42,6 +43,15 @@ impl Formula {
             } => {
                 let text = if e.question { q } else { p };
                 let raw = text.get(e.start..e.end).ok_or(ProblemError::Source)?;
+                if cue == CueKind::PartitiveFraction {
+                    let v = super::super::super::partitive_witness::quantifier_evidence(raw)
+                        .ok_or(ProblemError::Source)?;
+                    return if negate {
+                        N::ZERO.sub(v).ok_or(ProblemError::Arithmetic)
+                    } else {
+                        Ok(v)
+                    };
+                }
                 let t = words(raw, e.start).ok_or(ProblemError::Source)?;
                 let value = match cue {
                     CueKind::Quantity if t.len() == 1 => quantity(t[0]),

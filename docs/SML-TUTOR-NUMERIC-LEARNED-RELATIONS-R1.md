@@ -229,3 +229,60 @@ Les ancrages appris restent des propositions ; la compréhension doit
 encore satisfaire une vérification sémantique indépendante. Le seuil
 historique de non-régression reste individuel et le jeu de 1 422 énoncés
 reste scellé hors apprentissage et réglage.
+
+## Typed goals, independent frames and assembly diagnostics (R96–R103)
+
+R96 trains 19 bounded sparse Boolean ANF experts on 96 internal TRAIN
+question-type annotations: ten requested-dimension classes and nine
+operation classes. The exact same representation and a lexical prior
+are compared on 36 new source-only questions. Joint correct/wrong/unknown
+counts are 20/14/2 for the prior and 19/7/10 for the learned experts.
+The learned model trades coverage for fewer errors and is **not promoted**.
+The feature mask has four unavoidable fit conflicts (three dimension,
+one operation). R97's matched 32-bit target-scope replacement profile
+separates all four on these fit questions, but on a different 36-question
+panel joint results are 25/6/5 for the original learned model versus
+24/6/6 for the scoped one. Separating a fit collision does not establish
+generalization. The scoped profile is also not promoted.
+
+R98 preserves completely read independent source frames using exact
+owner, item and action/tense keys rather than silently dropping
+distractors. The seven R95 source-program records remain exactly the
+same on 3,990 internal TRAIN documents; no additional complete solution.
+One incompatible-frame refusal becomes an explicitly underdetermined
+system. R99 builds exact subset count chains with explicit denominators
+and present-tense membership, including a source-dependent fraction
+program. Constructed positive and adversarial controls pass. On real
+source-only TRAIN, 41 goals reach this fragment, but every passage still
+has an unread clause, so there is no real-document proof from this path.
+R100 retains the exact first-failure clause: 40 unread and one
+context-required. Nothing is discarded to obtain a complete proof.
+
+R101 separates source fact-span learning from goal-span learning. It
+fits on 48 manually annotated TRAIN clauses, including the 41 failed
+clauses above, and evaluates on 24 new source clauses. At equal caps,
+generic prior versus learned retrieval is 10→69, 43→109 and 69→124 of
+133 annotated fact anchors at caps 1/4/12; at cap 12, 17/24 clauses have
+all annotated anchors somewhere in the retained proposals (8/24 prior).
+This is retrieval, not role binding, context resolution or admission.
+
+R102 uses the previously frozen R93 ranker to lazily join source goal
+slots under a fixed 512-expansion budget per question. On the original
+24-question internal diagnostic cohort, 20/24 have all annotated
+anchors in the top-12 role lists. The simple rank-sum join retrieves
+9/24 exact annotated frames in the top 12; the typed join retrieves
+11/24 (+3/-1), with the same expansions and up to 12 retained frames.
+All expansion budgets are exhausted, and the typed join does not recover
+all reference frames. This is a retrospective candidate-assembly check,
+not a new independent test. R103 adds an independent closed-goal review:
+zero of those 24 open questions are in its closed fragment. On the
+seven separately verified R95 source questions, all seven reviewed
+anchor sets are present; the rank-sum join retrieves five reviewed
+frames and the typed join six at the top-12 cap. A reviewed goal alone
+does not certify a full passage or authorize an answer.
+
+FR : les experts ANF, les rôles appris et la composition des cadres
+restent des proposants expérimentaux. La preuve locale et les programmes
+de source sont conservés sans relâcher les règles d'admission. Ni ces
+résultats de TRAIN ni les contrôles construits ne constituent une
+nouvelle réussite historique sur les 1 422 énoncés scellés.

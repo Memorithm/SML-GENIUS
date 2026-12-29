@@ -40,6 +40,10 @@ pub mod goal_contract;
 pub mod goal_dimension;
 #[path = "characterization/goal_inventory.rs"]
 pub mod goal_inventory;
+#[path = "characterization/goal_join.rs"]
+pub mod goal_join;
+#[path = "characterization/goal_type_experts.rs"]
+pub mod goal_type_experts;
 #[path = "characterization/grounded_problem.rs"]
 pub mod grounded_problem;
 #[path = "characterization/grounded_program.rs"]

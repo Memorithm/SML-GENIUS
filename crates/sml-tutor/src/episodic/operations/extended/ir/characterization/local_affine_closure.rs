@@ -11,7 +11,7 @@ use super::{
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 #[path = "source_affine_program.rs"]
-mod symbolic;
+pub(super) mod symbolic;
 use symbolic::{CueKind, Formula, SourceProgram, SourceRow};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -48,6 +48,8 @@ pub struct ClosureReport {
     pub goal_failure: Option<GoalFailure>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub conditional_premise: Option<Evidence>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub distinct_frames: Option<usize>,
     pub source_clauses: usize,
     pub relations: usize,
     pub problem: Option<Problem>,
@@ -65,6 +67,7 @@ impl ClosureReport {
             status,
             goal_failure: None,
             conditional_premise: None,
+            distinct_frames: None,
             source_clauses: 0,
             relations: 0,
             problem: None,
@@ -200,6 +203,54 @@ fn query(q: &str) -> Result<Goal<'_>, GoalFailure> {
         act,
         evidence,
         premise,
+    })
+}
+/// Independent exact goal review for diagnostics. A typed source frame is
+/// still conditional on passage binding and a separately checked program.
+pub fn review_goal(q: &str) -> Option<super::super::goal_join::Frame> {
+    let g = query(q).ok()?;
+    if let Some(span) = g.premise {
+        let closed = read_sentence(q, 0, true).is_some_and(|cs| {
+            !cs.is_empty() && cs.iter().all(|c| comparison(q, c, true).is_some())
+        }) || source(q, span)
+            .and_then(|body| words(body, span[0]))
+            .and_then(|t| absolute(q, &t, true))
+            .is_some();
+        if !closed {
+            return None;
+        }
+    }
+    let base = g.evidence.first()?.start;
+    let body = q.get(base..)?.strip_suffix('?')?;
+    let t = words(body, base)?;
+    let difference = g.owners.get(1).is_some_and(|x| x.1 == N::int(-1));
+    let operator = [
+        t.first()?.span[0],
+        t.get(if difference { 2 } else { 1 })?.span[1],
+    ];
+    let span = |e: Evidence| [e.start, e.end];
+    let item = span(*g.evidence.get(1)?);
+    let (mut owners, action) = if difference {
+        (
+            vec![span(*g.evidence.get(2)?), span(*g.evidence.get(4)?)],
+            span(*g.evidence.get(3)?),
+        )
+    } else {
+        (
+            g.evidence
+                .get(2..2 + g.owners.len())?
+                .iter()
+                .copied()
+                .map(span)
+                .collect::<Vec<_>>(),
+            span(*g.evidence.last()?),
+        )
+    };
+    owners.sort_unstable();
+    Some(super::super::goal_join::Frame {
+        slots: [vec![operator], vec![item], owners, vec![action]],
+        prefix: (base > 0).then_some([0, base]),
+        admissible: false,
     })
 }
 #[derive(Debug)]
@@ -426,16 +477,17 @@ pub fn inspect(q: &str, p: &str) -> ClosureReport {
         r.status = Status::BudgetExhausted;
         return r;
     }
-    if claims
-        .iter()
-        .any(|c| c.item != goal.item || c.act != goal.act)
-    {
-        r.status = Status::IncompatibleFrame;
-        return r;
+    // Identity is typed by exact owner, item and action/tense. A distinct
+    // completely read frame is retained as a feasibility constraint, not
+    // silently discarded and not allowed to share the requested variable.
+    let frames: BTreeSet<_> = claims.iter().map(|c| (c.item, c.act)).collect();
+    let homogeneous = frames.len() == 1 && frames.contains(&(goal.item, goal.act));
+    if !homogeneous {
+        r.distinct_frames = Some(frames.len());
     }
-    let ids: BTreeMap<&str, usize> = claims
+    let ids: BTreeMap<(&str, &str, &str), usize> = claims
         .iter()
-        .flat_map(|c| c.owners.iter().map(|x| x.0))
+        .flat_map(|c| c.owners.iter().map(move |x| (x.0, c.item, c.act)))
         .collect::<BTreeSet<_>>()
         .into_iter()
         .enumerate()
@@ -450,7 +502,7 @@ pub fn inspect(q: &str, p: &str) -> ClosureReport {
     if goal
         .owners
         .iter()
-        .any(|(owner, _)| !ids.contains_key(owner))
+        .any(|(owner, _)| !ids.contains_key(&(*owner, goal.item, goal.act)))
     {
         r.status = Status::UnboundGoal;
         return r;
@@ -458,9 +510,13 @@ pub fn inspect(q: &str, p: &str) -> ClosureReport {
     let dimension = format!("count:{}", goal.item);
     let mut variables: Vec<_> = ids
         .keys()
-        .map(|&name| Variable {
-            identity: name.to_owned(),
-            dimension: dimension.clone(),
+        .map(|&(owner, item, act)| Variable {
+            identity: if homogeneous {
+                owner.to_owned()
+            } else {
+                format!("{owner}|{item}|{act}")
+            },
+            dimension: format!("count:{item}"),
             domain: Domain::NonnegativeInteger,
         })
         .collect();
@@ -471,7 +527,7 @@ pub fn inspect(q: &str, p: &str) -> ClosureReport {
                 .owners
                 .iter()
                 .zip(&c.formulae)
-                .map(|((owner, _), f)| (ids[owner], *f))
+                .map(|((owner, _), f)| (ids[&(*owner, c.item, c.act)], *f))
                 .collect(),
             constant: c.constant_formula,
         })
@@ -484,7 +540,7 @@ pub fn inspect(q: &str, p: &str) -> ClosureReport {
                 .into_iter()
                 .filter(|(_, n)| *n != N::ZERO)
                 .map(|(owner, n)| Term {
-                    variable: ids[owner],
+                    variable: ids[&(owner, c.item, c.act)],
                     coefficient: proof_wire(n),
                 })
                 .collect(),
@@ -493,7 +549,7 @@ pub fn inspect(q: &str, p: &str) -> ClosureReport {
         })
         .collect();
     let target = if goal.owners.len() == 1 {
-        ids[goal.owners[0].0]
+        ids[&(goal.owners[0].0, goal.item, goal.act)]
     } else {
         let target = variables.len();
         variables.push(Variable {
@@ -510,7 +566,7 @@ pub fn inspect(q: &str, p: &str) -> ClosureReport {
         // Query signs are structural; no quantity is invented.
         for (owner, n) in goal.owners {
             source_terms.push((
-                ids[owner],
+                ids[&(owner, goal.item, goal.act)],
                 if n == N::ONE {
                     Formula::MinusOne
                 } else {
@@ -518,7 +574,7 @@ pub fn inspect(q: &str, p: &str) -> ClosureReport {
                 },
             ));
             terms.push(Term {
-                variable: ids[owner],
+                variable: ids[&(owner, goal.item, goal.act)],
                 coefficient: if n == N::ONE { "-1" } else { "1" }.to_owned(),
             });
         }
@@ -730,5 +786,40 @@ mod tests {
         assert!(next.source_program.is_some());
         // All earlier proofs still conditional, not a production admission.
         assert!(!r.admissible && !next.admissible);
+    }
+    #[test]
+    fn typed_frames_preserve_distractors_and_all_constraints() {
+        let q = "How many washers does Ada have?";
+        let p = "Ada has 6 washers. Ada has 100 bolts. Bea has 3 washers.";
+        let r = inspect(q, p);
+        let c = r.certificate.as_ref().unwrap();
+        let model = r.problem.as_ref().unwrap();
+        assert_eq!(c.value, "6");
+        assert_eq!(r.distinct_frames, Some(2));
+        assert_eq!(model.relations.len(), 3);
+        assert_eq!(c.multipliers[1], "0");
+        assert!(r.source_program.is_some());
+        // Distinct times do not share one identity.
+        let t = inspect(q, "Ada had 6 washers. Ada has 3 washers.");
+        assert_eq!(t.certificate.unwrap().value, "3");
+        // Even a disconnected inconsistent frame blocks a complete proof.
+        let bad = inspect(q, "Ada has 6 washers. Ada has 7 bolts. Ada has 8 bolts.");
+        assert!(bad.certificate.is_none());
+        let unbound = inspect(q, "Ada had 6 washers. Bea has 3 more washers than Ada.");
+        assert!(unbound.certificate.is_none());
+        let x = inspect("How many more washers does Ada have than Bea?", p);
+        assert_eq!(x.certificate.unwrap().value, "3");
+        assert!(!r.admissible);
+    }
+    #[test]
+    fn closed_goal_review_preserves_prefix_and_difference_roles() {
+        let q = "If Ada has 6 washers, how many more washers does Ada have than Bea?";
+        let r = review_goal(q).unwrap();
+        let prefix = r.prefix.unwrap();
+        assert_eq!(&q[prefix[0]..prefix[1]], "If Ada has 6 washers, ");
+        assert_eq!(&q[r.slots[0][0][0]..r.slots[0][0][1]], "how many more");
+        assert_eq!(r.slots[2].len(), 2);
+        assert!(review_goal("If Ada gives 6 washers, how many washers does Bea have?").is_none());
+        assert!(!r.admissible);
     }
 }

@@ -113,6 +113,12 @@ fn quantifier(t: &[W<'_>]) -> Option<(N, usize)> {
     let d = denominator(t.get(1)?.s)?;
     Some((within_fraction(n.div(d)?)?, 2))
 }
+/// Parse the full exact source quantifier for a source-dependent program.
+pub(super) fn quantifier_evidence(text: &str) -> Option<N> {
+    let t = tokenize(text, 0)?;
+    let (value, n) = quantifier(&t)?;
+    (n == t.len()).then_some(value)
+}
 fn rational(n: N) -> String {
     let (a, b) = n.rational_pair();
     if b == 1 {

@@ -9,6 +9,9 @@ use sml_core::tutor::hash::Digest;
 #[path = "local_affine_closure.rs"]
 pub mod closure;
 
+#[path = "subset_closure.rs"]
+pub mod subset;
+
 const MAX_TEXT: usize = 16_384;
 const MAX_CLAUSES: usize = 128;
 const MAX_WORDS: usize = 64;

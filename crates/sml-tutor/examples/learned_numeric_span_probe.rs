@@ -26,12 +26,14 @@ struct Part {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mode = std::env::args().nth(1);
+    let goal_join = mode.as_deref() == Some("--goal-join");
+    let fact_spans = mode.as_deref() == Some("--fact-spans");
     let goal_profile = mode.as_deref() == Some("--goal-profile");
-    let goal_spans = mode.as_deref() == Some("--goal-spans") || goal_profile;
+    let goal_spans = mode.as_deref() == Some("--goal-spans") || goal_profile || goal_join;
     let relations = mode.as_deref() == Some("--relations");
     let witness = mode.as_deref() == Some("--witness");
     let joint = mode.as_deref() == Some("--joint") || witness;
-    if mode.is_some() && !relations && !joint && !goal_spans {
+    if mode.is_some() && !relations && !joint && !goal_spans && !fact_spans {
         return Err("unsupported mode".into());
     }
     let mut parts = Vec::new();
@@ -53,6 +55,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .any(|p| !p.question || p.relation_labels.is_some())
     {
         return Err("goal-slot diagnostic accepts only question spans".into());
+    }
+    if fact_spans
+        && parts
+            .iter()
+            .any(|p| p.question || p.relation_labels.is_some())
+    {
+        return Err("fact-slot diagnostic accepts only passage spans".into());
     }
     let mut fit = Vec::new();
     let mut joint_fit = Vec::new();
@@ -168,9 +177,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let proposals = m
             .propose(&p.text, true)
             .map_err(|e| format!("proposal refused: {e:?}"))?;
-        if goal_spans {
+        if goal_spans || fact_spans {
             // The very same source-span lattice and fixed cap for all four
-            // goal roles; only ranking differs. No semantic admission.
+            // ordered source roles; ranking differs, never semantic admission.
             let prior = m
                 .propose(&p.text, false)
                 .map_err(|e| format!("prior refused: {e:?}"))?;
@@ -180,7 +189,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 serde_json::json!({"field":r.field,"span":[r.span.start,r.span.end],"score":r.score})
             }).collect::<Vec<_>>()
             };
+            let join = if goal_join {
+                Some(sml_tutor::episodic::operations::extended::ir::characterization::goal_join::join(&p.text,&proposals))
+            } else {
+                None
+            };
             let mut out = serde_json::json!({"index":p.document,"prior":pack(prior),"learned":pack(proposals),"admissible":false});
+            if let Some(j) = join {
+                out["goal_join"] = serde_json::to_value(j)?;
+                out["closed_goal_review"]=serde_json::to_value(sml_tutor::episodic::operations::extended::ir::characterization::learned_relation_witness::closure::review_goal(&p.text))?;
+            }
             if let Some(g) = &profile {
                 let ranked = g
                     .propose(&p.text, true)
