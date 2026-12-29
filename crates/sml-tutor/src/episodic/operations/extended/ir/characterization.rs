@@ -32,6 +32,8 @@ pub mod dependencies;
 pub mod event_ledger;
 #[path = "characterization/execute.rs"]
 mod execute;
+#[path = "characterization/goal_binding.rs"]
+pub mod goal_binding;
 #[path = "characterization/goal_contract.rs"]
 pub mod goal_contract;
 #[path = "characterization/goal_dimension.rs"]

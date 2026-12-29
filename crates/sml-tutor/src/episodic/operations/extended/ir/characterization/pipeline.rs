@@ -90,6 +90,7 @@ pub struct PipelineReport {
     pub semantic_transfer_supported: bool,
     pub goal_inventory: Option<super::goal_inventory::GoalInventory>,
     pub goal_contract: Option<super::goal_contract::GoalContract>,
+    pub goal_binding: Option<super::goal_binding::BindingAudit>,
     pub coupled_total: Option<super::linear_relations::CoupledTotal>,
     pub comparison_ledger: Option<super::comparison_ledger::ComparisonLedger>,
     pub comparison_reference: Option<super::comparison_witness::ComparisonReference>,
@@ -401,6 +402,13 @@ fn audit_internal(
         .as_ref()
         .map(super::relation_graph::goal_dependencies);
     let graph_edges = source_graph.as_ref().map_or(0, |g| g.edges.len());
+    let relation_algebra = source_graph.as_ref().map(super::relation_algebra::audit);
+    let goal_binding = source_graph
+        .as_ref()
+        .zip(goal_inventory.as_ref())
+        .zip(goal_contract.as_ref())
+        .zip(relation_algebra.as_ref())
+        .map(|(((g, i), c), a)| super::goal_binding::inspect(q, p, g, i, c, a));
     let relation_frames = source
         .as_ref()
         .map(|s| super::relation_frames::suggest(q, p, s));
@@ -675,11 +683,12 @@ fn audit_internal(
         semantic_transfer_supported,
         goal_inventory,
         goal_contract,
+        goal_binding,
         coupled_total,
         comparison_ledger,
         comparison_reference,
         shadow_answer,
-        relation_algebra: source_graph.as_ref().map(super::relation_algebra::audit),
+        relation_algebra,
         source_graph,
         goal_dependencies,
         relation_frames,
