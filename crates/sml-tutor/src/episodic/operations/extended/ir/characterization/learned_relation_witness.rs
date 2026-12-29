@@ -563,7 +563,7 @@ pub fn judge(read: &LocalRead, text: &str, question: bool, p: &RelationProposal)
         3 => p.offset.as_ref(),
         _ => None,
     };
-    if !anchor.is_some_and(|x| x.evidence == [p.anchor[1], p.anchor[2]]) {
+    if anchor.is_none_or(|x| x.evidence != [p.anchor[1], p.anchor[2]]) {
         return LocalVerdict::Unknown;
     }
     let mut conflict = false;
