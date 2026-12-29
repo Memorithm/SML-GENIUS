@@ -44,6 +44,7 @@ pub struct SpanProposal {
 }
 #[derive(Debug)]
 pub struct SpanLearner {
+    goal_profile: bool,
     vocab: BTreeMap<String, usize>,
     w: [Vec<i32>; 4],
     pub fit_pairs: usize,
@@ -264,6 +265,130 @@ fn candidates(s: &str) -> Result<Vec<Candidate>, SpanError> {
     }
     Ok(out)
 }
+/// Goal-specific binary observations; the candidate lattice and source
+/// coordinates are unchanged. These are learned clues, never semantic rules.
+fn goal_marker(w: &str) -> bool {
+    matches!(
+        w,
+        "how" | "what" | "what's" | "what’s" | "which" | "calculate" | "find" | "determine"
+    )
+}
+fn auxiliary(w: &str) -> bool {
+    matches!(
+        w,
+        "is" | "are"
+            | "was"
+            | "were"
+            | "do"
+            | "does"
+            | "did"
+            | "will"
+            | "would"
+            | "can"
+            | "could"
+            | "should"
+            | "has"
+            | "have"
+            | "had"
+    )
+}
+fn pronoun(w: &str) -> bool {
+    matches!(
+        w,
+        "he" | "she"
+            | "they"
+            | "it"
+            | "you"
+            | "we"
+            | "i"
+            | "his"
+            | "her"
+            | "their"
+            | "its"
+            | "them"
+            | "him"
+    )
+}
+fn rel(i: usize, j: usize) -> String {
+    format!(
+        "{}:{}",
+        if i < j {
+            "before"
+        } else if i == j {
+            "at"
+        } else {
+            "after"
+        },
+        i.abs_diff(j).min(8)
+    )
+}
+fn goal_candidates(s: &str) -> Result<Vec<Candidate>, SpanError> {
+    let t = tokenize(s)?;
+    let mut cs = candidates(s)?;
+    let q = t.iter().rposition(|x| goal_marker(&x.low));
+    let aux = q.and_then(|i| (i + 1..t.len()).find(|&j| auxiliary(&t[j].low)));
+    for c in &mut cs {
+        let i = t
+            .binary_search_by_key(&c.span.start, |x| x.span.start)
+            .map_err(|_| SpanError::InvalidEvidence)?;
+        let j = t
+            .binary_search_by_key(&c.span.end, |x| x.span.end)
+            .map_err(|_| SpanError::InvalidEvidence)?
+            + 1;
+        if let Some(q) = q {
+            c.features.insert(format!("goal:marker:{}", t[q].low));
+            c.features.insert(format!("goal:start:{}", rel(i, q)));
+            c.features.insert(format!("goal:end:{}", rel(j, q)));
+            c.features
+                .insert(format!("goal:contains_marker:{}", py_bool(i <= q && q < j)));
+            c.features
+                .insert(format!("goal:before_query:{}", py_bool(j <= q)));
+            c.features.insert(format!(
+                "goal:query_shape:{}:{}",
+                rel(i, q),
+                shape(&t, i as isize)
+            ));
+        }
+        if let Some(a) = aux {
+            c.features.insert(format!("goal:aux_start:{}", rel(i, a)));
+            c.features.insert(format!("goal:aux_end:{}", rel(j, a)));
+            c.features.insert(format!("goal:aux_word:{}", t[a].low));
+            c.features.insert(format!(
+                "goal:aux_shape:{}:{}",
+                rel(i, a),
+                shape(&t, i as isize)
+            ));
+        }
+        c.features.insert(format!(
+            "goal:pronoun:{}",
+            py_bool(t[i..j].iter().any(|x| pronoun(&x.low)))
+        ));
+        c.features.insert(format!(
+            "goal:possessive:{}",
+            py_bool(
+                t[i..j]
+                    .iter()
+                    .any(|x| x.low.ends_with("'s") || x.low.ends_with("’s"))
+            )
+        ));
+        c.features.insert(format!(
+            "goal:after_comma:{}",
+            py_bool(t[..i].iter().any(|x| x.low == ","))
+        ));
+        c.features.insert(format!(
+            "goal:before_comma:{}",
+            py_bool(t[j..].iter().any(|x| x.low == ","))
+        ));
+        c.features.insert(format!(
+            "goal:initial_preposition:{}",
+            py_bool(matches!(
+                t[i].low.as_str(),
+                "of" | "in" | "at" | "to" | "for" | "from" | "by"
+            ))
+        ));
+    }
+    Ok(cs)
+}
 #[derive(Debug)]
 struct Row {
     span: ByteSpan,
@@ -294,6 +419,16 @@ impl SpanLearner {
     /// Fit exclusively on caller-provided annotations. Unknown evidence is not
     /// assumed false; competing spans are only negative for this ranking task.
     pub fn fit(lessons: &[SpanLesson<'_>]) -> Result<Self, SpanError> {
+        Self::fit_profile(lessons, false)
+    }
+    /// Separate goal-slot fit; no change to the relation-span model.
+    pub fn fit_goal(lessons: &[SpanLesson<'_>]) -> Result<Self, SpanError> {
+        if lessons.iter().any(|l| !l.question) {
+            return Err(SpanError::InvalidEvidence);
+        }
+        Self::fit_profile(lessons, true)
+    }
+    fn fit_profile(lessons: &[SpanLesson<'_>], goal_profile: bool) -> Result<Self, SpanError> {
         if lessons.is_empty() {
             return Err(SpanError::EmptyFit);
         }
@@ -315,7 +450,11 @@ impl SpanLearner {
                     return Err(SpanError::InvalidEvidence);
                 }
             }
-            let cs = candidates(l.text)?;
+            let cs = if goal_profile {
+                goal_candidates(l.text)?
+            } else {
+                candidates(l.text)?
+            };
             total = total.checked_add(cs.len() * 4).ok_or(SpanError::Budget)?;
             if total > MAX_TOTAL_CANDIDATES {
                 return Err(SpanError::Budget);
@@ -356,6 +495,7 @@ impl SpanLearner {
             }
         }
         let mut model = Self {
+            goal_profile,
             w: std::array::from_fn(|_| vec![0; vocab.len()]),
             vocab,
             fit_pairs: 0,
@@ -410,7 +550,11 @@ impl SpanLearner {
     }
     /// No label, numeric result, or expected relation provided at inference.
     pub fn propose(&self, text: &str, learned: bool) -> Result<Vec<SpanProposal>, SpanError> {
-        let cs = candidates(text)?;
+        let cs = if self.goal_profile {
+            goal_candidates(text)?
+        } else {
+            candidates(text)?
+        };
         let rows: Vec<_> = cs
             .iter()
             .map(|c| Row {
@@ -508,6 +652,39 @@ mod tests {
         assert_eq!(
             m.propose(&"a ".repeat(600), true).unwrap_err(),
             SpanError::Budget
+        );
+    }
+    #[test]
+    fn goal_profile_never_changes_span_lattice_or_admission() {
+        let text = "If Ada had 4 washers, how many washers did Bea have?";
+        let raw = candidates(text).unwrap();
+        let profile = goal_candidates(text).unwrap();
+        assert_eq!(raw.len(), profile.len());
+        for (a, b) in raw.iter().zip(profile.iter()) {
+            assert_eq!(a.span, b.span);
+            assert_eq!(a.base, b.base);
+            assert!(a.features.is_subset(&b.features));
+        }
+        let lesson = SpanLesson {
+            document: 1,
+            question: true,
+            text,
+            anchors: [vec![s(22, 30)], vec![], vec![], vec![]],
+        };
+        let a = SpanLearner::fit(std::slice::from_ref(&lesson)).unwrap();
+        let b = SpanLearner::fit_goal(std::slice::from_ref(&lesson)).unwrap();
+        assert_eq!(
+            a.propose(text, false).unwrap(),
+            b.propose(text, false).unwrap()
+        );
+        assert!(b.propose(text, true).unwrap().iter().all(|p| !p.admissible));
+        let bad = SpanLesson {
+            question: false,
+            ..lesson
+        };
+        assert_eq!(
+            SpanLearner::fit_goal(&[bad]).unwrap_err(),
+            SpanError::InvalidEvidence
         );
     }
 }

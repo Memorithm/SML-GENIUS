@@ -6,6 +6,9 @@ use super::learned_relation::{RelationProposal, ScalarCue};
 use serde::Serialize;
 use sml_core::tutor::hash::Digest;
 
+#[path = "local_affine_closure.rs"]
+pub mod closure;
+
 const MAX_TEXT: usize = 16_384;
 const MAX_CLAUSES: usize = 128;
 const MAX_WORDS: usize = 64;

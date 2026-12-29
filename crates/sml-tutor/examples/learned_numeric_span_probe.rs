@@ -26,10 +26,12 @@ struct Part {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mode = std::env::args().nth(1);
+    let goal_profile = mode.as_deref() == Some("--goal-profile");
+    let goal_spans = mode.as_deref() == Some("--goal-spans") || goal_profile;
     let relations = mode.as_deref() == Some("--relations");
     let witness = mode.as_deref() == Some("--witness");
     let joint = mode.as_deref() == Some("--joint") || witness;
-    if mode.is_some() && !relations && !joint {
+    if mode.is_some() && !relations && !joint && !goal_spans {
         return Err("unsupported mode".into());
     }
     let mut parts = Vec::new();
@@ -44,6 +46,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Err("bounded input".into());
         }
         parts.push(serde_json::from_str::<Part>(&line)?);
+    }
+    if goal_spans
+        && parts
+            .iter()
+            .any(|p| !p.question || p.relation_labels.is_some())
+    {
+        return Err("goal-slot diagnostic accepts only question spans".into());
     }
     let mut fit = Vec::new();
     let mut joint_fit = Vec::new();
@@ -99,6 +108,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         m.unrepresentable_anchors,
         m.fit_support
     );
+    let profile = if goal_profile {
+        let g = SpanLearner::fit_goal(&fit).map_err(|e| format!("goal fit refused: {e:?}"))?;
+        eprintln!(
+            "goal_features={} pairs={} updates={} missing={} support={:?}",
+            g.feature_count(),
+            g.fit_pairs,
+            g.updates,
+            g.unrepresentable_anchors,
+            g.fit_support
+        );
+        Some(g)
+    } else {
+        None
+    };
     if joint {
         let j =
             JointLearner::fit(&m, &joint_fit).map_err(|e| format!("joint fit refused: {e:?}"))?;
@@ -145,7 +168,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let proposals = m
             .propose(&p.text, true)
             .map_err(|e| format!("proposal refused: {e:?}"))?;
-        if relations {
+        if goal_spans {
+            // The very same source-span lattice and fixed cap for all four
+            // goal roles; only ranking differs. No semantic admission.
+            let prior = m
+                .propose(&p.text, false)
+                .map_err(|e| format!("prior refused: {e:?}"))?;
+            let pack = |rows: Vec<_>| {
+                rows.into_iter().map(|r:sml_tutor::episodic::operations::extended::ir::characterization::learned_span::SpanProposal|{
+                assert!(!r.admissible);
+                serde_json::json!({"field":r.field,"span":[r.span.start,r.span.end],"score":r.score})
+            }).collect::<Vec<_>>()
+            };
+            let mut out = serde_json::json!({"index":p.document,"prior":pack(prior),"learned":pack(proposals),"admissible":false});
+            if let Some(g) = &profile {
+                let ranked = g
+                    .propose(&p.text, true)
+                    .map_err(|e| format!("goal profile refused: {e:?}"))?;
+                out["profile"] = serde_json::Value::Array(pack(ranked));
+            }
+            println!("{}", out);
+        } else if relations {
             let r =
                 compose(&p.text, &proposals).map_err(|e| format!("composition refused: {e:?}"))?;
             eprintln!(

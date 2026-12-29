@@ -160,3 +160,72 @@ FR : les 28 nouveaux tuples localement éligibles ne sont pas 28 problèmes
 résolus. L'amélioration mesurée porte sur la conservation des relations
 et la compréhension locale ; les ambiguïtés et les dépendances restent
 à fermer avant toute réponse.
+
+## Goal closure and source-parametric programs (R90–R95)
+
+The optional `local_affine_closure_probe` processes the whole question and
+passage, including independently parsed explicit conditional premises. It
+constructs exact affine constraints for a bounded, named same-item/action
+fragment; a multi-owner total or directed difference becomes a separate
+source-bound goal row. Unread clauses, unresolved references, mixed frames
+and unsupported goals are explicit refusals, not negative facts.
+
+On the same 3,990 source-only internal TRAIN documents, R90 produced two
+complete conditional-on-binding mathematical proofs. R92's explicit
+conditional premise support retained both exact problem/certificate records
+and added five. These seven documents were read end to end and the
+equation certificates were replayed with independent exact rational
+arithmetic. The principal bottleneck persists: 3,917 goals are unsupported,
+64 passages are unread, and two further documents require context or
+have incompatible frames. Seven local-fragment proofs are not seven new
+benchmark successes.
+
+R95 emits a bounded source-parametric arithmetic DAG for all seven
+systems. The numeric coefficients are reconstructed from exact word,
+number, ratio or percentage cue occurrences; no source-dependent
+coefficient is installed as a literal. The generated elimination
+program uses 34–87 nodes in this panel. The mathematical verifier checks
+the complete equation system, feasibility, source-row formula identities,
+every arithmetic node, and the prescribed elimination trace including
+the target root. An equal-value leaf or a different equal-valued source
+occurrence cannot replace the proved program. Changed inputs require a
+new source binding and proof. A separate exact rational implementation
+replayed all seven source programs including provenance and dependency
+trace. All remain non-admissible and are not an evaluated production
+reader path.
+
+Constructed counterfactual controls deliberately distinguish two different
+goals with identical answers on the original passage: perturbing one source
+quantity separates the requested stock from the lead between two stocks.
+A changed passage, opposite goal or missing question cannot reuse the
+original certificate. These are synthetic falsification controls, not
+additional real-document gains.
+
+### Learning to locate the goal
+
+On a prospective source-only 48-fit/24-held internal TRAIN cohort, four
+explicit goal roles were annotated: interrogative operator, item or unit,
+referent mention, and predicate. The span learner was fitted separately
+from relation learning. The 24 held questions contain 88 annotated spans.
+At the same candidate cap (1,152 retained proposals per ranker), the
+generic cue-distance prior retrieves 32 spans in the top 12 per role,
+and the learned ordering 84 (+52/0 paired); the learned top-1 retrieves 59
+and all annotated spans are present in the top 12 on 20/24 questions.
+These are retrieval results, not resolved reference identities or proofs.
+
+A separate prospectively selected 24-question cohort (84 explicit spans,
+same 48 fit questions) tested additional goal-position binary features.
+The generic learned ordering retrieves 60/71/78 at caps 1/4/12; the
+goal-profile ordering retrieves 54/75/81, respectively, with paired losses
+11/4/1 relative to the generic learner. The profile is **not promoted**:
+higher candidate coverage does not compensate for degraded first choices.
+The generic learner retains its existing exact replay. Neither learner
+certifies absent roles, chooses a final mathematical interpretation, or
+enters the default reader.
+
+FR : les sept programmes affines sont des diagnostics sur des documents
+d'apprentissage et non des réponses historiques nouvellement réussies.
+Les ancrages appris restent des propositions ; la compréhension doit
+encore satisfaire une vérification sémantique indépendante. Le seuil
+historique de non-régression reste individuel et le jeu de 1 422 énoncés
+reste scellé hors apprentissage et réglage.
