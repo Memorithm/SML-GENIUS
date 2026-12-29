@@ -221,6 +221,52 @@ fn scalar(text: &str, field: usize) -> Option<N> {
 // Expansion beyond the selected cue is limited to the neighboring word.
 // A compressed span must not hide an ambiguous "times more/faster" or
 // cut a signed/fractional number in half.
+fn partitive_fraction(text: &str) -> Option<N> {
+    let low = text.to_ascii_lowercase();
+    let normalized = low.replace('-', " ");
+    let w: Vec<_> = normalized.split_ascii_whitespace().collect();
+    let den = |s: &str| {
+        Some(N::int(match s {
+            "half" | "halves" => 2,
+            "third" | "thirds" => 3,
+            "quarter" | "quarters" | "fourth" | "fourths" => 4,
+            "fifth" | "fifths" => 5,
+            "sixth" | "sixths" => 6,
+            "seventh" | "sevenths" => 7,
+            "eighth" | "eighths" => 8,
+            "ninth" | "ninths" => 9,
+            "tenth" | "tenths" => 10,
+            _ => return None,
+        }))
+    };
+    let n = match w.as_slice() {
+        [a] if a.contains('/') => N::parse(a, false)?,
+        [a] if matches!(
+            *a,
+            "half"
+                | "third"
+                | "quarter"
+                | "fourth"
+                | "fifth"
+                | "sixth"
+                | "seventh"
+                | "eighth"
+                | "ninth"
+                | "tenth"
+        ) =>
+        {
+            N::ONE.div(den(a)?)?
+        }
+        [a, b] => (if *a == "a" {
+            Some(N::ONE)
+        } else {
+            number_word(a).or_else(|| N::parse(a, false))
+        })?
+        .div(den(b)?)?,
+        _ => return None,
+    };
+    (n >= N::ZERO && n <= N::ONE).then_some(n)
+}
 fn scalar_at(text: &str, span: ByteSpan, field: usize) -> Option<N> {
     let raw = text.get(span.start..span.end)?;
     let left = text.get(..span.start)?.chars().next_back();
@@ -280,6 +326,20 @@ fn scalar_at(text: &str, span: ByteSpan, field: usize) -> Option<N> {
                 .to_ascii_lowercase();
             if comparative(&next) {
                 return None;
+            }
+        }
+    }
+    if field == 2 {
+        let next = text
+            .get(span.end..)?
+            .trim_start()
+            .split(|c: char| !c.is_ascii_alphabetic())
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if next == "of" {
+            if let Some(n) = partitive_fraction(raw) {
+                return Some(n);
             }
         }
     }
@@ -508,6 +568,14 @@ mod tests {
         let mut bad = p(u, 0, "Léa");
         bad.span.start = 2;
         assert_eq!(compose(u, &[bad]).unwrap_err(), RelationError::Source);
+    }
+    #[test]
+    fn exact_partitive_cues() {
+        let t = "Three fourths of the visitors are residents.";
+        assert_eq!(scalar_at(t, p(t, 2, "Three fourths").span, 2), N::new(3, 4));
+        let t = "Ada spends 2/5 of her salary.";
+        assert_eq!(scalar_at(t, p(t, 2, "2/5").span, 2), N::new(2, 5));
+        assert!(partitive_fraction("7/5").is_none());
     }
     #[test]
     fn exhausted_budget_is_explicit() {

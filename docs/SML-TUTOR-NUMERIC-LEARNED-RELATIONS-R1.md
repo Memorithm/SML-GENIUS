@@ -116,3 +116,47 @@ local certificates; 0 additional answer admissions. The 48 ranked source-part
 outputs remained exactly the prior outputs when the Witness fields were
 removed. The low coverage is explicit and motivates extending faithful
 source reading, not relaxing verification.
+
+## Compositional subset and scoped local relations (R88–R89)
+
+The independent local witness now distinguishes proportional subset counts
+from portions of a measure. The exact rational cue, denominator and
+predicate have separate source locations. Explicit coordination is parsed
+only if every conjunct independently closes; mismatched or incomplete
+conjuncts are not silently discarded. A retained introductory frame or
+unresolved event attachment receives a separate source span and requires
+contextual resolution. Demonstratives must not be interpreted as bound
+entities. Local certificates are still diagnostic, never admission.
+
+A matched source-only diagnostic used 3,990 TRAIN documents (7,980 source
+parts), excluding 94 fit documents and 10 safety exclusions. This is
+internal TRAIN evidence, not an independent TEST or a reader answer score.
+The historical 1,422 questions were not used for learning or tuning.
+
+| Measurement | R88 | R89 after manual audit |
+| --- | ---: | ---: |
+| Local relation records | 135 | 183 |
+| Locally eligible records | 124 | 152 |
+| Context still required | 11 | 31 |
+| Exact earlier certificate identities retained | — | 135/135 |
+| Exact earlier eligible tuple identities retained | — | 124/124 |
+| Learned top-12 local matches | 97 | 102 |
+| Unread clauses | 13,994 | 13,963 |
+
+All earlier top-1, top-4 and top-12 relation-match identities were retained
+in both rankers. At equal candidate and scoring budgets (515,937 scored
+hypotheses; 26,866,076 terms per ranker; 26,897 retained candidates each),
+R89's top-12 prior recovers 100 of the local eligible relations; the
+learned ordering recovers 102 (+5/-3). The different ordering is not
+promoted. Manual inspection of the 48 new local records identified an
+unresolved demonstrative and an attachment boundary error; the final
+counts above follow their repair, not the initial optimistic count.
+There is no full-document comprehension certificate, no numerical answer
+admission and no demonstrated benchmark score increase. The next gate is
+source-linked entity/dependency closure and independently checked affine
+program construction.
+
+FR : les 28 nouveaux tuples localement éligibles ne sont pas 28 problèmes
+résolus. L'amélioration mesurée porte sur la conservation des relations
+et la compréhension locale ; les ambiguïtés et les dépendances restent
+à fermer avant toute réponse.

@@ -66,6 +66,8 @@ pub mod necessity;
 mod observe;
 #[path = "characterization/output_unit.rs"]
 pub mod output_unit;
+#[path = "characterization/partitive_witness.rs"]
+mod partitive_witness;
 #[path = "characterization/pipeline.rs"]
 pub mod pipeline;
 #[path = "characterization/predicate_ledger.rs"]

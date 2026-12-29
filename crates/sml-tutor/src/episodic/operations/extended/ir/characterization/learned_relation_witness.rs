@@ -16,6 +16,26 @@ pub enum Scope {
     AssertedLocal,
     ConditionalPremise,
 }
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PartitiveKind {
+    SubsetCount,
+    MeasurePortion,
+}
+fn false_value(x: &bool) -> bool {
+    !*x
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AdjunctKind {
+    Frame,
+    UnresolvedAttachment,
+}
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct SourceAdjunct {
+    pub kind: AdjunctKind,
+    pub evidence: [usize; 2],
+}
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct LocalCertificate {
     pub clause: [usize; 2],
@@ -26,6 +46,12 @@ pub struct LocalCertificate {
     pub scope: Scope,
     pub factor: Option<ScalarCue>,
     pub offset: Option<ScalarCue>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub partitive: Option<PartitiveKind>,
+    #[serde(skip_serializing_if = "false_value")]
+    pub context_required: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub adjuncts: Vec<SourceAdjunct>,
     pub admissible: bool,
 }
 #[derive(Debug, Serialize)]
@@ -51,6 +77,7 @@ impl LocalRead {
 pub enum LocalVerdict {
     VerifiedLocal,
     ConflictingLocal,
+    ContextRequired,
     Unknown,
     BudgetExhausted,
 }
@@ -441,6 +468,9 @@ fn closed(t: &[W<'_>], scope: Scope) -> Option<LocalCertificate> {
         scope,
         factor: tail.factor,
         offset: tail.offset,
+        partitive: None,
+        context_required: false,
+        adjuncts: vec![],
         admissible: false,
     })
 }
@@ -465,26 +495,110 @@ fn group(t: &[W<'_>], scope: Scope) -> Option<Vec<LocalCertificate>> {
     out.push(closed(&t[start..], scope)?);
     Some(out)
 }
+/// Parse an entire segment before accepting a coordination. Keep the existing
+/// exact closures first, then admit mixed comparison/partitive segments only
+/// if *all* conjuncts independently close. A shared noun phrase is not a clause.
+fn single(s: &str, base: usize, scope: Scope) -> Option<LocalCertificate> {
+    words(s, base)
+        .and_then(|t| closed(&t, scope))
+        .or_else(|| super::partitive_witness::parse(s, base, scope))
+}
+
+fn complete_group(s: &str, base: usize, scope: Scope) -> Option<Vec<LocalCertificate>> {
+    if let Some(c) = words(s, base).and_then(|t| group(&t, scope)) {
+        return Some(c);
+    }
+    if let Some(c) = super::partitive_witness::parse(s, base, scope) {
+        return Some(vec![c]);
+    }
+    // Only explicit bounded conjunctions; no implicit subject, disjunction,
+    // ellipsis, or removal of punctuation inside a constituent.
+    let mut start = 0;
+    let mut out = vec![];
+    for (i, _) in s.match_indices(' ') {
+        let sep = [" and ", " while "]
+            .into_iter()
+            .find(|sep| s[i..].starts_with(sep));
+        let Some(sep) = sep else { continue };
+        let left = s.get(start..i)?;
+        let left = left.strip_suffix(',').unwrap_or(left);
+        if out.len() >= 7 {
+            return None;
+        }
+        out.push(single(left, base + start, scope)?);
+        start = i + sep.len();
+    }
+    if out.is_empty() {
+        return None;
+    }
+    out.push(single(s.get(start..)?, base + start, scope)?);
+    Some(out)
+}
+
+/// A source frame is not an entity or a proven binding. Preserve it,
+/// keep the local equations but require a contextual witness.
+fn framed_group(s: &str, base: usize, scope: Scope) -> Option<Vec<LocalCertificate>> {
+    let (frame, body) = s.split_once(", ")?;
+    if !frame.starts_with("In ")
+        || frame.len() <= 3
+        || frame.split_whitespace().count() > 12
+        || !frame.bytes().all(|b| {
+            b.is_ascii_alphabetic() || b.is_ascii_digit() || matches!(b, b' ' | b'-' | b'\'')
+        })
+    {
+        return None;
+    }
+    // Reject embedded subordinate clauses rather than silently dropping them.
+    let fw = frame.split_whitespace().skip(1);
+    if fw.clone().any(|w| {
+        matches!(
+            w.to_ascii_lowercase().as_str(),
+            "if" | "unless"
+                | "when"
+                | "not"
+                | "or"
+                | "and"
+                | "while"
+                | "has"
+                | "have"
+                | "had"
+                | "is"
+                | "are"
+                | "was"
+                | "were"
+        )
+    }) {
+        return None;
+    }
+    let mut cs = complete_group(body, base + frame.len() + 2, scope)?;
+    for c in &mut cs {
+        c.adjuncts.push(SourceAdjunct {
+            kind: AdjunctKind::Frame,
+            evidence: [base, base + frame.len()],
+        });
+        c.context_required = true;
+    }
+    Some(cs)
+}
+
 fn read_sentence(s: &str, base: usize, question: bool) -> Option<Vec<LocalCertificate>> {
     let trimmed = s.trim();
     let begin = base + s.len() - s.trim_start().len();
     if question {
-        // A local conditional premise must be explicitly separated from question.
         let prefix = trimmed.strip_prefix("If ")?;
-        let (premise, query) = prefix.split_once(", ")?;
+        // Last separator permits a fully typed coordinated premise.
+        let (premise, query) = prefix.rsplit_once(", ")?;
         if query.contains(',')
             || !query.ends_with('?')
             || !query.to_ascii_lowercase().starts_with("how ")
         {
             return None;
         }
-        let t = words(premise, begin + 3)?;
-        return group(&t, Scope::ConditionalPremise);
+        return complete_group(premise, begin + 3, Scope::ConditionalPremise);
     }
-    // Closed sentence; no comma punctuation is discarded. Coordinations with
-    // punctuation are deliberately unread until a separate grammar validates.
     let body = trimmed.strip_suffix('.')?;
-    group(&words(body, begin)?, Scope::AssertedLocal)
+    complete_group(body, begin, Scope::AssertedLocal)
+        .or_else(|| framed_group(body, begin, Scope::AssertedLocal))
 }
 pub fn read(text: &str, question: bool) -> LocalRead {
     let mut r = LocalRead {
@@ -575,11 +689,15 @@ pub fn judge(read: &LocalRead, text: &str, question: bool, p: &RelationProposal)
             if same_cue(c.factor.as_ref(), p.factor.as_ref())
                 && same_cue(c.offset.as_ref(), p.offset.as_ref())
             {
-                return LocalVerdict::VerifiedLocal;
+                return if c.context_required {
+                    LocalVerdict::ContextRequired
+                } else {
+                    LocalVerdict::VerifiedLocal
+                };
             }
-            conflict = true;
+            conflict |= c.adjuncts.is_empty();
         } else if c.lhs == p.rhs[0] && c.rhs == p.lhs {
-            conflict = true;
+            conflict |= c.adjuncts.is_empty();
         }
     }
     if conflict {
@@ -661,5 +779,46 @@ mod tests {
         );
         assert_eq!(r.certificates.len(), 2);
         assert!(read(&"X. ".repeat(129), false).budget_exhausted);
+    }
+    #[test]
+    fn mixed_coordinated_relations_preserve_distinct_sources() {
+        let t = "Half of students have glasses, while Ada has 5 more apples than Bea.";
+        let r = read(t, false);
+        assert_eq!(r.certificates.len(), 2);
+        assert_eq!(r.unread_clauses, 0);
+        let a = &r.certificates[0];
+        let b = &r.certificates[1];
+        assert_eq!(&t[a.rhs[0]..a.rhs[1]], "students");
+        assert_eq!(&t[b.rhs[0]..b.rhs[1]], "Bea");
+        assert!(a.clause[1] < b.clause[0]);
+        for bad in [
+            "Half of students and teachers have glasses.",
+            "Half of students have glasses, while Ada has apples.",
+            "Half of students have glasses, or Ada has 5 more apples than Bea.",
+        ] {
+            assert!(read(bad, false).certificates.is_empty(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn unresolved_frame_does_not_vanish() {
+        let t = "In the morning, Ada has 5 more apples than Bea.";
+        let r = read(t, false);
+        assert_eq!(r.certificates.len(), 1);
+        let c = &r.certificates[0];
+        assert!(c.context_required && !c.admissible);
+        let a = &c.adjuncts[0];
+        assert_eq!(a.kind, AdjunctKind::Frame);
+        assert_eq!(&t[a.evidence[0]..a.evidence[1]], "In the morning");
+        assert_eq!(
+            judge(&r, t, false, &prop(c, [0, t.len()])),
+            LocalVerdict::ContextRequired
+        );
+        assert!(read(
+            "In case Ada is absent, Ada has 5 more apples than Bea.",
+            false
+        )
+        .certificates
+        .is_empty());
     }
 }
