@@ -52,6 +52,10 @@ pub mod grounded_program;
 pub mod implicit_units;
 #[path = "characterization/learn.rs"]
 mod learn;
+#[path = "characterization/learned_antecedent.rs"]
+pub mod learned_antecedent;
+#[path = "characterization/learned_fact_frame.rs"]
+pub mod learned_fact_frame;
 #[path = "characterization/learned_joint.rs"]
 pub mod learned_joint;
 #[path = "characterization/learned_relation.rs"]
@@ -94,6 +98,8 @@ pub mod semantic_transfer;
 pub mod semantic_transform;
 #[path = "characterization/shadow_candidate.rs"]
 pub mod shadow_candidate;
+#[path = "characterization/stock_chain.rs"]
+pub mod stock_chain;
 #[path = "characterization/symbolic_affine.rs"]
 pub mod symbolic_affine;
 #[path = "characterization/synthesis.rs"]

@@ -9,8 +9,12 @@ use sml_core::tutor::hash::Digest;
 #[path = "local_affine_closure.rs"]
 pub mod closure;
 
+#[path = "local_fact_witness.rs"]
+pub mod facts;
 #[path = "subset_closure.rs"]
 pub mod subset;
+#[path = "local_transfer_witness.rs"]
+pub mod transfers;
 
 const MAX_TEXT: usize = 16_384;
 const MAX_CLAUSES: usize = 128;
