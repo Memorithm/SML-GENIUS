@@ -1,12 +1,12 @@
 //! Local source-bound rate relations, not complete document proofs.
 //! The proposal scanner and raw-evidence verifier are separate. No numeric
 //! answer is used. Unresolved subject/time references survive as unknown.
+use serde::{Deserialize, Serialize};
 use crate::episodic::operations::extended::ir::characterization::{
     grounded_problem::{GroundedScalar, ScalarSource},
     grounded_program::{GroundedProgram, Op, ProgramCertificate, ProgramNode},
     problem::Evidence,
 };
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 type Span = [usize; 2];
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
@@ -419,13 +419,15 @@ fn proposals(text: &str, question: bool) -> BTreeSet<Frame> {
                 }
             }
             for j in i + 1..ts.len().min(i + 6) {
-                if !(marker(ts[j].s)
-                    || ts[j].s == "to" && ts.get(j + 1).is_some_and(|x| x.s == "the"))
-                    && !(ts[j].s == "for"
-                        && ts
+                let begins_marker = marker(ts[j].s)
+                    || match ts[j].s {
+                        "to" => ts.get(j + 1).is_some_and(|x| x.s == "the"),
+                        "for" => ts
                             .get(j + 1)
-                            .is_some_and(|x| matches!(x.s, "each" | "every")))
-                {
+                            .is_some_and(|x| matches!(x.s, "each" | "every")),
+                        _ => false,
+                    };
+                if !begins_marker {
                     continue;
                 }
                 let Some(numerator) = currency.or_else(|| phrase(&ts[i + 1..j])) else {
