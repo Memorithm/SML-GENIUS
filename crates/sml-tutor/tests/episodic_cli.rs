@@ -1098,3 +1098,78 @@ fn checked_reasoning_trace_reports_actual_steps_without_changing_answers() {
         .iter()
         .any(|x| x["stage"] == "episodic_judge"));
 }
+
+#[test]
+fn evaluation_jsonl_preserves_multiline_and_refuses_unpinned_or_labels() {
+    let (bench, pin) = Bench::new("eval-jsonl");
+    let plain = "What is the answer?";
+    let multi = "Write a reply:\n\n  This is indented.\tKeep it.";
+    let original = [plain, multi];
+    let jsonl = original
+        .iter()
+        .map(|q| format!("{}\n", serde_json::json!({"prompt":q})))
+        .collect::<String>();
+    let path = bench.0.join("eval.jsonl");
+    let run = |text: &str, source_pin: &str| {
+        fs::write(&path, text).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_sml-tutor-a5"))
+            .args(["--supervised-read", "-", "-"])
+            .arg(bench.0.join("image"))
+            .args([&pin, "epa"])
+            .arg(&path)
+            .args(["--eval-jsonl", source_pin])
+            .output()
+            .unwrap()
+    };
+    let out = run(&jsonl, &Digest::of(jsonl.as_bytes()).to_hex());
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let answers = stdout
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(answers.len(), 2);
+    for (i, (a, q)) in answers.iter().zip(original).enumerate() {
+        assert_eq!(a["ordinal"], i + 1);
+        assert_eq!(a["question_digest"], Digest::of(q.as_bytes()).to_hex());
+        assert_eq!(a["route"], "episodic");
+        assert_eq!(a["refused"], true);
+    }
+    // Straight Q-only checked route has the same response for single-line input.
+    fs::write(bench.0.join("journal"), format!("Q\t-\t{plain}\n")).unwrap();
+    let old = Command::new(env!("CARGO_BIN_EXE_sml-tutor-a5"))
+        .args(["--supervised-read", "-", "-"])
+        .arg(bench.0.join("image"))
+        .args([&pin, "epa"])
+        .arg(bench.0.join("journal"))
+        .output()
+        .unwrap();
+    assert_eq!(answers[0]["response"], rows(&old)[0].2);
+    let log = String::from_utf8(out.stderr).unwrap();
+    assert!(log.contains("SML_A26_EVAL_JSONL_OK\trows=2"));
+    assert!(log.contains(&Digest::of(multi.as_bytes()).to_hex()));
+    for (text, source_pin) in [
+        (jsonl.clone(), "0".repeat(64)),
+        (
+            format!("{jsonl}{{\"prompt\":\"bad\",\"answer\":\"A\"}}\n"),
+            String::new(),
+        ),
+        (
+            format!("{jsonl}{{\"prompt\":\"bad\\u0000\"}}\n"),
+            String::new(),
+        ),
+        (jsonl.trim_end().to_owned(), String::new()),
+    ] {
+        let pin = if source_pin.is_empty() {
+            Digest::of(text.as_bytes()).to_hex()
+        } else {
+            source_pin
+        };
+        let reject = run(&text, &pin);
+        assert!(!reject.status.success() && reject.stdout.is_empty());
+    }
+}
