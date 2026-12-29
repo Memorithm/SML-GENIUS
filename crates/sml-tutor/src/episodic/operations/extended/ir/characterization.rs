@@ -20,6 +20,8 @@ pub mod bridge;
 pub mod comparison;
 #[path = "characterization/comparison_ledger.rs"]
 pub mod comparison_ledger;
+#[path = "characterization/comparison_witness.rs"]
+pub mod comparison_witness;
 #[path = "characterization/contrast.rs"]
 pub mod contrast;
 #[path = "characterization/coupled_witness.rs"]

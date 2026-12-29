@@ -866,3 +866,56 @@ fn collective_pronoun_stays_a_hypothesis_even_when_arithmetic_is_unique() {
     assert!(c.collective_reference_hypothesis && !c.semantic_verified && !c.admissible);
     assert_eq!(c.unresolved_clauses.len(), 1);
 }
+
+#[test]
+fn independent_comparison_reference_resolves_closed_group_and_rejects_mutations() {
+    use sml_tutor::episodic::operations::extended::ir::characterization::{
+        comparison_ledger::suggest, comparison_witness::verify,
+    };
+    let p = "Dora and Eva are selling shells at the market. Dora sold twice as many shells as Eva did. In total, they sold 21 shells.";
+    let q = "How many shells did Dora sell?";
+    let c = suggest(q, p).unwrap();
+    let r = verify(q, p, &c).expect("closed antecedent, relation and goal");
+    assert_eq!(r.reference_value, "14");
+    assert!(r.group_reference_resolved && !r.admissible);
+    assert!(audit(q, p, &[]).comparison_reference.is_some());
+    let other_q = "How many shells did Eva sell?";
+    assert_eq!(
+        verify(other_q, p, &suggest(other_q, p).unwrap())
+            .unwrap()
+            .reference_value,
+        "7"
+    );
+    assert!(verify(other_q, p, &c).is_none());
+    for wrong in [
+        p.replace("at the market", "but were not working together"),
+        p.replace("Eva did", "Eva did yesterday"),
+        p.replace("at the market", "at the market and bought 3 shells"),
+        p.replace("Dora and Eva", "Dora and Fred"),
+        p.replace("In total,", "Before that,"),
+    ] {
+        if let Some(h) = suggest(q, &wrong) {
+            assert!(verify(q, &wrong, &h).is_none(), "{wrong}");
+        }
+        assert!(verify(q, &wrong, &c).is_none());
+    }
+}
+
+#[test]
+fn independent_comparison_reference_covers_direct_total_and_rejects_wrong_source() {
+    use sml_tutor::episodic::operations::extended::ir::characterization::{
+        comparison_ledger::suggest, comparison_witness::verify,
+    };
+    let p = "Dora and Eva have 16 rings combined. Dora has 4 more than twice as many rings as Eva.";
+    let q = "How many rings does Dora have?";
+    let c = suggest(q, p).unwrap();
+    let r = verify(q, p, &c).unwrap();
+    assert_eq!(r.reference_value, "12");
+    assert!(!r.group_reference_resolved && !r.admissible);
+    let mut changed = suggest(q, p).unwrap();
+    changed.model.relations[1].terms.swap(0, 1);
+    assert!(verify(q, p, &changed).is_none());
+    let mut changed = suggest(q, p).unwrap();
+    changed.program.program.root = 0;
+    assert!(verify(q, p, &changed).is_none());
+}
