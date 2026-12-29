@@ -535,7 +535,26 @@ fn reconstruct_observation(
 /// The result can feed a relation-hypothesis constructor; it cannot admit an
 /// answer. Missing evidence is represented, never silently filled.
 pub fn inventory(q: &str, p: &str) -> std::result::Result<ScalarInventory, super::Refusal> {
-    let (target, observed, unparsed) = super::observe::extract(q, p)?;
+    inventory_mode(q, p, false)
+}
+/// Research-only single-part source inventory; no text is moved, duplicated,
+/// or synthesized to satisfy a downstream solver contract.
+pub fn inventory_research(
+    q: &str,
+    p: &str,
+) -> std::result::Result<ScalarInventory, super::Refusal> {
+    inventory_mode(q, p, true)
+}
+fn inventory_mode(
+    q: &str,
+    p: &str,
+    single_part: bool,
+) -> std::result::Result<ScalarInventory, super::Refusal> {
+    let (target, observed, unparsed) = if single_part {
+        super::observe::extract_research(q, p)?
+    } else {
+        super::observe::extract(q, p)?
+    };
     let french = super::super::super::localized(&q.to_lowercase());
     let candidates = observed
         .into_iter()

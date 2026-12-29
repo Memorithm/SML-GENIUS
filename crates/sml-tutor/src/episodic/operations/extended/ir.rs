@@ -174,8 +174,20 @@ fn tag(s: &str) -> Result<String, IrError> {
     Ok(v)
 }
 fn source_bounds(q: &str, p: &str) -> Result<(), IrError> {
-    if q.trim().is_empty()
-        || p.trim().is_empty()
+    source_bounds_parts(q, p, false)
+}
+/// Read-only research perception accepts an intact single-part document.
+/// Production solver/admission still requires the original two-part contract.
+fn source_bounds_research(q: &str, p: &str) -> Result<(), IrError> {
+    source_bounds_parts(q, p, true)
+}
+fn source_bounds_parts(q: &str, p: &str, single_part: bool) -> Result<(), IrError> {
+    let empty = if single_part {
+        q.trim().is_empty() && p.trim().is_empty()
+    } else {
+        q.trim().is_empty() || p.trim().is_empty()
+    };
+    if empty
         || q.len() > 2048
         || p.len() > 16384
         || q.chars().any(char::is_control)
