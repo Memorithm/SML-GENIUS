@@ -46,3 +46,7 @@ test = true
 [[example]]
 name = "astra_scope_probe"
 test = true
+
+[[example]]
+name = "numeric_streaming_train"
+test = true

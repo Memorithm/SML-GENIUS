@@ -56,7 +56,26 @@ pub(super) fn extract_in(
     p: &str,
     prose: Option<&[(usize, usize)]>,
 ) -> Result<(Target, Vec<Observation>, Vec<Span>), Refusal> {
-    super::super::source_bounds(q, p).map_err(|_| Refusal::Source)?;
+    extract_in_mode(q, p, prose, false)
+}
+/// Preserve source occurrences even when all information is in one part.
+pub(super) fn extract_research(
+    q: &str,
+    p: &str,
+) -> Result<(Target, Vec<Observation>, Vec<Span>), Refusal> {
+    extract_in_mode(q, p, None, true)
+}
+fn extract_in_mode(
+    q: &str,
+    p: &str,
+    prose: Option<&[(usize, usize)]>,
+    single_part: bool,
+) -> Result<(Target, Vec<Observation>, Vec<Span>), Refusal> {
+    if single_part {
+        super::super::source_bounds_research(q, p).map_err(|_| Refusal::Source)?;
+    } else {
+        super::super::source_bounds(q, p).map_err(|_| Refusal::Source)?;
+    }
     let reading = Reading::new(q, p);
     let questions = reading.question_tokens();
     let passage = reading.passage_tokens();
