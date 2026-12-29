@@ -64,6 +64,8 @@ pub mod predicate_ledger;
 pub mod problem;
 #[path = "characterization/rate_inventory.rs"]
 pub mod rate_inventory;
+#[path = "characterization/relation_algebra.rs"]
+pub mod relation_algebra;
 #[path = "characterization/relation_frames.rs"]
 pub mod relation_frames;
 #[path = "characterization/relation_graph.rs"]
@@ -72,6 +74,10 @@ pub mod relation_graph;
 pub mod sbg_adapter;
 #[path = "characterization/semantic_transfer.rs"]
 pub mod semantic_transfer;
+#[path = "characterization/semantic_transform.rs"]
+pub mod semantic_transform;
+#[path = "characterization/shadow_candidate.rs"]
+pub mod shadow_candidate;
 #[path = "characterization/symbolic_affine.rs"]
 pub mod symbolic_affine;
 #[path = "characterization/synthesis.rs"]

@@ -1004,3 +1004,29 @@ fn local_role_audit_marks_relative_amount_and_preserves_possible_compound() {
     assert!(v.receipts.iter().all(|r| !r.semantic_verified));
     assert!(!v.admissible && !r.admissible);
 }
+
+#[test]
+fn shadow_answer_has_independent_fragment_provenance_and_refuses_mutations() {
+    use sml_tutor::episodic::operations::extended::ir::characterization::shadow_candidate::Status;
+    for n in [2, 3, 7, 9, 13, 21, 30, 61, 97, 101, 128, 171] {
+        let p = format!(
+            "Dora and Eva have {} rings combined. Dora has twice as many rings as Eva.",
+            3 * n
+        );
+        for (person, value) in [("Dora", 2 * n), ("Eva", n)] {
+            let q = format!("How many rings does {person} have?");
+            let r = audit(&q, &p, &[]);
+            assert_eq!(r.shadow_answer.status, Status::CertifiedFragment);
+            assert_eq!(r.shadow_answer.value, Some(value.to_string()));
+            assert_eq!(r.shadow_answer.question_sha256, r.question_sha256);
+            assert_eq!(r.shadow_answer.passage_sha256, r.passage_sha256);
+            assert_eq!(r.shadow_answer.program_sha256.len(), 1);
+            assert!(!r.shadow_answer.admissible && !r.admissible);
+        }
+        let wrong = p.replace("as Eva.", "as Eva did yesterday.");
+        let r = audit("How many rings does Dora have?", &wrong, &[]);
+        assert!(r.shadow_answer.value.is_none());
+        let r = audit("How many coins does Dora have?", &p, &[]);
+        assert!(r.shadow_answer.value.is_none());
+    }
+}

@@ -93,8 +93,10 @@ pub struct PipelineReport {
     pub coupled_total: Option<super::linear_relations::CoupledTotal>,
     pub comparison_ledger: Option<super::comparison_ledger::ComparisonLedger>,
     pub comparison_reference: Option<super::comparison_witness::ComparisonReference>,
+    pub shadow_answer: super::shadow_candidate::ShadowAnswer,
     pub source_graph: Option<super::relation_graph::SourceGraph>,
     pub goal_dependencies: Option<super::relation_graph::GoalDependencies>,
+    pub relation_algebra: Option<super::relation_algebra::Audit>,
     pub relation_frames: Option<super::relation_frames::Frames>,
     pub sbg_audit: Option<super::sbg_adapter::Audit>,
     pub local_role_audit: Option<super::local_role_audit::Audit>,
@@ -378,6 +380,13 @@ fn audit_internal(
     let comparison_reference = comparison_ledger
         .as_ref()
         .and_then(|c| super::comparison_witness::verify(q, p, c));
+    let shadow_answer = super::shadow_candidate::review(
+        q,
+        p,
+        comparison_ledger.as_ref(),
+        comparison_reference.as_ref(),
+        coupled_total.as_ref(),
+    );
     let event_ledger = source
         .as_ref()
         .zip(goal_inventory.as_ref())
@@ -669,6 +678,8 @@ fn audit_internal(
         coupled_total,
         comparison_ledger,
         comparison_reference,
+        shadow_answer,
+        relation_algebra: source_graph.as_ref().map(super::relation_algebra::audit),
         source_graph,
         goal_dependencies,
         relation_frames,
