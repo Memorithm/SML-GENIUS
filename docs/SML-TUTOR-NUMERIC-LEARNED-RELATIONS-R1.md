@@ -286,3 +286,125 @@ restent des proposants expérimentaux. La preuve locale et les programmes
 de source sont conservés sans relâcher les règles d'admission. Ni ces
 résultats de TRAIN ni les contrôles construits ne constituent une
 nouvelle réussite historique sur les 1 422 énoncés scellés.
+
+## Local fact assembly and source-supervision boundary (R105–R107)
+
+R105 evaluates bounded ordered fact-frame assembly using the original R101
+source-clause cohort. There are 48 fit clauses with 48 reviewed explicit
+frames and 24 held clauses with 31 exact annotated frames. This is a
+retrospective assembly diagnostic, not another independent confirmation.
+At fixed role caps 6/8/8/8, only 21/31 held frames are representable in
+the candidate lattice. Both rankers retain 2,203 candidates; baseline
+versus learned joint ranking retrieves 7→5, 15→15 and 21→21 exact frames
+at per-quantity caps 1/4/12. The learned joint ranker is not promoted.
+Missing anchors cannot be repaired by subsequent ranking.
+
+R106 independently reads a conservative local count fragment without
+the proposal tokenizer, learned features, question target or answer.
+Every candidate preserves the whole clause, exact actor (if present),
+predicate, quantity and item spans; explicit dozen quantities preserve
+the multiplier in the source span. Unknown clauses remain unknown,
+and all candidates require contextual review and are non-admissible.
+On the unchanged 3,990 internal TRAIN sources, the audited fragment
+yields 99 local syntactic count candidates in 97 documents (91 named
+possessions, eight existential counts), with 9,991 unread clauses.
+The initial 103 candidates exposed two multiplier mistakes and four
+scope/attachment mistakes, now refused or represented explicitly.
+
+R107 asks whether this narrow source-derived supervision can replace
+manual supervision at the same 48-fit-clause count. All 99 local
+candidate slots were reviewed before selecting 48 distinct sources,
+excluding the prior 72 source-clause document IDs and identical
+normalized clauses. On the unchanged retrospective R105 held panel,
+the local-source fit exposes only 17/31 frames in its span lattice
+(vs 21/31 for the manual fit). Baseline versus joint learned retrieval
+is 6→6, 8→9 and 13→11 at caps 1/4/12, on 2,028 retained candidates
+per branch. The candidate lattices and realized score-term counts
+differ between the two fits; this is a matched lesson-count, not
+a matched-work comparison. No promotion or autonomous answer gain.
+Narrow absolute-count supervision is insufficient for the wider
+relation binding task; partial role, reference, context and event
+supervision remain necessary.
+
+FR : les faits locaux sont des étiquettes syntaxiques révisées,
+pas des preuves de vérité du document. La supervision étroite
+n'améliore pas le cadre relationnel complexe. Aucun effet sur les
+1 422 énoncés historiques ni sur l'admission des réponses.
+
+R108 adds independent partial transfer syntax with explicit giver and
+receiver mention spans, direction, quantity, optional object, connector,
+modifier and context. A pronoun or possessive phrase is not an entity
+identity; an omitted item or participant remains unknown. The source-only
+audit on 3,990 TRAIN documents reads 17 local candidates in 13 documents
+(15 outgoing, two incoming, 16 with unresolved attachment; 10,073 unread
+clauses). In the initial audit two recipient anchors incorrectly included
+the word "another"; the corrected source span preserves it as a separate
+incremental cue and reads one additional local event. All 17 candidates
+require contextual review, none is admissible. These are local syntax
+diagnostics and not new solved problems. The limited coverage identifies
+reference resolution and nonlocal dependency composition as the next
+supervision targets.
+
+R109 freezes 72 real internal TRAIN source contexts with a specifically
+annotated pronoun and the exact antecedent mention(s), with exact
+normalized clause-template overlap excluded between the partitions.
+R110 fits only the 38 explicit individual-reference fit annotations.
+The four group, two nonperson and four unknown fit examples do not
+become negative individual labels. On the prospective held 24 (22
+individual and two unknown), all 22 individual antecedents exist in
+the bounded candidate lattice. A recency/capital prior versus the
+source-linked learned 32-bit feature / degree-two term scorer retrieves
+9→18, 13→22 and 20→22 at caps 1/4/12 (top-1 +11/-2; top-4 +9/-0).
+Both branches have the same 1,129 candidate spans and retain 268
+proposals across 24 contexts. Three contradictory fit feature profiles
+remain. The learned score is an integer sum of active Boolean monomials,
+not a semantic proof or an ANF-equivalence certificate. Unknown and
+ambiguous references remain unadmitted. These are retrieval gains,
+not additional solved historical questions.
+
+## Whole-document stock programs and frozen score (R111–R113)
+
+The stock-flow module joins a token-based event proposer with a
+separate raw-clause semantic witness. Both must agree on every event
+and exact source role. A typed count program is compiled only from
+the agreed chain; explicit container multiplication and fractional
+stock changes retain source operands. All intermediate inventories and
+transferred quantities must be nonnegative integers. The witness
+refuses later unresolved bare pronouns after another participant is
+introduced. This is a deliberately bounded discourse fragment with
+explicit owner/relative role assumptions; it does not prove arbitrary
+real-world coreference. Nothing is admitted to the default reader.
+
+On the same 3,990 internal TRAIN sources, the complete fragment
+solves two new documents not covered by the seven R95 affine proofs:
+a fractional stock change and an opening container product followed
+by subtraction. Both have independently replayed exact arithmetic.
+R112 then connects the trained antecedent ranker to the independently
+checked chain: the explicit source owner must occur in the top four
+antecedent proposals at every reference. All 48 R109 fit documents are
+excluded from this real-source evaluation. On the remaining 3,942
+sources, both complete programs survive the learned reference gate,
+versus one using only the recency/capital prior. Among the six reference
+links, the learned ranker finds all six within four candidates (five
+for the prior). This is one additional end-to-end success on the
+source-only TRAIN partition at the same candidate cap, not a frozen
+historical score gain.
+
+R113 freezes two policies before reading the historical labels:
+fill only null baseline answers, or replace with a unanimous
+independently checked integer program. The exact R95 affine path and
+R112 learned-reference stock path are combined; no historical case
+is used for fit, threshold choice or rule choice. On all 1,422
+historical inputs the three independent affine candidates agree with
+the baseline, and no new completed stock-chain candidate occurs.
+Neither policy substitutes any answer. Both preserve all 359 correct
+answers, 272 abstentions and zero new errors; **zero historical gain**.
+The new source-program and learned-reference gains must not be
+confused with improvements to the frozen reader score.
+
+FR : deux nouveaux programmes complets sont vérifiés sur TRAIN ;
+le raccord des références apprises en récupère deux contre un pour le
+prior. Les 1 422 énoncés historiques restent scellés hors apprentissage :
+359 réussites, zéro régression et zéro gain. L'enjeu suivant est
+la généralisation des relations et des dépendances du texte, pas
+la multiplication des contrôles de calcul.
