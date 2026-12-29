@@ -64,12 +64,23 @@ fn tokens(s: &str) -> Vec<Token<'_>> {
         let Some(i) = s[pos..].find(w) else { break };
         let start = pos + i;
         pos = start + w.len();
-        let body =
+        let trimmed =
             w.trim_matches(|c| matches!(c, '.' | ',' | ';' | ':' | '!' | '?' | '(' | ')' | '"'));
-        if body.is_empty() {
+        if trimmed.is_empty() {
             continue;
         }
-        let a = start + w.find(body).unwrap_or(0);
+        let mut offset = w.find(trimmed).unwrap_or(0);
+        let end = offset + trimmed.len();
+        // A leading decimal separator adjacent to a digit is numeric source,
+        // not sentence punctuation. Keep the whole occurrence in its span.
+        if offset > 0
+            && w.as_bytes()[offset - 1] == b'.'
+            && trimmed.as_bytes().first().is_some_and(u8::is_ascii_digit)
+        {
+            offset -= 1;
+        }
+        let body = &w[offset..end];
+        let a = start + offset;
         out.push(Token {
             s: body,
             span: [a, a + body.len()],
@@ -565,6 +576,24 @@ fn scalar(text: &str, a: Span, q: bool) -> Option<GroundedScalar> {
     if !number(s) || s.starts_with('$') || !word_boundary(text, a[0], a[1]) {
         return None;
     }
+    // A witness must not borrow a strict suffix/prefix of a number, including
+    // punctuation that is part of a decimal, grouping, sign or fraction.
+    if text[..a[0]]
+        .chars()
+        .next_back()
+        .is_some_and(|c| matches!(c, '.' | ',' | '+' | '-' | '/'))
+        || text.as_bytes()[a[1]..]
+            .first()
+            .is_some_and(|b| matches!(b, b'/' | b'%' | b'-' | b'+'))
+        || (text.as_bytes()[a[1]..]
+            .first()
+            .is_some_and(|b| matches!(b, b'.' | b','))
+            && text.as_bytes()[a[1]..]
+                .get(1)
+                .is_some_and(u8::is_ascii_digit))
+    {
+        return None;
+    }
     let e = Evidence {
         question: q,
         start: a[0],
@@ -781,6 +810,25 @@ pub fn inspect(q: &str, p: &str) -> Report {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn leading_decimal_and_clipped_numeric_span() {
+        let q = "What is the rate?";
+        let p = "Ada packs .5 pounds of supplies for every mile.";
+        let r = inspect(q, p);
+        assert_eq!(r.verified.len(), 1);
+        let v = &r.verified[0];
+        assert_eq!(raw(p, v.frame.amount), Some(".5"));
+        assert_eq!(v.rate, "1/2");
+        let mut forged = v.frame.clone();
+        forged.amount[0] += 1;
+        forged.source[0] += 1;
+        assert!(verify(q, p, &forged).is_none());
+        let p2 = "Ada pays $3 per 2.5 hours.";
+        let v = inspect(q, p2).verified.pop().unwrap();
+        let mut forged = v.frame.clone();
+        forged.denominator_amount.as_mut().unwrap()[0] += 2;
+        assert!(verify(q, p2, &forged).is_none());
+    }
     #[test]
     fn prefix_postfix_and_quantified_denominator() {
         let p =
