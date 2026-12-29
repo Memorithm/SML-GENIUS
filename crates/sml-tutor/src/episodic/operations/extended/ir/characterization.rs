@@ -70,6 +70,12 @@ pub mod linear_relations;
 pub mod local_role_audit;
 #[path = "characterization/necessity.rs"]
 pub mod necessity;
+#[path = "characterization/obligation_budget.rs"]
+pub mod obligation_budget;
+#[path = "characterization/obligation_reader.rs"]
+pub mod obligation_reader;
+#[path = "characterization/obligation_state.rs"]
+pub mod obligation_state;
 #[path = "characterization/observe.rs"]
 mod observe;
 #[path = "characterization/output_unit.rs"]
@@ -325,3 +331,8 @@ impl Model {
         result
     }
 }
+
+#[path = "characterization/local_rate_witness.rs"]
+pub mod local_rate_witness;
+#[path = "characterization/typed_flow.rs"]
+pub mod typed_flow;
