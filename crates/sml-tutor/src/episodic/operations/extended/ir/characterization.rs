@@ -32,12 +32,18 @@ pub mod dependencies;
 pub mod event_ledger;
 #[path = "characterization/execute.rs"]
 mod execute;
+#[path = "characterization/goal_binding.rs"]
+pub mod goal_binding;
 #[path = "characterization/goal_contract.rs"]
 pub mod goal_contract;
 #[path = "characterization/goal_dimension.rs"]
 pub mod goal_dimension;
 #[path = "characterization/goal_inventory.rs"]
 pub mod goal_inventory;
+#[path = "characterization/goal_join.rs"]
+pub mod goal_join;
+#[path = "characterization/goal_type_experts.rs"]
+pub mod goal_type_experts;
 #[path = "characterization/grounded_problem.rs"]
 pub mod grounded_problem;
 #[path = "characterization/grounded_program.rs"]
@@ -46,6 +52,14 @@ pub mod grounded_program;
 pub mod implicit_units;
 #[path = "characterization/learn.rs"]
 mod learn;
+#[path = "characterization/learned_joint.rs"]
+pub mod learned_joint;
+#[path = "characterization/learned_relation.rs"]
+pub mod learned_relation;
+#[path = "characterization/learned_relation_witness.rs"]
+pub mod learned_relation_witness;
+#[path = "characterization/learned_span.rs"]
+pub mod learned_span;
 #[path = "characterization/linear_relations.rs"]
 pub mod linear_relations;
 #[path = "characterization/local_role_audit.rs"]
@@ -56,6 +70,8 @@ pub mod necessity;
 mod observe;
 #[path = "characterization/output_unit.rs"]
 pub mod output_unit;
+#[path = "characterization/partitive_witness.rs"]
+mod partitive_witness;
 #[path = "characterization/pipeline.rs"]
 pub mod pipeline;
 #[path = "characterization/predicate_ledger.rs"]
