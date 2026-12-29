@@ -207,8 +207,30 @@ fn ratio_word(w: &str) -> Option<N> {
         "half" | "moitié" => N::new(1, 2),
         "quarter" | "quart" => N::new(1, 4),
         "third" | "tiers" => N::new(1, 3),
+        // Reuse the exact partitive lexical reader for compound source
+        // quantifiers, not an inferred literal or guessed denominator.
+        _ if w.contains('-')
+            || w.contains(' ')
+            || matches!(
+                w,
+                "fourth" | "fifth" | "sixth" | "seventh" | "eighth" | "ninth" | "tenth"
+            ) =>
+        {
+            super::partitive_witness::quantifier_evidence(w)
+        }
         _ => None,
     }
+}
+fn source_ratio(e: Evidence, q: &str, p: &str) -> Result<N> {
+    let w = whole_word(e, q, p)?;
+    let source = if e.question { q } else { p };
+    // A subword of a hyphenated fraction is not the whole source ratio.
+    if source.get(..e.start).and_then(|s| s.chars().next_back()) == Some('-')
+        || source.get(e.end..).and_then(|s| s.chars().next()) == Some('-')
+    {
+        return Err(ProblemError::Source);
+    }
+    ratio_word(&w).ok_or(ProblemError::Source)
 }
 fn unit(e: Evidence, q: &str, p: &str) -> Result<Unit> {
     let v = text(e, q, p)?;
@@ -235,10 +257,7 @@ impl GroundedScalar {
                 number_word(&whole_word(word, q, p)?).ok_or(ProblemError::Source)?,
                 Dimension::Scalar,
             ),
-            ScalarSource::RatioWord { word } => (
-                ratio_word(&whole_word(word, q, p)?).ok_or(ProblemError::Source)?,
-                Dimension::Scalar,
-            ),
+            ScalarSource::RatioWord { word } => (source_ratio(word, q, p)?, Dimension::Scalar),
             ScalarSource::Percent { number: e, marker } => {
                 attached(e, marker, q, p)?;
                 let marker_text = text(marker, q, p)?;

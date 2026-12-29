@@ -222,3 +222,34 @@ fn exact_output_unit_contract_does_not_infer_incidental_units() {
         ProblemError::Dimension
     );
 }
+
+#[test]
+fn compound_fraction_source_exact_and_partial_rejected() {
+    let q = "How much remains?";
+    let p = "Four-fifths of the amount was spent; one fourth of another amount remains.";
+    for (cue, expected) in [("Four-fifths", "4/5"), ("one fourth", "1/4")] {
+        let g = GroundedProgram {
+            french: false,
+            nodes: vec![node(ScalarSource::RatioWord { word: e(p, cue) })],
+            root: 0,
+        };
+        let c = g.solve(q, p).unwrap();
+        assert_eq!(c.values[0].value, expected);
+        g.verify(q, p, &c).unwrap();
+    }
+    let g = GroundedProgram {
+        french: false,
+        nodes: vec![node(ScalarSource::RatioWord {
+            word: e(p, "fifths"),
+        })],
+        root: 0,
+    };
+    assert_eq!(g.solve(q, p), Err(ProblemError::Source));
+    let p = "She spent one-half.";
+    let g = GroundedProgram {
+        french: false,
+        nodes: vec![node(ScalarSource::RatioWord { word: e(p, "half") })],
+        root: 0,
+    };
+    assert_eq!(g.solve(q, p), Err(ProblemError::Source));
+}
