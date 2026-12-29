@@ -48,6 +48,14 @@ pub mod grounded_program;
 pub mod implicit_units;
 #[path = "characterization/learn.rs"]
 mod learn;
+#[path = "characterization/learned_joint.rs"]
+pub mod learned_joint;
+#[path = "characterization/learned_relation.rs"]
+pub mod learned_relation;
+#[path = "characterization/learned_relation_witness.rs"]
+pub mod learned_relation_witness;
+#[path = "characterization/learned_span.rs"]
+pub mod learned_span;
 #[path = "characterization/linear_relations.rs"]
 pub mod linear_relations;
 #[path = "characterization/local_role_audit.rs"]
