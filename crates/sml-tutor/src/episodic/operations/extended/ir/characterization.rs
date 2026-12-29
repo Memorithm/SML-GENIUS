@@ -108,6 +108,8 @@ pub mod shadow_candidate;
 pub mod stock_chain;
 #[path = "characterization/symbolic_affine.rs"]
 pub mod symbolic_affine;
+#[path = "characterization/symbolic_expression.rs"]
+pub mod symbolic_expression;
 #[path = "characterization/synthesis.rs"]
 pub mod synthesis;
 #[path = "characterization/transfer.rs"]
