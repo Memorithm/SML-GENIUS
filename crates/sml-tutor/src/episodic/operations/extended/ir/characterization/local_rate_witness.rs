@@ -408,8 +408,8 @@ fn proposals(text: &str, question: bool) -> BTreeSet<Frame> {
                 }
             }
             for j in i + 1..ts.len().min(i + 6) {
-                if !marker(ts[j].s)
-                    && !(ts[j].s == "to" && ts.get(j + 1).is_some_and(|x| x.s == "the"))
+                if !(marker(ts[j].s)
+                    || ts[j].s == "to" && ts.get(j + 1).is_some_and(|x| x.s == "the"))
                     && !(ts[j].s == "for"
                         && ts
                             .get(j + 1)
