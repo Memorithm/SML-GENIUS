@@ -2,8 +2,6 @@ name: LANGLANDS ANF 03 isolated checks
 on:
   pull_request:
     branches: [main]
-  push:
-    branches: [research/langlands-anf-03-proof-learning]
 permissions:
   contents: read
 concurrency:
@@ -75,3 +73,27 @@ jobs:
           curl -fsSL --retry 3 https://github.com/leanprover/lean4/releases/download/v4.34.1/lean-4.34.1-linux.tar.zst | tar --zstd -xf - -C "$d" --exclude='*.a' --exclude='*.ilean'
           python3 scripts/langlands_lean/core.py "$d/train" "$d/lean-4.34.1-linux/bin/lean"
           rm -rf "$d/lean-4.34.1-linux" "$d/gln"
+      - name: Pinned Lean 4.24 and Mathlib
+        run: |
+          set -euo pipefail
+          d=$RUNNER_TEMP
+          curl -fsSL --retry 3 https://github.com/leanprover/lean4/releases/download/v4.24.0/lean-4.24.0-linux.tar.zst | tar --zstd -xf - -C "$d" --exclude='*.ilean'
+          echo "$d/lean-4.24.0-linux/bin" >> "$GITHUB_PATH"
+          export PATH="$d/lean-4.24.0-linux/bin:$PATH"
+          git init -q "$d/mathlib"
+          cd "$d/mathlib"
+          git remote add origin https://github.com/leanprover-community/mathlib4.git
+          git fetch -q --depth=1 origin f897ebcf72cd16f89ab4577d0c826cd14afaafc7
+          git checkout -q --detach FETCH_HEAD
+          lake exe cache get > "$d/cache.log" 2>&1 || { tail -c 1200 "$d/cache.log"; exit 1; }
+          df -h .
+      - name: Learn from replayable compositions
+        run: |
+          set -euo pipefail
+          d=$RUNNER_TEMP
+          python3 scripts/langlands_lean/train.py "$d/train" "$(command -v lean)" "$d/mathlib"
+      - name: Native witness
+        run: |
+          set -euo pipefail
+          d=$RUNNER_TEMP
+          cargo run --locked -p sml-tutor --example langlands_calculus -- "$(command -v lean)" "$d/train/core.jsonl"
