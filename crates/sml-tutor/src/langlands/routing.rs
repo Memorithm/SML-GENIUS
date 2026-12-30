@@ -59,6 +59,7 @@ pub struct Diagnostics {
     action_gates: Vec<Vec<u64>>,
     trie_bytes: usize,
     routing_bytes: usize,
+    compiled_then_reference_ns: [u128; 2],
 }
 
 fn signature(bits: [bool; 8]) -> usize {
@@ -218,6 +219,7 @@ pub fn fit(raw: &[u8]) -> Result<(Policy, Diagnostics), String> {
         })
         .collect();
     let stats = Diagnostics {
+        compiled_then_reference_ns: super::timing::compare(&models[3])?,
         goals: seen.len(),
         occurrences: labels.len(),
         unused: labels.iter().filter(|x| !x.1).count(),

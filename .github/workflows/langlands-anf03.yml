@@ -100,11 +100,18 @@ jobs:
       - name: Verify the checker and start native build
         run: |
           LEAN24=$(command -v lean) python3 -m unittest discover -s scripts/langlands_minif2f
+      - name: Typecheck the external graph oracle
+        run: |
+          lean -t0 scripts/langlands_lean/Premises.lean
+          lean -t0 scripts/langlands_lean/Graph.lean
       - name: Learn from replayable compositions
         run: |
           set -euo pipefail
           d=$RUNNER_TEMP
+          cargo build --locked -p sml-tutor --example langlands_calculus --example langlands_anf03 &
+          builder=$!
           python3 scripts/langlands_lean/train.py "$d/train" "$(command -v lean)" "$d/mathlib"
+          wait "$builder"
       - name: Native witness
         run: |
           set -euo pipefail

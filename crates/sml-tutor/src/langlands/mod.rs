@@ -2,4 +2,5 @@
 pub mod calculus;
 pub mod gates;
 pub mod routing;
+mod timing;
 pub mod witness;

@@ -66,8 +66,9 @@ def main():
     require(ok, 'empty TRAIN')
     print(dict(attempts=len(decls), candidates=len(ok), seconds=time.monotonic()-start), flush=True)
     graph = GRAPH.read_text().removeprefix('import Lean')
+    graph += '\n' + GRAPH.with_name('Premises.lean').read_text().removeprefix('import Lean')
     verified = run(lean, env, intro+graph+'\n'+''.join(
-        decls[name]+f'run_meta SmlTrace.emit ``{name}\n' for name in ok), True)
+        decls[name]+f'run_meta SmlTrace.emit ``{name}\nrun_meta SmlTrace.intermediate ``{name}\n' for name in ok), True)
     traces = [json.loads(l[5:]) for l in verified.splitlines() if l.startswith('LC03 ')]
     index = {x['name']: x for x in traces}
     require(len(index) == len(traces) == len(ok) and set(ok) == set(index), 'incomplete replay')
@@ -90,6 +91,20 @@ def main():
             if a['role'] == 'hypothesis' and a['occurs'] is not None:
                 premises.append(dict(key=obj['source']['key'], goal=bind['goal'],
                                      premise=a['type'], used=a['occurs']))
+    # Use nontrivial subproofs first. Direct references in the original DAG
+    # are eligible only if there are no unused binders in these subproofs.
+    steps = [json.loads(l[5:]) for l in verified.splitlines() if l.startswith('STEP ')]
+    keys = {g['graph']['name']: g['source']['key'] for g in graphs}
+    for direct in (False, True):
+        if direct and any(not p['used'] for p in premises):
+            break
+        for step in steps:
+            if step['direct'] == direct:
+                for ref in step['refs']:
+                    premises.append(dict(key=keys[step['name']], goal=step['goal'], **ref))
+        print(dict(direct=direct, steps=sum(s['direct']==direct for s in steps),
+                   unused=sum(not p['used'] for p in premises)), flush=True)
+    (directory/'steps.jsonl').write_text(''.join(json.dumps(s, sort_keys=True)+'\n' for s in steps))
     require(any(p['used'] for p in premises) and any(not p['used'] for p in premises),
             'no positive or no negative premise observations')
     raw = json.dumps(dict(grammar=TAILS, premises=premises, rows=rows),
