@@ -48,3 +48,30 @@ jobs:
           reader="${CARGO_TARGET_DIR:-target}/debug/examples/langlands_math500"
           "$d/env/bin/python" -I -B scripts/langlands_math500/evaluate.py "$d" --reader "$reader"
       - run: bash .githooks/pre-push
+  train:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'research/langlands-anf-03-proof-learning' && github.event.pull_request.head.repo.full_name == 'Memorithm/SML-GENIUS' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Pinned source and original Lean proofs
+        run: |
+          set -euo pipefail
+          d=$RUNNER_TEMP
+          clone() {
+            git init -q "$d/$2"
+            git -C "$d/$2" fetch -q --depth=1 "https://github.com/$1.git" "$3"
+          }
+          clone constantterm/gln gln 9924a353b78b2920c20fdf585ae0e302d6206451
+          clone yangky11/miniF2F-lean4 port 5746b7d6c47855ce1294bed87329618ff7f1bc31
+          clone openai/miniF2F original 4e433ff5cadff23f9911a2bb5bbab2d351ce5554
+          python3 scripts/langlands_minif2f/extract.py "$d/port" "$d/original" --split valid --out "$d/dev"
+          python3 scripts/langlands_lean/corpus.py "$d/gln" "$d/port" "$d/original" "$d/train"
+          curl -fsSL --retry 3 https://github.com/leanprover/lean4/releases/download/v4.34.1/lean-4.34.1-linux.tar.zst | tar --zstd -xf - -C "$d" --exclude='*.a' --exclude='*.ilean'
+          python3 scripts/langlands_lean/core.py "$d/train" "$d/lean-4.34.1-linux/bin/lean"
+          rm -rf "$d/lean-4.34.1-linux" "$d/gln"
