@@ -38,6 +38,7 @@ pub mod hash;
 pub mod host_probe;
 mod hypothesis;
 pub mod journal;
+pub mod langlands;
 pub mod lesson;
 pub mod mastery;
 pub mod native_executor;
