@@ -211,7 +211,10 @@ fn infer(hypotheses: &[Prop], facts: &[Prop], step: Step) -> Result<(Prop, Strin
         Trans(i, j) => match (get(i)?, get(j)?) {
             (Eq(a, b), Eq(c, d)) if b == c => (
                 Eq(*a, *d),
-                format!("@Eq.trans s{} x{} x{} x{} _w{i} _w{j}", a.sort, a.id, b.id, d.id),
+                format!(
+                    "@Eq.trans s{} x{} x{} x{} _w{i} _w{j}",
+                    a.sort, a.id, b.id, d.id
+                ),
             ),
             (EqProp(a, b), EqProp(c, d)) if b == c => (
                 EqProp(a.clone(), d.clone()),

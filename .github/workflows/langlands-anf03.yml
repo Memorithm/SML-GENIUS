@@ -2,14 +2,15 @@ name: LANGLANDS ANF 03 isolated checks
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, ready_for_review]
 permissions:
   contents: read
 concurrency:
-  group: langlands-anf03-hosted
+  group: langlands-anf03-hosted-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 jobs:
   checks:
-    if: (github.event_name == 'push' || (github.event.pull_request.head.ref == 'research/langlands-anf-03-proof-learning' && github.event.pull_request.head.repo.full_name == github.repository)) && github.repository == 'Memorithm/SML-GENIUS' && github.event.repository.private == false
+    if: github.event.pull_request.head.ref == 'research/langlands-anf-03-proof-learning' && github.event.pull_request.head.repo.full_name == 'Memorithm/SML-GENIUS' && github.event.repository.private == false
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     env:
@@ -28,7 +29,7 @@ jobs:
         continue-on-error: true
         run: cargo fmt --all -- --check
       - run: cargo test --locked -p sml-tutor --lib langlands
-      - name: Preflight only, no TEST answers
+      - name: Locked reader and grader
         run: |
           set -eu
           d=$(mktemp -d)
@@ -45,13 +46,22 @@ jobs:
           cargo build --locked -p sml-tutor --example langlands_math500
           reader="${CARGO_TARGET_DIR:-target}/debug/examples/langlands_math500"
           "$d/env/bin/python" -I -B scripts/langlands_math500/evaluate.py "$d" --reader "$reader"
+          if [[ "$EVENT" == ready_for_review ]]; then
+            "$d/env/bin/python" -I -B scripts/langlands_math500/evaluate.py "$d" --reader "$reader" --test
+          fi
+        env:
+          EVENT: ${{ github.event.action }}
       - run: bash .githooks/pre-push
   train:
     if: github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'research/langlands-anf-03-proof-learning' && github.event.pull_request.head.repo.full_name == 'Memorithm/SML-GENIUS' && github.event.repository.private == false
     runs-on: ubuntu-24.04
-    timeout-minutes: 65
+    timeout-minutes: 110
     env:
       PYTHONDONTWRITEBYTECODE: "1"
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_BUILD_JOBS: 3
+      EVENT: ${{ github.event.action }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
@@ -87,6 +97,9 @@ jobs:
           git checkout -q --detach FETCH_HEAD
           lake exe cache get > "$d/cache.log" 2>&1 || { tail -c 1200 "$d/cache.log"; exit 1; }
           df -h .
+      - name: Verify the checker and start native build
+        run: |
+          LEAN24=$(command -v lean) python3 -m unittest discover -s scripts/langlands_minif2f
       - name: Learn from replayable compositions
         run: |
           set -euo pipefail
@@ -97,3 +110,33 @@ jobs:
           set -euo pipefail
           d=$RUNNER_TEMP
           cargo run --locked -p sml-tutor --example langlands_calculus -- "$(command -v lean)" "$d/train/core.jsonl"
+      - name: Freeze and evaluate
+        run: |
+          set -euo pipefail
+          d=$RUNNER_TEMP
+          cargo build --locked -p sml-tutor --example langlands_anf03
+          router=$PWD/target/debug/examples/langlands_anf03
+          /usr/bin/time -v "$router" fit "$d/train/train.json" "$d/policy.json" | tee "$d/fit.json"
+          {
+            git rev-parse HEAD
+            sha256sum "$d/policy.json" "$d/train/train.json" "$router" scripts/langlands_lean/* scripts/langlands_minif2f/*.py
+          } > "$d/freeze"
+          cat "$d/freeze"
+          if [[ "$EVENT" == ready_for_review ]]; then
+            split=test
+          else
+            split=dev
+          fi
+          bash scripts/langlands_lean/panel.sh "$d" "$split" "$d/policy.json" "$(command -v lean)" "$router" | tee "$d/metrics.jsonl"
+      - name: Keep graphs, local certificates and decision receipts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: langlands-03-${{ github.event.action }}-${{ github.event.pull_request.head.sha }}
+          retention-days: 30
+          path: |
+            ${{ runner.temp }}/train
+            ${{ runner.temp }}/policy.json
+            ${{ runner.temp }}/fit.json
+            ${{ runner.temp }}/freeze
+            ${{ runner.temp }}/metrics.jsonl
+            ${{ runner.temp }}/answers-*/*.out

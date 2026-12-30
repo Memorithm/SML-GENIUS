@@ -54,10 +54,15 @@ def main():
         goals.append(names)
     messages = run(lean, env, code)
     reports, _ = inspect(messages, prints)
-    require(set(reports) == set(decls), 'missing TRAIN reports')
+    # A rejected binder or unresolved notation can prevent an axiom report.
+    # Exclude that whole goal, including all six possible action labels.
+    complete = {n for group in goals if all(k in reports for k in group) for n in group}
+    print(dict(reports=len(reports), complete=len(complete), excluded=len(decls)-len(complete)),
+          flush=True)
+    require(len(complete) >= len(decls)//2, 'insufficient complete TRAIN groups')
     err = {m['pos']['line'] for m in map(json.loads, messages.splitlines())
            if m['severity'] == 'error'}
-    ok = [n for line, n in prints.items() if reports[n] is not None and line-1 not in err]
+    ok = [n for line, n in prints.items() if n in complete and reports[n] is not None and line-1 not in err]
     require(ok, 'empty TRAIN')
     print(dict(attempts=len(decls), candidates=len(ok), seconds=time.monotonic()-start), flush=True)
     graph = GRAPH.read_text().removeprefix('import Lean')
@@ -74,7 +79,8 @@ def main():
         rows.append(dict(statement=row['statement'], key=row['key'], solved=[n in index for n in names]))
         for n in hits:
             obj = index[n]
-            require(not any(ref['name'].startswith('lc03_') for ref in obj['refs']),
+            require(not any(ref['name'].startswith('lc03_') and not ref['name'].startswith(n + '.')
+                            for ref in obj['refs']),
                     'cross-example reference')
             graphs.append(dict(source=row, action=PREFIX+TAILS[names.index(n)], graph=obj))
     premises = []
@@ -84,6 +90,8 @@ def main():
             if a['role'] == 'hypothesis' and a['occurs'] is not None:
                 premises.append(dict(key=obj['source']['key'], goal=bind['goal'],
                                      premise=a['type'], used=a['occurs']))
+    require(any(p['used'] for p in premises) and any(not p['used'] for p in premises),
+            'no positive or no negative premise observations')
     raw = json.dumps(dict(grammar=TAILS, premises=premises, rows=rows),
                      ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()
     graph_bytes = ''.join(json.dumps(obj, ensure_ascii=False, sort_keys=True)+'\n'
