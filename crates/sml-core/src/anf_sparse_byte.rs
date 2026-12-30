@@ -1,6 +1,9 @@
 //! Matched ANF byte-level dense-KT versus sparse hierarchical-backoff scoring.
 //! Both models consume exactly the same frozen recurrent trajectory and readout
 //! wiring; sparse fitting sees training targets only.
+mod local_swaps;
+pub use local_swaps::reorder_for_sparse_backoff;
+
 use std::fmt;
 
 use crate::{

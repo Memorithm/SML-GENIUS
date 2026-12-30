@@ -72,20 +72,25 @@ fn context_key(history: &[u8], len: usize) -> u64 {
 impl NGramModel {
     /// Counts on the same chunked layout as scoring (no context across chunks).
     pub fn train(bytes: &[u8], order: usize) -> Self {
+        let Ok(layout) = ChunkLayout::new(bytes.len()) else {
+            return Self::train_windows(std::iter::empty(), order);
+        };
+        Self::train_windows(bytes.chunks_exact(layout.chunk).take(LANES), order)
+    }
+
+    /// Pool counts across independent windows, resetting history at each boundary.
+    pub fn train_windows<'a>(windows: impl IntoIterator<Item = &'a [u8]>, order: usize) -> Self {
         assert!(order <= 7);
         let mut raw: Vec<HashMap<u64, HashMap<u8, u32>>> = vec![HashMap::new(); order + 1];
-        if let Ok(layout) = ChunkLayout::new(bytes.len()) {
-            for lane in 0..LANES {
-                let chunk = &bytes[lane * layout.chunk..(lane + 1) * layout.chunk];
-                for t in 1..chunk.len() {
-                    for (len, level) in raw.iter_mut().enumerate() {
-                        if len <= t {
-                            *level
-                                .entry(context_key(&chunk[..t], len))
-                                .or_default()
-                                .entry(chunk[t])
-                                .or_default() += 1;
-                        }
+        for chunk in windows {
+            for t in 1..chunk.len() {
+                for (len, level) in raw.iter_mut().enumerate() {
+                    if len <= t {
+                        *level
+                            .entry(context_key(&chunk[..t], len))
+                            .or_default()
+                            .entry(chunk[t])
+                            .or_default() += 1;
                     }
                 }
             }
@@ -393,6 +398,18 @@ impl ByteRnn {
 mod tests {
     use super::*;
     use crate::anf_char::synthetic_text;
+
+    #[test]
+    fn ngram_windows_pool_counts_without_boundary_transitions() {
+        let model = NGramModel::train_windows([b"ab".as_slice(), b"ac"], 2);
+        assert_eq!(model.levels[0][&0].total, 2);
+        assert_eq!(model.levels[1].len(), 1);
+        assert_eq!(
+            model.levels[1][&u64::from(b'a')].followers,
+            [(b'b', 1), (b'c', 1)]
+        );
+        assert!(model.levels[2].is_empty());
+    }
 
     #[test]
     fn ngram_distributions_are_normalised_and_order_helps() {
