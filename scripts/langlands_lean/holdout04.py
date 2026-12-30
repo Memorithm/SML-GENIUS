@@ -26,6 +26,7 @@ def separate(statement):
 def inventory(raw):
     require(digest(raw) == PIN, 'unknown gln inventory')
     rows = [json.loads(line) for line in raw.splitlines()]
+    require(not any(r['original'] for r in rows[160:]), 'original traces beyond discovery prefix')
     # The entire old discovery prefix is excluded, even rejected proofs.
     seen_files = {r['path'] for r in rows[:160]}
     seen_keys = {normalize(r['statement']) for r in rows[:160]}

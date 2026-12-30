@@ -15,7 +15,7 @@ pub const TAILS: [&str; 6] = [
 pub const ARMS: [&str; 7] = [
     "base", "static", "fixed", "linear", "blind", "learned", "omega",
 ];
-const FEATURES: usize = 1024;
+pub(super) const FEATURES: usize = 1024;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -46,8 +46,8 @@ struct Train {
 #[serde(deny_unknown_fields)]
 pub struct Policy {
     // All ranking decisions are frozen before processing an evaluation panel.
-    relevance: Vec<u64>,
-    table: Vec<[u8; 4]>,
+    pub(super) relevance: Vec<u64>,
+    pub(super) table: Vec<[u8; 4]>,
 }
 
 #[derive(Serialize)]
@@ -124,14 +124,8 @@ fn parts(s: &str) -> (Vec<&str>, &str) {
     (Vec::new(), s)
 }
 
-fn context(s: &str, relevance: &[u64]) -> usize {
-    let (hyps, g) = parts(s);
-    let first = hyps
-        .iter()
-        .copied()
-        .max_by_key(|h| relevance[relation(h, g)])
-        .unwrap_or("");
-    let shape = signature([
+fn shape(s: &str, g: &str) -> usize {
+    signature([
         s.contains('ℕ') || s.contains("Nat"),
         s.contains('ℤ') || s.contains("Int"),
         s.contains('ℝ') || s.contains('ℚ'),
@@ -140,11 +134,43 @@ fn context(s: &str, relevance: &[u64]) -> usize {
         g.contains(['*', '^']),
         g.contains(['/', '%', '∣']),
         g.contains(['∧', '∨', '↔', '→', '∃', '∀']),
-    ]);
+    ])
+}
+
+// Stronger ablation than masking the two retrieved-premise bits:
+// even domain mentions are taken from the conclusion alone.
+pub(super) fn conclusion(s: &str) -> usize {
+    let (_, g) = parts(s);
+    shape(g, g)
+}
+
+pub(super) fn conclusion_rows(raw: &[u8]) -> Result<Vec<(u64, bool)>, String> {
+    let data: Train = serde_json::from_slice(raw).map_err(|e| e.to_string())?;
+    let mut rows = Vec::new();
+    for row in data.rows {
+        let s = conclusion(&row.statement);
+        rows.extend(
+            row.solved
+                .into_iter()
+                .enumerate()
+                .map(|(i, y)| (address(s, i), y)),
+        );
+    }
+    Ok(rows)
+}
+
+pub(super) fn context(s: &str, relevance: &[u64]) -> usize {
+    let (hyps, g) = parts(s);
+    let first = hyps
+        .iter()
+        .copied()
+        .max_by_key(|h| relevance[relation(h, g)])
+        .unwrap_or("");
+    let shape = shape(s, g);
     shape | (usize::from(first.contains('=')) << 8) | (usize::from(order(first)) << 9)
 }
 
-fn address(shape: usize, action: usize) -> u64 {
+pub(super) fn address(shape: usize, action: usize) -> u64 {
     ((shape as u64) << TAILS.len()) | (1 << action)
 }
 
@@ -171,7 +197,16 @@ fn equivalent(model: &Gates) -> Result<(), String> {
     Ok(())
 }
 
-pub fn fit(raw: &[u8]) -> Result<(Policy, Diagnostics), String> {
+pub(super) struct Training {
+    pub(super) ranker: Gates,
+    pub(super) relevance: Vec<u64>,
+    pub(super) joint: Vec<(u64, bool)>,
+    pub(super) blind: Vec<(u64, bool)>,
+    pub(super) occurrences: usize,
+    pub(super) unused: usize,
+}
+
+pub(super) fn prepare(raw: &[u8]) -> Result<Training, String> {
     let data: Train = serde_json::from_slice(raw).map_err(|e| e.to_string())?;
     if data.grammar != TAILS || data.rows.is_empty() || data.rows.len() > 160 {
         return Err("unexpected grammar or TRAIN size".into());
@@ -199,15 +234,41 @@ pub fn fit(raw: &[u8]) -> Result<(Policy, Diagnostics), String> {
             blind.push((address(shape & 255, i), success));
         }
     }
+    Ok(Training {
+        ranker,
+        relevance,
+        joint,
+        blind,
+        occurrences: labels.len(),
+        unused: labels.iter().filter(|x| !x.1).count(),
+    })
+}
+
+pub(super) fn legacy(data: &Training) -> Result<[Gates; 4], String> {
+    let Training { joint, blind, .. } = data;
     let models = [
-        Gates::fit_fixed(&joint)?,
-        Gates::fit_linear(&joint)?,
-        Gates::fit(&blind)?,
-        Gates::fit(&joint)?,
+        Gates::fit_fixed(joint)?,
+        Gates::fit_linear(joint)?,
+        Gates::fit(blind)?,
+        Gates::fit(joint)?,
     ];
     for model in &models {
         equivalent(model)?;
     }
+    Ok(models)
+}
+
+pub fn fit(raw: &[u8]) -> Result<(Policy, Diagnostics), String> {
+    let data = prepare(raw)?;
+    let models = legacy(&data)?;
+    let Training {
+        ranker,
+        relevance,
+        joint,
+        occurrences,
+        unused,
+        ..
+    } = data;
     let table = (0..FEATURES)
         .map(|s| {
             [
@@ -220,9 +281,9 @@ pub fn fit(raw: &[u8]) -> Result<(Policy, Diagnostics), String> {
         .collect();
     let stats = Diagnostics {
         compiled_then_reference_ns: super::timing::compare(&models[3])?,
-        goals: seen.len(),
-        occurrences: labels.len(),
-        unused: labels.iter().filter(|x| !x.1).count(),
+        goals: joint.len() / TAILS.len(),
+        occurrences,
+        unused,
         premise_gates: ranker.selected().to_vec(),
         action_gates: models.iter().map(|m| m.selected().to_vec()).collect(),
         trie_bytes: ranker.node_bytes() + models[3].node_bytes(),

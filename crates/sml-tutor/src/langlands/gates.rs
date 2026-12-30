@@ -14,10 +14,10 @@ use std::collections::BTreeMap;
 
 const INPUTS: usize = 16;
 const DOMAIN: usize = 1 << INPUTS;
-const MAX_GATES: usize = 8;
+pub(super) const MAX_GATES: usize = 8;
 const MAX_NODES: usize = (2 << MAX_GATES) - 1;
 const MAX_ROWS: usize = 1_000_000;
-const ALPHA: f64 = 4.0;
+pub(super) const ALPHA: f64 = 4.0;
 const MICROBITS: f64 = 1_000_000.0;
 type Counts = [u32; 2];
 
@@ -66,9 +66,10 @@ impl Gates {
         let masks = if degree == 0 {
             (0..MAX_GATES).map(|i| 1 << i).collect()
         } else {
-            select(&grouped, totals, degree)
+            select(&grouped, &[totals], degree, 0, MAX_GATES)
         };
         let routes = compile_routes(&masks)?;
+
         let (addresses, labels): (Vec<_>, Vec<_>) = rows
             .iter()
             .map(|&(x, y)| (u64::from(routes[x as usize]), y))
@@ -104,6 +105,10 @@ impl Gates {
         self.counts
             .predict_with_alpha(u64::from(self.routes[x as usize]), ALPHA)
             .expect("validated SBG route")
+    }
+
+    pub(super) fn route(&self, x: u64) -> u8 {
+        self.routes[x as usize]
     }
 
     pub fn selected(&self) -> &[u64] {
@@ -151,10 +156,18 @@ fn loss(bins: &[Counts], parents: &[[f64; 2]]) -> (u64, Vec<[f64; 2]>) {
     (total, probabilities)
 }
 
-fn select(grouped: &BTreeMap<u64, Counts>, totals: Counts, degree: u8) -> Vec<u64> {
+// Multiple roots condition loss on a validated one-hot action. The action
+// stays fixed while Compose searches only the remaining input coordinates.
+pub(super) fn select(
+    grouped: &BTreeMap<u64, Counts>,
+    totals: &[Counts],
+    degree: u8,
+    skip: u8,
+    limit: usize,
+) -> Vec<u64> {
     // Shared Compose DAG on distinct TRAIN signatures. The largest case has
     // 136 candidate columns, each at most 65,536 bits.
-    let support: Vec<u8> = (0..INPUTS as u8).collect();
+    let support: Vec<u8> = (skip..INPUTS as u8).collect();
     let mut masks: Vec<_> = monomial_masks(&support, u32::from(degree))
         .into_iter()
         .filter(|&m| m != 0)
@@ -168,12 +181,21 @@ fn select(grouped: &BTreeMap<u64, Counts>, totals: Counts, degree: u8) -> Vec<u6
         .collect();
     let columns = net.eval_cols(&roots, &vars);
     let mut selected = Vec::new();
-    let mut addresses = vec![0usize; keys.len()];
-    let (mut current, mut parents) = loss(&[totals], &[]);
-    for depth in 0..MAX_GATES {
+    let mut addresses: Vec<_> = keys
+        .iter()
+        .map(|x| {
+            if skip == 0 {
+                0
+            } else {
+                (x & ((1 << skip) - 1)).trailing_zeros() as usize
+            }
+        })
+        .collect();
+    let (mut current, mut parents) = loss(totals, &[]);
+    for depth in 0..limit {
         let mut best = None;
         let mut lowest = current;
-        let offset = 1usize << depth;
+        let offset = totals.len() << depth;
         for (i, column) in columns.iter().enumerate() {
             if selected.contains(&masks[i]) {
                 continue;
@@ -211,10 +233,17 @@ fn trace_error(e: impl std::fmt::Debug) -> String {
     format!("SBG projection: {e:?}")
 }
 
-// Materialize the exact SBG projection once. Each output is a degree 1 or 2
-// Boolean product. Exhaustively compare it with Tutor's scalar ANF evaluator.
 fn compile_routes(masks: &[u64]) -> Result<Vec<u8>, String> {
-    if masks.is_empty() {
+    project(&masks.iter().map(|&m| vec![m as u16]).collect::<Vec<_>>())
+}
+
+// Materialize the exact SBG projection once. Exhaustively compare every
+// output (possibly an XOR of products) with Tutor's scalar ANF evaluator.
+pub(super) fn project(outputs_anf: &[Vec<u16>]) -> Result<Vec<u8>, String> {
+    if outputs_anf.len() > MAX_GATES || outputs_anf.iter().any(|p| p.len() > 64) {
+        return Err("invalid ANF projection width".into());
+    }
+    if outputs_anf.is_empty() {
         return Ok(vec![0; DOMAIN]);
     }
     let lane = (0..INPUTS)
@@ -223,20 +252,27 @@ fn compile_routes(masks: &[u64]) -> Result<Vec<u8>, String> {
             bit,
         })
         .collect();
-    let outputs = (0..masks.len())
+    let outputs = (0..outputs_anf.len())
         .map(|bit| SbgCoordinate {
             field: SbgField::Routing,
             bit,
         })
         .collect();
     let plan = SbgAnfPlan::<INPUTS, DOMAIN>::new(vec![lane], outputs).map_err(trace_error)?;
-    let gates = masks
+    let scalar: Vec<Vec<u32>> = outputs_anf
         .iter()
-        .map(|&m| Pvp6Gate::from_monomials(&[m as u16]))
+        .map(|p| p.iter().copied().map(u32::from).collect())
+        .collect();
+    let gates = outputs_anf
+        .iter()
+        .map(|terms| Pvp6Gate::from_monomials(terms))
         .collect::<Result<Vec<_>, _>>()
         .map_err(trace_error)?;
     let bank = Pvp6Bank::<DOMAIN>::new(gates).map_err(trace_error)?;
-    let workload = Pvp6Workload::new(1, 1, 1, Pvp6PopulationProfile::AffineUniform);
+    // An identity polynomial can contain several monomials. The native
+    // mixed-density contract checks every gate against this exact maximum.
+    let density = outputs_anf.iter().map(Vec::len).max().unwrap() as u32;
+    let workload = Pvp6Workload::new(density, 1, 1, Pvp6PopulationProfile::AffineUniform);
     let path = Pvp6ExecutionPath::Scalar(Pvp6Architecture::SparseAnfScan);
     let mut state = SemanticState::<INPUTS>::zeroed().map_err(trace_error)?;
     let mut routes = Vec::with_capacity(DOMAIN);
@@ -248,14 +284,17 @@ fn compile_routes(masks: &[u64]) -> Result<Vec<u8>, String> {
                 .map_err(trace_error)?;
         }
         let queries = plan.queries(&state).map_err(trace_error)?;
-        let batch = bank
-            .evaluate_on(path, workload, &queries)
-            .map_err(trace_error)?;
+        let batch = if density == 1 {
+            bank.evaluate_on(path, workload, &queries)
+        } else {
+            bank.evaluate_bounded_on(path, workload, &queries)
+        }
+        .map_err(trace_error)?;
         plan.apply_into(&mut state, &batch).map_err(trace_error)?;
         let mut route = 0;
-        for (i, &m) in masks.iter().enumerate() {
+        for (i, terms) in scalar.iter().enumerate() {
             let value = state.routing.get(i).map_err(trace_error)?;
-            if value != evaluate(&[m as u32], &[1], x as u32) {
+            if value != evaluate(terms, &[u64::MAX], x as u32) {
                 return Err("SBG disagrees with Tutor ANF".into());
             }
             route |= u8::from(value) << i;

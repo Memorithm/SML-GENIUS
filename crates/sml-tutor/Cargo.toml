@@ -50,3 +50,7 @@ test = true
 [[example]]
 name = "numeric_streaming_train"
 test = true
+
+[[example]]
+name = "langlands_anf04"
+test = true
