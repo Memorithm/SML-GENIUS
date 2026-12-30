@@ -1,10 +1,11 @@
 //! Frozen research comparison. See docs/LANGLANDS-ANF-01.md.
 //! cargo run --release -p sml-core --example langlands_anf -- <windows-directory>
+//! Append --audit to replay TRAIN counts and skip all EVAL reads.
 //! Entries count observed prefix contexts for sparse, occupied addresses for
 //! dense, and (context, follower) pairs for Witten–Bell. Times are milliseconds.
 use sml_core::{
     anf_char::{self, pack_bytes, CharAnfConfig, CharAnfModel, CharMetrics, LANES},
-    anf_local_incremental::LaneData,
+    anf_local_incremental::{count_readout, LaneData, ReadoutInput, Trajectory},
     anf_sparse_byte::{reorder_for_sparse_backoff, SparseByteReadouts},
     char_baselines::NGramModel,
     elastic_ngram_paged_sha::{hex, sha256},
@@ -94,10 +95,57 @@ fn score(
     Ok(rows)
 }
 
+// Separate audit mode keeps both fitting and scoring timings free of checks.
+// Recount each table from the trajectory, then compare even unoccupied bins.
+fn audit_counts(
+    run: &str,
+    free: usize,
+    train: &LaneData,
+    base: &CharAnfModel,
+    candidate: &CharAnfModel,
+) -> Result<()> {
+    assert_eq!(base.network, candidate.network);
+    assert_eq!(base.bits_read_per_token(), candidate.bits_read_per_token());
+    let tr = Trajectory::simulate(&base.network, train)?;
+    let (mut direct, mut changed, mut checked) = (0, 0, 0);
+    for (i, (from, to)) in base.readouts.iter().zip(&candidate.readouts).enumerate() {
+        direct += from
+            .inputs
+            .iter()
+            .filter(|x| matches!(x, ReadoutInput::Source(p) if *p < free))
+            .count();
+        changed += usize::from(from != to);
+        assert_eq!(from.target, to.target);
+        assert_eq!(from.inputs.len(), to.inputs.len());
+        assert_eq!(count_readout(from, &tr, train), base.counts[i]);
+        assert_eq!(count_readout(to, &tr, train), candidate.counts[i]);
+        let perm: Vec<_> = to
+            .inputs
+            .iter()
+            .map(|x| from.inputs.iter().position(|y| x == y).expect("same wires"))
+            .collect();
+        for (addr, bin) in base.counts[i].iter().enumerate() {
+            let new = perm
+                .iter()
+                .enumerate()
+                .fold(0, |acc, (j, bit)| acc | (((addr >> bit) & 1) << j));
+            assert_eq!(bin, &candidate.counts[i][new]);
+            checked += 1;
+        }
+    }
+    let bits = base.bits_read_per_token();
+    println!("#audit\t{run}\tdirect_free_inputs={direct}\tbits_read={bits}\tchanged_heads={changed}\taddresses={checked}");
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
-    let (Some(dir), None) = (args.next(), args.next()) else {
-        return Err("usage: langlands_anf <windows-directory>".into());
+    let usage = "usage: langlands_anf <windows-directory> [--audit]";
+    let dir = args.next().ok_or(usage)?;
+    let audit = match (args.next(), args.next()) {
+        (None, None) => false,
+        (Some(flag), None) if flag == "--audit" => true,
+        _ => return Err(usage.into()),
     };
     let dir = Path::new(&dir);
     let raw = read(dir, "train.bin", 9, TRAIN)?;
@@ -127,6 +175,10 @@ fn main() -> Result<()> {
         let swaps = swaps?;
         let run = format!("s{seed}_f{free_gates}");
         println!("#fit\t{run}\ttrain_ms={train_ms:.3}\treorder_ms={reorder_ms:.3}\tswaps={swaps}");
+        if audit {
+            audit_counts(&run, free_gates, &train, &model, &candidate)?;
+            continue;
+        }
         let base = Arm::fit(model, &train, &val)?;
         let reordered = Arm::fit(candidate, &train, &val)?;
         if reordered.sparse.stored_contexts() > base.sparse.stored_contexts() {
@@ -135,6 +187,9 @@ fn main() -> Result<()> {
         frozen.push((run, seed, base, reordered));
     }
 
+    if audit {
+        return Ok(());
+    }
     let eval = read(dir, "eval.bin", 8, EVAL)?;
     let blocks = eval
         .chunks_exact(BLOCK)
