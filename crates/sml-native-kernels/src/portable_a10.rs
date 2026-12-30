@@ -1,7 +1,7 @@
 //! Resident vendor-neutral A10 delta counter. The model's existing CPU word
 //! hashing emits exact signed events; all counts are accumulated on the device.
 //! No CPU fallback. Readback is only performed at the end of one bounded delta.
-use super::{entry, words_to_bytes, PortableGpu, PortableGpuError};
+use super::{copy_for_host_read, entry, words_to_bytes, PortableGpu, PortableGpuError};
 use wgpu::util::DeviceExt;
 pub const A10_TRIGRAM_WORDS: usize = 1 << 24;
 pub const A10_DELTA_WORDS: usize = 1 << 25;
@@ -171,7 +171,7 @@ impl PortableA10Delta<'_> {
             mapped_at_creation: false,
         });
         let mut enc = d.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        enc.copy_buffer_to_buffer(&self.counts, 0, &read, 0, size);
+        copy_for_host_read(&mut enc, &self.counts, &read, size);
         self.gpu.queue.submit([enc.finish()]);
         let slice = read.slice(..);
         let (tx, rx) = std::sync::mpsc::channel();
