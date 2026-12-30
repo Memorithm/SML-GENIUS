@@ -1,0 +1,90 @@
+{
+  "anchored_at_2": {
+    "blind": {
+      "candidate_gains": [],
+      "candidate_losses": []
+    },
+    "fixed": {
+      "candidate_gains": [],
+      "candidate_losses": []
+    },
+    "fixed03": {
+      "candidate_gains": [],
+      "candidate_losses": []
+    },
+    "learned03": {
+      "candidate_gains": [
+        "mathd_numbertheory_198",
+        "mathd_numbertheory_236"
+      ],
+      "candidate_losses": []
+    },
+    "linear": {
+      "candidate_gains": [],
+      "candidate_losses": []
+    },
+    "static": {
+      "candidate_gains": [],
+      "candidate_losses": []
+    }
+  },
+  "free_at_2": {
+    "conclusion": {
+      "candidate_gains": [
+        "aime_1984_p15",
+        "mathd_algebra_37"
+      ],
+      "candidate_losses": [
+        "algebra_2rootsintpoly_am10tap11eqasqpam110",
+        "algebra_2rootspoly_apatapbeq2asqp2ab",
+        "algebra_3rootspoly_amdtamctambeqnasqmbpctapcbtdpasqmbpctapcbta",
+        "algebra_manipexpr_2erprsqpesqeqnrpnesq",
+        "mathd_algebra_182"
+      ]
+    },
+    "learned03": {
+      "candidate_gains": [
+        "aime_1984_p15",
+        "amc12_2001_p2",
+        "amc12a_2008_p2",
+        "mathd_algebra_104",
+        "mathd_algebra_109",
+        "mathd_algebra_119",
+        "mathd_algebra_37",
+        "mathd_algebra_455",
+        "mathd_algebra_51",
+        "mathd_algebra_568",
+        "mathd_algebra_96",
+        "mathd_numbertheory_48"
+      ],
+      "candidate_losses": []
+    }
+  },
+  "pass_at_1": {
+    "fixed": {
+      "candidate_gains": [
+        "mathd_numbertheory_198",
+        "mathd_numbertheory_236"
+      ],
+      "candidate_losses": [
+        "aime_1984_p15",
+        "amc12a_2008_p2",
+        "mathd_algebra_104",
+        "mathd_algebra_109",
+        "mathd_algebra_119",
+        "mathd_algebra_37",
+        "mathd_algebra_455",
+        "mathd_algebra_51",
+        "mathd_algebra_568",
+        "mathd_algebra_96"
+      ]
+    },
+    "learned03": {
+      "candidate_gains": [
+        "mathd_numbertheory_198",
+        "mathd_numbertheory_236"
+      ],
+      "candidate_losses": []
+    }
+  }
+}

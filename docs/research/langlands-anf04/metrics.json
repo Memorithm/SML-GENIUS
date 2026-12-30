@@ -1,0 +1,1399 @@
+{
+  "baseline": {
+    "bytes": 15385,
+    "fit_us": 384773,
+    "policy": "93748e499da973eb7318c60a7f9f23b9792062776851274d5b90aa5d7c1643c2",
+    "stats": {
+      "action_gates": [
+        [
+          1,
+          2,
+          4,
+          8,
+          16,
+          32,
+          64,
+          128
+        ],
+        [
+          1024,
+          16,
+          64,
+          2048,
+          8,
+          2,
+          32768,
+          16384
+        ],
+        [
+          1088,
+          1040,
+          2112,
+          1032,
+          66,
+          8192,
+          160,
+          384
+        ],
+        [
+          1088,
+          1040,
+          2112,
+          1032,
+          66,
+          32768,
+          576,
+          16384
+        ]
+      ],
+      "compiled_then_reference_ns": [
+        687192,
+        12258399
+      ],
+      "goals": 39,
+      "occurrences": 379,
+      "premise_gates": [
+        1,
+        64,
+        2,
+        36,
+        16,
+        96,
+        4,
+        192
+      ],
+      "routing_bytes": 131072,
+      "trie_bytes": 3200,
+      "unused": 135
+    },
+    "train": "da030ec9208afc45cbe0ce79b85391609e86435bfe1191c0ddcff8b6fda26e4b"
+  },
+  "compare_gln": {
+    "anchored_at_2": {
+      "arms": {
+        "blind": {
+          "attempts": 48,
+          "calls": [
+            0,
+            20,
+            0,
+            0,
+            24,
+            4
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 0,
+          "verified": 0
+        },
+        "blind03": {
+          "attempts": 48,
+          "calls": [
+            3,
+            17,
+            0,
+            0,
+            24,
+            4
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 0,
+          "verified": 0
+        },
+        "conclusion": {
+          "attempts": 48,
+          "calls": [
+            0,
+            21,
+            3,
+            0,
+            24,
+            0
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 0,
+          "verified": 0
+        },
+        "fixed": {
+          "attempts": 48,
+          "calls": [
+            0,
+            19,
+            0,
+            0,
+            24,
+            5
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 0,
+          "verified": 0
+        },
+        "fixed03": {
+          "attempts": 48,
+          "calls": [
+            0,
+            19,
+            0,
+            0,
+            24,
+            5
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 0,
+          "verified": 0
+        },
+        "learned": {
+          "attempts": 48,
+          "calls": [
+            0,
+            20,
+            0,
+            0,
+            24,
+            4
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 0,
+          "verified": 0
+        },
+        "learned03": {
+          "attempts": 48,
+          "calls": [
+            6,
+            18,
+            0,
+            0,
+            24,
+            0
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 0,
+          "verified": 0
+        },
+        "linear": {
+          "attempts": 48,
+          "calls": [
+            0,
+            24,
+            0,
+            0,
+            24,
+            0
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 0,
+          "verified": 0
+        },
+        "linear03": {
+          "attempts": 48,
+          "calls": [
+            4,
+            20,
+            0,
+            0,
+            24,
+            0
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 0,
+          "verified": 0
+        },
+        "static": {
+          "attempts": 48,
+          "calls": [
+            0,
+            24,
+            0,
+            0,
+            24,
+            0
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 0,
+          "verified": 0
+        }
+      },
+      "best_controls": [
+        "static",
+        "fixed03",
+        "linear03",
+        "blind03",
+        "learned03",
+        "fixed",
+        "linear",
+        "blind",
+        "conclusion"
+      ],
+      "strict_vs_all_best_verified": false,
+      "strict_with_complete_verdicts": false,
+      "vs_control_union": {
+        "candidate_gains": 0,
+        "candidate_losses": 0
+      }
+    },
+    "candidate": "learned",
+    "elapsed_us": 12857,
+    "free_at_2": {
+      "arms": {
+        "blind": {
+          "attempts": 48,
+          "calls": [
+            0,
+            11,
+            2,
+            13,
+            18,
+            4
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 0,
+          "verified": 0
+        },
+        "blind03": {
+          "attempts": 48,
+          "calls": [
+            11,
+            5,
+            2,
+            13,
+            13,
+            4
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 0,
+          "verified": 0
+        },
+        "conclusion": {
+          "attempts": 48,
+          "calls": [
+            0,
+            22,
+            3,
+            2,
+            21,
+            0
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 0,
+          "verified": 0
+        },
+        "fixed": {
+          "attempts": 48,
+          "calls": [
+            0,
+            12,
+            1,
+            6,
+            24,
+            5
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 0,
+          "verified": 0
+        },
+        "fixed03": {
+          "attempts": 48,
+          "calls": [
+            0,
+            0,
+            0,
+            19,
+            24,
+            5
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 0,
+          "verified": 0
+        },
+        "learned": {
+          "attempts": 48,
+          "calls": [
+            0,
+            11,
+            2,
+            13,
+            18,
+            4
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 0,
+          "verified": 0
+        },
+        "learned03": {
+          "attempts": 48,
+          "calls": [
+            11,
+            10,
+            1,
+            13,
+            13,
+            0
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 0,
+          "verified": 0
+        },
+        "linear": {
+          "attempts": 48,
+          "calls": [
+            0,
+            10,
+            2,
+            14,
+            22,
+            0
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 0,
+          "verified": 0
+        },
+        "linear03": {
+          "attempts": 48,
+          "calls": [
+            5,
+            6,
+            4,
+            15,
+            18,
+            0
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 0,
+          "verified": 0
+        },
+        "static": {
+          "attempts": 48,
+          "calls": [
+            0,
+            24,
+            0,
+            0,
+            24,
+            0
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 0,
+          "verified": 0
+        }
+      },
+      "best_controls": [
+        "static",
+        "fixed03",
+        "linear03",
+        "blind03",
+        "learned03",
+        "fixed",
+        "linear",
+        "blind",
+        "conclusion"
+      ],
+      "strict_vs_all_best_verified": false,
+      "strict_with_complete_verdicts": false,
+      "vs_control_union": {
+        "candidate_gains": 0,
+        "candidate_losses": 0
+      }
+    },
+    "grammar": [
+      "assumption",
+      "omega",
+      "ring",
+      "linarith",
+      "nlinarith",
+      "simp_all"
+    ],
+    "matrix": "41dc11f130a017f8757c4fea1bf6fad2b90c9e8273cbdf624c4e8443405cb063",
+    "n": 24,
+    "pass_at_1": {
+      "arms": {
+        "blind": {
+          "attempts": 24,
+          "calls": [
+            0,
+            7,
+            0,
+            0,
+            13,
+            4
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 0,
+          "verified": 0
+        },
+        "blind03": {
+          "attempts": 24,
+          "calls": [
+            3,
+            4,
+            0,
+            0,
+            13,
+            4
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 0,
+          "verified": 0
+        },
+        "conclusion": {
+          "attempts": 24,
+          "calls": [
+            0,
+            7,
+            3,
+            0,
+            14,
+            0
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 0,
+          "verified": 0
+        },
+        "fixed": {
+          "attempts": 24,
+          "calls": [
+            0,
+            3,
+            0,
+            0,
+            16,
+            5
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 0,
+          "verified": 0
+        },
+        "fixed03": {
+          "attempts": 24,
+          "calls": [
+            0,
+            0,
+            0,
+            0,
+            19,
+            5
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 0,
+          "verified": 0
+        },
+        "learned": {
+          "attempts": 24,
+          "calls": [
+            0,
+            7,
+            0,
+            0,
+            13,
+            4
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 0,
+          "verified": 0
+        },
+        "learned03": {
+          "attempts": 24,
+          "calls": [
+            6,
+            5,
+            0,
+            0,
+            13,
+            0
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 0,
+          "verified": 0
+        },
+        "linear": {
+          "attempts": 24,
+          "calls": [
+            0,
+            10,
+            0,
+            0,
+            14,
+            0
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 0,
+          "verified": 0
+        },
+        "linear03": {
+          "attempts": 24,
+          "calls": [
+            4,
+            6,
+            0,
+            0,
+            14,
+            0
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 0,
+          "verified": 0
+        },
+        "static": {
+          "attempts": 24,
+          "calls": [
+            0,
+            0,
+            0,
+            0,
+            24,
+            0
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 0,
+          "verified": 0
+        }
+      },
+      "best_controls": [
+        "static",
+        "fixed03",
+        "linear03",
+        "blind03",
+        "learned03",
+        "fixed",
+        "linear",
+        "blind",
+        "conclusion"
+      ],
+      "strict_vs_all_best_verified": false,
+      "strict_with_complete_verdicts": false,
+      "vs_control_union": {
+        "candidate_gains": 0,
+        "candidate_losses": 0
+      }
+    },
+    "peak_rss_kib": 2104,
+    "policy": "b0c1eb2e013a04370419b5e5ce8093ff4b1365dff27d7afba3a94bcf5fe1a24d",
+    "tasks": "df95ee0a5dddab2bc57ebc1a1881df0b3437ab06f5585c511f70c1c981e60a8e"
+  },
+  "compare_valid": {
+    "anchored_at_2": {
+      "arms": {
+        "blind": {
+          "attempts": 451,
+          "calls": [
+            0,
+            200,
+            0,
+            0,
+            244,
+            7
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 1,
+          "verified": 49
+        },
+        "blind03": {
+          "attempts": 451,
+          "calls": [
+            108,
+            84,
+            0,
+            0,
+            244,
+            15
+          ],
+          "candidate_gains": 2,
+          "candidate_losses": 0,
+          "unresolved": 1,
+          "verified": 47
+        },
+        "conclusion": {
+          "attempts": 451,
+          "calls": [
+            0,
+            155,
+            52,
+            0,
+            244,
+            0
+          ],
+          "candidate_gains": 6,
+          "candidate_losses": 5,
+          "unresolved": 1,
+          "verified": 48
+        },
+        "fixed": {
+          "attempts": 451,
+          "calls": [
+            0,
+            189,
+            0,
+            0,
+            244,
+            18
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 1,
+          "verified": 49
+        },
+        "fixed03": {
+          "attempts": 451,
+          "calls": [
+            0,
+            189,
+            0,
+            0,
+            244,
+            18
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 1,
+          "verified": 49
+        },
+        "learned": {
+          "attempts": 451,
+          "calls": [
+            0,
+            200,
+            0,
+            0,
+            244,
+            7
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 1,
+          "verified": 49
+        },
+        "learned03": {
+          "attempts": 451,
+          "calls": [
+            113,
+            85,
+            0,
+            9,
+            244,
+            0
+          ],
+          "candidate_gains": 2,
+          "candidate_losses": 0,
+          "unresolved": 1,
+          "verified": 47
+        },
+        "linear": {
+          "attempts": 451,
+          "calls": [
+            0,
+            199,
+            0,
+            0,
+            244,
+            8
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 1,
+          "verified": 49
+        },
+        "linear03": {
+          "attempts": 451,
+          "calls": [
+            101,
+            106,
+            0,
+            0,
+            244,
+            0
+          ],
+          "candidate_gains": 2,
+          "candidate_losses": 0,
+          "unresolved": 1,
+          "verified": 47
+        },
+        "static": {
+          "attempts": 451,
+          "calls": [
+            0,
+            207,
+            0,
+            0,
+            244,
+            0
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 1,
+          "verified": 49
+        }
+      },
+      "best_controls": [
+        "static",
+        "fixed03",
+        "fixed",
+        "linear",
+        "blind"
+      ],
+      "strict_vs_all_best_verified": false,
+      "strict_with_complete_verdicts": false,
+      "vs_control_union": {
+        "candidate_gains": 0,
+        "candidate_losses": 5
+      }
+    },
+    "candidate": "learned",
+    "elapsed_us": 36134,
+    "free_at_2": {
+      "arms": {
+        "blind": {
+          "attempts": 451,
+          "calls": [
+            0,
+            228,
+            23,
+            14,
+            178,
+            8
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 1,
+          "verified": 49
+        },
+        "blind03": {
+          "attempts": 453,
+          "calls": [
+            207,
+            190,
+            5,
+            15,
+            15,
+            21
+          ],
+          "candidate_gains": 12,
+          "candidate_losses": 0,
+          "unresolved": 1,
+          "verified": 37
+        },
+        "conclusion": {
+          "attempts": 451,
+          "calls": [
+            0,
+            209,
+            70,
+            20,
+            152,
+            0
+          ],
+          "candidate_gains": 2,
+          "candidate_losses": 5,
+          "unresolved": 1,
+          "verified": 52
+        },
+        "fixed": {
+          "attempts": 443,
+          "calls": [
+            0,
+            76,
+            15,
+            6,
+            223,
+            123
+          ],
+          "candidate_gains": 2,
+          "candidate_losses": 1,
+          "unresolved": 1,
+          "verified": 48
+        },
+        "fixed03": {
+          "attempts": 451,
+          "calls": [
+            0,
+            8,
+            0,
+            82,
+            242,
+            119
+          ],
+          "candidate_gains": 12,
+          "candidate_losses": 1,
+          "unresolved": 1,
+          "verified": 38
+        },
+        "learned": {
+          "attempts": 451,
+          "calls": [
+            0,
+            228,
+            23,
+            14,
+            178,
+            8
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 1,
+          "verified": 49
+        },
+        "learned03": {
+          "attempts": 453,
+          "calls": [
+            205,
+            197,
+            4,
+            23,
+            24,
+            0
+          ],
+          "candidate_gains": 12,
+          "candidate_losses": 0,
+          "unresolved": 1,
+          "verified": 37
+        },
+        "linear": {
+          "attempts": 451,
+          "calls": [
+            0,
+            201,
+            23,
+            31,
+            185,
+            11
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 1,
+          "verified": 49
+        },
+        "linear03": {
+          "attempts": 453,
+          "calls": [
+            164,
+            82,
+            111,
+            20,
+            76,
+            0
+          ],
+          "candidate_gains": 11,
+          "candidate_losses": 5,
+          "unresolved": 1,
+          "verified": 43
+        },
+        "static": {
+          "attempts": 451,
+          "calls": [
+            0,
+            207,
+            0,
+            0,
+            244,
+            0
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 1,
+          "verified": 49
+        }
+      },
+      "best_controls": [
+        "conclusion"
+      ],
+      "strict_vs_all_best_verified": false,
+      "strict_with_complete_verdicts": false,
+      "vs_control_union": {
+        "candidate_gains": 0,
+        "candidate_losses": 6
+      }
+    },
+    "grammar": [
+      "assumption",
+      "omega",
+      "ring",
+      "linarith",
+      "nlinarith",
+      "simp_all"
+    ],
+    "matrix": "854f1b527f13add8fa96052e7f1a2179407789912601c52baabdb774c390d055",
+    "n": 244,
+    "pass_at_1": {
+      "arms": {
+        "blind": {
+          "attempts": 244,
+          "calls": [
+            0,
+            221,
+            0,
+            0,
+            15,
+            8
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 1,
+          "verified": 37
+        },
+        "blind03": {
+          "attempts": 244,
+          "calls": [
+            136,
+            77,
+            0,
+            0,
+            15,
+            16
+          ],
+          "candidate_gains": 2,
+          "candidate_losses": 0,
+          "unresolved": 1,
+          "verified": 35
+        },
+        "conclusion": {
+          "attempts": 244,
+          "calls": [
+            0,
+            138,
+            63,
+            0,
+            43,
+            0
+          ],
+          "candidate_gains": 6,
+          "candidate_losses": 6,
+          "unresolved": 1,
+          "verified": 37
+        },
+        "fixed": {
+          "attempts": 244,
+          "calls": [
+            0,
+            59,
+            0,
+            0,
+            166,
+            19
+          ],
+          "candidate_gains": 2,
+          "candidate_losses": 10,
+          "unresolved": 1,
+          "verified": 45
+        },
+        "fixed03": {
+          "attempts": 244,
+          "calls": [
+            0,
+            8,
+            0,
+            0,
+            217,
+            19
+          ],
+          "candidate_gains": 12,
+          "candidate_losses": 12,
+          "unresolved": 1,
+          "verified": 37
+        },
+        "learned": {
+          "attempts": 244,
+          "calls": [
+            0,
+            221,
+            0,
+            0,
+            15,
+            8
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 1,
+          "verified": 37
+        },
+        "learned03": {
+          "attempts": 244,
+          "calls": [
+            142,
+            78,
+            0,
+            9,
+            15,
+            0
+          ],
+          "candidate_gains": 2,
+          "candidate_losses": 0,
+          "unresolved": 1,
+          "verified": 35
+        },
+        "linear": {
+          "attempts": 244,
+          "calls": [
+            0,
+            201,
+            0,
+            0,
+            35,
+            8
+          ],
+          "candidate_gains": 0,
+          "candidate_losses": 0,
+          "unresolved": 1,
+          "verified": 37
+        },
+        "linear03": {
+          "attempts": 244,
+          "calls": [
+            130,
+            82,
+            0,
+            0,
+            32,
+            0
+          ],
+          "candidate_gains": 2,
+          "candidate_losses": 0,
+          "unresolved": 1,
+          "verified": 35
+        },
+        "static": {
+          "attempts": 244,
+          "calls": [
+            0,
+            0,
+            0,
+            0,
+            244,
+            0
+          ],
+          "candidate_gains": 12,
+          "candidate_losses": 12,
+          "unresolved": 1,
+          "verified": 37
+        }
+      },
+      "best_controls": [
+        "fixed"
+      ],
+      "strict_vs_all_best_verified": false,
+      "strict_with_complete_verdicts": false,
+      "vs_control_union": {
+        "candidate_gains": 0,
+        "candidate_losses": 17
+      }
+    },
+    "peak_rss_kib": 2340,
+    "policy": "b0c1eb2e013a04370419b5e5ce8093ff4b1365dff27d7afba3a94bcf5fe1a24d",
+    "tasks": "49ffa8045474d445729fcce0d6717e16b90245143e731e27d5e8ae207fabb22c"
+  },
+  "coverage_gln": {
+    "elapsed_us": 701,
+    "grammar": [
+      "assumption",
+      "omega",
+      "ring",
+      "linarith",
+      "nlinarith",
+      "simp_all"
+    ],
+    "hindsight_only": {
+      "best_pair": 0,
+      "best_single": 0
+    },
+    "matrix": "41dc11f130a017f8757c4fea1bf6fad2b90c9e8273cbdf624c4e8443405cb063",
+    "n": 24,
+    "pairs": {
+      "assumption+linarith": 0,
+      "assumption+nlinarith": 0,
+      "assumption+omega": 0,
+      "assumption+ring": 0,
+      "assumption+simp_all": 0,
+      "linarith+nlinarith": 0,
+      "linarith+simp_all": 0,
+      "nlinarith+simp_all": 0,
+      "omega+linarith": 0,
+      "omega+nlinarith": 0,
+      "omega+ring": 0,
+      "omega+simp_all": 0,
+      "ring+linarith": 0,
+      "ring+nlinarith": 0,
+      "ring+simp_all": 0
+    },
+    "peak_rss_kib": 1948,
+    "singles": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "tasks": "df95ee0a5dddab2bc57ebc1a1881df0b3437ab06f5585c511f70c1c981e60a8e",
+    "upper_if_unresolved": 0,
+    "verified_union": 0
+  },
+  "coverage_valid": {
+    "elapsed_us": 3160,
+    "grammar": [
+      "assumption",
+      "omega",
+      "ring",
+      "linarith",
+      "nlinarith",
+      "simp_all"
+    ],
+    "hindsight_only": {
+      "best_pair": 49,
+      "best_single": 37
+    },
+    "matrix": "854f1b527f13add8fa96052e7f1a2179407789912601c52baabdb774c390d055",
+    "n": 244,
+    "pairs": {
+      "assumption+linarith": 34,
+      "assumption+nlinarith": 37,
+      "assumption+omega": 37,
+      "assumption+ring": 29,
+      "assumption+simp_all": 25,
+      "linarith+nlinarith": 37,
+      "linarith+simp_all": 36,
+      "nlinarith+simp_all": 39,
+      "omega+linarith": 46,
+      "omega+nlinarith": 49,
+      "omega+ring": 43,
+      "omega+simp_all": 39,
+      "ring+linarith": 39,
+      "ring+nlinarith": 42,
+      "ring+simp_all": 31
+    },
+    "peak_rss_kib": 2308,
+    "singles": [
+      23,
+      37,
+      29,
+      34,
+      37,
+      25
+    ],
+    "tasks": "49ffa8045474d445729fcce0d6717e16b90245143e731e27d5e8ae207fabb22c",
+    "upper_if_unresolved": 57,
+    "verified_union": 56
+  },
+  "fit": {
+    "bytes": 68633,
+    "elapsed_us": 930606,
+    "peak_rss_kib": 2656,
+    "policy": "b0c1eb2e013a04370419b5e5ce8093ff4b1365dff27d7afba3a94bcf5fe1a24d",
+    "stats": {
+      "action_bytes_03": [
+        [
+          65536,
+          1008
+        ],
+        [
+          65536,
+          2848
+        ],
+        [
+          65536,
+          1536
+        ],
+        [
+          65536,
+          2048
+        ]
+      ],
+      "action_bytes_04": [
+        [
+          6144,
+          3264
+        ],
+        [
+          6144,
+          2112
+        ],
+        [
+          6144,
+          2400
+        ],
+        [
+          6144,
+          2592
+        ],
+        [
+          6144,
+          2400
+        ]
+      ],
+      "arms": [
+        "static",
+        "fixed03",
+        "linear03",
+        "blind03",
+        "learned03",
+        "fixed",
+        "linear",
+        "blind",
+        "conclusion",
+        "learned"
+      ],
+      "audits": [
+        {
+          "distinct_histogram": [
+            0,
+            256,
+            256,
+            256,
+            256,
+            0,
+            0
+          ],
+          "pair_collisions": 8704,
+          "pairs": 15360,
+          "triple_collisions": 1024
+        },
+        {
+          "distinct_histogram": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1024
+          ],
+          "pair_collisions": 0,
+          "pairs": 15360,
+          "triple_collisions": 0
+        }
+      ],
+      "compiled_reference_ns_03": [
+        90783,
+        3805042
+      ],
+      "compiled_reference_ns_04": [
+        141469,
+        877572
+      ],
+      "context_masks": [
+        [
+          64,
+          128,
+          256,
+          512,
+          1024
+        ],
+        [
+          1024,
+          64,
+          2048,
+          16384
+        ],
+        [
+          1088,
+          2112,
+          384,
+          64,
+          8256
+        ],
+        [
+          3072,
+          128,
+          1024,
+          2048,
+          2112
+        ],
+        [
+          1088,
+          2112,
+          384,
+          64,
+          8256
+        ]
+      ],
+      "goals": 39,
+      "legacy_masks": [
+        [
+          1,
+          2,
+          4,
+          8,
+          16,
+          32,
+          64,
+          128
+        ],
+        [
+          1024,
+          16,
+          64,
+          2048,
+          8,
+          2,
+          32768,
+          16384
+        ],
+        [
+          1088,
+          1040,
+          2112,
+          1032,
+          66,
+          8192,
+          160,
+          384
+        ],
+        [
+          1088,
+          1040,
+          2112,
+          1032,
+          66,
+          32768,
+          576,
+          16384
+        ]
+      ],
+      "legacy_policy": "93748e499da973eb7318c60a7f9f23b9792062776851274d5b90aa5d7c1643c2",
+      "occurrences": 379,
+      "premise_bytes": [
+        65536,
+        1152
+      ],
+      "premise_masks": [
+        1,
+        64,
+        2,
+        36,
+        16,
+        96,
+        4,
+        192
+      ],
+      "same_top_two_as_blind": 1024,
+      "unused": 135
+    },
+    "train": "da030ec9208afc45cbe0ce79b85391609e86435bfe1191c0ddcff8b6fda26e4b"
+  }
+}

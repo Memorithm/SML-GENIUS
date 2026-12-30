@@ -1,0 +1,90 @@
+{
+  "certificates": [],
+  "report": {
+    "by_action": {
+      "assumption": {
+        "failed": 24
+      },
+      "linarith": {
+        "failed": 24
+      },
+      "nlinarith": {
+        "failed": 24
+      },
+      "omega": {
+        "failed": 24
+      },
+      "ring": {
+        "failed": 24
+      },
+      "simp_all": {
+        "failed": 24
+      }
+    },
+    "contract": {
+      "batch": 60,
+      "checker": "2e5eab868a721b3794b753b61f49f7c509ebf7600917c853c884f1ef291b4e80",
+      "denominator": 24,
+      "grammar": [
+        "assumption",
+        "omega",
+        "ring",
+        "linarith",
+        "nlinarith",
+        "simp_all"
+      ],
+      "heartbeats": 1000000,
+      "imports": {},
+      "lean": "797c613eb9b6d4ec95db23e3e00af9ac6657f24b",
+      "lean_sha256": "8fadc3ed92cc9decb94c96ee9c0876e91e03a3a5e69138f32114f02789e2766c",
+      "mathlib": "f897ebcf72cd16f89ab4577d0c826cd14afaafc7",
+      "memory_mib": 8192,
+      "seconds_per_attempt": 30,
+      "source": "58a6b46622086e9a0d73180e30af1248d7641b9287f7829f6e05792487a56d6c",
+      "split": "valid",
+      "tasks": "df95ee0a5dddab2bc57ebc1a1881df0b3437ab06f5585c511f70c1c981e60a8e"
+    },
+    "cost": {
+      "controls_calls": 4,
+      "controls_seconds": 47.979101312997955,
+      "peak_child_kib": 5451788,
+      "screen_calls": 8,
+      "screen_seconds": 191.12214382199636
+    },
+    "denominator": 24,
+    "imported": 0,
+    "matrix": "41dc11f130a017f8757c4fea1bf6fad2b90c9e8273cbdf624c4e8443405cb063",
+    "new": 144,
+    "prior_complete_panels_seconds": 0.0,
+    "receipts": "ba4089c9bb14bc747ce2e737c5f88eb7cc098a436e155a8ee8ecfaa46d55ff60",
+    "unresolved_outside_union": 0,
+    "upper_if_unresolved": 0,
+    "verified_union": 0
+  },
+  "rows": [
+    "ssssss",
+    "ssssss",
+    "ssssss",
+    "ssssss",
+    "ssssss",
+    "ssssss",
+    "ssssss",
+    "ssssss",
+    "ssssss",
+    "ssssss",
+    "ssssss",
+    "ssssss",
+    "ssssss",
+    "ssssss",
+    "ssssss",
+    "ssssss",
+    "ssssss",
+    "ssssss",
+    "ssssss",
+    "ssssss",
+    "ssssss",
+    "ssssss",
+    "ssssss",
+    "ssssss"
+  ]
+}
