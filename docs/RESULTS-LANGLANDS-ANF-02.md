@@ -44,6 +44,21 @@ The separate medians were 11766.782 and 1568.810 ms. The median paired ratio
 uses the middle two of the six sorted individual ratios. See [measurements
 and exact configuration](research/LANGLANDS-ANF-02.tsv).
 
+## Second run after compilation stopped
+
+To check the effect of contention, the same release executable ran six
+additional pairs after both local builds stopped. These [separate replay
+measurements](research/LANGLANDS-ANF-02-REPLAY.tsv) do not replace the first
+run. The replay used a directory containing only TRAIN and VAL.
+
+All 323,584 binary probabilities matched exactly again. The compiled reader
+won 6/6 pairs. Median paired speed ratio **6.61×**, range 4.70–7.64×.
+The separate medians for 16,320 targets were **4,483.66 ms** and **686.21 ms**.
+The ratio of those medians differs from the median of the paired ratios.
+One-time preparation took 19.02 ms and process peak RSS was 20,700 KiB.
+The variation between runs cautions against extrapolating either ratio to
+other machines, datasets or the full model.
+
 ## Reproduce
 
 Base [0716e006](https://github.com/Memorithm/SML-GENIUS/commit/0716e0068d377a0195109789038cb0e265e5a959).
