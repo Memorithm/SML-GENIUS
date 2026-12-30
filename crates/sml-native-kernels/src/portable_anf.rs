@@ -1,7 +1,7 @@
 //! Device-resident portable ANF command stream. Uses the existing WGPU device
 //! exclusively and never falls back to CPU. Input/output transfer and all
 //! scratch buffers have a fixed explicit logical payload cap.
-use super::{entry, words_to_bytes, PortableGpu};
+use super::{copy_for_host_read, entry, words_to_bytes, PortableGpu};
 use sml_core::anf_native_program::NativeAnfGpuPlan;
 use sml_core::anf_wide_sparse::WideAnfPruningPolicy;
 use wgpu::util::DeviceExt;
@@ -391,7 +391,7 @@ impl PreparedPortableAnf<'_> {
             pass.set_bind_group(0, &self.bind, &[]);
             pass.dispatch_workgroups(blocks.div_ceil(64) as u32, 1, 1);
         }
-        enc.copy_buffer_to_buffer(&self.output, 0, &self.readback, 0, size);
+        copy_for_host_read(&mut enc, &self.output, &self.readback, size);
         q.submit([enc.finish()]);
         end_device_scope(d)?;
         let slice = self.readback.slice(..size);

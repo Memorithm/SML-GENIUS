@@ -191,7 +191,7 @@ impl PortableGpu {
             pass.set_bind_group(0, &bind, &[]);
             pass.dispatch_workgroups(groups, 1, 1);
         }
-        enc.copy_buffer_to_buffer(&out, 0, &read, 0, size);
+        copy_for_host_read(&mut enc, &out, &read, size);
         self.queue.submit([enc.finish()]);
         let slice = read.slice(..);
         let (tx, rx) = std::sync::mpsc::channel();
@@ -219,6 +219,29 @@ fn entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
         binding,
         resource: buffer.as_entire_binding(),
     }
+}
+
+/// Copy `size` bytes from `src` into the mappable `read` buffer and make them
+/// available to the host, in the same encoder.
+///
+/// wgpu 25 records no `TRANSFER_WRITE -> HOST_READ` dependency on its own when
+/// a buffer is mapped after a copy (gfx-rs/wgpu#9306); waiting for the queue
+/// does not replace it. The explicit `MAP_READ` transition records it. Every
+/// readback of this crate must go through this function.
+fn copy_for_host_read(
+    enc: &mut wgpu::CommandEncoder,
+    src: &wgpu::Buffer,
+    read: &wgpu::Buffer,
+    size: u64,
+) {
+    enc.copy_buffer_to_buffer(src, 0, read, 0, size);
+    enc.transition_resources(
+        std::iter::once(wgpu::BufferTransition {
+            buffer: read,
+            state: wgpu::BufferUses::MAP_READ,
+        }),
+        std::iter::empty(),
+    );
 }
 
 fn words_to_bytes(words: &[u32]) -> Vec<u8> {
@@ -266,6 +289,20 @@ mod tests {
             assert_eq!(asm.hamming(x, y), rust.hamming(x, y));
             assert_eq!(asm.gf2_dot_parity(x, y), rust.gf2_dot_parity(x, y));
             assert_eq!(asm.ternary_partial(x, y, z), rust.ternary_partial(x, y, z));
+        }
+    }
+
+    /// Static guard only: it keeps a later edit from copying straight into a
+    /// mappable buffer. It does not observe the Vulkan barrier itself.
+    #[test]
+    fn every_readback_copy_goes_through_the_host_read_helper() {
+        let needle = concat!("copy_buffer", "_to_buffer(");
+        for (file, source, direct) in [
+            ("portable_gpu.rs", include_str!("portable_gpu.rs"), 1),
+            ("portable_anf.rs", include_str!("portable_anf.rs"), 0),
+            ("portable_a10.rs", include_str!("portable_a10.rs"), 0),
+        ] {
+            assert_eq!(source.matches(needle).count(), direct, "{file}");
         }
     }
 
