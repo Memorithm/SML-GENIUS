@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 import coverage04 as c
+import archive04
 
 
 def goal(i):
@@ -139,6 +140,12 @@ class CoverageTests(unittest.TestCase):
             self.assertEqual(report['cost']['isolated_calls'], 6)
             for filename in ['matrix.json', 'receipts.jsonl']:
                 self.assertEqual(report[Path(filename).stem], c.digest((out / filename).read_bytes()))
+            archive = archive04.pack(out)
+            for name, blob in archive04.unpack(raw, archive).items():
+                self.assertEqual(blob, (out / name).read_bytes())
+            archive['certificates'][0]['proof_sha256'] = '0' * 64
+            with self.assertRaisesRegex(ValueError, 'proof script mismatch'):
+                archive04.unpack(raw, archive)
             checkpoint = out / 'checkpoint.json'
             obj = json.loads(checkpoint.read_bytes())
             obj['fresh'].pop()
