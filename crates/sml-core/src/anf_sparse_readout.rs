@@ -6,6 +6,9 @@
 //! This is a probabilistic readout candidate, not a trained recurrent feature.
 use std::collections::BTreeMap;
 
+mod compiled;
+pub use compiled::CompiledSparseBinaryReadout;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SparseReadoutError {
     Width,
