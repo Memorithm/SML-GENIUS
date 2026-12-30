@@ -1,0 +1,149 @@
+name: LANGLANDS ANF 03 isolated checks
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, ready_for_review]
+permissions:
+  contents: read
+concurrency:
+  group: langlands-anf03-hosted-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  checks:
+    if: github.event.pull_request.head.ref == 'research/langlands-anf-03-proof-learning' && github.event.pull_request.head.repo.full_name == 'Memorithm/SML-GENIUS' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+      CARGO_BUILD_JOBS: 3
+      RUST_TEST_THREADS: 2
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - run: bash scripts/install-hooks.sh
+      - name: Check formatting
+        id: fmt
+        continue-on-error: true
+        run: cargo fmt --all -- --check
+      - run: cargo test --locked -p sml-tutor --lib langlands
+      - name: Locked reader and grader
+        run: |
+          set -eu
+          d=$(mktemp -d)
+          rev=7ecc794703b2877f63226f2477a49b34f9b25163
+          url="https://raw.githubusercontent.com/openai/prm800k/$rev"
+          mkdir "$d/grading"
+          curl -fsSL "$url/LICENSE" -o "$d/LICENSE"
+          for name in grader.py math_normalize.py; do
+              curl -fsSL "$url/prm800k/grading/$name" -o "$d/grading/$name"
+          done
+          curl -fsSL "https://media.githubusercontent.com/media/openai/prm800k/$rev/prm800k/math_splits/test.jsonl" -o "$d/math500.jsonl"
+          python3 -m venv "$d/env"
+          "$d/env/bin/python" -m pip install sympy==1.14.0 mpmath==1.3.0 pylatexenc==2.10
+          cargo build --locked -p sml-tutor --example langlands_math500
+          reader="${CARGO_TARGET_DIR:-target}/debug/examples/langlands_math500"
+          "$d/env/bin/python" -I -B scripts/langlands_math500/evaluate.py "$d" --reader "$reader"
+          if [[ "$EVENT" == ready_for_review ]]; then
+            "$d/env/bin/python" -I -B scripts/langlands_math500/evaluate.py "$d" --reader "$reader" --test
+          fi
+        env:
+          EVENT: ${{ github.event.action }}
+      - run: bash .githooks/pre-push
+  train:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'research/langlands-anf-03-proof-learning' && github.event.pull_request.head.repo.full_name == 'Memorithm/SML-GENIUS' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_BUILD_JOBS: 3
+      EVENT: ${{ github.event.action }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Pinned source and original Lean proofs
+        run: |
+          set -euo pipefail
+          d=$RUNNER_TEMP
+          clone() {
+            git init -q "$d/$2"
+            git -C "$d/$2" fetch -q --depth=1 "https://github.com/$1.git" "$3"
+          }
+          clone constantterm/gln gln 9924a353b78b2920c20fdf585ae0e302d6206451
+          clone yangky11/miniF2F-lean4 port 5746b7d6c47855ce1294bed87329618ff7f1bc31
+          clone openai/miniF2F original 4e433ff5cadff23f9911a2bb5bbab2d351ce5554
+          python3 scripts/langlands_minif2f/extract.py "$d/port" "$d/original" --split valid --out "$d/dev"
+          python3 scripts/langlands_lean/corpus.py "$d/gln" "$d/port" "$d/original" "$d/train"
+          curl -fsSL --retry 3 https://github.com/leanprover/lean4/releases/download/v4.34.1/lean-4.34.1-linux.tar.zst | tar --zstd -xf - -C "$d" --exclude='*.a' --exclude='*.ilean'
+          python3 scripts/langlands_lean/core.py "$d/train" "$d/lean-4.34.1-linux/bin/lean"
+          rm -rf "$d/lean-4.34.1-linux" "$d/gln"
+      - name: Pinned Lean 4.24 and Mathlib
+        run: |
+          set -euo pipefail
+          d=$RUNNER_TEMP
+          curl -fsSL --retry 3 https://github.com/leanprover/lean4/releases/download/v4.24.0/lean-4.24.0-linux.tar.zst | tar --zstd -xf - -C "$d" --exclude='*.ilean'
+          echo "$d/lean-4.24.0-linux/bin" >> "$GITHUB_PATH"
+          export PATH="$d/lean-4.24.0-linux/bin:$PATH"
+          git init -q "$d/mathlib"
+          cd "$d/mathlib"
+          git remote add origin https://github.com/leanprover-community/mathlib4.git
+          git fetch -q --depth=1 origin f897ebcf72cd16f89ab4577d0c826cd14afaafc7
+          git checkout -q --detach FETCH_HEAD
+          lake exe cache get > "$d/cache.log" 2>&1 || { tail -c 1200 "$d/cache.log"; exit 1; }
+          df -h .
+      - name: Verify the checker and start native build
+        run: |
+          LEAN24=$(command -v lean) python3 -m unittest discover -s scripts/langlands_minif2f
+      - name: Typecheck the external graph oracle
+        run: |
+          lean -t0 scripts/langlands_lean/Premises.lean
+          lean -t0 scripts/langlands_lean/Graph.lean
+      - name: Learn from replayable compositions
+        run: |
+          set -euo pipefail
+          d=$RUNNER_TEMP
+          cargo build --locked -p sml-tutor --example langlands_calculus --example langlands_anf03 &
+          builder=$!
+          python3 scripts/langlands_lean/train.py "$d/train" "$(command -v lean)" "$d/mathlib"
+          wait "$builder"
+      - name: Native witness
+        run: |
+          set -euo pipefail
+          d=$RUNNER_TEMP
+          cargo run --locked -p sml-tutor --example langlands_calculus -- "$(command -v lean)" "$d/train/core.jsonl"
+      - name: Freeze and evaluate
+        run: |
+          set -euo pipefail
+          d=$RUNNER_TEMP
+          cargo build --locked -p sml-tutor --example langlands_anf03
+          router=$PWD/target/debug/examples/langlands_anf03
+          /usr/bin/time -v "$router" fit "$d/train/train.json" "$d/policy.json" | tee "$d/fit.json"
+          {
+            git rev-parse HEAD
+            sha256sum "$d/policy.json" "$d/train/train.json" "$router" scripts/langlands_lean/* scripts/langlands_minif2f/*.py
+          } > "$d/freeze"
+          cat "$d/freeze"
+          if [[ "$EVENT" == ready_for_review ]]; then
+            split=test
+          else
+            split=dev
+          fi
+          bash scripts/langlands_lean/panel.sh "$d" "$split" "$d/policy.json" "$(command -v lean)" "$router" | tee "$d/metrics.jsonl"
+      - name: Keep graphs, local certificates and decision receipts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: langlands-03-${{ github.event.action }}-${{ github.event.pull_request.head.sha }}
+          retention-days: 30
+          path: |
+            ${{ runner.temp }}/train
+            ${{ runner.temp }}/policy.json
+            ${{ runner.temp }}/fit.json
+            ${{ runner.temp }}/freeze
+            ${{ runner.temp }}/metrics.jsonl
+            ${{ runner.temp }}/answers-*/*.out
