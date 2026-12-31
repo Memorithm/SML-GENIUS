@@ -133,6 +133,11 @@ pub(super) fn run(args: &[OsString]) -> super::Result<()> {
             if q.source_sha256 != qsha || p.source_sha256 != psha {
                 return Err("proposal source custody".into());
             }
+            // The rank score is i128, while JSON Value has a narrower integer
+            // representation. Fail the complete source row before emitting
+            // either part; never let json! panic and lose the roster receipt.
+            let q = serde_json::to_value(q).map_err(|_| "proposal JSON integer range")?;
+            let p = serde_json::to_value(p).map_err(|_| "proposal JSON integer range")?;
             Ok(
                 serde_json::json!({"ordinal":i+1,"question_sha256":qsha,"passage_sha256":psha,"exact_replay_verified":true,"base_pipeline_available":custody.base_pipeline_available,
                   "goal_contract_present":custody.goal_contract_present,"goal_referent_unresolved":custody.goal_referent_unresolved,"acquisition_truncated":custody.acquisition_truncated,

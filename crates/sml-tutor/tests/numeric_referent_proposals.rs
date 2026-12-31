@@ -122,3 +122,35 @@ fn bounded_refusal_never_returns_partial_candidates() {
     assert_eq!(r[1]["refused"], 1);
     assert_eq!(r[1]["completed"], 0);
 }
+
+#[test]
+fn widened_integer_json_refusal_preserves_remaining_roster() {
+    let (_f, mut args) = fixture();
+    let mut model: Value = serde_json::from_slice(&fs::read(&args[3]).unwrap()).unwrap();
+    model["start"]["priors"] = json!(vec![i64::MAX; 18]);
+    model["end"]["priors"] = json!(vec![i64::MAX; 18]);
+    model["length"] = json!(vec![vec![i64::MAX; 18]; 64]);
+    let b = serde_json::to_vec(&model).unwrap();
+    fs::write(&args[3], &b).unwrap();
+    args[4] = Digest::of(&b).to_hex();
+    // An empty second row has no widened score; it must still be processed.
+    let mut rows = fs::read(&args[1]).unwrap();
+    rows.extend_from_slice(
+        format!(
+            "{}\n",
+            json!({"question":"","passage":"","question_results":0,"passage_results":0})
+        )
+        .as_bytes(),
+    );
+    fs::write(&args[1], &rows).unwrap();
+    args[2] = Digest::of(&rows).to_hex();
+    args[8] = "2".to_string();
+    let result = run(&args);
+    assert_eq!(result.len(), 3);
+    assert_eq!(result[0]["refusal"], "proposal JSON integer range");
+    assert!(result[0].get("question").is_none());
+    assert_eq!(result[1]["exact_replay_verified"], true);
+    assert_eq!(result[2]["rows"], 2);
+    assert_eq!(result[2]["completed"], 1);
+    assert_eq!(result[2]["refused"], 1);
+}

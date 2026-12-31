@@ -24,7 +24,9 @@ an accepted mathematical program.
   returned for the row. The rank work counter is not a FLOP or elapsed-time
   measurement. The global rank sums the per-type work; the row limits the
   total across both source parts. A prefix is not complete enumeration;
-  absence is unknown. All proposal scores are integer quantities.
+  absence is unknown. All proposal scores are integer quantities. If the widened
+  internal integer cannot be represented by the JSON Value transport, the
+  entire row is explicitly refused; other source rows still complete.
 - Rerank the same retained candidate set using learned, type-conditioned,
   raw span-level features. Retain the baseline and reranked orders and scores.
   Types with no positive evidence in the training candidate pool are explicitly
