@@ -4,6 +4,8 @@ use super::{execute, witness, Digest, Edge, Fact, Model, Proof, Refusal, Source,
 use serde::{Deserialize, Serialize};
 #[path = "transfer/check.rs"]
 mod check;
+#[path = "transfer/document.rs"]
+pub mod document;
 
 #[derive(Debug, Copy, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
