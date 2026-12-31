@@ -108,6 +108,9 @@ pub(crate) fn cli(a: &[OsString]) -> Result<()> {
     if a.first().is_some_and(|s| s == "--episodic-nir-probe") {
         return dialogue::a8::native::nir_read(&a[1..], true);
     }
+    if a.first().is_some_and(|s| s == "--a26-semantic-r2-eval") {
+        return dialogue::a8::native::semantic_r2_eval(&a[1..]);
+    }
     if a.first().is_some_and(|s| s == "--a26-read") {
         return dialogue::a8::native::a26(&a[1..]);
     }
