@@ -352,8 +352,20 @@ fn run(manifest: &Path, stream: &Path, dir: &Path, out: &Path) -> Result<()> {
 }
 #[path = "sml-tutor-a5/a6.rs"]
 mod a6;
+#[path = "sml-tutor-a5/semantic_certified.rs"]
+mod semantic_certified;
 fn main() -> Result<()> {
     let a: Vec<_> = env::args_os().collect();
+    if a.get(1)
+        .is_some_and(|x| x == "--numeric-semantic-transform-certified")
+    {
+        return semantic_certified::run(&a[2..], false);
+    }
+    if a.get(1)
+        .is_some_and(|x| x == "--numeric-semantic-transform-certified-chain")
+    {
+        return semantic_certified::run(&a[2..], true);
+    }
     // Host opt-in. The actual ordinary readers publish their pending intent
     // before waiting for a bounded study unit to yield. Existing callers with
     // no configured priority root see no new lock or behavioral change.
