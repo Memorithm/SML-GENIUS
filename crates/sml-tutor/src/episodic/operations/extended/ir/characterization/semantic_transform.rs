@@ -5,7 +5,11 @@ use super::{
     grounded_problem::inventory,
     relation_frames::{suggest, Direction},
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use sml_core::semantic::{
+    fibre::{FibreBudget, FibreState},
+    predicate_conservation::{verify_span, Limits, PredicateBasis, SourceRow, SpanVerdict},
+};
 use sml_core::tutor::{
     hash::Digest,
     partial_anf_projection::{predict, verify, LocalVerdict},
@@ -16,7 +20,8 @@ const COLS: usize = 64; // all monomials of six independently supplied cue bits
 const BUDGET: usize = 100_000;
 const MAX_PAIRS: usize = 128;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Pair {
     pub family: u64,
     pub before: String,
@@ -231,6 +236,231 @@ impl Tutor {
     }
 }
 
+/// Explicit, opt-in version of the native transfer learner. The augmented
+/// row span determines labels without fitting arbitrary free coefficients.
+/// Source identities belong to the immutable TRAIN roster, not the features.
+/// Limits bound the cumulative basis workload; each independent verification
+/// has its own identical explicit budget. No official TEST inputs belong here.
+pub struct CertifiedTutor {
+    basis: PredicateBasis,
+    rows: Vec<SourceRow>,
+    limits: Limits,
+    families: BTreeSet<u64>,
+    sources: BTreeSet<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CertifiedReceipt {
+    pub before_sha256: String,
+    pub after_sha256: String,
+    pub profile: u8,
+    pub independent_equivalence: bool,
+    pub learned_equivalence: Option<bool>,
+    pub training_certificate: Vec<u64>,
+    /// Exact fields checked by the independent closed grammar.
+    pub changed_fields: Vec<&'static str>,
+    pub reversible_state_verified: bool,
+    pub fibre_trace: Option<FibreTrace>,
+    pub admissible: bool,
+}
+
+/// Exact finite state receipt; pair indices 0 and 1 refer to the before and
+/// after clauses in the pinned source roster. This is diagnostic evidence,
+/// not an independent authorization to replace the original source.
+#[derive(Debug, Serialize)]
+pub struct FibreTrace {
+    pub input: usize,
+    pub output: usize,
+    pub representative_map: Vec<usize>,
+    pub before_table: Vec<usize>,
+    pub after_table: Vec<usize>,
+    pub previous_revision: u64,
+    pub next_revision: u64,
+    pub compared_entries: usize,
+}
+
+/// A chain closes only after every requested transition conserves the
+/// original typed fact, has a learned certificate and a verified inverse.
+/// A repeated or stable surface is not itself a closure criterion.
+#[derive(Debug, Serialize)]
+pub struct CertifiedChainReceipt {
+    pub requested_steps: usize,
+    pub accepted_steps: usize,
+    pub first_unresolved_step: Option<usize>,
+    pub closed: bool,
+    pub steps: Vec<Option<CertifiedReceipt>>,
+    pub admissible: bool,
+}
+
+impl CertifiedTutor {
+    pub fn fit(train: &[Pair], limits: Limits) -> Option<Self> {
+        if train.is_empty() || train.len() > limits.max_rows {
+            return None;
+        }
+        let mut basis = PredicateBasis::new_span(COLS + 1, limits).ok()?;
+        let mut rows = Vec::new();
+        // Exact duplicates of an augmented profile add no information to
+        // its span. Check every source against the independent grammar and
+        // retain all provenance for partition exclusion, but insert only
+        // the first representative of each identical row. This avoids
+        // repeated elimination and verification on identical constraints.
+        let mut profiles = [None; COLS];
+        let mut families = BTreeSet::new();
+        let mut sources = BTreeSet::new();
+        for (i, p) in train.iter().enumerate() {
+            if p.family == 0 {
+                return None;
+            }
+            let (f, y) = assess(p)?;
+            families.insert(p.family);
+            sources.extend([digest(&p.before), digest(&p.after)]);
+            match profiles[usize::from(f)] {
+                Some(previous) if previous != y => return None,
+                Some(_) => continue,
+                None => profiles[usize::from(f)] = Some(y),
+            }
+            let row = SourceRow {
+                source_id: u64::try_from(i).ok()?.checked_add(1)?,
+                bits: vec![features(f) as u64, u64::from(y)],
+            };
+            basis.insert(&row).ok()?;
+            rows.push(row);
+        }
+        // Existence of a consistent linear readout is proved by an independent
+        // separator for the pure label vector. A member means contradiction.
+        let label = [0, 1];
+        let verdict = basis.query_span(&label);
+        if !matches!(verdict, SpanVerdict::NonMember { .. })
+            || verify_span(COLS + 1, &rows, &label, &verdict, limits).is_err()
+        {
+            return None;
+        }
+        Some(Self {
+            basis,
+            rows,
+            limits,
+            families,
+            sources,
+        })
+    }
+
+    pub fn examine(&mut self, p: &Pair, fibre_budget: FibreBudget) -> Option<CertifiedReceipt> {
+        if p.family == 0 || self.families.contains(&p.family) {
+            return None;
+        }
+        let before = digest(&p.before);
+        let after = digest(&p.after);
+        if self.sources.contains(&before) || self.sources.contains(&after) {
+            return None;
+        }
+        let (f, oracle) = assess(p)?;
+        let a = witness(&p.before)?;
+        let b = witness(&p.after)?;
+        let changed_fields = [
+            ("giver", a.giver != b.giver),
+            ("receiver", a.receiver != b.receiver),
+            ("amount", a.amount != b.amount),
+            ("item", a.item != b.item),
+            ("tense", a.present != b.present),
+        ]
+        .into_iter()
+        .filter_map(|(name, changed)| changed.then_some(name))
+        .collect::<Vec<_>>();
+        let mut learned_equivalence = None;
+        let mut training_certificate = Vec::new();
+        for y in [false, true] {
+            let q = [features(f) as u64, u64::from(y)];
+            let verdict = self.basis.query_span(&q);
+            if verify_span(COLS + 1, &self.rows, &q, &verdict, self.limits).is_err() {
+                return None;
+            }
+            if let SpanVerdict::Member { sources } = verdict {
+                if learned_equivalence.is_some() {
+                    return None;
+                }
+                learned_equivalence = Some(y);
+                training_certificate = sources;
+            }
+        }
+        // Independently witnessed equivalent clauses define one exact fibre.
+        // Perform the actual lookup and verify restoration of both the entry
+        // and original table, not a reconstruction from a lossy sketch.
+        // A learned positive alone is never sufficient to authorize a rewrite.
+        let fibre_trace = if oracle && learned_equivalence == Some(true) {
+            let state = FibreState::new(&[0, 0], &[1, 1], 0, fibre_budget).ok()?;
+            let step = state.look_up(0, fibre_budget).ok()?;
+            let verified = step.verify_round_trip(0, &state, fibre_budget).ok()?;
+            if step.output != 1 {
+                return None;
+            }
+            Some(FibreTrace {
+                input: 0,
+                output: step.output,
+                representative_map: state.representatives().to_vec(),
+                before_table: state.table().to_vec(),
+                after_table: step.after.table().to_vec(),
+                previous_revision: verified.previous_revision,
+                next_revision: verified.next_revision,
+                compared_entries: verified.compared_entries,
+            })
+        } else {
+            None
+        };
+        let reversible_state_verified = fibre_trace.is_some();
+        Some(CertifiedReceipt {
+            before_sha256: before,
+            after_sha256: after,
+            profile: f,
+            independent_equivalence: oracle,
+            learned_equivalence,
+            training_certificate,
+            changed_fields,
+            reversible_state_verified,
+            fibre_trace,
+            admissible: false,
+        })
+    }
+    /// The caller supplies the finite proposed path and explicit resource
+    /// budgets. The source of a transition must be exactly the previous
+    /// target. Stop on the first disconnected, unknown or changed fact.
+    pub fn examine_chain(&mut self, chain: &[Pair], budget: FibreBudget) -> CertifiedChainReceipt {
+        let mut result = CertifiedChainReceipt {
+            requested_steps: chain.len(),
+            accepted_steps: 0,
+            first_unresolved_step: None,
+            closed: false,
+            steps: Vec::new(),
+            admissible: false,
+        };
+        let Some(first) = chain.first() else {
+            return result;
+        };
+        let original = witness(&first.before);
+        for (i, p) in chain.iter().enumerate() {
+            if p.family != first.family || (i > 0 && p.before != chain[i - 1].after) {
+                result.first_unresolved_step = Some(i + 1);
+                break;
+            }
+            let receipt = self.examine(p, budget);
+            let accepted = original.is_some()
+                && witness(&p.after) == original
+                && receipt.as_ref().is_some_and(|r| {
+                    r.independent_equivalence
+                        && r.learned_equivalence == Some(true)
+                        && r.reversible_state_verified
+                });
+            result.steps.push(receipt);
+            if !accepted {
+                result.first_unresolved_step = Some(i + 1);
+                break;
+            }
+            result.accepted_steps += 1;
+        }
+        result.closed = result.accepted_steps == chain.len();
+        result
+    }
+}
+
 /// Bounded local equality saturation over the alternatives supplied by a
 /// caller. Only learned AND independently checked equalities may merge.
 /// Each union is checked for semantic consistency against all members.
@@ -394,5 +624,136 @@ mod tests {
         .map(str::to_owned);
         let got = saturate(&tutor, 2, &clauses).unwrap();
         assert_eq!(got, vec![vec![0, 1, 2], vec![3], vec![4], vec![5]]);
+    }
+    fn certified_limits() -> Limits {
+        Limits {
+            max_width: 65,
+            max_rows: 512,
+            max_words: 1_000_000,
+            max_operations: 20_000_000,
+        }
+    }
+    #[test]
+    fn certified_learner_matches_legacy_and_reports_exact_role_changes() {
+        let train = panel(1, "Ada", "Bea", "Clara", 3, "rings", "books");
+        let legacy = Tutor::fit(&train).unwrap();
+        let mut certified = CertifiedTutor::fit(&train, certified_limits()).unwrap();
+        let held = panel(2, "Dora", "Eva", "Fiona", 7, "apples", "pens");
+        for p in &held {
+            let old = legacy.examine(p).unwrap();
+            let r = certified
+                .examine(
+                    p,
+                    FibreBudget {
+                        max_payload_bytes: 4096,
+                    },
+                )
+                .unwrap();
+            assert_eq!(r.learned_equivalence, old.learned_equivalence);
+            assert_eq!(r.independent_equivalence, old.independent_equivalence);
+            assert_eq!(r.reversible_state_verified, old.independent_equivalence);
+            assert_eq!(r.changed_fields.is_empty(), old.independent_equivalence);
+            assert!(!r.admissible);
+        }
+        assert!(certified
+            .examine(
+                &train[0],
+                FibreBudget {
+                    max_payload_bytes: 4096
+                }
+            )
+            .is_none());
+    }
+    #[test]
+    fn certified_learner_accepts_more_than_128_real_reader_pairs() {
+        let mut train = Vec::new();
+        for n in 3..7 {
+            train.extend(panel(n, "Ada", "Bea", "Clara", n, "rings", "books"));
+        }
+        assert!(train.len() > 128);
+        assert!(Tutor::fit(&train).is_none());
+        let mut certified = CertifiedTutor::fit(&train, certified_limits()).unwrap();
+        let held = panel(99, "Dora", "Eva", "Fiona", 19, "apples", "pens");
+        let r = certified
+            .examine(
+                &held[0],
+                FibreBudget {
+                    max_payload_bytes: 4096,
+                },
+            )
+            .unwrap();
+        assert_eq!(r.learned_equivalence, Some(true));
+        assert!(r.reversible_state_verified);
+    }
+    #[test]
+    fn certified_unknown_is_not_a_proof_and_budget_refuses() {
+        let train = panel(1, "Ada", "Bea", "Clara", 3, "rings", "books");
+        let mut certified = CertifiedTutor::fit(&train[..1], certified_limits()).unwrap();
+        let held = panel(2, "Dora", "Eva", "Fiona", 7, "apples", "pens");
+        let r = certified
+            .examine(
+                &held[1],
+                FibreBudget {
+                    max_payload_bytes: 4096,
+                },
+            )
+            .unwrap();
+        assert_eq!(r.learned_equivalence, None);
+        assert!(!r.reversible_state_verified);
+        assert!(certified
+            .examine(
+                &held[0],
+                FibreBudget {
+                    max_payload_bytes: 0
+                }
+            )
+            .is_none());
+        let mut scope = held[0].clone();
+        scope.after.push_str(" She ate 2 apples.");
+        assert!(certified
+            .examine(
+                &scope,
+                FibreBudget {
+                    max_payload_bytes: 4096
+                }
+            )
+            .is_none());
+    }
+    #[test]
+    fn recurrent_chain_does_not_close_on_lost_or_disconnected_fact() {
+        let train = panel(1, "Ada", "Bea", "Clara", 3, "rings", "books");
+        let mut tutor = CertifiedTutor::fit(&train, certified_limits()).unwrap();
+        let clauses = [
+            "Dora gave 7 apples to Eva.",
+            "Eva received 7 apples from Dora.",
+            "Dora gave Eva 7 apples.",
+        ];
+        let mut chain: Vec<_> = clauses
+            .windows(2)
+            .map(|p| Pair {
+                family: 2,
+                before: p[0].into(),
+                after: p[1].into(),
+            })
+            .collect();
+        let budget = FibreBudget {
+            max_payload_bytes: 4096,
+        };
+        let receipt = tutor.examine_chain(&chain, budget);
+        assert!(receipt.closed);
+        assert_eq!(receipt.accepted_steps, 2);
+        chain.push(Pair {
+            family: 2,
+            before: clauses[2].into(),
+            after: "Eva gave 7 apples to Dora.".into(),
+        });
+        let receipt = tutor.examine_chain(&chain, budget);
+        assert!(!receipt.closed);
+        assert_eq!(receipt.first_unresolved_step, Some(3));
+        assert_eq!(receipt.accepted_steps, 2);
+        chain[1].before = "Dora gave 7 apples to Eva.".into();
+        let receipt = tutor.examine_chain(&chain, budget);
+        assert_eq!(receipt.first_unresolved_step, Some(2));
+        assert_eq!(receipt.accepted_steps, 1);
     }
 }
