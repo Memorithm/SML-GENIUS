@@ -354,10 +354,20 @@ fn run(manifest: &Path, stream: &Path, dir: &Path, out: &Path) -> Result<()> {
 mod a6;
 #[path = "sml-tutor-a5/document_closure.rs"]
 mod document_closure;
+#[path = "sml-tutor-a5/relation_closure.rs"]
+mod relation_closure;
 #[path = "sml-tutor-a5/semantic_certified.rs"]
 mod semantic_certified;
+#[path = "sml-tutor-a5/source_custody.rs"]
+mod source_custody;
 fn main() -> Result<()> {
     let a: Vec<_> = env::args_os().collect();
+    if a.get(1).is_some_and(|x| x == "--numeric-relation-closure") {
+        return relation_closure::run(&a[2..]);
+    }
+    if a.get(1).is_some_and(|x| x == "--numeric-source-custody") {
+        return source_custody::run(&a[2..]);
+    }
     if a.get(1).is_some_and(|x| x == "--numeric-document-closure") {
         return document_closure::run(&a[2..]);
     }

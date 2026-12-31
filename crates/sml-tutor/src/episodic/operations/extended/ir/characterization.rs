@@ -92,6 +92,10 @@ pub mod problem;
 pub mod rate_inventory;
 #[path = "characterization/relation_algebra.rs"]
 pub mod relation_algebra;
+#[path = "characterization/relation_algebra_exact.rs"]
+pub mod relation_algebra_exact;
+#[path = "characterization/relation_closure_examiner.rs"]
+pub mod relation_closure_examiner;
 #[path = "characterization/relation_frames.rs"]
 pub mod relation_frames;
 #[path = "characterization/relation_graph.rs"]
@@ -104,6 +108,8 @@ pub mod semantic_transfer;
 pub mod semantic_transform;
 #[path = "characterization/shadow_candidate.rs"]
 pub mod shadow_candidate;
+#[path = "characterization/source_custody.rs"]
+pub mod source_custody;
 #[path = "characterization/stock_chain.rs"]
 pub mod stock_chain;
 #[path = "characterization/symbolic_affine.rs"]
