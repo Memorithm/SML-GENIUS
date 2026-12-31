@@ -90,6 +90,8 @@ pub mod predicate_ledger;
 pub mod problem;
 #[path = "characterization/rate_inventory.rs"]
 pub mod rate_inventory;
+#[path = "characterization/referent_proposal.rs"]
+pub mod referent_proposal;
 #[path = "characterization/relation_algebra.rs"]
 pub mod relation_algebra;
 #[path = "characterization/relation_algebra_exact.rs"]
