@@ -320,7 +320,7 @@ pub(super) fn certify(
 }
 /// Reconstruct the reference goal from the already existing independent closed
 /// transfer witness. No learned plan, candidate expression or answer is read.
-pub(super) fn goal_reference(q: &str, p: &str) -> Result<(Vec<(Span, i8)>, i128), Refusal> {
+pub(super) fn reference_plan(q: &str, p: &str) -> Result<(Plan, Certificate, i128), Refusal> {
     let (goal, fr) = question(q)?;
     let mut rows = Vec::new();
     // This closed English/French reference has no cross-script identity resolver.
@@ -446,7 +446,12 @@ pub(super) fn goal_reference(q: &str, p: &str) -> Result<(Vec<(Span, i8)>, i128)
         paths,
         coefficients,
     };
-    let (_, _, expected) = certify(q, p, &plan)?;
+    let (certificate, _, expected) = certify(q, p, &plan)?;
+    Ok((plan, certificate, expected))
+}
+
+pub(super) fn goal_reference(q: &str, p: &str) -> Result<(Vec<(Span, i8)>, i128), Refusal> {
+    let (plan, _, expected) = reference_plan(q, p)?;
     let terms = plan
         .rows
         .iter()
