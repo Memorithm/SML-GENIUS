@@ -456,3 +456,6 @@ fn network(reference: [u8; 16]) -> Model {
     CoupledSbgLoop::new(experts, memory).unwrap()
 }
 pub mod progressive;
+
+/// Experimental native NLI bridge, disabled by default.
+pub mod semantic_r2;

@@ -2281,6 +2281,89 @@ fn stream_profile(
     }
     Ok(())
 }
+/// Explicit NLI qualification over supplied premise-hypothesis pairs. Unlike
+/// normal dialogue, the benchmark supplies the premise (no retrieval needed).
+/// It uses this same loaded native A26 and exact NLI head, with an experimental
+/// immutable proposal bank. No label, training, writeback or ordinary default
+/// route is exposed here. Proposals and independently certified verdicts differ.
+pub(crate) fn semantic_r2_eval(args: &[OsString]) -> Result<()> {
+    use sml_core::posit::nli::semantic_r2::{RuleBank, Verdict};
+    use std::io::{BufRead, BufReader, BufWriter, Write};
+    #[derive(serde::Deserialize)]
+    struct Input {
+        id: usize,
+        p: String,
+        h: String,
+    }
+    let [path, pin, bank_path, bank_pin, input, input_pin, depth] = args else {
+        return Err("IMAGE PIN BANK BANK_PIN INPUT INPUT_PIN MAX_DEPTH".into());
+    };
+    let max_depth: u32 = depth.to_str().ok_or("depth")?.parse()?;
+    if max_depth == 0 {
+        return Err("a positive requested diagnostic depth is required".into());
+    }
+    let model = Native::load(path.as_ref(), pin.to_str().ok_or("pin")?)?;
+    let bank_raw = std::fs::read(bank_path)?;
+    if Digest::of(&bank_raw).to_hex() != bank_pin.to_str().ok_or("bank pin")? {
+        return Err("bank identity".into());
+    }
+    let bank = RuleBank::restore(&bank_raw)?;
+    let input_raw = std::fs::read(input)?;
+    if Digest::of(&input_raw).to_hex() != input_pin.to_str().ok_or("input pin")? {
+        return Err("input identity".into());
+    }
+    let mut out = BufWriter::new(std::io::stdout().lock());
+    let mut seen = BTreeSet::new();
+    let mut n = 0usize;
+    for line in BufReader::new(input_raw.as_slice()).lines() {
+        let r: Input = serde_json::from_str(&line?)?;
+        if !seen.insert(r.id) {
+            return Err("duplicate input identity".into());
+        }
+        let start = Instant::now();
+        let mut state = model.image.experts.semantic_r2(&r.p, &r.h, &bank)?;
+        let mut ns = 0;
+        let mut prior_executed = 0;
+        for d in 1..=max_depth {
+            let s = state.tick(d);
+            if s.executed != prior_executed {
+                ns = start.elapsed().as_nanos();
+                prior_executed = s.executed;
+            }
+            let cls = |x: Option<u8>| x.map(i16::from).unwrap_or(-1);
+            let verdict = match s.verdict {
+                Verdict::Entailed => 0,
+                Verdict::Contradicted => 2,
+                Verdict::Unknown => -1,
+                Verdict::Inconsistent => -2,
+            };
+            writeln!(
+                out,
+                "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                r.id,
+                d,
+                s.executed,
+                s.pending,
+                cls(s.proposal),
+                cls(s.relation_only),
+                cls(s.hypothesis_only),
+                verdict,
+                u8::from(s.terminal),
+                s.evidence_count,
+                ns
+            )?;
+        }
+        n += 1;
+        if n % 256 == 0 {
+            out.flush()?;
+            eprintln!("SEMANTIC_R2_DEV rows={n}");
+        }
+    }
+    out.flush()?;
+    eprintln!("SEMANTIC_R2_DEV_COMPLETE rows={n} depth={max_depth} counts={:?} features={:?} PROPOSALS_NOT_PROOFS TEST_UNOPENED NOT_PROMOTED",bank.counts(),bank.sizes());
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
