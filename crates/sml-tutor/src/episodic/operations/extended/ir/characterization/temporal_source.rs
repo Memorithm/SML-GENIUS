@@ -52,8 +52,92 @@ fn digits(s: &[char], i: usize) -> usize {
 fn num(s: &[char], i: usize, j: usize) -> Option<u32> {
     s.get(i..j)?.iter().collect::<String>().parse().ok()
 }
+// Unsupported numeric expressions must not masquerade as scalar suffixes.
+// Separators are recognized only to protect occurrence identity, not to
+// infer fraction, signed amount, range, or locale-specific semantics.
+fn grouping_separator(c: char) -> bool {
+    matches!(c, ',' | '\'' | '\u{2019}')
+}
+fn attached_sign(c: char) -> bool {
+    matches!(
+        c,
+        '+' | '-' | '\u{2212}' | '\u{00b1}' | '\u{2010}'..='\u{2015}'
+    )
+}
+fn fraction_separator(c: char) -> bool {
+    matches!(c, '/' | '\u{2044}' | '\u{2215}')
+}
+fn before_space(s: &[char], mut i: usize) -> usize {
+    while i > 0 && s[i - 1].is_whitespace() {
+        i -= 1;
+    }
+    i
+}
+fn numeric_tail(s: &[char], mut e: usize) -> bool {
+    if e == 0 {
+        return false;
+    }
+    if s[e - 1].is_ascii_digit() {
+        return true;
+    }
+    // A numeric clock followed by an explicit am/pm marker is a possible
+    // left endpoint of an unsupported range as well.
+    if s[e - 1] == '.' {
+        e -= 1;
+    }
+    if e == 0 || !s[e - 1].eq_ignore_ascii_case(&'m') {
+        return false;
+    }
+    e -= 1;
+    if e > 0 && s[e - 1] == '.' {
+        e -= 1;
+    }
+    if e == 0 || !matches!(s[e - 1].to_ascii_lowercase(), 'a' | 'p') {
+        return false;
+    }
+    e = before_space(s, e - 1);
+    e > 0 && s[e - 1].is_ascii_digit()
+}
+pub(super) fn unsupported_numeric_suffix(s: &[char], i: usize) -> bool {
+    if i == 0 || !at(s, i).is_ascii_digit() {
+        return false;
+    }
+    let prev = s[i - 1];
+    if attached_sign(prev) || fraction_separator(prev) {
+        return true;
+    }
+    if i >= 2 && grouping_separator(prev) && s[i - 2].is_ascii_digit() {
+        return true;
+    }
+    let e = before_space(s, i);
+    // Explicit arithmetic signs are not prose dashes even when spaced.
+    if e > 0 && matches!(s[e - 1], '+' | '-' | '\u{2212}' | '\u{00b1}') {
+        return true;
+    }
+    if e < i && e > 0 && s[e - 1].is_ascii_digit() {
+        // Adjacent digit runs separated only by whitespace may form a
+        // grouped or mixed number. Refuse rather than choose the suffix.
+        return true;
+    }
+    e > 0
+        && (attached_sign(s[e - 1]) || fraction_separator(s[e - 1]))
+        && numeric_tail(s, before_space(s, e - 1))
+}
+fn numeric_continuation(s: &[char], i: usize) -> bool {
+    let c = at(s, i);
+    let next = at(s, i + 1);
+    let sep = space(s, i);
+    let after_sep = at(s, sep);
+    is_word(c)
+        || c == ':'
+        || (grouping_separator(c) && next.is_ascii_digit())
+        || (c == '.' && (is_word(next) || ".:".contains(next)))
+        || ((attached_sign(after_sep) || fraction_separator(after_sep))
+            && at(s, space(s, sep + 1)).is_ascii_digit())
+        || (sep > i && after_sep.is_ascii_digit())
+}
 fn boundary(s: &[char], i: usize, extra: &str) -> bool {
-    i == 0 || (!is_word(s[i - 1]) && !extra.contains(s[i - 1]))
+    i == 0 || (!is_word(s[i - 1]) && !extra.contains(s[i - 1]) && !unsupported_numeric_suffix(s, i))
 }
 fn clock(s: &[char], i: usize) -> Option<(usize, u32, u32, bool)> {
     if !boundary(s, i, ".:+-") {
@@ -92,7 +176,7 @@ fn clock(s: &[char], i: usize) -> Option<(usize, u32, u32, bool)> {
     if at(s, k) == '.' {
         k += 1
     }
-    if is_word(at(s, k)) || at(s, k) == '.' || !(1..=12).contains(&h) || m > 59 {
+    if numeric_continuation(s, k) || at(s, k) == '.' || !(1..=12).contains(&h) || m > 59 {
         return None;
     }
     Some((k, h, m, p))
@@ -106,7 +190,7 @@ fn colon(s: &[char], i: usize) -> Option<(usize, u32, u32)> {
         return None;
     }
     let k = digits(s, j + 1);
-    if k - j - 1 != 2 || is_word(at(s, k)) || ".:".contains(at(s, k)) {
+    if k - j - 1 != 2 || numeric_continuation(s, k) {
         return None;
     }
     let h = num(s, i, j)?;
@@ -203,7 +287,7 @@ fn relative(s: &[char], i: usize) -> Option<(usize, u32, i32)> {
         let (w, e) = one_of(s, k, &words)?;
         ((words.iter().position(|x| *x == w)? + 1) as u32, e)
     };
-    if is_word(at(s, e)) || ".:".contains(at(s, e)) || part == "half" && rel == "to" {
+    if numeric_continuation(s, e) || part == "half" && rel == "to" {
         return None;
     }
     let delta = if part == "half" {
@@ -633,5 +717,163 @@ mod tests {
     fn unicode_span() {
         let s = "é 3:30pm";
         assert!(temporal_spans(s).iter().all(|w| w.start == 2 && w.end == 8));
+    }
+}
+
+#[cfg(test)]
+mod review_regressions {
+    use super::*;
+    use temporal_bundle::{Kind, Requirement};
+
+    #[test]
+    fn grouped_numerals_never_certify_a_partial_temporal_quantity() {
+        for text in [
+            "Wait 1,000 hours",
+            "Wait 1,234 hours",
+            "Wait 3,5 hours",
+            "At 1,23:45",
+            "At 1,3pm",
+            "quarter to 1,000",
+            "Rank 1,021st",
+            "Wait 1'000 hours",
+            "Wait 1\u{202f}000 hours",
+            "Wait 1\u{00a0}000 hours",
+        ] {
+            let a = inventory(text, "").unwrap();
+            assert!(
+                a.candidates.is_empty() && a.bundles.is_empty(),
+                "{text}: {a:?}"
+            );
+            let proposed = vec![vec![Requirement {
+                kind: Kind::DurationHour,
+                value: None,
+            }]];
+            assert_eq!(
+                coherent_support(text, "", &a, &proposed),
+                Ok(Match::None),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn punctuation_does_not_remove_valid_temporal_support() {
+        for (text, kind, value) in [
+            ("Meet at 14:25", Kind::Hour24, "14"),
+            ("quarter to one", Kind::ClockMinute, "45"),
+            ("half past 3", Kind::ClockMinute, "30"),
+            ("Wait 1.5 hours", Kind::DurationMinute, "90"),
+        ] {
+            let baseline = inventory(text, "").unwrap();
+            let punctuated = format!("{text}.");
+            let actual = inventory(&punctuated, "").unwrap();
+            assert_eq!(actual.candidates, baseline.candidates, "{text}");
+            assert_eq!(actual.bundles, baseline.bundles, "{text}");
+            let proposed = vec![vec![Requirement {
+                kind,
+                value: Some(value.into()),
+            }]];
+            assert!(
+                matches!(
+                    coherent_support(&punctuated, "", &actual, &proposed),
+                    Ok(Match::Unique(_))
+                ),
+                "{text}"
+            );
+        }
+        for text in [
+            "14:25.5",
+            "14:25:30",
+            "14:25.foo",
+            "quarter to 1.5",
+            "quarter to 1:30.5",
+        ] {
+            let a = inventory(text, "").unwrap();
+            assert!(
+                a.candidates.is_empty() && a.bundles.is_empty(),
+                "{text}: {a:?}"
+            );
+        }
+        let text = "Meet at 14:25, then wait 1.5 hours.";
+        let a = inventory(text, "").unwrap();
+        assert_eq!(a.bundles.len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod maximal_numeric_regressions {
+    use super::*;
+    use temporal_bundle::{Kind, Requirement};
+
+    #[test]
+    fn unsupported_numeric_expressions_never_supply_scalar_suffixes() {
+        let cases = [
+            "Wait 1/2 hours",
+            "Wait 1⁄2 hours",
+            "Wait 1 / 2 hours",
+            "Wait −5 hours",
+            "Wait − 5 hours",
+            "Wait - 5 hours",
+            "Wait ± 5 hours",
+            "Wait ±5 hours",
+            "Wait 2–3 hours",
+            "Wait 2 – 3 hours",
+            "Wait 2-3 hours",
+            "Wait 1’000 hours",
+            "Wait 1 000 hours",
+            "Wait 1\u{2009}000 hours",
+            "Wait -5 hours",
+            "14:25/15:30",
+            "14:25 / 15:30",
+            "14:25–15:30",
+            "14:25 – 15:30",
+            "3pm/4pm",
+            "3pm – 4pm",
+            "quarter to 1/2",
+            "quarter to 1 – 2",
+        ];
+        let kinds = [
+            Kind::DurationHour,
+            Kind::DurationMinute,
+            Kind::Hour12,
+            Kind::Hour24,
+            Kind::ClockMinute,
+            Kind::UnresolvedHour,
+        ];
+        let mut bad = Vec::new();
+        for text in cases {
+            let a = inventory(text, "").unwrap();
+            let false_support = kinds.into_iter().any(|kind| {
+                let proposed = vec![vec![Requirement { kind, value: None }]];
+                coherent_support(text, "", &a, &proposed).unwrap() != Match::None
+            });
+            if false_support || !a.candidates.is_empty() || !a.bundles.is_empty() {
+                bad.push(text);
+            }
+        }
+        assert!(bad.is_empty(), "false scalar/clock evidence: {bad:?}");
+    }
+
+    #[test]
+    fn ordinary_punctuation_preserves_standalone_quantities() {
+        for text in [
+            "After lunch — 5 hours.",
+            "For 2 weeks, wait 5 hours.",
+            "Wait: 5 hours.",
+            "Then 5 hours.",
+        ] {
+            let a = inventory(text, "").unwrap();
+            let proposed = vec![vec![Requirement {
+                kind: Kind::DurationHour,
+                value: Some("5".into()),
+            }]];
+            assert!(
+                matches!(
+                    coherent_support(text, "", &a, &proposed),
+                    Ok(Match::Unique(_))
+                ),
+                "{text}: {a:?}"
+            );
+        }
     }
 }

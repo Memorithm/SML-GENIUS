@@ -1,6 +1,6 @@
 //! Source-grounded temporal occurrence bundles and exact distinct-parent matching.
 //! Matching is an evidence support diagnostic, not semantic admission.
-use super::temporal_source::temporal_spans;
+use super::temporal_source::{temporal_spans, unsupported_numeric_suffix};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize)]
@@ -94,7 +94,7 @@ fn at(s: &[char], i: usize) -> char {
     s.get(i).copied().unwrap_or('\0')
 }
 fn number_end(s: &[char], i: usize) -> Option<usize> {
-    if i > 0 && (word(s[i - 1]) || ".:+-".contains(s[i - 1])) {
+    if i > 0 && (word(s[i - 1]) || ".:+-".contains(s[i - 1]) || unsupported_numeric_suffix(s, i)) {
         return None;
     }
     let mut j = i;
