@@ -120,6 +120,10 @@ pub mod symbolic_affine;
 pub mod symbolic_expression;
 #[path = "characterization/synthesis.rs"]
 pub mod synthesis;
+#[path = "characterization/temporal_bundle.rs"]
+pub mod temporal_bundle;
+#[path = "characterization/temporal_source.rs"]
+pub mod temporal_source;
 #[path = "characterization/transfer.rs"]
 pub mod transfer;
 #[path = "characterization/witness.rs"]
