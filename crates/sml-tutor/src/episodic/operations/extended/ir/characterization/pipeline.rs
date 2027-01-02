@@ -298,6 +298,40 @@ fn examine(q: &str, p: &str, h: &GroundedProblem) -> HypothesisReceipt {
 pub fn audit(q: &str, p: &str, external: &[GroundedProblem]) -> PipelineReport {
     audit_multi(q, p, external, &[])
 }
+/// Opt-in source transformation audit. The original pipeline output and
+/// answer admission remain exactly the baseline; temporal candidates are
+/// exposed only for subsequent independently qualified learning. Flat and
+/// coherent bundle evidence are additive, never a replacement for baseline.
+#[derive(Debug, Serialize)]
+pub struct TemporalPipelineReport {
+    pub baseline: PipelineReport,
+    pub enabled: bool,
+    pub temporal: Option<super::temporal_source::TemporalInventory>,
+    pub source_refused: bool,
+}
+pub fn audit_with_temporal_source(
+    q: &str,
+    p: &str,
+    external: &[GroundedProblem],
+    enabled: bool,
+) -> TemporalPipelineReport {
+    let baseline = audit(q, p, external);
+    let (temporal, source_refused) = if enabled {
+        match super::temporal_source::inventory(q, p) {
+            Ok(inventory) => (Some(inventory), false),
+            Err(_) => (None, true),
+        }
+    } else {
+        (None, false)
+    };
+    TemporalPipelineReport {
+        baseline,
+        enabled,
+        temporal,
+        source_refused,
+    }
+}
+
 pub fn audit_multi(
     q: &str,
     p: &str,
@@ -704,5 +738,58 @@ fn audit_internal(
         analogical,
         arbitration,
         admissible: false,
+    }
+}
+
+#[cfg(test)]
+mod temporal_source_raccord_tests {
+    use super::*;
+    #[test]
+    fn opt_in_preserves_actual_default_pipeline_and_returns_witnesses() {
+        let q = "At 3:30pm, how long is a meeting?";
+        let p = "The meeting lasts half an hour.";
+        let reference = audit(q, p, &[]);
+        let off = audit_with_temporal_source(q, p, &[], false);
+        let on = audit_with_temporal_source(q, p, &[], true);
+        assert!(off.temporal.is_none() && !off.source_refused);
+        assert_eq!(
+            serde_json::to_value(&reference).unwrap(),
+            serde_json::to_value(&off.baseline).unwrap()
+        );
+        assert_eq!(
+            serde_json::to_value(&reference).unwrap(),
+            serde_json::to_value(&on.baseline).unwrap()
+        );
+        let inventory = on.temporal.unwrap();
+        assert!(inventory
+            .candidates
+            .iter()
+            .any(|c| c.kind == "hour24" && c.exact_value == "15"));
+        assert!(inventory
+            .candidates
+            .iter()
+            .any(|c| c.kind == "duration_minute" && c.exact_value == "30"));
+        assert!(!inventory.answer_admissible && !inventory.semantic_role_certified);
+        super::super::temporal_source::verify(q, p, &inventory).unwrap();
+        use super::super::temporal_bundle::{Kind, Match, Requirement};
+        let req = vec![vec![
+            Requirement {
+                kind: Kind::Hour12,
+                value: Some("3".into()),
+            },
+            Requirement {
+                kind: Kind::ClockMinute,
+                value: Some("30".into()),
+            },
+            Requirement {
+                kind: Kind::Meridiem,
+                value: Some("1".into()),
+            },
+        ]];
+        assert!(matches!(
+            super::super::temporal_source::coherent_support(q, p, &inventory, &req).unwrap(),
+            Match::Unique(_)
+        ));
+        assert_eq!(on.baseline.admissible, reference.admissible);
     }
 }
